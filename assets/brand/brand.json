@@ -1,0 +1,24 @@
+{
+  "appName": "Lingora AI",
+  "fullName": "Lingora — AI Language Learning",
+  "slogan": "Small steps. Smarter learning.",
+  "features": {
+    "coach": "Lingora Coach",
+    "path": "Lingora Path",
+    "quick": "Lingora Quick"
+  },
+  "colors": {
+    "theme": "#058261",
+    "accent": "#1FDF96",
+    "background": "#F0FAF9"
+  },
+  "assets": {
+    "icon": "assets/brand/lingora-icon.png",
+    "brandSheet": "assets/brand/lingora-brand-sheet.png",
+    "favicon": "assets/brand/icons/favicon.ico",
+    "favicon32": "assets/brand/icons/favicon-32.png",
+    "appleTouchIcon": "assets/brand/icons/apple-touch-icon.png",
+    "pwa192": "assets/brand/icons/icon-192.png",
+    "pwa512": "assets/brand/icons/icon-512.png"
+  }
+}

@@ -61,6 +61,7 @@ Chỉ module `ai` nói chuyện với codex-server. Các module khác gọi `ai`
 ## Quy ước giao diện
 
 - Tiếng Việt toàn bộ, `lang="vi"`, có favicon và manifest PWA.
+- Thương hiệu lấy từ `assets/brand/`: `<title>` và `name` của manifest là «Lingora AI», `short_name` «Lingora»; favicon `icons/favicon.ico`, icon PWA `icons/icon-192.png` và `icons/icon-512.png`, `apple-touch-icon.png` cho iOS; `theme_color` theo `brand.json`. Tên, slogan và tên tính năng đọc từ `brand.json`.
 - Mỗi dạng bài (chọn đáp án, điền chỗ trống, ghép cặp, sắp xếp câu, thẻ lật, gõ kana) là một component nhận dữ liệu theo khuôn; thêm dạng mới phải thêm cả khuôn bên máy chủ.
 - Thiết kế cho điện thoại trước, máy tính sau.
 
