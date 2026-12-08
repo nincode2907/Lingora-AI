@@ -1,4 +1,4 @@
-# Language learn
+# Lingora AI
 
 Web app chạy Docker, một người dùng (sếp), chạy local: học từ vựng, kanji và ngữ pháp tiếng Nhật bằng ôn ngắt quãng (FSRS); AI (qua codex-server) soạn bài, sinh bài tập và phân tích lỗi. Dùng trên máy tính và điện thoại (PWA qua Tailscale Serve).
 
@@ -34,6 +34,24 @@ Trạng thái: mới dựng nền, **chưa có mã nguồn**. Mốc 1 trong `doc
 - Từ, cách đọc, cấp độ, dữ liệu kanji lấy từ dữ liệu gốc (JMdict, danh sách JLPT, KANJIDIC2, KRADFILE/KanjiVG, Unihan). AI không tự bịa từ; chỗ AI điền phải đánh dấu.
 - Ngắt codex-server thì vẫn ôn và học được nội dung đã lưu.
 - Bài tập chỉ thuộc bộ dạng cố định (chọn đáp án, điền chỗ trống, ghép cặp, sắp xếp câu); AI trả dữ liệu, giao diện tự dựng. AI không vẽ giao diện tuỳ ý.
+
+## Thương hiệu
+
+Tên và logo đã chốt (ticket #35). Giao diện lấy chữ từ `assets/brand/brand.json`, không gõ lại ở nhiều nơi.
+
+| Dùng cho | Tên |
+| --- | --- |
+| Tên hiển thị | Lingora AI |
+| Tên đầy đủ | Lingora — AI Language Learning |
+| Slogan | Small steps. Smarter learning. |
+| Trợ lý AI | Lingora Coach |
+| Lộ trình | Lingora Path |
+| Chế độ 5 phút | Lingora Quick |
+
+- Các tên trên là tên riêng, giữ nguyên tiếng Anh; chữ giao diện khác vẫn bằng tiếng Việt.
+- Logo trong `assets/brand/`: `lingora-icon.png` (icon gốc 1254×1254), `lingora-brand-sheet.png` (icon kèm chữ, chỉ để tham khảo: slogan trên ảnh là bản cũ, dùng slogan ở bảng trên). Cỡ dùng sẵn trong `assets/brand/icons/`: `favicon.ico` (16/32/48), `favicon-32.png`, `apple-touch-icon.png` (180), `icon-192.png`, `icon-512.png`.
+- Mã định danh kỹ thuật giữ là `language-learn`: tên repo, `name:` trong `compose.yaml` (đổi sẽ tạo project Docker mới), tên miền `language-learn.localhost`.
+- Không tự vẽ hay sửa logo; cần cỡ mới thì cắt từ `lingora-icon.png`.
 
 ## Giao diện
 

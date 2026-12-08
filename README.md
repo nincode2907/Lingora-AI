@@ -1,4 +1,6 @@
-# Language learn
+# Lingora AI
+
+**Lingora — AI Language Learning.** *Small steps. Smarter learning.*
 
 Web app chạy Docker để học từ vựng, kanji và ngữ pháp tiếng Nhật: ôn ngắt quãng (FSRS), AI soạn bài và sinh bài tập qua codex-server. Một người dùng, chạy local, dùng được trên điện thoại như PWA.
 
@@ -10,7 +12,8 @@ Trạng thái: mới dựng nền, chưa có mã nguồn. Xem `docs/plan.md` đ�
 - `docs/features.md`: chức năng đợt đầu, đợt sau, không làm.
 - `docs/plan.md`: các mốc và tiêu chí xong.
 - `docs/architecture.md`: bố cục thư mục, 6 phần của máy chủ, quy ước dữ liệu và AI.
-- `AGENTS.md`: luật làm việc cho AI trong repo này.
+- `AGENTS.md`: luật làm việc cho AI trong repo này, gồm bảng tên thương hiệu.
+- `assets/brand/`: logo, favicon, icon PWA và `brand.json` (tên, slogan, màu).
 
 ## Chạy local
 
