@@ -50,7 +50,7 @@ Tên và logo đã chốt (ticket #35). Giao diện lấy chữ từ `assets/bra
 
 - Các tên trên là tên riêng, giữ nguyên tiếng Anh; chữ giao diện khác vẫn bằng tiếng Việt.
 - Logo trong `assets/brand/`: `lingora-icon.png` (icon gốc 1254×1254), `lingora-brand-sheet.png` (icon kèm chữ «Lingora AI» và slogan). Cỡ dùng sẵn trong `assets/brand/icons/`: `favicon.ico` (16/32/48), `favicon-32.png`, `apple-touch-icon.png` (180), `icon-192.png`, `icon-512.png`.
-- Mã định danh kỹ thuật giữ là `language-learn`: tên repo, `name:` trong `compose.yaml` (đổi sẽ tạo project Docker mới), tên miền `language-learn.localhost`.
+- Thư mục repo là `Lingora-AI`. Mã định danh kỹ thuật giữ là `language-learn`: id project trong My Lab và Dev Hub, `name:` trong `compose.yaml` (đổi sẽ tạo project Docker mới), tên miền `language-learn.localhost`.
 - Không tự vẽ hay sửa logo; cần cỡ mới thì cắt từ `lingora-icon.png`.
 
 ## Giao diện
