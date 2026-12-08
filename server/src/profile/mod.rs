@@ -102,6 +102,14 @@ pub fn hidden_items(conn: &Connection) -> Result<HashSet<i64>> {
     )
 }
 
+/// Mục đang trong lịch ôn («đang học» hoặc «đã thuộc»), không gồm mục «đã biết» hay «bỏ».
+pub fn studying_items(conn: &Connection) -> Result<HashSet<i64>> {
+    collect_ids(
+        conn,
+        "SELECT item_id FROM item_state WHERE state IN ('learning', 'mastered')",
+    )
+}
+
 /// Mục đã có trạng thái (không còn là «chưa học»).
 pub fn touched_items(conn: &Connection) -> Result<HashSet<i64>> {
     collect_ids(conn, "SELECT item_id FROM item_state")

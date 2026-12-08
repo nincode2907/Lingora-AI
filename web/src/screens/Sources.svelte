@@ -116,6 +116,10 @@
         «Khớp» là dòng có đúng cặp chữ viết – cách đọc trong mục JMdict. Dòng mơ hồ (khớp nhiều mục), dòng
         lệch cặp (có số mục JMdict nhưng mục đó không có cặp chữ–âm của dòng) và dòng không khớp đều bị bỏ
         qua, không tự đoán. Trùng cấp dễ hơn: {data.import.duplicates}.
+        {#if data.import.words_retired}
+          Lần nạp này gỡ {data.import.words_retired} từ không còn trong danh sách đã đối chiếu (thường do
+          bản nạp cũ nạp sai): các từ này không còn vào phần ôn, thẻ và lịch sử ôn vẫn được giữ.
+        {/if}
       </p>
       {#each data.import.jlpt as s (s.level)}
         {#if s.unmatched_examples.length || s.ambiguous_examples.length || s.mismatched_examples?.length}

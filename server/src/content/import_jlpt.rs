@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 
 use super::import_jmdict::JmWord;
 
@@ -153,18 +153,29 @@ pub fn parse_list(text: &str, level: i64) -> Result<Vec<JlptEntry>> {
     Ok(out)
 }
 
-/// Đọc `n5.csv` … `n1.csv` trong thư mục (theo thứ tự N5 trước). Tệp thiếu thì bỏ qua.
+/// Đọc `n5.csv` … `n1.csv` trong thư mục (theo thứ tự N5 trước). Phải đủ năm tệp và tệp nào
+/// cũng phải có ít nhất một dòng từ; thiếu hoặc rỗng thì báo lỗi (nêu mọi tệp có vấn đề), để lần
+/// nạp bị huỷ thay vì ghi nhận một kho thiếu cấp.
 pub fn load_dir(dir: &Path) -> Result<Vec<JlptEntry>> {
     let mut out = Vec::new();
+    let mut problems = Vec::new();
     for level in [5, 4, 3, 2, 1] {
         let path = dir.join(format!("n{level}.csv"));
-        if !path.exists() {
-            tracing::warn!("thiếu danh sách JLPT {}", path.display());
+        if !path.is_file() {
+            problems.push(format!("thiếu tệp {}", path.display()));
             continue;
         }
         let text = fs::read_to_string(&path)
             .with_context(|| format!("không đọc được {}", path.display()))?;
-        out.extend(parse_list(&text, level).with_context(|| format!("{}", path.display()))?);
+        let entries = parse_list(&text, level).with_context(|| format!("{}", path.display()))?;
+        if entries.is_empty() {
+            problems.push(format!("tệp {} không có dòng từ nào", path.display()));
+            continue;
+        }
+        out.extend(entries);
+    }
+    if !problems.is_empty() {
+        bail!("danh sách JLPT không đủ năm cấp: {}", problems.join("; "));
     }
     Ok(out)
 }

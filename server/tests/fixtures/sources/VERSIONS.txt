@@ -1,1 +1,1 @@
-fixture-2: dữ liệu mẫu viết tay cho test (số mục JMdict 91000xx là số giả)
+fixture-3: dữ liệu mẫu viết tay cho test, đủ năm cấp JLPT (số mục JMdict 91000xx là số giả)

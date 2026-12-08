@@ -8,7 +8,9 @@
 //! được ghi, nên lần khởi động sau sẽ nạp lại. Báo cáo của lần thất bại được lưu riêng để xem.
 //!
 //! Nạp lại an toàn: dùng UPSERT, chỉ cập nhật trường có `origin = 'source'`; không đụng thẻ ôn,
-//! nhật ký trả lời, trạng thái mục hay bản sửa tay.
+//! nhật ký trả lời, trạng thái mục hay bản sửa tay. Từ có trong kho nhưng không còn trong danh sách
+//! đã đối chiếu (ví dụ do bộ nạp cũ nạp sai) không bị xoá mà bị đánh dấu `retired_at`: mất tư cách
+//! bài mới và hàng đợi ôn, nhưng thẻ, nhật ký và trạng thái vẫn giữ.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
@@ -27,16 +29,23 @@ use super::import_kradfile::{display_component, KradRoot};
 use super::import_unihan;
 use super::json_stream::for_each_in_array;
 use super::{
-    add_link, count_items, count_words, get_meta, ids_by_key, is_kanji, set_meta, set_source_field,
-    upsert_item, ItemSpec, FIELD_KANJI_RANK, KIND_COMPONENT, KIND_KANJI, KIND_WORD, LANG_JA,
-    LINK_COMPONENT, LINK_KANJI_IN_WORD, NO_FREQ_RANK,
+    add_link, count_items, count_words, get_meta, ids_by_key, is_kanji, retire_missing, set_meta,
+    set_source_field, upsert_item, ItemSpec, FIELD_KANJI_RANK, KIND_COMPONENT, KIND_KANJI,
+    KIND_WORD, LANG_JA, LINK_COMPONENT, LINK_KANJI_IN_WORD, NO_FREQ_RANK,
 };
 use crate::db;
 
 /// Báo cáo của lần nạp thành công gần nhất.
 pub const META_REPORT: &str = "import_report";
-/// Phiên bản nguồn (`VERSIONS.txt`) của lần nạp thành công gần nhất.
+/// Dấu của lần nạp thành công gần nhất: bản bộ nạp kèm nội dung `VERSIONS.txt` (xem [`stamp`]).
 pub const META_VERSION: &str = "sources_version";
+/// Bản của bộ nạp. Tăng số này khi đổi cách nạp (đối chiếu, xếp thứ tự, đánh dấu mục…) để kho
+/// tạo bằng bộ nạp cũ được nạp lại một lần, kể cả khi dữ liệu gốc không đổi.
+/// - 1, 2: ticket #30 vòng 1–2 (chưa ghi số này).
+/// - 3: kiểm đủ năm cấp JLPT; đánh dấu từ không còn trong danh sách đã đối chiếu.
+pub const IMPORTER_REVISION: u32 = 3;
+/// Năm cấp JLPT phải có trong mỗi lần nạp (N5 … N1).
+pub const JLPT_LEVELS: [i64; 5] = [5, 4, 3, 2, 1];
 /// Báo cáo của lần nạp thất bại gần nhất (xoá khi nạp thành công).
 pub const META_LAST_FAILURE: &str = "import_last_failure";
 
@@ -115,6 +124,9 @@ pub struct ImportReport {
     pub word_kanji_links: usize,
     /// Dòng JLPT trùng một từ đã nạp ở cấp dễ hơn.
     pub duplicates: usize,
+    /// Từ có trong kho nhưng không còn trong danh sách đã đối chiếu, vừa bị đánh dấu ở lần nạp này
+    /// (giữ thẻ, nhật ký và trạng thái; không vào hàng đợi ôn).
+    pub words_retired: usize,
     /// Lỗi làm lần nạp thất bại. Lần nạp thành công thì danh sách này rỗng.
     pub errors: Vec<String>,
 }
@@ -137,8 +149,17 @@ impl std::fmt::Display for ImportFailed {
 
 impl std::error::Error for ImportFailed {}
 
+/// Dấu ghi vào [`META_VERSION`] khi nạp thành công: bản bộ nạp và nội dung `VERSIONS.txt`.
+/// `None` khi không có `VERSIONS.txt`.
+pub fn stamp(paths: &SourcePaths) -> Option<String> {
+    paths
+        .version()
+        .map(|v| format!("importer {IMPORTER_REVISION}\n{v}"))
+}
+
 /// Cần nạp khi kho còn trống (không có kanji, hoặc không có từ N5 thông dụng nào để ôn), hoặc khi
-/// `VERSIONS.txt` khác phiên bản của lần nạp thành công gần nhất.
+/// dấu hiện tại (bản bộ nạp + `VERSIONS.txt`) khác dấu của lần nạp thành công gần nhất. Kho tạo
+/// bằng bộ nạp cũ (dấu chỉ có `VERSIONS.txt`, hoặc số bản khác) vì vậy được nạp lại một lần.
 pub fn needs_import(conn: &Connection, paths: &SourcePaths) -> Result<bool> {
     if !paths.dir.is_dir() {
         return Ok(false);
@@ -147,7 +168,7 @@ pub fn needs_import(conn: &Connection, paths: &SourcePaths) -> Result<bool> {
     if incomplete {
         return Ok(true);
     }
-    let current = paths.version();
+    let current = stamp(paths);
     Ok(current.is_some() && get_meta(conn, META_VERSION)? != current)
 }
 
@@ -165,6 +186,18 @@ fn missing_parts(rep: &ImportReport) -> Vec<String> {
     }
     if rep.words_n5_common == 0 {
         out.push("JLPT/JMdict: không có từ N5 thông dụng nào".to_string());
+    }
+    // Mỗi cấp phải có danh sách và có dòng khớp JMdict; thiếu một cấp thì không ghi nhận lần nạp,
+    // để lần khởi động sau (khi đã bổ sung tệp) thử lại với cùng phiên bản nguồn.
+    for level in JLPT_LEVELS {
+        let stats = rep.jlpt.iter().find(|s| s.level == level);
+        let listed = stats.map_or(0, |s| s.listed);
+        let matched = stats.map_or(0, |s| s.matched);
+        if listed == 0 {
+            out.push(format!("JLPT N{level}: danh sách không có dòng nào"));
+        } else if matched == 0 {
+            out.push(format!("JLPT N{level}: không dòng nào khớp JMdict ({listed} dòng)"));
+        }
     }
     out
 }
@@ -199,6 +232,11 @@ pub fn import_all(
             if let Err(e) = rank_words(&tx, &placed, &now_s) {
                 rep.errors.push(format!("Xếp thứ tự từ: {e:#}"));
             }
+            let keep: HashSet<i64> = placed.iter().map(|p| p.id).collect();
+            match retire_missing(&tx, LANG_JA, KIND_WORD, &keep, &now_s) {
+                Ok(n) => rep.words_retired = n,
+                Err(e) => rep.errors.push(format!("Đánh dấu từ cũ: {e:#}")),
+            }
         }
         Err(e) => rep.errors.push(format!("JLPT/JMdict: {e:#}")),
     }
@@ -222,8 +260,8 @@ pub fn import_all(
     }
 
     set_meta(&tx, META_REPORT, &serde_json::to_string(&rep)?, &now_s)?;
-    if let Some(v) = &rep.sources_version {
-        set_meta(&tx, META_VERSION, v, &now_s)?;
+    if let Some(v) = stamp(paths) {
+        set_meta(&tx, META_VERSION, &v, &now_s)?;
     }
     tx.execute(
         "DELETE FROM content_meta WHERE key = ?1",

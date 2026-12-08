@@ -38,7 +38,8 @@ const SCOPES: &[(&str, &str, &str)] = &[
         "n5_words",
         "Kanji có trong từ N5",
         "k.id IN (SELECT l.to_id FROM link l JOIN knowledge_item w ON w.id = l.from_id
-                  WHERE l.kind = 'kanji_in_word' AND w.jlpt_level = 5)",
+                  WHERE l.kind = 'kanji_in_word' AND w.jlpt_level = 5
+                    AND w.retired_at IS NULL)",
     ),
 ];
 

@@ -12,7 +12,7 @@ mod import_kradfile;
 mod import_unihan;
 mod json_stream;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -55,7 +55,8 @@ pub struct ItemSpec<'a> {
     pub source_ref: Option<&'a str>,
 }
 
-/// Tạo mục mới hoặc cập nhật các cột lấy từ dữ liệu gốc; trả về id.
+/// Tạo mục mới hoặc cập nhật các cột lấy từ dữ liệu gốc; trả về id. Mục có mặt trong lần nạp này
+/// thì bỏ dấu «không còn trong dữ liệu gốc» (`retired_at`).
 pub fn upsert_item(conn: &Connection, spec: &ItemSpec<'_>, now: &str) -> Result<i64> {
     let mut stmt = conn.prepare_cached(
         "INSERT INTO knowledge_item
@@ -66,6 +67,7 @@ pub fn upsert_item(conn: &Connection, spec: &ItemSpec<'_>, now: &str) -> Result<
              is_common  = excluded.is_common,
              sort_rank  = excluded.sort_rank,
              source_ref = excluded.source_ref,
+             retired_at = NULL,
              updated_at = excluded.updated_at
          RETURNING id",
     )?;
@@ -180,6 +182,68 @@ pub fn item_id(conn: &Connection, lang: &str, kind: &str, key: &str) -> Result<O
         .optional()?)
 }
 
+/// Đánh dấu «không còn trong dữ liệu gốc» mọi mục cùng ngôn ngữ và loại không nằm trong `keep`
+/// (mục đã đánh dấu thì giữ mốc cũ). Không xoá mục: thẻ ôn, nhật ký và trạng thái vẫn giữ.
+/// Trả về số mục vừa bị đánh dấu.
+pub fn retire_missing(
+    conn: &Connection,
+    lang: &str,
+    kind: &str,
+    keep: &HashSet<i64>,
+    now: &str,
+) -> Result<usize> {
+    let mut active = Vec::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM knowledge_item WHERE lang = ?1 AND kind = ?2 AND retired_at IS NULL",
+        )?;
+        let rows = stmt.query_map(params![lang, kind], |r| r.get::<_, i64>(0))?;
+        for row in rows {
+            active.push(row?);
+        }
+    }
+    let mut update = conn.prepare_cached(
+        "UPDATE knowledge_item SET retired_at = ?2, updated_at = ?2 WHERE id = ?1",
+    )?;
+    let mut retired = 0;
+    for id in active.into_iter().filter(|id| !keep.contains(id)) {
+        update.execute(params![id, now])?;
+        retired += 1;
+    }
+    Ok(retired)
+}
+
+/// Mục đã bị đánh dấu «không còn trong dữ liệu gốc»: không là ứng viên bài mới, không vào hàng
+/// đợi ôn, không nhận lượt trả lời mới.
+pub fn retired_items(conn: &Connection) -> Result<HashSet<i64>> {
+    let mut stmt = conn.prepare("SELECT id FROM knowledge_item WHERE retired_at IS NOT NULL")?;
+    let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+    let mut out = HashSet::new();
+    for row in rows {
+        out.insert(row?);
+    }
+    Ok(out)
+}
+
+pub fn is_retired(conn: &Connection, id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM knowledge_item WHERE id = ?1 AND retired_at IS NOT NULL)",
+        [id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Loại của mục (`word`, `kanji`, `component`), `None` nếu không có mục.
+pub fn kind_of(conn: &Connection, id: i64) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT kind FROM knowledge_item WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 pub fn item_exists(conn: &Connection, id: i64) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM knowledge_item WHERE id = ?1)",
@@ -211,11 +275,12 @@ pub fn count_items(conn: &Connection, kind: &str) -> Result<i64> {
     )?)
 }
 
-/// Số từ ở một cấp JLPT (chỉ tính từ thông dụng nếu `common_only`).
+/// Số từ còn trong dữ liệu gốc ở một cấp JLPT (chỉ tính từ thông dụng nếu `common_only`).
 pub fn count_words(conn: &Connection, level: i64, common_only: bool) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM knowledge_item
-         WHERE kind = 'word' AND jlpt_level = ?1 AND (?2 = 0 OR is_common = 1)",
+         WHERE kind = 'word' AND jlpt_level = ?1 AND (?2 = 0 OR is_common = 1)
+           AND retired_at IS NULL",
         params![level, common_only],
         |r| r.get(0),
     )?)
@@ -382,7 +447,8 @@ pub struct WordCandidate {
     pub kanji_rank: Option<i64>,
 }
 
-/// Mọi từ ở một cấp JLPT (tuỳ chọn chỉ từ thông dụng), đã xếp thứ tự.
+/// Mọi từ còn trong dữ liệu gốc ở một cấp JLPT (tuỳ chọn chỉ từ thông dụng), đã xếp thứ tự.
+/// Từ bị đánh dấu «không còn trong dữ liệu gốc» (ví dụ do bộ nạp cũ nạp sai) không có ở đây.
 pub fn word_candidates(
     conn: &Connection,
     lang: &str,
@@ -396,7 +462,7 @@ pub fn word_candidates(
                 (SELECT value FROM item_field WHERE item_id = k.id AND field = 'kanji_rank')
          FROM knowledge_item k
          WHERE k.lang = ?1 AND k.kind = 'word' AND k.jlpt_level = ?2
-           AND (?3 = 0 OR k.is_common = 1)
+           AND (?3 = 0 OR k.is_common = 1) AND k.retired_at IS NULL
          ORDER BY k.sort_rank IS NULL, k.sort_rank, k.id",
     )?;
     let rows = stmt.query_map(params![lang, level, common_only], |r| {
@@ -598,7 +664,7 @@ fn count_links_to(conn: &Connection, to_id: i64, kind: &str) -> Result<usize> {
 fn words_with_kanji(conn: &Connection, kanji_id: i64, limit: i64) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare_cached(
         "SELECT w.id FROM link l JOIN knowledge_item w ON w.id = l.from_id
-         WHERE l.to_id = ?1 AND l.kind = 'kanji_in_word'
+         WHERE l.to_id = ?1 AND l.kind = 'kanji_in_word' AND w.retired_at IS NULL
          ORDER BY w.jlpt_level IS NULL, w.jlpt_level DESC, w.is_common DESC,
                   w.sort_rank IS NULL, w.sort_rank, w.id
          LIMIT ?2",
@@ -615,7 +681,9 @@ fn words_with_kanji(conn: &Connection, kanji_id: i64, limit: i64) -> Result<Vec<
 fn kanji_cells_for_component(conn: &Connection, comp_id: i64) -> Result<Vec<KanjiCell>> {
     let mut stmt = conn.prepare_cached(
         "SELECT k.id, k.key, k.is_common,
-                EXISTS (SELECT 1 FROM link w WHERE w.to_id = k.id AND w.kind = 'kanji_in_word')
+                EXISTS (SELECT 1 FROM link w JOIN knowledge_item wi ON wi.id = w.from_id
+                        WHERE w.to_id = k.id AND w.kind = 'kanji_in_word'
+                          AND wi.retired_at IS NULL)
          FROM link l JOIN knowledge_item k ON k.id = l.from_id
          WHERE l.to_id = ?1 AND l.kind = 'component' AND k.kind = 'kanji'",
     )?;

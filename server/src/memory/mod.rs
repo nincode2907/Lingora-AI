@@ -95,6 +95,23 @@ fn read_card(r: &Row<'_>) -> rusqlite::Result<CardRow> {
     })
 }
 
+/// Tạo thẻ cho một kỹ năng của mục nếu chưa có; thẻ mới đến hạn ngay. Thẻ đã có thì giữ nguyên
+/// (không đổi lịch). Trả `true` khi vừa tạo thẻ mới.
+pub fn create_card_if_missing(
+    conn: &Connection,
+    item_id: i64,
+    skill: Skill,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let created = conn.execute(
+        "INSERT INTO review_card (item_id, skill, due, state, created_at)
+         VALUES (?1, ?2, ?3, 'new', ?3)
+         ON CONFLICT (item_id, skill) DO NOTHING",
+        params![item_id, skill.as_str(), db::ts(now)],
+    )?;
+    Ok(created > 0)
+}
+
 /// Tạo thẻ (nếu chưa có) cho một kỹ năng của mục; thẻ mới đến hạn ngay. Trả về id thẻ.
 pub fn ensure_card(
     conn: &Connection,
@@ -102,13 +119,7 @@ pub fn ensure_card(
     skill: Skill,
     now: DateTime<Utc>,
 ) -> Result<i64> {
-    let now_s = db::ts(now);
-    conn.execute(
-        "INSERT INTO review_card (item_id, skill, due, state, created_at)
-         VALUES (?1, ?2, ?3, 'new', ?3)
-         ON CONFLICT (item_id, skill) DO NOTHING",
-        params![item_id, skill.as_str(), now_s],
-    )?;
+    create_card_if_missing(conn, item_id, skill, now)?;
     Ok(conn.query_row(
         "SELECT id FROM review_card WHERE item_id = ?1 AND skill = ?2",
         params![item_id, skill.as_str()],

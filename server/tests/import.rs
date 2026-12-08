@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
 use lingora::content::import::{
-    import_all, needs_import, ImportFailed, ImportReport, SourcePaths, META_LAST_FAILURE,
+    import_all, needs_import, stamp, ImportFailed, ImportReport, SourcePaths, META_LAST_FAILURE,
     META_VERSION,
 };
 use lingora::content::{
@@ -13,7 +13,7 @@ use lingora::content::{
     LINK_KANJI_IN_WORD,
 };
 use lingora::memory::{self, Answer, Grade, Skill};
-use lingora::{db, planner};
+use lingora::{db, planner, profile};
 use rusqlite::Connection;
 
 fn fixtures() -> SourcePaths {
@@ -136,11 +136,14 @@ fn report_counts_matches_and_problems() {
         (4, 2, 1, 1, 0)
     );
     assert_eq!(rep.jlpt[0].level, 5, "N5 đứng đầu báo cáo");
+    let levels: Vec<i64> = rep.jlpt.iter().map(|s| s.level).collect();
+    assert_eq!(levels, [5, 4, 3, 2, 1], "đủ năm cấp");
 
-    // 7 từ N5 + 林 (N4); 先生 ở N4 trùng với N5 nên không thêm.
-    assert_eq!(rep.words, 8);
+    // 7 từ N5 + 林 (N4) + 森 (N3), 村 (N2), 体 (N1); 先生 ở N4 trùng với N5 nên không thêm.
+    assert_eq!(rep.words, 11);
     assert_eq!(rep.duplicates, 1);
     assert_eq!(rep.words_n5_common, 6);
+    assert_eq!(rep.words_retired, 0);
 }
 
 #[test]
@@ -371,4 +374,148 @@ fn planner_picks_only_n5_common_words_from_import() {
     for item in &picked {
         assert_eq!(memory::cards_of_item(&conn, *item).unwrap().len(), 2);
     }
+}
+
+fn failure_errors(err: &anyhow::Error) -> Vec<String> {
+    err.downcast_ref::<ImportFailed>()
+        .expect("lỗi phải là ImportFailed")
+        .report
+        .errors
+        .clone()
+}
+
+/// Thiếu hoặc rỗng một cấp JLPT (dù N5 vẫn đủ từ thông dụng): lần nạp bị huỷ, không ghi phiên
+/// bản; bổ sung tệp rồi khởi động lại với cùng `VERSIONS.txt` thì nạp được.
+#[test]
+fn missing_or_empty_jlpt_level_fails_and_is_retried_with_same_version() {
+    let dir = fixture_copy("jlpt-level");
+    let paths = SourcePaths::new(&dir);
+    let n1 = dir.join("jlpt").join("n1.csv");
+    let n2 = dir.join("jlpt").join("n2.csv");
+    let n1_text = std::fs::read_to_string(&n1).unwrap();
+    let n2_text = std::fs::read_to_string(&n2).unwrap();
+    let mut conn = db::open_in_memory().unwrap();
+
+    // Thiếu tệp N1.
+    std::fs::remove_file(&n1).unwrap();
+    let err = import_all(&mut conn, &paths, t0()).unwrap_err();
+    let errors = failure_errors(&err);
+    assert!(errors.iter().any(|e| e.contains("n1.csv")), "{errors:?}");
+    assert_eq!(content::count_words(&conn, 5, true).unwrap(), 0);
+    assert_eq!(content::get_meta(&conn, META_VERSION).unwrap(), None);
+    assert!(needs_import(&conn, &paths).unwrap());
+
+    // Có tệp N1 nhưng N2 chỉ còn dòng tiêu đề.
+    std::fs::write(&n1, &n1_text).unwrap();
+    std::fs::write(&n2, "jmdict_seq,kana,kanji,waller_definition\n").unwrap();
+    let err = import_all(&mut conn, &paths, t0()).unwrap_err();
+    let errors = failure_errors(&err);
+    assert!(errors.iter().any(|e| e.contains("n2.csv")), "{errors:?}");
+    assert!(errors.iter().all(|e| !e.contains("n1.csv")), "{errors:?}");
+    assert_eq!(content::get_meta(&conn, META_VERSION).unwrap(), None);
+    assert!(needs_import(&conn, &paths).unwrap());
+
+    // N2 có dòng nhưng không dòng nào khớp JMdict: cũng không ghi nhận.
+    std::fs::write(
+        &n2,
+        "jmdict_seq,kana,kanji,waller_definition\n9999998,なにか,何化,none\n",
+    )
+    .unwrap();
+    let err = import_all(&mut conn, &paths, t0()).unwrap_err();
+    let errors = failure_errors(&err);
+    assert!(errors.iter().any(|e| e.contains("JLPT N2")), "{errors:?}");
+    assert!(needs_import(&conn, &paths).unwrap());
+
+    // Bổ sung đủ tệp, VERSIONS.txt không đổi: nạp được và ghi phiên bản.
+    std::fs::write(&n2, &n2_text).unwrap();
+    let rep = import_all(&mut conn, &paths, t0()).unwrap();
+    assert_eq!(rep.jlpt.len(), 5);
+    assert_eq!(content::get_meta(&conn, META_VERSION).unwrap(), stamp(&paths));
+    assert!(!needs_import(&conn, &paths).unwrap());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Kho tạo bằng bộ nạp vòng trước (ticket #30 vòng 1): dấu phiên bản chỉ có `VERSIONS.txt`, một
+/// từ nạp sai đang học (từ dòng JLPT lệch cặp, nay không còn trong danh sách đã đối chiếu), và từ
+/// kana đang học chỉ có thẻ «hiểu nghĩa». Kho này được dựng lại bằng hàm công khai, không chạy
+/// bộ nạp cũ thật.
+#[test]
+fn upgrading_store_from_previous_importer() {
+    let (mut conn, _) = imported();
+    let now = db::ts(t0());
+    // Bộ nạp vòng 1 nhận dòng «9100010,あう,会う» theo số mục và lưu dạng của mục 9100010.
+    let wrong = content::upsert_item(
+        &conn,
+        &content::ItemSpec {
+            lang: LANG_JA,
+            kind: KIND_WORD,
+            key: "合う|あう",
+            jlpt_level: Some(5),
+            is_common: true,
+            sort_rank: Some(1),
+            source_ref: Some("jmdict:9100010"),
+        },
+        &now,
+    )
+    .unwrap();
+    content::set_source_field(&conn, wrong, "written", "合う", "jmdict", &now).unwrap();
+    content::set_source_field(&conn, wrong, "reading", "あう", "jmdict", &now).unwrap();
+    let aru = id(&conn, KIND_WORD, "ある|ある");
+    let ans = Answer {
+        grade: Grade::Good,
+        shown_at: t0(),
+        response_ms: 2500,
+        exercise_type: "flip".into(),
+    };
+    let both: &[Skill] = &[Skill::Meaning, Skill::Reading];
+    let meaning_only: &[Skill] = &[Skill::Meaning];
+    for (item, skills) in [(wrong, both), (aru, meaning_only)] {
+        profile::start_learning(&conn, item, t0()).unwrap();
+        for &skill in skills {
+            let card = memory::ensure_card(&conn, item, skill, t0()).unwrap();
+            memory::answer(&mut conn, card, &ans, t0())
+                .unwrap()
+                .unwrap();
+        }
+    }
+    let old_stamp = fixtures().version().unwrap();
+    content::set_meta(&conn, META_VERSION, &old_stamp, &now).unwrap();
+    let wrong_cards = memory::cards_of_item(&conn, wrong).unwrap();
+    let aru_meaning = memory::cards_of_item(&conn, aru).unwrap();
+    assert_eq!(aru_meaning.len(), 1);
+    assert_eq!(memory::log_count(&conn).unwrap(), 3);
+
+    // Cùng VERSIONS.txt nhưng dấu của bộ nạp cũ: phải nạp lại.
+    assert!(needs_import(&conn, &fixtures()).unwrap());
+    let later = t0() + Duration::days(2);
+    let rep = import_all(&mut conn, &fixtures(), later).unwrap();
+    assert_eq!(rep.words_retired, 1);
+    assert!(content::is_retired(&conn, wrong).unwrap());
+    assert!(!content::is_retired(&conn, aru).unwrap());
+    assert!(!needs_import(&conn, &fixtures()).unwrap());
+
+    // Bổ sung thẻ «đọc được» cho từ kana đang học, giữ lịch thẻ «hiểu nghĩa».
+    assert_eq!(planner::backfill_missing_cards(&mut conn, later).unwrap(), 1);
+    let aru_cards = memory::cards_of_item(&conn, aru).unwrap();
+    let skills: Vec<&str> = aru_cards.iter().map(|c| c.skill.as_str()).collect();
+    assert_eq!(skills, ["meaning", "reading"]);
+    assert_eq!(aru_cards[0], aru_meaning[0]);
+
+    // Từ nạp sai: không còn là bài mới, không vào hàng đợi; thẻ, nhật ký, trạng thái giữ nguyên.
+    let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
+    let candidates = content::word_candidates(&conn, LANG_JA, 5, true).unwrap();
+    assert!(candidates.iter().all(|w| w.item_id != wrong));
+    let at = later + Duration::days(60);
+    let q = planner::review_queue(&mut conn, at, today, 500).unwrap();
+    assert!(q.cards.iter().all(|c| c.item_id != wrong));
+    assert!(q
+        .cards
+        .iter()
+        .any(|c| c.item_id == aru && c.skill == "reading"));
+    assert_eq!(memory::cards_of_item(&conn, wrong).unwrap(), wrong_cards);
+    assert_eq!(memory::log_count(&conn).unwrap(), 3);
+    assert_eq!(
+        profile::state_of(&conn, wrong).unwrap(),
+        Some(profile::ItemState::Learning)
+    );
 }

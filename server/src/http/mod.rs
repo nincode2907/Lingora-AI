@@ -85,6 +85,10 @@ pub enum ApiError {
 
 /// Mã lỗi khi trả lời thẻ của mục đã bị «bỏ» hoặc đánh dấu «đã biết» (ví dụ ở thiết bị khác).
 pub const CODE_ITEM_HIDDEN: &str = "item_hidden";
+/// Mã lỗi khi trả lời thẻ của từ không còn trong dữ liệu gốc (ví dụ do bộ nạp cũ nạp sai).
+pub const CODE_ITEM_RETIRED: &str = "item_retired";
+const MSG_ITEM_RETIRED: &str =
+    "Từ này không còn trong danh sách từ đã đối chiếu; lượt này không được lưu.";
 
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
@@ -285,6 +289,12 @@ async fn answer(
                     .to_string(),
                 });
             }
+        }
+        if content::is_retired(c, card.item_id)? {
+            return Err(ApiError::Conflict {
+                code: CODE_ITEM_RETIRED,
+                message: MSG_ITEM_RETIRED.to_string(),
+            });
         }
         let out = memory::answer(c, card_id, &ans, now)?
             .ok_or_else(|| ApiError::NotFound(format!("Không có thẻ {card_id}")))?;

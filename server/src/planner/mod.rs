@@ -5,9 +5,11 @@
 //! Luật Mốc 1: chọn từ N5 thông dụng chưa học theo thứ tự học do `content` xếp lúc nạp (từ có chữ
 //! Hán theo độ thông dụng của chữ Hán ít gặp nhất; từ chỉ có kana xen đều theo thứ tự danh sách
 //! JLPT), tối đa [`NEW_WORDS_PER_DAY`] từ mới mỗi ngày theo giờ địa phương. Mỗi từ có hai thẻ ôn
-//! («hiểu nghĩa» và «đọc được»). Hàng đợi ôn gồm thẻ đến hạn, bỏ các mục «đã biết» hoặc «bỏ».
+//! («hiểu nghĩa» và «đọc được»). Hàng đợi ôn gồm thẻ đến hạn, bỏ các mục «đã biết» hoặc «bỏ» và
+//! các từ không còn trong dữ liệu gốc (ví dụ do bộ nạp cũ nạp sai; thẻ và nhật ký của chúng vẫn
+//! giữ).
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
@@ -38,9 +40,7 @@ pub fn picked_on(conn: &Connection, day: NaiveDate) -> Result<i64> {
 
 /// Kỹ năng cần ôn cho một từ: mọi từ đều có hai thẻ riêng, «hiểu nghĩa» và «đọc được»
 /// (từ viết bằng kana thì thẻ «đọc được» là đọc to từ kana).
-pub fn skills_for(_word: &WordCandidate) -> Vec<Skill> {
-    vec![Skill::Meaning, Skill::Reading]
-}
+pub const WORD_SKILLS: [Skill; 2] = [Skill::Meaning, Skill::Reading];
 
 fn reason_for(word: &WordCandidate, nth: i64) -> String {
     let basis = match word.kanji_rank {
@@ -82,7 +82,7 @@ pub fn top_up_new_words(
         .take(usize::try_from(room).unwrap_or(0))
     {
         profile::start_learning(&tx, word.item_id, now)?;
-        for skill in skills_for(&word) {
+        for skill in WORD_SKILLS {
             memory::ensure_card(&tx, word.item_id, skill, now)?;
         }
         let nth = picked + out.len() as i64 + 1;
@@ -98,6 +98,39 @@ pub fn top_up_new_words(
         out.push(word.item_id);
     }
     tx.commit()?;
+    Ok(out)
+}
+
+/// Bổ sung thẻ còn thiếu cho từ đang học (kho tạo bằng bộ nạp cũ: ở ticket #30 vòng 1, từ viết
+/// bằng kana chỉ có thẻ «hiểu nghĩa»). Chỉ xét từ «đang học» hoặc «đã thuộc» và còn trong dữ liệu
+/// gốc; không đổi lịch thẻ đã có, không đụng mục «đã biết» hay «bỏ». Trả về số thẻ vừa tạo.
+pub fn backfill_missing_cards(conn: &mut Connection, now: DateTime<Utc>) -> Result<usize> {
+    let tx = conn.transaction()?;
+    let retired = content::retired_items(&tx)?;
+    let mut items: Vec<i64> = profile::studying_items(&tx)?
+        .into_iter()
+        .filter(|id| !retired.contains(id))
+        .collect();
+    items.sort_unstable();
+    let mut created = 0;
+    for item in items {
+        if content::kind_of(&tx, item)?.as_deref() != Some(content::KIND_WORD) {
+            continue;
+        }
+        for skill in WORD_SKILLS {
+            if memory::create_card_if_missing(&tx, item, skill, now)? {
+                created += 1;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(created)
+}
+
+/// Mục không được vào hàng đợi ôn: «đã biết», «bỏ», và mục không còn trong dữ liệu gốc.
+fn excluded_items(conn: &Connection) -> Result<HashSet<i64>> {
+    let mut out = profile::hidden_items(conn)?;
+    out.extend(content::retired_items(conn)?);
     Ok(out)
 }
 
@@ -120,7 +153,8 @@ pub struct Queue {
     pub new_today: i64,
 }
 
-/// Hàng đợi ôn: chọn thêm từ mới nếu còn chỗ, rồi lấy thẻ đến hạn, bỏ mục «đã biết» và «bỏ».
+/// Hàng đợi ôn: chọn thêm từ mới nếu còn chỗ, rồi lấy thẻ đến hạn, bỏ mục «đã biết», «bỏ» và mục
+/// không còn trong dữ liệu gốc.
 pub fn review_queue(
     conn: &mut Connection,
     now: DateTime<Utc>,
@@ -128,7 +162,7 @@ pub fn review_queue(
     limit: usize,
 ) -> Result<Queue> {
     top_up_new_words(conn, now, today)?;
-    let hidden = profile::hidden_items(conn)?;
+    let hidden = excluded_items(conn)?;
     let due: Vec<CardRow> = memory::due_cards(conn, now)?
         .into_iter()
         .filter(|c| !hidden.contains(&c.item_id))
@@ -158,7 +192,7 @@ pub struct Summary {
 
 /// Số liệu cho màn hình chính. Không chọn thêm từ mới.
 pub fn summary(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Summary> {
-    let hidden = profile::hidden_items(conn)?;
+    let hidden = excluded_items(conn)?;
     let touched = profile::touched_items(conn)?;
     let due_now = memory::due_cards(conn, now)?
         .iter()
@@ -271,15 +305,8 @@ mod tests {
         let kana = word(&conn, "ある", "ある", 5, true);
         let kanji = word(&conn, "学生", "がくせい", 5, true);
         top_up_new_words(&mut conn, t0(), day(1)).unwrap();
-        let skills = |id| -> Vec<String> {
-            memory::cards_of_item(&conn, id)
-                .unwrap()
-                .into_iter()
-                .map(|c| c.skill)
-                .collect()
-        };
-        assert_eq!(skills(kana), ["meaning", "reading"]);
-        assert_eq!(skills(kanji), ["meaning", "reading"]);
+        assert_eq!(skills_of(&conn, kana), ["meaning", "reading"]);
+        assert_eq!(skills_of(&conn, kanji), ["meaning", "reading"]);
     }
 
     #[test]
@@ -304,6 +331,118 @@ mod tests {
         assert_eq!(s.due_now, 2);
         assert_eq!(s.new_today, 3);
         assert_eq!(s.new_available, 0);
+    }
+
+    fn good_answer(at: DateTime<Utc>) -> memory::Answer {
+        memory::Answer {
+            grade: memory::Grade::Good,
+            shown_at: at,
+            response_ms: 2000,
+            exercise_type: "flip".into(),
+        }
+    }
+
+    fn skills_of(conn: &Connection, item: i64) -> Vec<String> {
+        memory::cards_of_item(conn, item)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.skill)
+            .collect()
+    }
+
+    /// Kho tạo ở ticket #30 vòng 1: từ kana đang học chỉ có thẻ «hiểu nghĩa» (đã ôn).
+    #[test]
+    fn backfill_adds_missing_reading_card_only_for_words_still_studied() {
+        let mut conn = db::open_in_memory().unwrap();
+        let learning = word(&conn, "ある", "ある", 5, true);
+        let known = word(&conn, "いる", "いる", 5, true);
+        let dropped = word(&conn, "ない", "ない", 5, true);
+        for id in [learning, known, dropped] {
+            profile::start_learning(&conn, id, t0()).unwrap();
+            memory::ensure_card(&conn, id, Skill::Meaning, t0()).unwrap();
+        }
+        let meaning = memory::ensure_card(&conn, learning, Skill::Meaning, t0()).unwrap();
+        memory::answer(&mut conn, meaning, &good_answer(t0()), t0())
+            .unwrap()
+            .unwrap();
+        profile::mark_known(&conn, known, t0()).unwrap();
+        profile::mark_dropped(&conn, dropped, t0()).unwrap();
+        let meaning_before = memory::get_card(&conn, meaning).unwrap().unwrap();
+
+        let later = t0() + Duration::days(3);
+        assert_eq!(backfill_missing_cards(&mut conn, later).unwrap(), 1);
+        assert_eq!(backfill_missing_cards(&mut conn, later).unwrap(), 0);
+
+        assert_eq!(skills_of(&conn, learning), ["meaning", "reading"]);
+        assert_eq!(skills_of(&conn, known), ["meaning"]);
+        assert_eq!(skills_of(&conn, dropped), ["meaning"]);
+        // Lịch thẻ «hiểu nghĩa» và nhật ký giữ nguyên; trạng thái «đã biết», «bỏ» giữ nguyên.
+        assert_eq!(
+            memory::get_card(&conn, meaning).unwrap().unwrap(),
+            meaning_before
+        );
+        assert_eq!(memory::log_count(&conn).unwrap(), 1);
+        assert_eq!(
+            profile::state_of(&conn, learning).unwrap(),
+            Some(profile::ItemState::Learning)
+        );
+        assert_eq!(
+            profile::state_of(&conn, known).unwrap(),
+            Some(profile::ItemState::KnownBefore)
+        );
+        assert_eq!(
+            profile::state_of(&conn, dropped).unwrap(),
+            Some(profile::ItemState::Dropped)
+        );
+
+        // Thẻ «đọc được» vừa thêm đến hạn ngay và vào hàng đợi.
+        let q = review_queue(&mut conn, later, day(4), 50).unwrap();
+        assert!(q
+            .cards
+            .iter()
+            .any(|c| c.item_id == learning && c.skill == "reading"));
+        assert!(q.cards.iter().all(|c| c.item_id == learning));
+    }
+
+    /// Từ không còn trong dữ liệu gốc: ra khỏi hàng đợi và danh sách bài mới, thẻ và nhật ký giữ.
+    #[test]
+    fn retired_words_leave_queue_but_keep_cards_and_logs() {
+        let mut conn = db::open_in_memory().unwrap();
+        let kept = word(&conn, "学生", "がくせい", 5, true);
+        let wrong = word(&conn, "合う", "あう", 5, true);
+        review_queue(&mut conn, t0(), day(1), 50).unwrap();
+        let card = memory::cards_of_item(&conn, wrong).unwrap()[0].id;
+        memory::answer(&mut conn, card, &good_answer(t0()), t0())
+            .unwrap()
+            .unwrap();
+        let cards_before = memory::cards_of_item(&conn, wrong).unwrap();
+
+        let keep = HashSet::from([kept]);
+        let n = content::retire_missing(&conn, LANG_JA, KIND_WORD, &keep, &db::ts(t0()))
+            .unwrap();
+        assert_eq!(n, 1);
+        assert!(content::is_retired(&conn, wrong).unwrap());
+
+        let later = t0() + Duration::days(30);
+        let q = review_queue(&mut conn, later, day(31), 50).unwrap();
+        assert!(!q.cards.is_empty());
+        assert!(q.cards.iter().all(|c| c.item_id == kept));
+        let s = summary(&conn, later, day(31)).unwrap();
+        assert_eq!(s.n5_common_total, 1);
+        assert_eq!(s.due_now, q.cards.len());
+
+        assert_eq!(memory::cards_of_item(&conn, wrong).unwrap(), cards_before);
+        assert_eq!(memory::log_count(&conn).unwrap(), 1);
+        assert_eq!(
+            profile::state_of(&conn, wrong).unwrap(),
+            Some(profile::ItemState::Learning)
+        );
+        // Không bổ sung thẻ cho từ đã bị đánh dấu.
+        assert_eq!(backfill_missing_cards(&mut conn, later).unwrap(), 0);
+
+        // Nạp lại mà từ xuất hiện lại thì bỏ dấu.
+        word(&conn, "合う", "あう", 5, true);
+        assert!(!content::is_retired(&conn, wrong).unwrap());
     }
 
     #[test]

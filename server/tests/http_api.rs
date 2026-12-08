@@ -175,3 +175,43 @@ async fn unknown_api_and_missing_kanji_return_404() {
     assert_eq!(status, 200);
     assert_eq!(health["words"], 1);
 }
+
+/// Từ không còn trong danh sách đã đối chiếu (ví dụ do bộ nạp cũ nạp sai): ra khỏi hàng đợi; thẻ
+/// lấy từ danh sách cũ không chấm được (409), lịch và nhật ký giữ nguyên.
+#[tokio::test]
+async fn retired_word_leaves_queue_and_rejects_answers() {
+    let (addr, shared, word) = start().await;
+    let (_, queue) = call(addr, "GET", "/api/review/queue", None).await;
+    let card_id = queue["cards"][0]["card_id"].as_i64().unwrap();
+
+    let card_before = {
+        let conn = shared.lock().unwrap();
+        let none = std::collections::HashSet::new();
+        let now = db::ts(chrono::Utc::now());
+        assert_eq!(
+            content::retire_missing(&conn, LANG_JA, KIND_WORD, &none, &now).unwrap(),
+            1
+        );
+        memory::get_card(&conn, card_id).unwrap().unwrap()
+    };
+
+    let (status, queue) = call(addr, "GET", "/api/review/queue", None).await;
+    assert_eq!(status, 200);
+    assert!(queue["cards"].as_array().unwrap().is_empty(), "{queue}");
+
+    let shown_at = db::ts(chrono::Utc::now() - chrono::Duration::seconds(3));
+    let body = format!(r#"{{"rating":"good","response_ms":3000,"shown_at":"{shown_at}"}}"#);
+    let (status, out) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{card_id}/answer"),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 409, "{out}");
+    assert_eq!(out["code"], "item_retired");
+    let conn = shared.lock().unwrap();
+    assert_eq!(memory::log_count(&conn).unwrap(), 0);
+    assert_eq!(memory::get_card(&conn, card_id).unwrap().unwrap(), card_before);
+    assert_eq!(memory::cards_of_item(&conn, word).unwrap().len(), 2);
+}

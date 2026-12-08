@@ -11,11 +11,18 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::types::Type;
 use rusqlite::{params, Connection, Row};
 
-const MIGRATIONS: &[(i64, &str, &str)] = &[(
-    1,
-    "0001_init",
-    include_str!("../../migrations/0001_init.sql"),
-)];
+const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (
+        1,
+        "0001_init",
+        include_str!("../../migrations/0001_init.sql"),
+    ),
+    (
+        2,
+        "0002_item_retired",
+        include_str!("../../migrations/0002_item_retired.sql"),
+    ),
+];
 
 /// Mở (hoặc tạo) tệp SQLite rồi chạy các migration còn thiếu.
 pub fn open(path: &Path) -> Result<Connection> {

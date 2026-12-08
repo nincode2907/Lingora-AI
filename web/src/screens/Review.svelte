@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api } from '../api.js';
+  import { ReviewSession } from '../review-session.js';
   import FlipCard from '../components/FlipCard.svelte';
 
   const GRADES = [
@@ -10,113 +11,41 @@
     { rating: 'easy', label: 'Dễ', key: '4' },
   ];
 
-  let cards = $state([]);
-  let loading = $state(true);
-  let busy = $state(false);
-  let error = $state('');
-  // Lần tải gần nhất thất bại: không được báo «đã ôn hết», vì chưa biết hàng đợi thật.
-  let loadFailed = $state(false);
-  // Báo nhẹ khi thẻ bị gỡ vì từ đã bị bỏ hoặc đánh dấu «đã biết» ở thiết bị khác.
-  let notice = $state('');
-  let nextDue = $state(null);
-  let flipped = $state(false);
-  let reviewed = $state(0);
-
-  // Lúc thẻ hiện lên: ghi kèm lượt trả lời (thời gian trả lời tính từ đây tới lúc bấm mức).
-  let shownAt = '';
-  let shownPerf = 0;
-
-  const current = $derived(cards[0] ?? null);
-
-  function startCard() {
-    flipped = false;
-    shownAt = new Date().toISOString();
-    shownPerf = performance.now();
+  // Logic của lượt ôn nằm ở review-session.js (có test); màn hình chỉ hiển thị bản chụp trạng thái.
+  function snapshot(s) {
+    return {
+      cards: s.cards,
+      current: s.current,
+      loading: s.loading,
+      busy: s.busy,
+      error: s.error,
+      loadFailed: s.loadFailed,
+      notice: s.notice,
+      nextDue: s.nextDue,
+      flipped: s.flipped,
+      reviewed: s.reviewed,
+    };
   }
 
-  async function load() {
-    loading = true;
-    error = '';
-    try {
-      const q = await api.queue();
-      cards = q.cards;
-      nextDue = q.next_due;
-      loadFailed = false;
-      startCard();
-    } catch (e) {
-      error = e.message;
-      loadFailed = true;
-    } finally {
-      loading = false;
-    }
-  }
+  const session = new ReviewSession({ api, onChange: (s) => (view = snapshot(s)) });
+  let view = $state.raw(snapshot(session));
 
-  async function next() {
-    if (cards.length === 0) await load();
-    else startCard();
-  }
-
-  async function grade(rating) {
-    if (!current || busy || !flipped) return;
-    busy = true;
-    error = '';
-    notice = '';
-    const responseMs = Math.max(0, Math.round(performance.now() - shownPerf));
-    try {
-      await api.answer(current.card_id, {
-        rating,
-        response_ms: responseMs,
-        shown_at: shownAt,
-        exercise_type: 'flip',
-      });
-      reviewed += 1;
-      cards = cards.slice(1);
-      await next();
-    } catch (e) {
-      if (e.status === 409 || e.status === 404) {
-        // Máy chủ không nhận lượt này (từ đã bị bỏ / đã biết ở thiết bị khác, hoặc thẻ không còn):
-        // gỡ mọi thẻ của từ đó khỏi danh sách đang giữ rồi tải lại hàng đợi từ máy chủ.
-        const itemId = current.item_id;
-        notice = e.message;
-        cards = cards.filter((c) => c.item_id !== itemId);
-        await load();
-      } else {
-        error = e.message;
-      }
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function setItem(kind) {
-    if (!current || busy) return;
-    const word = current.word;
+  function setItem(kind) {
+    const word = view.current?.word;
+    if (!word || view.busy) return;
     if (kind === 'drop' && !confirm(`Bỏ từ «${word.written}»? Từ này sẽ không hiện lại.`)) return;
-    busy = true;
-    error = '';
-    notice = '';
-    try {
-      if (kind === 'drop') await api.drop(current.item_id);
-      else await api.known(current.item_id);
-      const itemId = current.item_id;
-      cards = cards.filter((c) => c.item_id !== itemId);
-      await next();
-    } catch (e) {
-      error = e.message;
-    } finally {
-      busy = false;
-    }
+    session.setItem(kind);
   }
 
   function onKey(e) {
-    if (!current || busy || e.target instanceof HTMLInputElement) return;
-    if (!flipped && (e.key === ' ' || e.key === 'Enter')) {
+    if (!view.current || view.busy || e.target instanceof HTMLInputElement) return;
+    if (!view.flipped && (e.key === ' ' || e.key === 'Enter')) {
       e.preventDefault();
-      flipped = true;
+      session.flip();
       return;
     }
-    const g = flipped && GRADES.find((x) => x.key === e.key);
-    if (g) grade(g.rating);
+    const g = view.flipped && GRADES.find((x) => x.key === e.key);
+    if (g) session.grade(g.rating);
   }
 
   function formatTime(iso) {
@@ -124,61 +53,61 @@
     return d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
   }
 
-  onMount(load);
+  onMount(() => session.load());
 </script>
 
 <svelte:window onkeydown={onKey} />
 
-{#if error}
-  <p class="error">{error}</p>
+{#if view.error}
+  <p class="error">{view.error}</p>
 {/if}
-{#if notice}
-  <p class="muted small">{notice}</p>
+{#if view.notice}
+  <p class="muted small">{view.notice}</p>
 {/if}
 
-{#if loading && !current}
+{#if view.loading && !view.current}
   <p class="muted">Đang tải thẻ…</p>
-{:else if loadFailed && !current}
+{:else if view.loadFailed && !view.current}
   <section class="card done">
     <h1>Chưa tải được thẻ ôn</h1>
     <p class="muted">Chưa biết còn thẻ nào đến hạn. Kiểm tra kết nối rồi thử lại.</p>
-    <button class="btn block" onclick={load} disabled={loading}>Thử lại</button>
+    <button class="btn block" onclick={() => session.load()} disabled={view.loading}>Thử lại</button>
     <a class="btn link" href="#/">Về màn hình chính</a>
   </section>
-{:else if current}
+{:else if view.current}
   <p class="progress muted small">
-    Còn {cards.length} thẻ trong lượt này{#if reviewed} · đã ôn {reviewed}{/if}
+    Còn {view.cards.length} thẻ trong lượt này{#if view.reviewed} · đã ôn {view.reviewed}{/if}
   </p>
 
-  <FlipCard card={current} {flipped} onflip={() => (flipped = true)} />
+  <FlipCard card={view.current} flipped={view.flipped} onflip={() => session.flip()} />
 
   <div class="actions">
-    {#if flipped}
+    {#if view.flipped}
       <div class="grades">
         {#each GRADES as g (g.rating)}
-          <button class="btn grade {g.rating}" disabled={busy} onclick={() => grade(g.rating)}>
+          <button class="btn grade {g.rating}" disabled={view.busy} onclick={() => session.grade(g.rating)}>
             {g.label}
           </button>
         {/each}
       </div>
     {:else}
-      <button class="btn primary block" onclick={() => (flipped = true)}>Lật thẻ</button>
+      <button class="btn primary block" onclick={() => session.flip()}>Lật thẻ</button>
     {/if}
     <div class="secondary">
-      <button class="btn link" disabled={busy} onclick={() => setItem('known')}>Đã biết</button>
-      <button class="btn link" disabled={busy} onclick={() => setItem('drop')}>Bỏ từ này</button>
+      <button class="btn link" disabled={view.busy} onclick={() => setItem('known')}>Đã biết</button>
+      <button class="btn link" disabled={view.busy} onclick={() => setItem('drop')}>Bỏ từ này</button>
     </div>
   </div>
 {:else}
   <section class="card done">
     <h1>Đã ôn hết thẻ đến hạn</h1>
-    {#if reviewed}<p>Lượt này đã ôn {reviewed} thẻ.</p>{/if}
-    {#if nextDue}
-      <p class="muted">Thẻ kế tiếp đến hạn lúc {formatTime(nextDue)}.</p>
+    {#if view.reviewed}<p>Lượt này đã ôn {view.reviewed} thẻ.</p>{/if}
+    {#if view.nextDue}
+      <p class="muted">Thẻ kế tiếp đến hạn lúc {formatTime(view.nextDue)}.</p>
     {:else}
       <p class="muted">Chưa có thẻ nào hẹn ôn lại.</p>
     {/if}
-    <button class="btn block" onclick={load} disabled={loading}>Kiểm tra lại</button>
+    <button class="btn block" onclick={() => session.load()} disabled={view.loading}>Kiểm tra lại</button>
     <a class="btn link" href="#/">Về màn hình chính</a>
   </section>
 {/if}

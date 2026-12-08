@@ -1,5 +1,5 @@
-//! Khởi động: mở SQLite và chạy migration → nạp dữ liệu gốc nếu kho trống (hoặc nguồn đổi
-//! phiên bản) → phục vụ API và giao diện.
+//! Khởi động: mở SQLite và chạy migration → nạp dữ liệu gốc nếu kho trống (hoặc nguồn hay bộ
+//! nạp đổi phiên bản) → bổ sung thẻ ôn còn thiếu cho từ đang học → phục vụ API và giao diện.
 //!
 //! Biến môi trường:
 //! - `APP_PORT` (mặc định 16200), `BIND_ADDR` (mặc định 127.0.0.1; trong container là 0.0.0.0)
@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use lingora::content::import::{self, SourcePaths};
-use lingora::{db, http};
+use lingora::{db, http, planner};
 
 fn env_or(key: &str, default: &str) -> String {
     std::env::var(key)
@@ -65,6 +65,11 @@ async fn main() -> Result<()> {
                 "không thấy thư mục dữ liệu gốc {}; app chạy với kho hiện có",
                 paths.dir.display()
             );
+        }
+        // Kho tạo bằng bản cũ có thể thiếu thẻ của từ đang học (ví dụ thẻ «đọc được» của từ kana).
+        let added = planner::backfill_missing_cards(&mut conn, chrono::Utc::now())?;
+        if added > 0 {
+            tracing::info!("đã bổ sung {added} thẻ ôn còn thiếu cho từ đang học");
         }
         Ok(conn)
     })

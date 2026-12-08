@@ -58,7 +58,7 @@ cd web && npm ci && npm run dev
 
 ```sh
 cd server && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
-cd web && npm ci && npm run build
+cd web && npm ci && npm test && npm run build
 docker compose up --build
 ```
 

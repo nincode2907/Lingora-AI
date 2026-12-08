@@ -74,6 +74,24 @@
       "kanji": [{ "common": true, "text": "合う", "tags": [] }],
       "kana": [{ "common": true, "text": "あう", "tags": [], "appliesToKanji": ["*"] }],
       "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "to match" }] }]
+    },
+    {
+      "id": "9100011",
+      "kanji": [{ "common": true, "text": "森", "tags": [] }],
+      "kana": [{ "common": true, "text": "もり", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "forest" }] }]
+    },
+    {
+      "id": "9100012",
+      "kanji": [{ "common": true, "text": "村", "tags": [] }],
+      "kana": [{ "common": true, "text": "むら", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "village" }] }]
+    },
+    {
+      "id": "9100013",
+      "kanji": [{ "common": true, "text": "体", "tags": [] }],
+      "kana": [{ "common": true, "text": "からだ", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "body" }] }]
     }
   ]
 }
