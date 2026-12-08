@@ -1,7 +1,11 @@
 //! Nạp dữ liệu gốc thành đơn vị kiến thức và liên kết.
 //!
 //! Thứ tự: KANJIDIC2 (kanji) → KRADFILE (thành phần, liên kết kanji → thành phần) → Unihan
-//! (âm Hán Việt) → danh sách JLPT đối chiếu JMdict (từ, liên kết từ → kanji) → xếp hạng từ.
+//! (âm Hán Việt) → danh sách JLPT đối chiếu JMdict (từ, liên kết từ → kanji) → xếp thứ tự từ.
+//!
+//! Nạp là «tất cả hoặc không»: mọi nguồn nạp trong một giao dịch; chỉ cần một nguồn lỗi hoặc thiếu
+//! phần bắt buộc thì huỷ cả giao dịch, kho giữ nguyên bản hợp lệ trước đó và phiên bản nguồn không
+//! được ghi, nên lần khởi động sau sẽ nạp lại. Báo cáo của lần thất bại được lưu riêng để xem.
 //!
 //! Nạp lại an toàn: dùng UPSERT, chỉ cập nhật trường có `origin = 'source'`; không đụng thẻ ôn,
 //! nhật ký trả lời, trạng thái mục hay bản sửa tay.
@@ -10,7 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
@@ -23,14 +27,18 @@ use super::import_kradfile::{display_component, KradRoot};
 use super::import_unihan;
 use super::json_stream::for_each_in_array;
 use super::{
-    add_link, count_items, get_meta, ids_by_key, is_kanji, set_meta, set_source_field,
-    upsert_item, ItemSpec, KIND_COMPONENT, KIND_KANJI, KIND_WORD, LANG_JA, LINK_COMPONENT,
-    LINK_KANJI_IN_WORD, NO_FREQ_RANK,
+    add_link, count_items, count_words, get_meta, ids_by_key, is_kanji, set_meta, set_source_field,
+    upsert_item, ItemSpec, FIELD_KANJI_RANK, KIND_COMPONENT, KIND_KANJI, KIND_WORD, LANG_JA,
+    LINK_COMPONENT, LINK_KANJI_IN_WORD, NO_FREQ_RANK,
 };
 use crate::db;
 
+/// Báo cáo của lần nạp thành công gần nhất.
 pub const META_REPORT: &str = "import_report";
+/// Phiên bản nguồn (`VERSIONS.txt`) của lần nạp thành công gần nhất.
 pub const META_VERSION: &str = "sources_version";
+/// Báo cáo của lần nạp thất bại gần nhất (xoá khi nạp thành công).
+pub const META_LAST_FAILURE: &str = "import_last_failure";
 
 /// Số ví dụ dòng không khớp hoặc mơ hồ giữ lại cho mỗi cấp.
 const MAX_EXAMPLES: usize = 15;
@@ -49,7 +57,7 @@ impl SourcePaths {
         self.dir.join("jmdict-eng.json")
     }
     pub fn kanjidic(&self) -> PathBuf {
-        self.dir.join("kanjidic2-en.json")
+        self.dir.join("kanjidic2-all.json")
     }
     pub fn kradfile(&self) -> PathBuf {
         self.dir.join("kradfile.json")
@@ -79,9 +87,13 @@ pub struct LevelStats {
     pub matched: usize,
     pub unmatched: usize,
     pub ambiguous: usize,
+    /// Dòng có số mục JMdict nhưng mục đó không chứa cặp chữ–âm của dòng.
+    pub mismatched: usize,
+    /// Phần trăm dòng khớp đúng cặp chữ–âm (`matched / listed`).
     pub match_percent: f64,
     pub unmatched_examples: Vec<String>,
     pub ambiguous_examples: Vec<String>,
+    pub mismatched_examples: Vec<String>,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -103,25 +115,63 @@ pub struct ImportReport {
     pub word_kanji_links: usize,
     /// Dòng JLPT trùng một từ đã nạp ở cấp dễ hơn.
     pub duplicates: usize,
-    /// Dòng JLPT mà chữ viết hoặc cách đọc không có nguyên dạng trong mục JMdict đã khớp.
-    pub written_mismatch: usize,
+    /// Lỗi làm lần nạp thất bại. Lần nạp thành công thì danh sách này rỗng.
     pub errors: Vec<String>,
 }
 
-/// Cần nạp khi kho còn trống, hoặc khi `VERSIONS.txt` khác lần nạp trước.
+/// Lần nạp không đủ: giao dịch đã bị huỷ, kho giữ nguyên bản trước đó.
+#[derive(Debug)]
+pub struct ImportFailed {
+    pub report: ImportReport,
+}
+
+impl std::fmt::Display for ImportFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "nạp dữ liệu gốc thất bại, giữ nguyên kho cũ: {}",
+            self.report.errors.join("; ")
+        )
+    }
+}
+
+impl std::error::Error for ImportFailed {}
+
+/// Cần nạp khi kho còn trống (không có kanji, hoặc không có từ N5 thông dụng nào để ôn), hoặc khi
+/// `VERSIONS.txt` khác phiên bản của lần nạp thành công gần nhất.
 pub fn needs_import(conn: &Connection, paths: &SourcePaths) -> Result<bool> {
     if !paths.dir.is_dir() {
         return Ok(false);
     }
-    let empty = count_items(conn, KIND_KANJI)? == 0 && count_items(conn, KIND_WORD)? == 0;
-    if empty {
+    let incomplete = count_items(conn, KIND_KANJI)? == 0 || count_words(conn, 5, true)? == 0;
+    if incomplete {
         return Ok(true);
     }
     let current = paths.version();
     Ok(current.is_some() && get_meta(conn, META_VERSION)? != current)
 }
 
-/// Nạp mọi nguồn trong một giao dịch. Lỗi của một nguồn được ghi vào báo cáo, các nguồn khác vẫn nạp.
+/// Các phần bắt buộc mà một lần nạp phải có; thiếu phần nào thì coi là thất bại.
+fn missing_parts(rep: &ImportReport) -> Vec<String> {
+    let mut out = Vec::new();
+    if rep.kanji == 0 {
+        out.push("KANJIDIC2: không nạp được chữ nào".to_string());
+    }
+    if rep.components == 0 {
+        out.push("KRADFILE: không nạp được thành phần nào".to_string());
+    }
+    if rep.unihan_lines == 0 {
+        out.push("Unihan: không có dòng kVietnamese nào".to_string());
+    }
+    if rep.words_n5_common == 0 {
+        out.push("JLPT/JMdict: không có từ N5 thông dụng nào".to_string());
+    }
+    out
+}
+
+/// Nạp mọi nguồn trong một giao dịch. Chỉ ghi nhận (commit, lưu phiên bản) khi mọi nguồn nạp đủ;
+/// nếu không, huỷ giao dịch, lưu báo cáo thất bại vào [`META_LAST_FAILURE`] và trả lỗi
+/// [`ImportFailed`].
 pub fn import_all(
     conn: &mut Connection,
     paths: &SourcePaths,
@@ -144,19 +194,41 @@ pub fn import_all(
     if let Err(e) = unihan_step(&tx, paths, &now_s, &mut rep) {
         rep.errors.push(format!("Unihan: {e:#}"));
     }
-    if let Err(e) = words_step(&tx, paths, &now_s, &mut rep) {
-        rep.errors.push(format!("JLPT/JMdict: {e:#}"));
+    match words_step(&tx, paths, &now_s, &mut rep) {
+        Ok(placed) => {
+            if let Err(e) = rank_words(&tx, &placed, &now_s) {
+                rep.errors.push(format!("Xếp thứ tự từ: {e:#}"));
+            }
+        }
+        Err(e) => rep.errors.push(format!("JLPT/JMdict: {e:#}")),
     }
-    rank_words(&tx)?;
-
-    for err in &rep.errors {
-        tracing::warn!("nạp dữ liệu: {err}");
+    if rep.errors.is_empty() {
+        rep.errors = missing_parts(&rep);
     }
     rep.finished_at = db::ts(Utc::now());
+
+    if !rep.errors.is_empty() {
+        tx.rollback()?;
+        for err in &rep.errors {
+            tracing::error!("nạp dữ liệu: {err}");
+        }
+        set_meta(
+            conn,
+            META_LAST_FAILURE,
+            &serde_json::to_string(&rep)?,
+            &now_s,
+        )?;
+        return Err(anyhow!(ImportFailed { report: rep }));
+    }
+
     set_meta(&tx, META_REPORT, &serde_json::to_string(&rep)?, &now_s)?;
     if let Some(v) = &rep.sources_version {
         set_meta(&tx, META_VERSION, v, &now_s)?;
     }
+    tx.execute(
+        "DELETE FROM content_meta WHERE key = ?1",
+        [META_LAST_FAILURE],
+    )?;
     tx.commit()?;
 
     let cov = coverage::coverage_for_field(conn, FIELD_UNIHAN)?;
@@ -245,7 +317,14 @@ fn kradfile_step(
                     id
                 }
             };
-            add_link(conn, kanji_id, comp_id, LINK_COMPONENT, Some(pos as i64), now)?;
+            add_link(
+                conn,
+                kanji_id,
+                comp_id,
+                LINK_COMPONENT,
+                Some(pos as i64),
+                now,
+            )?;
             rep.component_links += 1;
         }
     }
@@ -285,15 +364,28 @@ fn unihan_step(
     Ok(())
 }
 
+/// Một từ đã nạp, để xếp thứ tự học sau khi nạp xong.
+#[derive(Debug, Clone)]
+struct Placed {
+    id: i64,
+    level: i64,
+    /// Vị trí của dòng trong danh sách JLPT của cấp đó.
+    list_pos: usize,
+    written: String,
+}
+
 fn words_step(
     conn: &Connection,
     paths: &SourcePaths,
     now: &str,
     rep: &mut ImportReport,
-) -> Result<()> {
+) -> Result<Vec<Placed>> {
     let entries = import_jlpt::load_dir(&paths.jlpt_dir())?;
     if entries.is_empty() {
-        bail!("không có danh sách JLPT trong {}", paths.jlpt_dir().display());
+        bail!(
+            "không có danh sách JLPT trong {}",
+            paths.jlpt_dir().display()
+        );
     }
     let wanted = Wanted::from_entries(&entries);
     let mut index = Index::default();
@@ -311,6 +403,7 @@ fn words_step(
     let kanji_ids = ids_by_key(conn, LANG_JA, KIND_KANJI)?;
     let mut stats: BTreeMap<i64, LevelStats> = BTreeMap::new();
     let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut placed = Vec::new();
 
     for e in &entries {
         let st = stats.entry(e.level).or_insert_with(|| LevelStats {
@@ -318,34 +411,43 @@ fn words_step(
             ..Default::default()
         });
         st.listed += 1;
-        let seq = match index.resolve(e) {
-            Outcome::Matched(seq) => seq,
-            Outcome::Unmatched => {
-                st.unmatched += 1;
-                if st.unmatched_examples.len() < MAX_EXAMPLES {
-                    st.unmatched_examples.push(e.label());
-                }
-                continue;
-            }
+        let list_pos = st.listed;
+        let form = match index.resolve(e) {
+            Outcome::Matched(seq) => index
+                .word(&seq)
+                .and_then(|w| import_jmdict::form_for(w, e.written.as_deref(), &e.kana))
+                .map(|f| (seq, f)),
+            Outcome::Unmatched => None,
             Outcome::Ambiguous(seqs) => {
                 st.ambiguous += 1;
                 if st.ambiguous_examples.len() < MAX_EXAMPLES {
-                    st.ambiguous_examples
-                        .push(format!("{} → JMdict {}", e.label(), seqs.join(", ")));
+                    st.ambiguous_examples.push(format!(
+                        "{} → JMdict {}",
+                        e.label(),
+                        seqs.join(", ")
+                    ));
+                }
+                continue;
+            }
+            Outcome::PairMismatch(seq) => {
+                st.mismatched += 1;
+                if st.mismatched_examples.len() < MAX_EXAMPLES {
+                    st.mismatched_examples
+                        .push(format!("{} ≠ JMdict {seq}", e.label()));
                 }
                 continue;
             }
         };
-        let Some(word) = index.word(&seq) else {
+        let Some((seq, form)) = form else {
             st.unmatched += 1;
+            if st.unmatched_examples.len() < MAX_EXAMPLES {
+                st.unmatched_examples.push(e.label());
+            }
             continue;
         };
+        // Chỉ tính khớp khi đã có đúng cặp chữ–âm trong mục JMdict.
         st.matched += 1;
 
-        let form = import_jmdict::choose_form(word, e.written.as_deref(), &e.kana);
-        if form.mismatch {
-            rep.written_mismatch += 1;
-        }
         if !seen.insert((form.written.clone(), form.reading.clone())) {
             rep.duplicates += 1;
             continue;
@@ -379,7 +481,14 @@ fn words_step(
                 continue;
             }
             if let Some(&kanji_id) = kanji_ids.get(&ch.to_string()) {
-                add_link(conn, id, kanji_id, LINK_KANJI_IN_WORD, Some(pos as i64), now)?;
+                add_link(
+                    conn,
+                    id,
+                    kanji_id,
+                    LINK_KANJI_IN_WORD,
+                    Some(pos as i64),
+                    now,
+                )?;
                 rep.word_kanji_links += 1;
             }
         }
@@ -388,6 +497,12 @@ fn words_step(
         if e.level == 5 && form.common {
             rep.words_n5_common += 1;
         }
+        placed.push(Placed {
+            id,
+            level: e.level,
+            list_pos,
+            written: form.written,
+        });
     }
 
     // N5 trước, N1 sau.
@@ -399,25 +514,116 @@ fn words_step(
             s
         })
         .collect();
+    Ok(placed)
+}
+
+/// Từ của một cấp: (id, vị trí trong danh sách, hạng chữ Hán) cho từ có chữ Hán và
+/// (id, vị trí trong danh sách) cho từ chỉ có kana.
+type LevelWords = (Vec<(i64, usize, i64)>, Vec<(i64, usize)>);
+
+/// Xếp thứ tự học trong từng cấp JLPT (tiêu chí thay cho «tần suất từ của JMdict», vì bản JSON
+/// của jmdict-simplified không có hạng tần suất từ):
+/// - từ có chữ Hán: theo hạng tần suất KANJIDIC2 của chữ Hán ít gặp nhất trong từ (chữ không có
+///   hạng tính là [`NO_FREQ_RANK`]), cùng hạng thì theo thứ tự danh sách JLPT;
+/// - từ chỉ có kana: giữ thứ tự danh sách JLPT và chèn xen đều giữa các từ có chữ Hán theo tỉ lệ
+///   (xem [`interleave`]), không dồn lên đầu.
+///
+/// Ghi `sort_rank` = vị trí (từ 1) trong cấp, và trường `kanji_rank` cho từ có chữ Hán.
+fn rank_words(conn: &Connection, placed: &[Placed], now: &str) -> Result<()> {
+    let mut freq: HashMap<String, Option<i64>> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT key, sort_rank FROM knowledge_item WHERE lang = ?1 AND kind = ?2")?;
+        let rows = stmt.query_map(rusqlite::params![LANG_JA, KIND_KANJI], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
+        })?;
+        for row in rows {
+            let (k, v) = row?;
+            freq.insert(k, v);
+        }
+    }
+    let mut by_level: BTreeMap<i64, LevelWords> = BTreeMap::new();
+    for p in placed {
+        let ranks: Vec<i64> = p
+            .written
+            .chars()
+            .filter(|c| is_kanji(*c))
+            .map(|c| {
+                freq.get(&c.to_string())
+                    .copied()
+                    .flatten()
+                    .unwrap_or(NO_FREQ_RANK)
+            })
+            .collect();
+        let (with_kanji, kana) = by_level.entry(p.level).or_default();
+        match ranks.into_iter().max() {
+            Some(r) => with_kanji.push((p.id, p.list_pos, r)),
+            None => kana.push((p.id, p.list_pos)),
+        }
+    }
+    let mut update = conn.prepare("UPDATE knowledge_item SET sort_rank = ?2 WHERE id = ?1")?;
+    for (_, (mut with_kanji, mut kana)) in by_level {
+        with_kanji.sort_by_key(|&(_, pos, rank)| (rank, pos));
+        kana.sort_by_key(|&(_, pos)| pos);
+        for &(id, _, rank) in &with_kanji {
+            set_source_field(
+                conn,
+                id,
+                FIELD_KANJI_RANK,
+                &rank.to_string(),
+                "kanjidic2",
+                now,
+            )?;
+        }
+        let order = interleave(
+            with_kanji.into_iter().map(|(id, _, _)| id).collect(),
+            kana.into_iter().map(|(id, _)| id).collect(),
+        );
+        for (i, id) in order.into_iter().enumerate() {
+            update.execute(rusqlite::params![id, i as i64 + 1])?;
+        }
+    }
     Ok(())
 }
 
-/// Hạng của từ = hạng tần suất (KANJIDIC2) của chữ Hán ít gặp nhất trong từ; từ không có
-/// chữ Hán xếp hạng 0. Chữ không có hạng tính là [`NO_FREQ_RANK`].
-fn rank_words(conn: &Connection) -> Result<()> {
-    conn.execute(
-        "UPDATE knowledge_item SET sort_rank = COALESCE((
-             SELECT MAX(COALESCE(k.sort_rank, ?1))
-             FROM link l JOIN knowledge_item k ON k.id = l.to_id
-             WHERE l.from_id = knowledge_item.id AND l.kind = 'kanji_in_word'
-         ), CASE WHEN EXISTS (
-             SELECT 1 FROM item_field f
-             WHERE f.item_id = knowledge_item.id AND f.field = 'written'
-               AND f.value <> (SELECT r.value FROM item_field r
-                               WHERE r.item_id = knowledge_item.id AND r.field = 'reading')
-         ) THEN ?1 ELSE 0 END)
-         WHERE kind = 'word' AND lang = ?2",
-        rusqlite::params![NO_FREQ_RANK, LANG_JA],
-    )?;
-    Ok(())
+/// Trộn hai danh sách đã xếp, giữ thứ tự trong mỗi danh sách và rải danh sách `b` đều giữa `a`:
+/// phần tử thứ i của danh sách dài n đứng ở mốc (i + 0,5) / n; cùng mốc thì `a` trước.
+pub(crate) fn interleave<T>(a: Vec<T>, b: Vec<T>) -> Vec<T> {
+    let (na, nb) = (a.len(), b.len());
+    let mut out = Vec::with_capacity(na + nb);
+    let mut a = a.into_iter().peekable();
+    let mut b = b.into_iter().peekable();
+    let (mut ia, mut ib) = (0usize, 0usize);
+    loop {
+        let take_a = match (a.peek().is_some(), b.peek().is_some()) {
+            (false, false) => break,
+            (true, false) => true,
+            (false, true) => false,
+            // (ia + 0,5) / na <= (ib + 0,5) / nb, nhân chéo để khỏi dùng số thực.
+            (true, true) => (2 * ia + 1) * nb <= (2 * ib + 1) * na,
+        };
+        if take_a {
+            out.extend(a.next());
+            ia += 1;
+        } else {
+            out.extend(b.next());
+            ib += 1;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::interleave;
+
+    #[test]
+    fn interleave_spreads_short_list_evenly() {
+        let out = interleave(vec!["A1", "A2", "A3", "A4"], vec!["b1", "b2"]);
+        assert_eq!(out, ["A1", "b1", "A2", "A3", "b2", "A4"]);
+        let out = interleave(vec!["A1", "A2", "A3", "A4", "A5", "A6"], vec!["b1"]);
+        assert_eq!(out, ["A1", "A2", "A3", "b1", "A4", "A5", "A6"]);
+        assert_eq!(interleave(Vec::<i32>::new(), vec![1, 2]), [1, 2]);
+        assert_eq!(interleave(vec![1, 2], Vec::new()), [1, 2]);
+    }
 }

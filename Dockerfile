@@ -7,10 +7,11 @@ FROM debian:bookworm-slim AS sources
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl unzip \
  && rm -rf /var/lib/apt/lists/*
-# Ghim bản jmdict-simplified bằng --build-arg JMDICT_SIMPLIFIED_TAG=<tag>; để trống là lấy bản mới nhất
-# (tag thật được ghi vào VERSIONS.txt và hiện ở trang «Nguồn dữ liệu»).
-ARG JMDICT_SIMPLIFIED_TAG=
-ARG JLPT_BASE_URL=https://raw.githubusercontent.com/stephenmk/yomitan-jlpt-vocab/main/original_data
+# Mọi nguồn đều ghim phiên bản; muốn đổi thì sửa ở đây (và ghi lại trong README). Tag, commit và SHA-256
+# của từng tệp được ghi vào VERSIONS.txt, hiện ở trang «Nguồn dữ liệu» và trong báo cáo nạp.
+ARG JMDICT_SIMPLIFIED_TAG=3.6.2+20261201004531
+ARG JLPT_REPO=stephenmk/yomitan-jlpt-vocab
+ARG JLPT_COMMIT=b062d4e38c4bdd0950ae1d4ec55f04b176182e03
 ARG UNIHAN_URL=https://www.unicode.org/Public/16.0.0/ucd/Unihan.zip
 COPY scripts/fetch-sources.sh /usr/local/bin/fetch-sources.sh
 RUN sh /usr/local/bin/fetch-sources.sh /sources
@@ -18,8 +19,8 @@ RUN sh /usr/local/bin/fetch-sources.sh /sources
 # --- 2. Giao diện (Svelte + Vite) ---------------------------------------------------------------
 FROM node:22-bookworm-slim AS web
 WORKDIR /src/web
-COPY web/package.json web/package-lock.json* ./
-RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
 COPY assets/brand /src/assets/brand
 COPY web/ ./
 RUN npm run build
@@ -28,14 +29,14 @@ RUN npm run build
 FROM rust:1-bookworm AS server
 WORKDIR /src/server
 # Build phụ thuộc trước với mã giả để tận dụng cache của Docker.
-COPY server/Cargo.toml server/Cargo.lock* ./
+COPY server/Cargo.toml server/Cargo.lock ./
 RUN mkdir -p src \
  && echo 'fn main() {}' > src/main.rs \
  && touch src/lib.rs \
- && cargo build --release \
+ && cargo build --release --locked \
  && rm -rf src
 COPY server/ ./
-RUN touch src/main.rs src/lib.rs && cargo build --release
+RUN touch src/main.rs src/lib.rs && cargo build --release --locked
 
 # --- 4. Ảnh chạy --------------------------------------------------------------------------------
 FROM debian:bookworm-slim

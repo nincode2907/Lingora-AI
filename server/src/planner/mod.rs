@@ -2,9 +2,10 @@
 //!
 //! Bảng của module này: `plan_pick`.
 //!
-//! Luật Mốc 1: chọn từ N5 thông dụng chưa học, xếp theo hạng của `content` (chữ Hán trong từ
-//! càng thông dụng thì càng trước, từ chỉ có kana đứng đầu), tối đa [`NEW_WORDS_PER_DAY`] từ mới
-//! mỗi ngày theo giờ địa phương. Hàng đợi ôn gồm thẻ đến hạn, bỏ các mục «đã biết» hoặc «bỏ».
+//! Luật Mốc 1: chọn từ N5 thông dụng chưa học theo thứ tự học do `content` xếp lúc nạp (từ có chữ
+//! Hán theo độ thông dụng của chữ Hán ít gặp nhất; từ chỉ có kana xen đều theo thứ tự danh sách
+//! JLPT), tối đa [`NEW_WORDS_PER_DAY`] từ mới mỗi ngày theo giờ địa phương. Mỗi từ có hai thẻ ôn
+//! («hiểu nghĩa» và «đọc được»). Hàng đợi ôn gồm thẻ đến hạn, bỏ các mục «đã biết» hoặc «bỏ».
 
 use std::collections::VecDeque;
 
@@ -35,26 +36,27 @@ pub fn picked_on(conn: &Connection, day: NaiveDate) -> Result<i64> {
     )?)
 }
 
-/// Kỹ năng cần ôn cho một từ: luôn có «hiểu nghĩa»; «đọc được» chỉ khi từ có chữ viết khác kana.
-pub fn skills_for(word: &WordCandidate) -> Vec<Skill> {
-    if word.written.is_empty() || word.written == word.reading {
-        vec![Skill::Meaning]
-    } else {
-        vec![Skill::Meaning, Skill::Reading]
-    }
+/// Kỹ năng cần ôn cho một từ: mọi từ đều có hai thẻ riêng, «hiểu nghĩa» và «đọc được»
+/// (từ viết bằng kana thì thẻ «đọc được» là đọc to từ kana).
+pub fn skills_for(_word: &WordCandidate) -> Vec<Skill> {
+    vec![Skill::Meaning, Skill::Reading]
 }
 
 fn reason_for(word: &WordCandidate, nth: i64) -> String {
-    let order = match word.sort_rank {
-        Some(0) => "từ viết bằng kana nên xếp trước".to_string(),
+    let basis = match word.kanji_rank {
+        None => "từ viết bằng kana, xen đều giữa các từ có chữ Hán theo thứ tự danh sách JLPT"
+            .to_string(),
         Some(r) if r >= NO_FREQ_RANK => {
             "có chữ Hán không nằm trong bảng tần suất KANJIDIC2 nên xếp sau".to_string()
         }
         Some(r) => format!("chữ Hán ít gặp nhất trong từ đứng hạng {r} theo tần suất KANJIDIC2"),
-        None => "chưa có hạng".to_string(),
+    };
+    let position = match word.sort_rank {
+        Some(p) => format!("vị trí {p} trong thứ tự học N{START_LEVEL}"),
+        None => "chưa có vị trí trong thứ tự học".to_string(),
     };
     format!(
-        "Từ N{START_LEVEL} thông dụng, chưa học; {order}. Từ mới thứ {nth}/{NEW_WORDS_PER_DAY} trong ngày."
+        "Từ N{START_LEVEL} thông dụng, chưa học; {position} ({basis}). Từ mới thứ {nth}/{NEW_WORDS_PER_DAY} trong ngày."
     )
 }
 
@@ -249,7 +251,9 @@ mod tests {
         assert!(!first.contains(&rare) && !first.contains(&n4));
 
         // Cùng ngày: không chọn thêm.
-        assert!(top_up_new_words(&mut conn, t0(), day(1)).unwrap().is_empty());
+        assert!(top_up_new_words(&mut conn, t0(), day(1))
+            .unwrap()
+            .is_empty());
 
         // Ngày sau: chọn nốt 2 từ còn lại, không chọn lại từ cũ.
         let second = top_up_new_words(&mut conn, t0() + Duration::days(1), day(2)).unwrap();
@@ -262,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn kana_only_word_gets_only_meaning_card() {
+    fn every_word_gets_meaning_and_reading_cards() {
         let mut conn = db::open_in_memory().unwrap();
         let kana = word(&conn, "ある", "ある", 5, true);
         let kanji = word(&conn, "学生", "がくせい", 5, true);
@@ -274,7 +278,7 @@ mod tests {
                 .map(|c| c.skill)
                 .collect()
         };
-        assert_eq!(skills(kana), ["meaning"]);
+        assert_eq!(skills(kana), ["meaning", "reading"]);
         assert_eq!(skills(kanji), ["meaning", "reading"]);
     }
 

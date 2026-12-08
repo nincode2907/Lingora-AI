@@ -1,10 +1,13 @@
 //! Đọc danh sách từ JLPT của cộng đồng (CSV) và đối chiếu với JMdict.
 //!
 //! Nhận hai kiểu cột:
-//! - có cột `jmdict_seq` (ví dụ bản của stephenmk/yomitan-jlpt-vocab): khớp theo số mục JMdict;
+//! - có cột `jmdict_seq` (ví dụ bản của stephenmk/yomitan-jlpt-vocab): dùng số mục để tra mục
+//!   JMdict, rồi kiểm cặp (chữ viết, cách đọc) của dòng có đúng trong mục đó không;
 //! - chỉ có chữ viết và cách đọc (`kanji`/`expression` và `kana`/`reading`): khớp theo cặp.
 //!
-//! Dòng khớp nhiều mục JMdict thì báo «mơ hồ» và không tự đoán; dòng không khớp thì bỏ qua và ghi lại.
+//! Chỉ tính «khớp» khi cặp chữ–âm có nguyên dạng trong mục JMdict. Dòng khớp nhiều mục thì báo
+//! «mơ hồ» và không tự đoán; dòng có số mục nhưng lệch cặp thì báo «lệch cặp»; dòng không khớp thì
+//! bỏ qua. Cả ba loại đều không được nạp và đều ghi lại trong báo cáo.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -196,9 +199,21 @@ impl Wanted {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
+    /// Khớp đúng cặp chữ–âm trong một mục JMdict duy nhất.
     Matched(String),
     Unmatched,
     Ambiguous(Vec<String>),
+    /// Số mục JMdict của dòng có trong từ điển nhưng mục đó không có cặp chữ–âm của dòng.
+    PairMismatch(String),
+}
+
+/// Mục JMdict có chứa đúng cặp chữ–âm của dòng không. Dòng ghi bằng kana thì chỉ cần cách đọc có
+/// trong mục (từ thường viết bằng kana như ある vẫn có dạng chữ Hán 有る trong JMdict).
+pub fn entry_fits(w: &JmWord, e: &JlptEntry) -> bool {
+    match &e.written {
+        Some(k) => w.pairs().iter().any(|(pk, pr)| pk == k && *pr == e.kana),
+        None => w.kana.iter().any(|r| r.text == e.kana),
+    }
 }
 
 /// Các mục JMdict liên quan tới danh sách, giữ lại khi đọc lướt cả từ điển.
@@ -246,9 +261,14 @@ impl Index {
 
     pub fn resolve(&self, e: &JlptEntry) -> Outcome {
         if let Some(seq) = &e.seq {
-            if self.words.contains_key(seq) {
-                return Outcome::Matched(seq.clone());
+            if let Some(w) = self.words.get(seq) {
+                return if entry_fits(w, e) {
+                    Outcome::Matched(seq.clone())
+                } else {
+                    Outcome::PairMismatch(seq.clone())
+                };
             }
+            // Số mục không còn trong bản JMdict này: thử khớp theo cặp như danh sách không có số mục.
         }
         let mut candidates: Vec<String> = match &e.written {
             Some(w) => self
@@ -277,16 +297,21 @@ mod tests {
 
     #[test]
     fn csv_handles_quotes_bom_and_blank_lines() {
-        let recs = parse_csv("\u{feff}a,b\r\n\"x, y\",\"he said \"\"hi\"\"\"\n\n\"multi\nline\",z\n");
+        let recs =
+            parse_csv("\u{feff}a,b\r\n\"x, y\",\"he said \"\"hi\"\"\"\n\n\"multi\nline\",z\n");
         assert_eq!(recs.len(), 3);
         assert_eq!(recs[0], (1, vec!["a".to_string(), "b".to_string()]));
         assert_eq!(recs[1].1, ["x, y", "he said \"hi\""]);
-        assert_eq!(recs[2], (4, vec!["multi\nline".to_string(), "z".to_string()]));
+        assert_eq!(
+            recs[2],
+            (4, vec!["multi\nline".to_string(), "z".to_string()])
+        );
     }
 
     #[test]
     fn reads_list_with_seq_column() {
-        let text = "jmdict_seq,kana,kanji,waller_definition\n100,がくせい,学生,student\n200,ある,,to be\n";
+        let text =
+            "jmdict_seq,kana,kanji,waller_definition\n100,がくせい,学生,student\n200,ある,,to be\n";
         let e = parse_list(text, 5).unwrap();
         assert_eq!(e.len(), 2);
         assert_eq!(e[0].seq.as_deref(), Some("100"));
@@ -297,7 +322,8 @@ mod tests {
 
     #[test]
     fn reads_list_with_expression_column_and_variants() {
-        let text = "expression,reading,meaning,tags\n会う; 逢う,あう,to meet,N4\nあう,あう,to match,N4\n";
+        let text =
+            "expression,reading,meaning,tags\n会う; 逢う,あう,to meet,N4\nあう,あう,to match,N4\n";
         let e = parse_list(text, 4).unwrap();
         assert_eq!(e[0].written.as_deref(), Some("会う"));
         assert_eq!(e[0].seq, None);
@@ -344,6 +370,49 @@ mod tests {
         assert_eq!(index.resolve(&entries[3]), Outcome::Unmatched);
         // Mục không ai cần thì không giữ.
         assert!(index.word("5").is_none());
+    }
+
+    #[test]
+    fn seq_found_but_pair_differs_is_not_a_match() {
+        let entry = |seq: &str, written: Option<&str>, kana: &str| JlptEntry {
+            level: 5,
+            line: 2,
+            seq: Some(seq.to_string()),
+            written: written.map(str::to_string),
+            kana: kana.to_string(),
+        };
+        let entries = vec![
+            entry("1", Some("木"), "き"),
+            // Cùng số mục, cách đọc không có trong mục.
+            entry("1", Some("木"), "もく"),
+            // Cùng số mục, chữ viết không có trong mục.
+            entry("1", Some("樹"), "き"),
+            // Dòng ghi bằng kana: cách đọc có trong mục là đủ.
+            entry("2", None, "ある"),
+            entry("2", None, "あり"),
+            // Số mục không có trong từ điển: khớp theo cặp.
+            entry("99", Some("木"), "き"),
+        ];
+        let wanted = Wanted::from_entries(&entries);
+        let mut index = Index::default();
+        for w in [
+            r#"{"id":"1","kanji":[{"text":"木"}],"kana":[{"text":"き","appliesToKanji":["*"]}]}"#,
+            r#"{"id":"2","kanji":[{"text":"有る"}],"kana":[{"text":"ある","appliesToKanji":["*"]}]}"#,
+        ] {
+            index.offer(jm(w), &wanted);
+        }
+        let got: Vec<Outcome> = entries.iter().map(|e| index.resolve(e)).collect();
+        assert_eq!(
+            got,
+            [
+                Outcome::Matched("1".into()),
+                Outcome::PairMismatch("1".into()),
+                Outcome::PairMismatch("1".into()),
+                Outcome::Matched("2".into()),
+                Outcome::PairMismatch("2".into()),
+                Outcome::Matched("1".into()),
+            ]
+        );
     }
 
     #[test]

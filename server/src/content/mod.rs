@@ -35,6 +35,10 @@ pub const LINK_COMPONENT: &str = "component";
 /// Hạng gán cho chữ Hán không có hạng tần suất (KANJIDIC2 chỉ xếp hạng khoảng 2.500 chữ).
 pub const NO_FREQ_RANK: i64 = 3000;
 
+/// Trường của từ: hạng tần suất KANJIDIC2 của chữ Hán ít gặp nhất trong từ (từ chỉ có kana thì
+/// không có trường này). Dùng để xếp thứ tự học và ghi lý do.
+pub const FIELD_KANJI_RANK: &str = "kanji_rank";
+
 /// Số chữ chung thành phần hiện trên màn hình kanji cho mỗi thành phần.
 pub const SHARED_PER_COMPONENT: usize = 8;
 /// Số từ ví dụ hiện trên màn hình kanji.
@@ -186,7 +190,8 @@ pub fn item_exists(conn: &Connection, id: i64) -> Result<bool> {
 
 /// Bảng tra `key → id` của mọi mục cùng ngôn ngữ và loại.
 pub fn ids_by_key(conn: &Connection, lang: &str, kind: &str) -> Result<HashMap<String, i64>> {
-    let mut stmt = conn.prepare("SELECT key, id FROM knowledge_item WHERE lang = ?1 AND kind = ?2")?;
+    let mut stmt =
+        conn.prepare("SELECT key, id FROM knowledge_item WHERE lang = ?1 AND kind = ?2")?;
     let rows = stmt.query_map(params![lang, kind], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
     })?;
@@ -218,9 +223,11 @@ pub fn count_words(conn: &Connection, level: i64, common_only: bool) -> Result<i
 
 pub fn get_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn
-        .query_row("SELECT value FROM content_meta WHERE key = ?1", [key], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT value FROM content_meta WHERE key = ?1",
+            [key],
+            |r| r.get(0),
+        )
         .optional()?)
 }
 
@@ -369,7 +376,10 @@ pub struct WordCandidate {
     pub item_id: i64,
     pub written: String,
     pub reading: String,
+    /// Vị trí trong thứ tự học của cấp JLPT (từ 1), do bộ nạp xếp.
     pub sort_rank: Option<i64>,
+    /// Hạng tần suất của chữ Hán ít gặp nhất trong từ; `None` là từ chỉ có kana.
+    pub kanji_rank: Option<i64>,
 }
 
 /// Mọi từ ở một cấp JLPT (tuỳ chọn chỉ từ thông dụng), đã xếp thứ tự.
@@ -382,7 +392,8 @@ pub fn word_candidates(
     let mut stmt = conn.prepare_cached(
         "SELECT k.id, k.key, k.sort_rank,
                 (SELECT value FROM item_field WHERE item_id = k.id AND field = 'written'),
-                (SELECT value FROM item_field WHERE item_id = k.id AND field = 'reading')
+                (SELECT value FROM item_field WHERE item_id = k.id AND field = 'reading'),
+                (SELECT value FROM item_field WHERE item_id = k.id AND field = 'kanji_rank')
          FROM knowledge_item k
          WHERE k.lang = ?1 AND k.kind = 'word' AND k.jlpt_level = ?2
            AND (?3 = 0 OR k.is_common = 1)
@@ -392,6 +403,7 @@ pub fn word_candidates(
         let key: String = r.get(1)?;
         let written: Option<String> = r.get(3)?;
         let reading: Option<String> = r.get(4)?;
+        let kanji_rank: Option<String> = r.get(5)?;
         let (kw, kr) = key
             .split_once('|')
             .map(|(a, b)| (a.to_string(), b.to_string()))
@@ -401,6 +413,7 @@ pub fn word_candidates(
             written: written.unwrap_or(kw),
             reading: reading.unwrap_or(kr),
             sort_rank: r.get(2)?,
+            kanji_rank: kanji_rank.and_then(|v| v.trim().parse().ok()),
         })
     })?;
     let mut out = Vec::new();
@@ -646,7 +659,11 @@ fn sort_cells(cells: &mut [KanjiCell]) {
         b.priority
             .cmp(&a.priority)
             .then(a.freq.unwrap_or(i64::MAX).cmp(&b.freq.unwrap_or(i64::MAX)))
-            .then(a.strokes.unwrap_or(i64::MAX).cmp(&b.strokes.unwrap_or(i64::MAX)))
+            .then(
+                a.strokes
+                    .unwrap_or(i64::MAX)
+                    .cmp(&b.strokes.unwrap_or(i64::MAX)),
+            )
             .then_with(|| a.ch.cmp(&b.ch))
     });
 }
@@ -690,8 +707,18 @@ mod tests {
         let id = kanji(&conn, "学", true);
         set_source_field(&conn, id, "meanings_en", r#"["study"]"#, "kanjidic2", NOW).unwrap();
         set_manual_field(&conn, id, "meanings_en", r#"["học"]"#, NOW).unwrap();
-        set_source_field(&conn, id, "meanings_en", r#"["learning"]"#, "kanjidic2", NOW).unwrap();
-        let (value, origin) = field_with_origin(&conn, id, "meanings_en").unwrap().unwrap();
+        set_source_field(
+            &conn,
+            id,
+            "meanings_en",
+            r#"["learning"]"#,
+            "kanjidic2",
+            NOW,
+        )
+        .unwrap();
+        let (value, origin) = field_with_origin(&conn, id, "meanings_en")
+            .unwrap()
+            .unwrap();
         assert_eq!(value, r#"["học"]"#);
         assert_eq!(origin, "manual");
     }

@@ -23,8 +23,8 @@ pub fn open(path: &Path) -> Result<Connection> {
         std::fs::create_dir_all(dir)
             .with_context(|| format!("không tạo được thư mục {}", dir.display()))?;
     }
-    let mut conn = Connection::open(path)
-        .with_context(|| format!("không mở được CSDL {}", path.display()))?;
+    let mut conn =
+        Connection::open(path).with_context(|| format!("không mở được CSDL {}", path.display()))?;
     configure(&conn)?;
     migrate(&mut conn)?;
     Ok(conn)

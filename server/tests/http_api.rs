@@ -1,5 +1,6 @@
 //! Gọi API thật qua TCP (không cần thư viện HTTP client): trả lời một thẻ thì có thêm một dòng
-//! nhật ký và hạn ôn của thẻ đổi; bỏ từ thì từ không còn trong hàng đợi.
+//! nhật ký và hạn ôn của thẻ đổi; bỏ từ thì từ không còn trong hàng đợi và thẻ cũ của từ đó không
+//! chấm được nữa.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -58,7 +59,8 @@ async fn call(addr: SocketAddr, method: &str, path: &str, body: Option<&str>) ->
     let json = if payload.trim().is_empty() {
         Value::Null
     } else {
-        serde_json::from_str(payload).unwrap_or_else(|e| panic!("không đọc được JSON: {e}: {payload}"))
+        serde_json::from_str(payload)
+            .unwrap_or_else(|e| panic!("không đọc được JSON: {e}: {payload}"))
     };
     (status, json)
 }
@@ -79,7 +81,13 @@ async fn answering_a_card_logs_it_and_moves_its_due_date() {
 
     let shown_at = db::ts(chrono::Utc::now() - chrono::Duration::seconds(3));
     let body = format!(r#"{{"rating":"good","response_ms":3000,"shown_at":"{shown_at}"}}"#);
-    let (status, out) = call(addr, "POST", &format!("/api/cards/{card_id}/answer"), Some(&body)).await;
+    let (status, out) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{card_id}/answer"),
+        Some(&body),
+    )
+    .await;
     assert_eq!(status, 200, "{out}");
     assert_ne!(out["due"].as_str().unwrap(), due_before);
 
@@ -96,17 +104,60 @@ async fn answering_a_card_logs_it_and_moves_its_due_date() {
 
     // Sai dữ liệu thì báo 400, không ghi nhật ký.
     let bad = format!(r#"{{"rating":"perfect","response_ms":10,"shown_at":"{shown_at}"}}"#);
-    let (status, _) = call(addr, "POST", &format!("/api/cards/{card_id}/answer"), Some(&bad)).await;
+    let (status, _) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{card_id}/answer"),
+        Some(&bad),
+    )
+    .await;
     assert_eq!(status, 400);
     let (status, _) = call(addr, "POST", "/api/cards/999999/answer", Some(&body)).await;
     assert_eq!(status, 404);
     assert_eq!(memory::log_count(&shared.lock().unwrap()).unwrap(), 1);
 
     // «Bỏ từ này»: từ không còn trong hàng đợi.
+    let other_card = cards[1]["card_id"].as_i64().unwrap();
+    let other_before = memory::get_card(&shared.lock().unwrap(), other_card)
+        .unwrap()
+        .unwrap();
     let (status, _) = call(addr, "POST", &format!("/api/items/{word}/drop"), None).await;
     assert_eq!(status, 200);
     let (_, queue) = call(addr, "GET", "/api/review/queue", None).await;
     assert!(queue["cards"].as_array().unwrap().is_empty());
+
+    // Thiết bị khác còn giữ danh sách cũ và chấm thẻ của từ đã bỏ: máy chủ từ chối (409),
+    // không đổi lịch, không ghi nhật ký.
+    let (status, out) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{other_card}/answer"),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 409, "{out}");
+    assert_eq!(out["code"], "item_hidden");
+    {
+        let conn = shared.lock().unwrap();
+        assert_eq!(memory::log_count(&conn).unwrap(), 1);
+        assert_eq!(
+            memory::get_card(&conn, other_card).unwrap().unwrap(),
+            other_before
+        );
+    }
+
+    // «Đã biết» cũng chặn như vậy.
+    let (status, _) = call(addr, "POST", &format!("/api/items/{word}/known"), None).await;
+    assert_eq!(status, 200);
+    let (status, _) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{card_id}/answer"),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 409);
+    assert_eq!(memory::log_count(&shared.lock().unwrap()).unwrap(), 1);
 }
 
 #[tokio::test]

@@ -75,8 +75,16 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
 pub enum ApiError {
     BadRequest(String),
     NotFound(String),
+    /// Yêu cầu hợp lệ nhưng trái với trạng thái hiện tại; `code` để giao diện xử lý riêng.
+    Conflict {
+        code: &'static str,
+        message: String,
+    },
     Internal(anyhow::Error),
 }
+
+/// Mã lỗi khi trả lời thẻ của mục đã bị «bỏ» hoặc đánh dấu «đã biết» (ví dụ ở thiết bị khác).
+pub const CODE_ITEM_HIDDEN: &str = "item_hidden";
 
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
@@ -86,18 +94,24 @@ impl From<anyhow::Error> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (status, message) = match self {
-            ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
-            ApiError::NotFound(m) => (StatusCode::NOT_FOUND, m),
+        let (status, message, code) = match self {
+            ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, m, None),
+            ApiError::NotFound(m) => (StatusCode::NOT_FOUND, m, None),
+            ApiError::Conflict { code, message } => (StatusCode::CONFLICT, message, Some(code)),
             ApiError::Internal(e) => {
                 tracing::error!("lỗi máy chủ: {e:#}");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "Lỗi máy chủ, xem log của container".to_string(),
+                    None,
                 )
             }
         };
-        (status, Json(json!({ "error": message }))).into_response()
+        let body = match code {
+            Some(code) => json!({ "error": message, "code": code }),
+            None => json!({ "error": message }),
+        };
+        (status, Json(body)).into_response()
     }
 }
 
@@ -116,7 +130,7 @@ where
         let mut guard = db
             .lock()
             .map_err(|_| ApiError::Internal(anyhow!("khoá CSDL bị hỏng")))?;
-        f(&mut *guard)
+        f(&mut guard)
     })
     .await
     .map_err(|e| ApiError::Internal(anyhow!("tác vụ CSDL dừng bất thường: {e}")))?
@@ -253,6 +267,25 @@ async fn answer(
     };
     let now = Utc::now();
     with_db(&s, move |c| {
+        // Kiểm trạng thái của mục ngay trước khi ghi, trong cùng khoá CSDL: thẻ lấy từ danh sách
+        // cũ (ví dụ máy tính còn giữ thẻ của từ vừa bị bỏ trên điện thoại) không được đổi lịch
+        // và không được ghi nhật ký.
+        let card = memory::get_card(c, card_id)?
+            .ok_or_else(|| ApiError::NotFound(format!("Không có thẻ {card_id}")))?;
+        if let Some(state) = profile::state_of(c, card.item_id)? {
+            if state.hides_from_review() {
+                return Err(ApiError::Conflict {
+                    code: CODE_ITEM_HIDDEN,
+                    message: match state {
+                        profile::ItemState::Dropped => {
+                            "Từ này đã bị bỏ (có thể ở thiết bị khác); lượt này không được lưu."
+                        }
+                        _ => "Từ này đã được đánh dấu «đã biết»; lượt này không được lưu.",
+                    }
+                    .to_string(),
+                });
+            }
+        }
         let out = memory::answer(c, card_id, &ans, now)?
             .ok_or_else(|| ApiError::NotFound(format!("Không có thẻ {card_id}")))?;
         Ok(AnswerResponse {
@@ -342,7 +375,9 @@ async fn component_map(
 
 async fn stats_coverage(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
     with_db(&s, |c| {
-        let report: Option<Value> = content::get_meta(c, import::META_REPORT)?
+        let report: Option<Value> =
+            content::get_meta(c, import::META_REPORT)?.and_then(|r| serde_json::from_str(&r).ok());
+        let failure: Option<Value> = content::get_meta(c, import::META_LAST_FAILURE)?
             .and_then(|r| serde_json::from_str(&r).ok());
         Ok(json!({
             "unihan": coverage::unihan_coverage(c)?,
@@ -355,6 +390,7 @@ async fn stats_coverage(State(s): State<AppState>) -> Result<Json<Value>, ApiErr
                 "components": content::count_items(c, content::KIND_COMPONENT)?,
             },
             "import": report,
+            "import_failure": failure,
         }))
     })
     .await

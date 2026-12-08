@@ -340,8 +340,12 @@ mod tests {
         let (mut conn, item) = setup();
         let again = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
         let good = ensure_card(&conn, item, Skill::Reading, t0()).unwrap();
-        let a = answer(&mut conn, again, &ans(Grade::Again, t0()), t0()).unwrap().unwrap();
-        let g = answer(&mut conn, good, &ans(Grade::Good, t0()), t0()).unwrap().unwrap();
+        let a = answer(&mut conn, again, &ans(Grade::Again, t0()), t0())
+            .unwrap()
+            .unwrap();
+        let g = answer(&mut conn, good, &ans(Grade::Good, t0()), t0())
+            .unwrap()
+            .unwrap();
         assert_ne!(a.due, g.due);
         assert!(g.due > a.due, "Được phải hẹn muộn hơn Quên");
         assert!(a.due > t0());
@@ -354,7 +358,9 @@ mod tests {
         let mut at = t0();
         let mut gaps = Vec::new();
         for _ in 0..4 {
-            let out = answer(&mut conn, card, &ans(Grade::Good, at), at).unwrap().unwrap();
+            let out = answer(&mut conn, card, &ans(Grade::Good, at), at)
+                .unwrap()
+                .unwrap();
             gaps.push(out.due - at);
             at = out.due;
         }
@@ -368,7 +374,9 @@ mod tests {
         let meaning = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
         let reading = ensure_card(&conn, item, Skill::Reading, t0()).unwrap();
         let before = get_card(&conn, reading).unwrap().unwrap();
-        answer(&mut conn, meaning, &ans(Grade::Easy, t0()), t0()).unwrap().unwrap();
+        answer(&mut conn, meaning, &ans(Grade::Easy, t0()), t0())
+            .unwrap()
+            .unwrap();
         let after = get_card(&conn, reading).unwrap().unwrap();
         assert_eq!(before, after);
         assert_ne!(get_card(&conn, meaning).unwrap().unwrap().state, "new");
@@ -378,9 +386,13 @@ mod tests {
     fn every_answer_is_logged_with_response_time() {
         let (mut conn, item) = setup();
         let card = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
-        answer(&mut conn, card, &ans(Grade::Again, t0()), t0()).unwrap().unwrap();
+        answer(&mut conn, card, &ans(Grade::Again, t0()), t0())
+            .unwrap()
+            .unwrap();
         let later = t0() + Duration::minutes(5);
-        answer(&mut conn, card, &ans(Grade::Good, later), later).unwrap().unwrap();
+        answer(&mut conn, card, &ans(Grade::Good, later), later)
+            .unwrap()
+            .unwrap();
         let logs = logs_of_card(&conn, card).unwrap();
         assert_eq!(logs.len(), 2);
         assert_eq!(logs[0].rating, 1);
@@ -395,8 +407,12 @@ mod tests {
     fn review_log_rejects_update_and_delete() {
         let (mut conn, item) = setup();
         let card = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
-        answer(&mut conn, card, &ans(Grade::Good, t0()), t0()).unwrap().unwrap();
-        assert!(conn.execute("UPDATE review_log SET rating = 4", []).is_err());
+        answer(&mut conn, card, &ans(Grade::Good, t0()), t0())
+            .unwrap()
+            .unwrap();
+        assert!(conn
+            .execute("UPDATE review_log SET rating = 4", [])
+            .is_err());
         assert!(conn.execute("DELETE FROM review_log", []).is_err());
         assert_eq!(log_count(&conn).unwrap(), 1);
     }
@@ -404,7 +420,9 @@ mod tests {
     #[test]
     fn unknown_card_returns_none() {
         let (mut conn, _) = setup();
-        assert!(answer(&mut conn, 999, &ans(Grade::Good, t0()), t0()).unwrap().is_none());
+        assert!(answer(&mut conn, 999, &ans(Grade::Good, t0()), t0())
+            .unwrap()
+            .is_none());
         assert_eq!(log_count(&conn).unwrap(), 0);
     }
 

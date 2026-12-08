@@ -150,7 +150,14 @@ fn put_list(conn: &Connection, id: i64, field: &str, values: &[String], now: &st
     if values.is_empty() {
         return Ok(());
     }
-    set_source_field(conn, id, field, &serde_json::to_string(values)?, SOURCE, now)
+    set_source_field(
+        conn,
+        id,
+        field,
+        &serde_json::to_string(values)?,
+        SOURCE,
+        now,
+    )
 }
 
 #[cfg(test)]
@@ -180,7 +187,8 @@ mod tests {
 
     #[test]
     fn missing_reading_meaning_is_fine() {
-        let c: KdChar = serde_json::from_str(r#"{"literal":"鬱","misc":{"strokeCounts":[29]}}"#).unwrap();
+        let c: KdChar =
+            serde_json::from_str(r#"{"literal":"鬱","misc":{"strokeCounts":[29]}}"#).unwrap();
         assert_eq!(c.readings(), Readings::default());
         assert!(!c.is_joyo());
     }

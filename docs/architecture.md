@@ -99,7 +99,10 @@ Phải kiểm tra điều khoản và ghi công nguồn trong app khi nạp ở 
 - Đơn vị kiến thức: `knowledge_item` (`lang`, `kind` = `word` | `kanji` | `component`, `key`, cấp JLPT, cờ thông dụng, hạng). Khoá của từ là `chữ viết|cách đọc`.
 - Trường kèm nguồn: `item_field` (`origin` = `source` | `ai` | `manual`). Nạp lại chỉ cập nhật dòng `source`.
 - Liên kết: `link(from_id, to_id, kind)`; Mốc 1 dùng `kanji_in_word` (từ → kanji) và `component` (kanji → thành phần).
-- Thẻ ôn: `review_card` (khoá `(item_id, skill)`); Mốc 1 có `meaning` và `reading` (từ chỉ có kana thì chỉ có `meaning`). Nhật ký: `review_log`, trigger chặn UPDATE và DELETE.
+- Thẻ ôn: `review_card` (khoá `(item_id, skill)`); Mốc 1 có `meaning` và `reading` cho mọi từ (từ chỉ có kana thì thẻ `reading` là đọc to từ kana). Nhật ký: `review_log`, trigger chặn UPDATE và DELETE.
 - Trạng thái mục: `item_state` (`learning`, `mastered`, `known_before`, `dropped`); mục chưa có dòng là «chưa học».
 - Chọn từ mới: `plan_pick` lưu lý do và ngày (giờ địa phương); tối đa 10 từ N5 thông dụng mỗi ngày.
-- Thứ tự từ mới: hạng tần suất KANJIDIC2 của chữ Hán ít gặp nhất trong từ (từ chỉ có kana xếp trước). Lý do không dùng tần suất của JMdict: khuôn JSON của jmdict-simplified (theo hiểu biết lúc viết, chưa kiểm trên tệp thật) chỉ có cờ `common`, không có hạng.
+- Thứ tự từ mới (trong từng cấp JLPT, ghi vào `sort_rank` lúc nạp): từ có chữ Hán theo hạng tần suất KANJIDIC2 của chữ Hán ít gặp nhất trong từ (lưu ở trường `kanji_rank`); từ chỉ có kana giữ thứ tự danh sách JLPT và được chèn xen đều theo tỉ lệ, không dồn lên đầu. Lý do không dùng tần suất từ của JMdict: đã kiểm trên bản `3.6.2+20261201004531`, khuôn JSON của jmdict-simplified chỉ có cờ `common`, không có nhãn tần suất (`nfXX`). Tiêu chí này là đề xuất, chờ sếp chốt (ticket #30 vòng 2, ý 14#6).
+- Đối chiếu JLPT–JMdict: dòng có `jmdict_seq` chỉ tính «khớp» khi mục đó có đúng cặp chữ viết – cách đọc của dòng; lệch cặp thì báo riêng và không nạp. Dòng không có số mục (hoặc số mục không còn trong JMdict) thì khớp theo cặp.
+- KANJIDIC2 dùng bản `kanjidic2-all` (đủ chữ); nghĩa chỉ lấy tiếng Anh, chữ không có nghĩa tiếng Anh vẫn vào kho.
+- Nạp dữ liệu là một giao dịch «tất cả hoặc không»; báo cáo lần thành công lưu ở `content_meta.import_report`, lần thất bại ở `content_meta.import_last_failure`.

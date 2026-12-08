@@ -1,4 +1,5 @@
-// Gọi API của máy chủ. Lỗi trả về dạng { error: "..." } (tiếng Việt).
+// Gọi API của máy chủ. Lỗi trả về dạng { error: "...", code?: "..." } (tiếng Việt);
+// lỗi ném ra có thêm `status` (mã HTTP) và `code` để màn hình xử lý riêng từng trường hợp.
 
 async function request(method, path, body) {
   const init = { method, headers: {} };
@@ -19,7 +20,10 @@ async function request(method, path, body) {
     // Thân không phải JSON.
   }
   if (!res.ok) {
-    throw new Error(data?.error || `Máy chủ báo lỗi ${res.status}`);
+    const err = new Error(data?.error || `Máy chủ báo lỗi ${res.status}`);
+    err.status = res.status;
+    err.code = data?.code ?? null;
+    throw err;
   }
   return data;
 }

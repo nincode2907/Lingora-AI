@@ -14,6 +14,10 @@
   let loading = $state(true);
   let busy = $state(false);
   let error = $state('');
+  // Lần tải gần nhất thất bại: không được báo «đã ôn hết», vì chưa biết hàng đợi thật.
+  let loadFailed = $state(false);
+  // Báo nhẹ khi thẻ bị gỡ vì từ đã bị bỏ hoặc đánh dấu «đã biết» ở thiết bị khác.
+  let notice = $state('');
   let nextDue = $state(null);
   let flipped = $state(false);
   let reviewed = $state(0);
@@ -37,9 +41,11 @@
       const q = await api.queue();
       cards = q.cards;
       nextDue = q.next_due;
+      loadFailed = false;
       startCard();
     } catch (e) {
       error = e.message;
+      loadFailed = true;
     } finally {
       loading = false;
     }
@@ -54,6 +60,7 @@
     if (!current || busy || !flipped) return;
     busy = true;
     error = '';
+    notice = '';
     const responseMs = Math.max(0, Math.round(performance.now() - shownPerf));
     try {
       await api.answer(current.card_id, {
@@ -66,7 +73,16 @@
       cards = cards.slice(1);
       await next();
     } catch (e) {
-      error = e.message;
+      if (e.status === 409 || e.status === 404) {
+        // Máy chủ không nhận lượt này (từ đã bị bỏ / đã biết ở thiết bị khác, hoặc thẻ không còn):
+        // gỡ mọi thẻ của từ đó khỏi danh sách đang giữ rồi tải lại hàng đợi từ máy chủ.
+        const itemId = current.item_id;
+        notice = e.message;
+        cards = cards.filter((c) => c.item_id !== itemId);
+        await load();
+      } else {
+        error = e.message;
+      }
     } finally {
       busy = false;
     }
@@ -78,6 +94,7 @@
     if (kind === 'drop' && !confirm(`Bỏ từ «${word.written}»? Từ này sẽ không hiện lại.`)) return;
     busy = true;
     error = '';
+    notice = '';
     try {
       if (kind === 'drop') await api.drop(current.item_id);
       else await api.known(current.item_id);
@@ -115,9 +132,19 @@
 {#if error}
   <p class="error">{error}</p>
 {/if}
+{#if notice}
+  <p class="muted small">{notice}</p>
+{/if}
 
 {#if loading && !current}
   <p class="muted">Đang tải thẻ…</p>
+{:else if loadFailed && !current}
+  <section class="card done">
+    <h1>Chưa tải được thẻ ôn</h1>
+    <p class="muted">Chưa biết còn thẻ nào đến hạn. Kiểm tra kết nối rồi thử lại.</p>
+    <button class="btn block" onclick={load} disabled={loading}>Thử lại</button>
+    <a class="btn link" href="#/">Về màn hình chính</a>
+  </section>
 {:else if current}
   <p class="progress muted small">
     Còn {cards.length} thẻ trong lượt này{#if reviewed} · đã ôn {reviewed}{/if}

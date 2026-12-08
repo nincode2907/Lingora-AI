@@ -130,55 +130,34 @@ pub struct Form {
     pub reading: String,
     pub common: bool,
     pub meanings: Vec<String>,
-    /// Chữ viết hoặc cách đọc trong danh sách JLPT không có nguyên dạng trong mục JMdict.
-    pub mismatch: bool,
 }
 
-fn kana_fits(r: &JmKana, kanji: Option<&JmKanji>) -> bool {
-    match kanji {
-        Some(k) => r.applies_to(&k.text),
-        None => true,
-    }
-}
-
-/// Chọn chữ viết và cách đọc của mục JMdict theo dòng trong danh sách JLPT.
-/// `written = None` nghĩa là danh sách ghi từ bằng kana.
-pub fn choose_form(w: &JmWord, written: Option<&str>, kana: &str) -> Form {
-    let mut mismatch = false;
+/// Lấy đúng cặp chữ–âm của dòng JLPT trong mục JMdict. `written = None` nghĩa là danh sách ghi
+/// từ bằng kana. Trả `None` nếu mục không có nguyên dạng cặp đó (không đoán dạng thay thế).
+pub fn form_for(w: &JmWord, written: Option<&str>, kana: &str) -> Option<Form> {
     let kanji_el: Option<&JmKanji> = match written {
-        Some(t) => match w.kanji.iter().find(|k| k.text == t) {
-            Some(k) => Some(k),
-            None => {
-                mismatch = true;
-                w.kanji.first()
-            }
-        },
+        Some(t) => Some(w.kanji.iter().find(|k| k.text == t)?),
         None => None,
     };
     let reading_el = w
         .kana
         .iter()
-        .find(|r| r.text == kana && kana_fits(r, kanji_el))
-        .or_else(|| w.kana.iter().find(|r| kana_fits(r, kanji_el)))
-        .or_else(|| w.kana.first());
-    let reading = reading_el
-        .map(|r| r.text.clone())
-        .unwrap_or_else(|| kana.to_string());
-    if reading != kana {
-        mismatch = true;
-    }
+        .find(|r| r.text == kana && kanji_el.is_none_or(|k| r.applies_to(&k.text)))?;
     let (written_text, common) = match kanji_el {
         Some(k) => (k.text.clone(), k.common),
-        None => (reading.clone(), reading_el.is_some_and(|r| r.common)),
+        None => (reading_el.text.clone(), reading_el.common),
     };
-    let meanings = w.meanings_for(kanji_el.map(|k| k.text.as_str()), &reading, MAX_SENSES);
-    Form {
+    let meanings = w.meanings_for(
+        kanji_el.map(|k| k.text.as_str()),
+        &reading_el.text,
+        MAX_SENSES,
+    );
+    Some(Form {
         written: written_text,
-        reading,
+        reading: reading_el.text.clone(),
         common,
         meanings,
-        mismatch,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -198,11 +177,10 @@ mod tests {
                 "sense":[{"appliesToKanji":["*"],"appliesToKana":["きょう"],"gloss":[{"lang":"eng","text":"today"},{"lang":"eng","text":"this day"}]},
                          {"appliesToKanji":["*"],"appliesToKana":["こんにち"],"gloss":[{"lang":"eng","text":"these days"}]}]}"#,
         );
-        let f = choose_form(&w, Some("今日"), "きょう");
+        let f = form_for(&w, Some("今日"), "きょう").unwrap();
         assert_eq!(f.written, "今日");
         assert_eq!(f.reading, "きょう");
         assert!(f.common);
-        assert!(!f.mismatch);
         assert_eq!(f.meanings, ["today; this day"]);
     }
 
@@ -213,21 +191,22 @@ mod tests {
                 "kana":[{"common":true,"text":"ある","appliesToKanji":["*"]}],
                 "sense":[{"appliesToKanji":["*"],"appliesToKana":["*"],"gloss":[{"lang":"eng","text":"to be"}]}]}"#,
         );
-        let f = choose_form(&w, None, "ある");
+        let f = form_for(&w, None, "ある").unwrap();
         assert_eq!(f.written, "ある");
         assert!(f.common);
         assert_eq!(w.pairs(), [("有る".to_string(), "ある".to_string())]);
     }
 
     #[test]
-    fn flags_mismatch_when_written_form_missing() {
+    fn no_form_when_pair_is_not_in_entry() {
         let w = word(
             r#"{"id":"3","kanji":[{"common":true,"text":"会う"}],
                 "kana":[{"common":true,"text":"あう","appliesToKanji":["*"]}],
                 "sense":[{"gloss":[{"lang":"eng","text":"to meet"}]}]}"#,
         );
-        let f = choose_form(&w, Some("逢う"), "あう");
-        assert!(f.mismatch);
+        assert_eq!(form_for(&w, Some("逢う"), "あう"), None);
+        assert_eq!(form_for(&w, Some("会う"), "あえ"), None);
+        let f = form_for(&w, Some("会う"), "あう").unwrap();
         assert_eq!(f.written, "会う");
         assert_eq!(f.meanings, ["to meet"]);
     }

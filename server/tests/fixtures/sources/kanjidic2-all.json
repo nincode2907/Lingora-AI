@@ -1,6 +1,6 @@
 {
   "version": "fixture",
-  "languages": ["en"],
+  "languages": ["en", "fr"],
   "dictDate": "2026-01-01",
   "fileVersion": 4,
   "databaseVersion": "fixture",
@@ -31,6 +31,8 @@
       "readingMeaning": { "groups": [ { "readings": [ { "type": "ja_on", "value": "カイ" }, { "type": "ja_kun", "value": "あ.う" } ], "meanings": [ { "lang": "en", "value": "meeting" } ] } ], "nanori": [] } },
     { "literal": "合", "misc": { "grade": 2, "strokeCounts": [6], "frequency": 11, "jlptLevel": 3 },
       "readingMeaning": { "groups": [ { "readings": [ { "type": "ja_on", "value": "ゴウ" }, { "type": "ja_kun", "value": "あ.う" } ], "meanings": [ { "lang": "en", "value": "fit" } ] } ], "nanori": [] } },
+    { "literal": "乂", "misc": { "strokeCounts": [2] },
+      "readingMeaning": { "groups": [ { "readings": [ { "type": "ja_on", "value": "ガイ" } ], "meanings": [ { "lang": "fr", "value": "couper l'herbe" } ] } ], "nanori": [] } },
     { "literal": "鬱", "misc": { "strokeCounts": [29] },
       "readingMeaning": { "groups": [ { "readings": [ { "type": "ja_on", "value": "ウツ" } ], "meanings": [ { "lang": "en", "value": "gloom" } ] } ], "nanori": [] } }
   ]

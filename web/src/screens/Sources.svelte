@@ -75,15 +75,28 @@
     </table>
   </div>
 
+  {#if data.import_failure}
+    <h2>Lần nạp thất bại gần nhất</h2>
+    <div class="card">
+      <p class="small muted">
+        Lúc {new Date(data.import_failure.finished_at).toLocaleString('vi-VN')}. Lần nạp này đã bị huỷ toàn bộ,
+        kho giữ nguyên bản hợp lệ trước đó; khởi động lại container để thử nạp lại.
+      </p>
+      <ul class="error">
+        {#each data.import_failure.errors as e, i (i)}<li>{e}</li>{/each}
+      </ul>
+    </div>
+  {/if}
+
   {#if data.import}
-    <h2>Lần nạp gần nhất</h2>
+    <h2>Lần nạp thành công gần nhất</h2>
     <div class="card">
       <p class="small muted">Lúc {new Date(data.import.finished_at).toLocaleString('vi-VN')}</p>
       <table>
         <thead>
           <tr>
             <th>Danh sách JLPT</th><th class="num">Dòng</th><th class="num">Khớp</th>
-            <th class="num">Không khớp</th><th class="num">Mơ hồ</th>
+            <th class="num">Không khớp</th><th class="num">Mơ hồ</th><th class="num">Lệch cặp</th>
           </tr>
         </thead>
         <tbody>
@@ -94,20 +107,22 @@
               <td class="num">{s.matched} ({pct(s.match_percent)})</td>
               <td class="num">{s.unmatched}</td>
               <td class="num">{s.ambiguous}</td>
+              <td class="num">{s.mismatched}</td>
             </tr>
           {/each}
         </tbody>
       </table>
       <p class="small muted">
-        Dòng mơ hồ (khớp nhiều mục JMdict) và dòng không khớp bị bỏ qua, không tự đoán. Trùng cấp dễ hơn:
-        {data.import.duplicates}. Chữ viết hoặc cách đọc lệch với JMdict: {data.import.written_mismatch}.
+        «Khớp» là dòng có đúng cặp chữ viết – cách đọc trong mục JMdict. Dòng mơ hồ (khớp nhiều mục), dòng
+        lệch cặp (có số mục JMdict nhưng mục đó không có cặp chữ–âm của dòng) và dòng không khớp đều bị bỏ
+        qua, không tự đoán. Trùng cấp dễ hơn: {data.import.duplicates}.
       </p>
       {#each data.import.jlpt as s (s.level)}
-        {#if s.unmatched_examples.length || s.ambiguous_examples.length}
+        {#if s.unmatched_examples.length || s.ambiguous_examples.length || s.mismatched_examples?.length}
           <details>
-            <summary class="small">Ví dụ dòng N{s.level} không khớp hoặc mơ hồ</summary>
+            <summary class="small">Ví dụ dòng N{s.level} không khớp, mơ hồ hoặc lệch cặp</summary>
             <ul class="small ja">
-              {#each [...s.unmatched_examples, ...s.ambiguous_examples] as ex, i (i)}
+              {#each [...s.unmatched_examples, ...s.ambiguous_examples, ...(s.mismatched_examples ?? [])] as ex, i (i)}
                 <li>{ex}</li>
               {/each}
             </ul>
@@ -128,7 +143,7 @@
       {/if}
     </div>
   {:else}
-    <p class="error">Chưa nạp dữ liệu gốc. Xem log của container.</p>
+    <p class="error">Chưa nạp được dữ liệu gốc. Xem log của container.</p>
   {/if}
 
   <h2>Ghi công và giấy phép</h2>

@@ -36,10 +36,7 @@ async fn main() -> Result<()> {
         .context("BIND_ADDR phải là địa chỉ IP")?;
     let data_dir = PathBuf::from(env_or("DATA_DIR", "./data"));
     let default_sources = data_dir.join("sources");
-    let sources_dir = PathBuf::from(env_or(
-        "SOURCES_DIR",
-        &default_sources.to_string_lossy(),
-    ));
+    let sources_dir = PathBuf::from(env_or("SOURCES_DIR", &default_sources.to_string_lossy()));
     let web_dir = PathBuf::from(env_or("WEB_DIR", "../web/dist"));
 
     let db_path = data_dir.join("lingora.db");
@@ -48,15 +45,21 @@ async fn main() -> Result<()> {
         let paths = SourcePaths::new(sources_dir);
         if import::needs_import(&conn, &paths)? {
             tracing::info!("nạp dữ liệu gốc từ {} ...", paths.dir.display());
-            let rep = import::import_all(&mut conn, &paths, chrono::Utc::now())?;
-            tracing::info!(
-                "đã nạp: {} từ ({} từ N5 thông dụng), {} kanji, {} thành phần, {} lỗi",
-                rep.words,
-                rep.words_n5_common,
-                rep.kanji,
-                rep.components,
-                rep.errors.len()
-            );
+            match import::import_all(&mut conn, &paths, chrono::Utc::now()) {
+                Ok(rep) => tracing::info!(
+                    "đã nạp: {} từ ({} từ N5 thông dụng), {} kanji, {} thành phần",
+                    rep.words,
+                    rep.words_n5_common,
+                    rep.kanji,
+                    rep.components
+                ),
+                // Nạp không đủ thì giao dịch đã huỷ: app vẫn chạy với kho cũ (nếu có), lần khởi
+                // động sau sẽ thử nạp lại. Lỗi khác (CSDL hỏng…) thì dừng hẳn.
+                Err(e) if e.is::<import::ImportFailed>() => {
+                    tracing::error!("{e:#}; app chạy với kho hiện có, khởi động lại để thử nạp lại")
+                }
+                Err(e) => return Err(e),
+            }
         } else if !paths.dir.is_dir() {
             tracing::warn!(
                 "không thấy thư mục dữ liệu gốc {}; app chạy với kho hiện có",

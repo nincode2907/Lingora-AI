@@ -6,7 +6,13 @@
 
   const word = $derived(card.word);
   const kanaOnly = $derived(word.written === word.reading);
-  const prompt = $derived(card.skill === 'reading' ? 'Từ này đọc thế nào?' : 'Từ này nghĩa là gì?');
+  const prompt = $derived(
+    card.skill !== 'reading'
+      ? 'Từ này nghĩa là gì?'
+      : kanaOnly
+        ? 'Đọc to từ này (viết bằng kana), rồi lật để kiểm tra.'
+        : 'Từ này đọc thế nào?',
+  );
 </script>
 
 <div

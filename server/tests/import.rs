@@ -1,10 +1,15 @@
 //! Nạp dữ liệu mẫu (tests/fixtures/sources, viết tay theo khuôn jmdict-simplified, Unihan và
 //! danh sách JLPT) rồi kiểm liên kết, nạp lại, độ phủ và bộ xếp lộ trình.
 
+use std::path::{Path, PathBuf};
+
 use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
-use lingora::content::import::{import_all, needs_import, ImportReport, SourcePaths};
+use lingora::content::import::{
+    import_all, needs_import, ImportFailed, ImportReport, SourcePaths, META_LAST_FAILURE,
+    META_VERSION,
+};
 use lingora::content::{
-    self, coverage, LANG_JA, KIND_COMPONENT, KIND_KANJI, KIND_WORD, LINK_COMPONENT,
+    self, coverage, KIND_COMPONENT, KIND_KANJI, KIND_WORD, LANG_JA, LINK_COMPONENT,
     LINK_KANJI_IN_WORD,
 };
 use lingora::memory::{self, Answer, Grade, Skill};
@@ -12,7 +17,10 @@ use lingora::{db, planner};
 use rusqlite::Connection;
 
 fn fixtures() -> SourcePaths {
-    SourcePaths::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sources"))
+    SourcePaths::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/sources"
+    ))
 }
 
 fn t0() -> DateTime<Utc> {
@@ -37,6 +45,30 @@ fn table_count(conn: &Connection, table: &str) -> i64 {
         .unwrap()
 }
 
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// Bản sao thư mục dữ liệu mẫu trong thư mục tạm riêng của test, để sửa hỏng hoặc đổi phiên bản.
+fn fixture_copy(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "lingora-test-{name}-{}-{}",
+        std::process::id(),
+        Utc::now().timestamp_nanos_opt().unwrap_or_default()
+    ));
+    copy_dir(&fixtures().dir, &dir);
+    dir
+}
+
 #[test]
 fn links_words_to_kanji_and_kanji_to_components() {
     let (conn, _) = imported();
@@ -53,8 +85,12 @@ fn links_words_to_kanji_and_kanji_to_components() {
     assert!(content::has_link(&conn, kyuu, ki, LINK_COMPONENT).unwrap());
 
     // Chữ thay thế của KRADFILE không thành thành phần riêng.
-    assert!(content::item_id(&conn, LANG_JA, KIND_COMPONENT, "化").unwrap().is_none());
-    assert!(content::item_id(&conn, LANG_JA, KIND_COMPONENT, "⺌").unwrap().is_some());
+    assert!(content::item_id(&conn, LANG_JA, KIND_COMPONENT, "化")
+        .unwrap()
+        .is_none());
+    assert!(content::item_id(&conn, LANG_JA, KIND_COMPONENT, "⺌")
+        .unwrap()
+        .is_some());
 
     let word = content::word_view(&conn, gakusei).unwrap().unwrap();
     assert_eq!(word.kanji, ["学", "生"]);
@@ -66,17 +102,39 @@ fn links_words_to_kanji_and_kanji_to_components() {
 #[test]
 fn report_counts_matches_and_problems() {
     let (_, rep) = imported();
-    assert_eq!(rep.kanji, 14);
+    // 15 chữ trong KANJIDIC2 mẫu, kể cả 乂 chỉ có nghĩa tiếng Pháp (bản «all»).
+    assert_eq!(rep.kanji, 15);
     assert_eq!(rep.kanji_joyo, 13);
     assert_eq!(rep.kradfile_unknown_kanji, 1);
     assert_eq!(rep.components, 20);
     assert_eq!((rep.unihan_lines, rep.unihan_matched), (7, 6));
 
     let n5 = rep.jlpt.iter().find(|s| s.level == 5).unwrap();
-    assert_eq!((n5.listed, n5.matched, n5.unmatched, n5.ambiguous), (8, 7, 1, 0));
-    assert_eq!(n5.match_percent, 87.5);
+    // Dòng cuối của n5.csv có số mục 9100004 (木【き】) nhưng ghi 木【もく】: không tính khớp.
+    assert_eq!(
+        (
+            n5.listed,
+            n5.matched,
+            n5.unmatched,
+            n5.ambiguous,
+            n5.mismatched
+        ),
+        (9, 7, 1, 0, 1)
+    );
+    assert_eq!(n5.match_percent, 77.8);
+    assert_eq!(n5.mismatched_examples.len(), 1);
+    assert!(n5.mismatched_examples[0].contains("木【もく】"));
     let n4 = rep.jlpt.iter().find(|s| s.level == 4).unwrap();
-    assert_eq!((n4.listed, n4.matched, n4.unmatched, n4.ambiguous), (4, 2, 1, 1));
+    assert_eq!(
+        (
+            n4.listed,
+            n4.matched,
+            n4.unmatched,
+            n4.ambiguous,
+            n4.mismatched
+        ),
+        (4, 2, 1, 1, 0)
+    );
     assert_eq!(rep.jlpt[0].level, 5, "N5 đứng đầu báo cáo");
 
     // 7 từ N5 + 林 (N4); 先生 ở N4 trùng với N5 nên không thêm.
@@ -99,8 +157,14 @@ fn kana_only_list_entry_matches_usually_kana_word() {
 fn reimport_keeps_cards_logs_and_manual_edits() {
     let (mut conn, _) = imported();
     let gakusei = id(&conn, KIND_WORD, "学生|がくせい");
-    content::set_manual_field(&conn, gakusei, "meanings_en", r#"["học sinh"]"#, &db::ts(t0()))
-        .unwrap();
+    content::set_manual_field(
+        &conn,
+        gakusei,
+        "meanings_en",
+        r#"["học sinh"]"#,
+        &db::ts(t0()),
+    )
+    .unwrap();
     let card = memory::ensure_card(&conn, gakusei, Skill::Meaning, t0()).unwrap();
     let ans = Answer {
         grade: Grade::Good,
@@ -108,7 +172,9 @@ fn reimport_keeps_cards_logs_and_manual_edits() {
         response_ms: 3000,
         exercise_type: "flip".into(),
     };
-    memory::answer(&mut conn, card, &ans, t0()).unwrap().unwrap();
+    memory::answer(&mut conn, card, &ans, t0())
+        .unwrap()
+        .unwrap();
     let card_before = memory::get_card(&conn, card).unwrap().unwrap();
     let counts_before: Vec<i64> = ["knowledge_item", "item_field", "link"]
         .iter()
@@ -122,13 +188,19 @@ fn reimport_keeps_cards_logs_and_manual_edits() {
         .iter()
         .map(|t| table_count(&conn, t))
         .collect();
-    assert_eq!(counts_before, counts_after, "nạp lại không được tạo bản trùng");
+    assert_eq!(
+        counts_before, counts_after,
+        "nạp lại không được tạo bản trùng"
+    );
     assert_eq!(memory::get_card(&conn, card).unwrap().unwrap(), card_before);
     assert_eq!(memory::log_count(&conn).unwrap(), 1);
     let (value, origin) = content::field_with_origin(&conn, gakusei, "meanings_en")
         .unwrap()
         .unwrap();
-    assert_eq!((value.as_str(), origin.as_str()), (r#"["học sinh"]"#, "manual"));
+    assert_eq!(
+        (value.as_str(), origin.as_str()),
+        (r#"["học sinh"]"#, "manual")
+    );
 }
 
 #[test]
@@ -141,6 +213,74 @@ fn needs_import_only_when_empty_or_version_changes() {
     assert!(!needs_import(&conn, &missing).unwrap());
 }
 
+/// Nạp hỏng (JMdict lỗi) với kho trống: không ghi gì, không lưu phiên bản; khởi động lại với
+/// cùng phiên bản vẫn phải nạp lại, và nạp được khi nguồn đã sửa.
+#[test]
+fn failed_import_into_empty_store_is_retried_with_same_version() {
+    let dir = fixture_copy("empty");
+    std::fs::write(dir.join("jmdict-eng.json"), "{\"words\": [").unwrap();
+    let paths = SourcePaths::new(&dir);
+    let mut conn = db::open_in_memory().unwrap();
+
+    let err = import_all(&mut conn, &paths, t0()).unwrap_err();
+    let failed = err
+        .downcast_ref::<ImportFailed>()
+        .expect("lỗi phải là ImportFailed");
+    assert!(failed
+        .report
+        .errors
+        .iter()
+        .any(|e| e.starts_with("JLPT/JMdict")));
+    // Kanji đã đọc xong trước khi JMdict lỗi nhưng cũng bị huỷ cùng giao dịch.
+    assert_eq!(content::count_items(&conn, KIND_KANJI).unwrap(), 0);
+    assert_eq!(content::get_meta(&conn, META_VERSION).unwrap(), None);
+    assert!(content::get_meta(&conn, META_LAST_FAILURE)
+        .unwrap()
+        .is_some());
+
+    // «Khởi động lại» với cùng VERSIONS.txt: vẫn cần nạp.
+    assert!(needs_import(&conn, &paths).unwrap());
+
+    std::fs::copy(fixtures().jmdict(), dir.join("jmdict-eng.json")).unwrap();
+    let rep = import_all(&mut conn, &paths, t0()).unwrap();
+    assert!(rep.words_n5_common > 0);
+    assert!(!needs_import(&conn, &paths).unwrap());
+    assert_eq!(content::get_meta(&conn, META_LAST_FAILURE).unwrap(), None);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Kho đã nạp đủ bản cũ, bản nguồn mới bị hỏng: giữ nguyên kho và phiên bản cũ, lần sau thử lại.
+#[test]
+fn failed_reimport_keeps_previous_store() {
+    let dir = fixture_copy("reimport");
+    let paths = SourcePaths::new(&dir);
+    let mut conn = db::open_in_memory().unwrap();
+    import_all(&mut conn, &paths, t0()).unwrap();
+    let old_version = content::get_meta(&conn, META_VERSION).unwrap();
+    let counts_before: Vec<i64> = ["knowledge_item", "item_field", "link"]
+        .iter()
+        .map(|t| table_count(&conn, t))
+        .collect();
+
+    std::fs::write(paths.versions_file(), "fixture-moi: bản nguồn mới\n").unwrap();
+    std::fs::write(dir.join("jlpt").join("n5.csv"), "jmdict_seq,kana,kanji\n").unwrap();
+    std::fs::write(dir.join("jlpt").join("n4.csv"), "jmdict_seq,kana,kanji\n").unwrap();
+    assert!(needs_import(&conn, &paths).unwrap());
+    let err = import_all(&mut conn, &paths, t0() + Duration::days(1)).unwrap_err();
+    assert!(err.is::<ImportFailed>(), "{err:#}");
+
+    let counts_after: Vec<i64> = ["knowledge_item", "item_field", "link"]
+        .iter()
+        .map(|t| table_count(&conn, t))
+        .collect();
+    assert_eq!(counts_before, counts_after, "kho cũ phải giữ nguyên");
+    assert_eq!(content::get_meta(&conn, META_VERSION).unwrap(), old_version);
+    assert!(content::count_words(&conn, 5, true).unwrap() > 0);
+    // Phiên bản mới chưa được ghi nhận nên lần khởi động sau vẫn thử nạp lại.
+    assert!(needs_import(&conn, &paths).unwrap());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn unihan_coverage_on_three_denominators() {
     let (conn, _) = imported();
@@ -149,8 +289,8 @@ fn unihan_coverage_on_three_denominators() {
         let c = cov.iter().find(|c| c.scope == scope).unwrap();
         (c.total, c.covered, c.percent)
     };
-    // 14 kanji, 6 chữ có kVietnamese (学 chỉ có ở dạng 學 nên không tính).
-    assert_eq!(get("all"), (14, 6, 42.9));
+    // 15 kanji, 6 chữ có kVietnamese (学 chỉ có ở dạng 學 nên không tính).
+    assert_eq!(get("all"), (15, 6, 40.0));
     // 13 chữ jōyō (trừ 鬱).
     assert_eq!(get("joyo"), (13, 6, 46.2));
     // Kanji trong từ N5: 学 生 先 休 木 本 霊; có âm: 生 休 木 本.
@@ -174,6 +314,11 @@ fn kanji_view_and_component_map() {
 
     let gaku = content::kanji_view(&conn, "学").unwrap().unwrap();
     assert!(gaku.han_viet.is_empty(), "学 không có âm trong Unihan mẫu");
+
+    // Chữ chỉ có nghĩa tiếng Pháp vẫn vào kho, phần nghĩa tiếng Anh để trống.
+    let gai = content::kanji_view(&conn, "乂").unwrap().unwrap();
+    assert_eq!(gai.on, ["ガイ"]);
+    assert!(gai.meanings.is_empty());
 
     let tree = content::kanji_view(&conn, "木").unwrap().unwrap();
     assert!(tree.as_component_count >= 7);
@@ -204,6 +349,26 @@ fn planner_picks_only_n5_common_words_from_import() {
     let n4 = id(&conn, KIND_WORD, "林|はやし");
     assert!(!picked.contains(&rare));
     assert!(!picked.contains(&n4));
-    // Từ chỉ có kana xếp trước.
-    assert_eq!(picked[0], id(&conn, KIND_WORD, "ある|ある"));
+    // Thứ tự học: từ có chữ Hán theo hạng tần suất của chữ ít gặp nhất (本 10, 先生 43, 学生 63,
+    // 木 317, 休む 642, 木霊 1312); ある (kana) chen ở giữa theo tỉ lệ 1/7, không dồn lên đầu.
+    let order: Vec<i64> = [
+        "本|ほん",
+        "先生|せんせい",
+        "学生|がくせい",
+        "ある|ある",
+        "木|き",
+        "休む|やすむ",
+    ]
+    .iter()
+    .map(|k| id(&conn, KIND_WORD, k))
+    .collect();
+    assert_eq!(picked, order);
+    let reasons = planner::reasons_for(&conn, order[3]).unwrap();
+    assert!(reasons[0].contains("kana"), "{reasons:?}");
+    let reasons = planner::reasons_for(&conn, order[0]).unwrap();
+    assert!(reasons[0].contains("hạng 10"), "{reasons:?}");
+    // Mỗi từ có hai thẻ, kể cả từ chỉ có kana.
+    for item in &picked {
+        assert_eq!(memory::cards_of_item(&conn, *item).unwrap().len(), 2);
+    }
 }

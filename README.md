@@ -24,17 +24,20 @@ docker compose up --build
 
 - Địa chỉ: <http://127.0.0.1:16200>
 - Lần build đầu cần mạng: tải crate Rust, gói npm và dữ liệu gốc (JMdict, KANJIDIC2, KRADFILE, danh sách JLPT, Unihan). Lúc chạy thì không cần mạng.
-- Lần chạy đầu, máy chủ tự chạy migration rồi nạp dữ liệu gốc vào SQLite (xem log: số từ, số kanji, độ phủ Unihan). Lần sau chỉ nạp lại khi dữ liệu gốc đổi phiên bản; nạp lại không đụng thẻ ôn, nhật ký trả lời, trạng thái mục hay nội dung sửa tay.
+- Lần chạy đầu, máy chủ tự chạy migration rồi nạp dữ liệu gốc vào SQLite (xem log: số từ, số kanji, độ phủ Unihan). Lần sau chỉ nạp lại khi dữ liệu gốc đổi phiên bản (hoặc kho chưa có từ N5 thông dụng nào); nạp lại không đụng thẻ ôn, nhật ký trả lời, trạng thái mục hay nội dung sửa tay.
+- Nạp là «tất cả hoặc không»: một nguồn lỗi hay thiếu thì huỷ cả lần nạp, kho giữ nguyên bản hợp lệ trước đó, app vẫn chạy và lần khởi động sau tự thử nạp lại. Lỗi hiện trong log và ở trang «Nguồn dữ liệu».
 - Dữ liệu chạy nằm trong `./data` (gắn vào container ở `/data`): `data/lingora.db` là lịch sử học, đừng xoá.
 - Tên miền `language-learn.localhost` qua proxy local: chưa cấu hình, chưa kiểm tra.
 
-Ghim phiên bản dữ liệu gốc khi build (mặc định lấy bản mới nhất của jmdict-simplified, tag thật ghi ở trang «Nguồn dữ liệu»):
+Dữ liệu gốc được ghim phiên bản ngay trong `Dockerfile` (ARG), nên hai lần build cho cùng dữ liệu:
 
-```sh
-docker compose build --build-arg JMDICT_SIMPLIFIED_TAG=<tag>
-```
+| ARG | Giá trị đang ghim | Nguồn |
+| --- | --- | --- |
+| `JMDICT_SIMPLIFIED_TAG` | `3.6.2+20261201004531` | JMdict (`jmdict-eng`), KANJIDIC2 đủ chữ (`kanjidic2-all`), KRADFILE |
+| `JLPT_REPO` / `JLPT_COMMIT` | `stephenmk/yomitan-jlpt-vocab` @ `b062d4e38c4bdd0950ae1d4ec55f04b176182e03` | danh sách từ JLPT N5–N1 |
+| `UNIHAN_URL` | `https://www.unicode.org/Public/16.0.0/ucd/Unihan.zip` | âm Hán Việt (`kVietnamese`) |
 
-Các ARG khác trong `Dockerfile`: `JLPT_BASE_URL` (thư mục chứa `n5.csv` … `n1.csv`), `UNIHAN_URL`.
+`scripts/fetch-sources.sh` không nhận tag trống hay tên nhánh. Tag, commit và SHA-256 của từng tệp được ghi vào `VERSIONS.txt`; nội dung tệp này đổi thì app nạp lại, và nó hiện ở trang «Nguồn dữ liệu» cùng báo cáo nạp. Muốn lên bản mới: sửa ARG trong `Dockerfile` rồi `docker compose up --build`.
 
 ## Phát triển không dùng Docker
 
@@ -48,18 +51,18 @@ sh scripts/fetch-sources.sh data/sources
 cd server && DATA_DIR=../data cargo run
 
 # Giao diện dev: http://127.0.0.1:16201, gọi API ở cổng 16200
-cd web && npm install && npm run dev
+cd web && npm ci && npm run dev
 ```
 
 ## Kiểm tra
 
 ```sh
-cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd server && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
 cd web && npm ci && npm run build
 docker compose up --build
 ```
 
-`cargo test` dùng SQLite trong bộ nhớ và dữ liệu mẫu viết tay ở `server/tests/fixtures/` (không cần mạng).
+`server/Cargo.lock` và `web/package-lock.json` được commit; Docker build bằng `cargo build --locked` và `npm ci`. `cargo test` dùng SQLite trong bộ nhớ và dữ liệu mẫu viết tay ở `server/tests/fixtures/` (không cần mạng).
 
 ## Cổng
 

@@ -5,7 +5,9 @@
 use std::fmt;
 use std::marker::PhantomData;
 
-use serde::de::{self, DeserializeOwned, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::de::{
+    self, DeserializeOwned, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor,
+};
 
 /// Gọi `f` cho từng phần tử của mảng `field` trong object gốc. Các khoá khác được bỏ qua.
 /// Trả về `false` nếu object không có khoá `field`. `f` trả lỗi thì dừng đọc.
