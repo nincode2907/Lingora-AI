@@ -4,6 +4,7 @@
 //! Module khác chỉ đọc nội dung qua các hàm công khai ở đây.
 
 pub mod coverage;
+pub mod fingerprint;
 pub mod import;
 mod import_jlpt;
 mod import_jmdict;
@@ -236,11 +237,9 @@ pub fn is_retired(conn: &Connection, id: i64) -> Result<bool> {
 /// Loại của mục (`word`, `kanji`, `component`), `None` nếu không có mục.
 pub fn kind_of(conn: &Connection, id: i64) -> Result<Option<String>> {
     Ok(conn
-        .query_row(
-            "SELECT kind FROM knowledge_item WHERE id = ?1",
-            [id],
-            |r| r.get(0),
-        )
+        .query_row("SELECT kind FROM knowledge_item WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
         .optional()?)
 }
 
@@ -302,6 +301,11 @@ pub fn set_meta(conn: &Connection, key: &str, value: &str, now: &str) -> Result<
          ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
         params![key, value, now],
     )?;
+    Ok(())
+}
+
+pub fn delete_meta(conn: &Connection, key: &str) -> Result<()> {
+    conn.execute("DELETE FROM content_meta WHERE key = ?1", [key])?;
     Ok(())
 }
 

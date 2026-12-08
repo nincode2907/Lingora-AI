@@ -24,7 +24,7 @@ docker compose up --build
 
 - Địa chỉ: <http://127.0.0.1:16200>
 - Lần build đầu cần mạng: tải crate Rust, gói npm và dữ liệu gốc (JMdict, KANJIDIC2, KRADFILE, danh sách JLPT, Unihan). Lúc chạy thì không cần mạng.
-- Lần chạy đầu, máy chủ tự chạy migration rồi nạp dữ liệu gốc vào SQLite (xem log: số từ, số kanji, độ phủ Unihan). Lần sau chỉ nạp lại khi dữ liệu gốc đổi phiên bản (hoặc kho chưa có từ N5 thông dụng nào); nạp lại không đụng thẻ ôn, nhật ký trả lời, trạng thái mục hay nội dung sửa tay.
+- Lần chạy đầu, máy chủ tự chạy migration rồi nạp dữ liệu gốc vào SQLite (xem log: số từ, số kanji, độ phủ Unihan). Lần sau chỉ nạp lại khi dữ liệu gốc đổi phiên bản, khi bộ nạp đổi bản (`IMPORTER_REVISION`, so riêng, kể cả khi thư mục nguồn không có `VERSIONS.txt`), hoặc khi kho chưa có từ N5 thông dụng nào; nạp lại không đụng thẻ ôn, nhật ký trả lời, trạng thái mục hay nội dung sửa tay.
 - Nạp là «tất cả hoặc không»: một nguồn lỗi hay thiếu thì huỷ cả lần nạp, kho giữ nguyên bản hợp lệ trước đó, app vẫn chạy và lần khởi động sau tự thử nạp lại. Lỗi hiện trong log và ở trang «Nguồn dữ liệu».
 - Dữ liệu chạy nằm trong `./data` (gắn vào container ở `/data`): `data/lingora.db` là lịch sử học, đừng xoá.
 - Tên miền `language-learn.localhost` qua proxy local: chưa cấu hình, chưa kiểm tra.
@@ -37,7 +37,7 @@ Dữ liệu gốc được ghim phiên bản ngay trong `Dockerfile` (ARG), nên
 | `JLPT_REPO` / `JLPT_COMMIT` | `stephenmk/yomitan-jlpt-vocab` @ `b062d4e38c4bdd0950ae1d4ec55f04b176182e03` | danh sách từ JLPT N5–N1 |
 | `UNIHAN_URL` | `https://www.unicode.org/Public/16.0.0/ucd/Unihan.zip` | âm Hán Việt (`kVietnamese`) |
 
-`scripts/fetch-sources.sh` không nhận tag trống hay tên nhánh. Tag, commit và SHA-256 của từng tệp được ghi vào `VERSIONS.txt`; nội dung tệp này đổi thì app nạp lại, và nó hiện ở trang «Nguồn dữ liệu» cùng báo cáo nạp. Muốn lên bản mới: sửa ARG trong `Dockerfile` rồi `docker compose up --build`.
+`scripts/fetch-sources.sh` không nhận tag trống hay tên nhánh. Script tải vào một thư mục tạm cạnh thư mục đích, kiểm từng tệp, ghi tag, commit và SHA-256 của từng tệp vào `VERSIONS.txt`, rồi mới thay thư mục đích; mất mạng giữa chừng thì bộ nguồn cũ còn nguyên. Nội dung `VERSIONS.txt` đổi thì app nạp lại; trước khi nạp, máy chủ tính lại SHA-256 và huỷ lần nạp nếu thiếu tệp, thừa tệp hay sai dấu (kho giữ nguyên). `VERSIONS.txt` hiện ở trang «Nguồn dữ liệu» cùng báo cáo nạp. Muốn lên bản mới: sửa ARG trong `Dockerfile` rồi `docker compose up --build`.
 
 ## Phát triển không dùng Docker
 

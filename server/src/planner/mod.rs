@@ -418,8 +418,7 @@ mod tests {
         let cards_before = memory::cards_of_item(&conn, wrong).unwrap();
 
         let keep = HashSet::from([kept]);
-        let n = content::retire_missing(&conn, LANG_JA, KIND_WORD, &keep, &db::ts(t0()))
-            .unwrap();
+        let n = content::retire_missing(&conn, LANG_JA, KIND_WORD, &keep, &db::ts(t0())).unwrap();
         assert_eq!(n, 1);
         assert!(content::is_retired(&conn, wrong).unwrap());
 

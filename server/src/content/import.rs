@@ -3,6 +3,9 @@
 //! Thứ tự: KANJIDIC2 (kanji) → KRADFILE (thành phần, liên kết kanji → thành phần) → Unihan
 //! (âm Hán Việt) → danh sách JLPT đối chiếu JMdict (từ, liên kết từ → kanji) → xếp thứ tự từ.
 //!
+//! Trước khi nạp, đối chiếu SHA-256 của từng tệp với `VERSIONS.txt` (xem [`fingerprint`]): bộ
+//! nguồn tải dở hoặc lẫn tệp cũ thì không nạp.
+//!
 //! Nạp là «tất cả hoặc không»: mọi nguồn nạp trong một giao dịch; chỉ cần một nguồn lỗi hoặc thiếu
 //! phần bắt buộc thì huỷ cả giao dịch, kho giữ nguyên bản hợp lệ trước đó và phiên bản nguồn không
 //! được ghi, nên lần khởi động sau sẽ nạp lại. Báo cáo của lần thất bại được lưu riêng để xem.
@@ -22,6 +25,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::coverage::{self, FIELD_UNIHAN};
+use super::fingerprint;
 use super::import_jlpt::{self, Index, Outcome, Wanted};
 use super::import_jmdict::{self, JmWord};
 use super::import_kanjidic::{self, KdChar};
@@ -29,20 +33,26 @@ use super::import_kradfile::{display_component, KradRoot};
 use super::import_unihan;
 use super::json_stream::for_each_in_array;
 use super::{
-    add_link, count_items, count_words, get_meta, ids_by_key, is_kanji, retire_missing, set_meta,
-    set_source_field, upsert_item, ItemSpec, FIELD_KANJI_RANK, KIND_COMPONENT, KIND_KANJI,
-    KIND_WORD, LANG_JA, LINK_COMPONENT, LINK_KANJI_IN_WORD, NO_FREQ_RANK,
+    add_link, count_items, count_words, delete_meta, get_meta, ids_by_key, is_kanji,
+    retire_missing, set_meta, set_source_field, upsert_item, ItemSpec, FIELD_KANJI_RANK,
+    KIND_COMPONENT, KIND_KANJI, KIND_WORD, LANG_JA, LINK_COMPONENT, LINK_KANJI_IN_WORD,
+    NO_FREQ_RANK,
 };
 use crate::db;
 
 /// Báo cáo của lần nạp thành công gần nhất.
 pub const META_REPORT: &str = "import_report";
 /// Dấu của lần nạp thành công gần nhất: bản bộ nạp kèm nội dung `VERSIONS.txt` (xem [`stamp`]).
+/// Không có khi lần nạp đó không có `VERSIONS.txt`.
 pub const META_VERSION: &str = "sources_version";
+/// Bản bộ nạp ([`IMPORTER_REVISION`]) của lần nạp thành công gần nhất, lưu riêng để so được cả
+/// khi thư mục nguồn không có `VERSIONS.txt`.
+pub const META_IMPORTER: &str = "importer_revision";
 /// Bản của bộ nạp. Tăng số này khi đổi cách nạp (đối chiếu, xếp thứ tự, đánh dấu mục…) để kho
 /// tạo bằng bộ nạp cũ được nạp lại một lần, kể cả khi dữ liệu gốc không đổi.
 /// - 1, 2: ticket #30 vòng 1–2 (chưa ghi số này).
-/// - 3: kiểm đủ năm cấp JLPT; đánh dấu từ không còn trong danh sách đã đối chiếu.
+/// - 3: kiểm đủ năm cấp JLPT; đánh dấu từ không còn trong danh sách đã đối chiếu. Từ vòng 4 số
+///   này được lưu riêng ở [`META_IMPORTER`]; kho của vòng 3 chỉ có nó ở dòng đầu [`META_VERSION`].
 pub const IMPORTER_REVISION: u32 = 3;
 /// Năm cấp JLPT phải có trong mỗi lần nạp (N5 … N1).
 pub const JLPT_LEVELS: [i64; 5] = [5, 4, 3, 2, 1];
@@ -51,6 +61,19 @@ pub const META_LAST_FAILURE: &str = "import_last_failure";
 
 /// Số ví dụ dòng không khớp hoặc mơ hồ giữ lại cho mỗi cấp.
 const MAX_EXAMPLES: usize = 15;
+/// Tệp mà một bộ nguồn có dấu vân tay bắt buộc phải liệt kê (ngoài ra phải có ít nhất một tệp
+/// trong `unihan/`).
+const REQUIRED_FILES: [&str; 8] = [
+    "jmdict-eng.json",
+    "kanjidic2-all.json",
+    "kradfile.json",
+    "jlpt/n5.csv",
+    "jlpt/n4.csv",
+    "jlpt/n3.csv",
+    "jlpt/n2.csv",
+    "jlpt/n1.csv",
+];
+const VERSIONS_FILE: &str = "VERSIONS.txt";
 
 /// Vị trí các tệp dữ liệu gốc (tên tệp do `scripts/fetch-sources.sh` đặt).
 #[derive(Debug, Clone)]
@@ -78,7 +101,7 @@ impl SourcePaths {
         self.dir.join("unihan")
     }
     pub fn versions_file(&self) -> PathBuf {
-        self.dir.join("VERSIONS.txt")
+        self.dir.join(VERSIONS_FILE)
     }
     /// Nội dung `VERSIONS.txt`: ghi URL và phiên bản của từng nguồn đã tải.
     pub fn version(&self) -> Option<String> {
@@ -108,6 +131,8 @@ pub struct LevelStats {
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct ImportReport {
     pub sources_version: Option<String>,
+    /// Số tệp đã đối chiếu đúng SHA-256 với `VERSIONS.txt` (0 khi thư mục nguồn không có tệp đó).
+    pub fingerprints_checked: usize,
     pub started_at: String,
     pub finished_at: String,
     pub kanji: usize,
@@ -157,19 +182,91 @@ pub fn stamp(paths: &SourcePaths) -> Option<String> {
         .map(|v| format!("importer {IMPORTER_REVISION}\n{v}"))
 }
 
-/// Cần nạp khi kho còn trống (không có kanji, hoặc không có từ N5 thông dụng nào để ôn), hoặc khi
-/// dấu hiện tại (bản bộ nạp + `VERSIONS.txt`) khác dấu của lần nạp thành công gần nhất. Kho tạo
-/// bằng bộ nạp cũ (dấu chỉ có `VERSIONS.txt`, hoặc số bản khác) vì vậy được nạp lại một lần.
+/// Bản bộ nạp của lần nạp thành công gần nhất: lấy ở [`META_IMPORTER`]; kho của vòng 3 thì lấy ở
+/// dòng đầu `importer N` của [`META_VERSION`]; kho cũ hơn không có số này.
+pub fn stored_importer_revision(conn: &Connection) -> Result<Option<u32>> {
+    if let Some(v) = get_meta(conn, META_IMPORTER)? {
+        return Ok(v.trim().parse().ok());
+    }
+    Ok(get_meta(conn, META_VERSION)?.and_then(|s| {
+        s.lines()
+            .next()?
+            .strip_prefix("importer ")?
+            .trim()
+            .parse()
+            .ok()
+    }))
+}
+
+/// Cần nạp (khi có thư mục nguồn) nếu:
+/// - kho còn trống (không có kanji, hoặc không có từ N5 thông dụng nào để ôn);
+/// - bản bộ nạp của lần nạp gần nhất khác [`IMPORTER_REVISION`], xét riêng, không phụ thuộc
+///   `VERSIONS.txt` (kho tạo bằng bộ nạp cũ được nạp lại một lần, kể cả khi thiếu tệp đó);
+/// - dấu hiện tại ([`stamp`]) khác dấu đã lưu, kể cả khi `VERSIONS.txt` vừa xuất hiện hay vừa mất.
 pub fn needs_import(conn: &Connection, paths: &SourcePaths) -> Result<bool> {
     if !paths.dir.is_dir() {
         return Ok(false);
     }
     let incomplete = count_items(conn, KIND_KANJI)? == 0 || count_words(conn, 5, true)? == 0;
-    if incomplete {
+    if incomplete || stored_importer_revision(conn)? != Some(IMPORTER_REVISION) {
         return Ok(true);
     }
-    let current = stamp(paths);
-    Ok(current.is_some() && get_meta(conn, META_VERSION)? != current)
+    Ok(get_meta(conn, META_VERSION)? != stamp(paths))
+}
+
+/// Đối chiếu bộ nguồn với dấu vân tay trong `VERSIONS.txt`. Trả về số tệp khớp, hoặc danh sách
+/// vấn đề. Không có `VERSIONS.txt` (bộ nguồn tự đặt tay) thì không có gì để đối chiếu: trả 0.
+/// Có `VERSIONS.txt` thì phải đủ: có dấu cho mọi tệp bắt buộc, mọi tệp trong thư mục (trừ tệp ẩn)
+/// đều có dấu, và mọi dấu đều khớp. `VERSIONS.txt` không có dòng `sha256:` nào (script bị ngắt
+/// giữa chừng, hoặc do script cũ ghi) cũng tính là không đủ.
+pub fn verify_fingerprints(paths: &SourcePaths) -> std::result::Result<usize, Vec<String>> {
+    let Some(text) = paths.version() else {
+        return Ok(0);
+    };
+    let listed = fingerprint::parse_lines(&text).map_err(|e| vec![format!("{e:#}")])?;
+    if listed.is_empty() {
+        return Err(vec![format!(
+            "{VERSIONS_FILE} không có dòng {} nào: bộ nguồn chưa tải xong hoặc do script cũ ghi",
+            fingerprint::LINE_PREFIX
+        )]);
+    }
+    let mut problems = Vec::new();
+    for req in REQUIRED_FILES {
+        if !listed.contains_key(req) {
+            problems.push(format!("{VERSIONS_FILE} thiếu dấu của {req}"));
+        }
+    }
+    if !listed.keys().any(|p| p.starts_with("unihan/")) {
+        problems.push(format!("{VERSIONS_FILE} thiếu dấu của tệp Unihan nào"));
+    }
+    let present = match fingerprint::list_files(&paths.dir, VERSIONS_FILE) {
+        Ok(files) => files,
+        Err(e) => return Err(vec![format!("{e:#}")]),
+    };
+    for file in &present {
+        if !listed.contains_key(file) {
+            problems.push(format!("tệp {file} không có trong {VERSIONS_FILE}"));
+        }
+    }
+    let mut matched = 0;
+    for (file, want) in &listed {
+        if !present.contains(file) {
+            problems.push(format!("thiếu tệp {file} (có dấu trong {VERSIONS_FILE})"));
+            continue;
+        }
+        match fingerprint::sha256_file(&paths.dir.join(file)) {
+            Ok(got) if &got == want => matched += 1,
+            Ok(_) => problems.push(format!(
+                "tệp {file} khác SHA-256 ghi trong {VERSIONS_FILE} (tải dở hoặc lẫn bản khác)"
+            )),
+            Err(e) => problems.push(format!("{e:#}")),
+        }
+    }
+    if problems.is_empty() {
+        Ok(matched)
+    } else {
+        Err(problems)
+    }
 }
 
 /// Các phần bắt buộc mà một lần nạp phải có; thiếu phần nào thì coi là thất bại.
@@ -196,14 +293,16 @@ fn missing_parts(rep: &ImportReport) -> Vec<String> {
         if listed == 0 {
             out.push(format!("JLPT N{level}: danh sách không có dòng nào"));
         } else if matched == 0 {
-            out.push(format!("JLPT N{level}: không dòng nào khớp JMdict ({listed} dòng)"));
+            out.push(format!(
+                "JLPT N{level}: không dòng nào khớp JMdict ({listed} dòng)"
+            ));
         }
     }
     out
 }
 
-/// Nạp mọi nguồn trong một giao dịch. Chỉ ghi nhận (commit, lưu phiên bản) khi mọi nguồn nạp đủ;
-/// nếu không, huỷ giao dịch, lưu báo cáo thất bại vào [`META_LAST_FAILURE`] và trả lỗi
+/// Nạp mọi nguồn trong một giao dịch. Chỉ ghi nhận (commit, lưu phiên bản) khi dấu vân tay khớp
+/// ([`verify_fingerprints`]) và mọi nguồn nạp đủ; nếu không, huỷ giao dịch, lưu báo cáo thất bại vào [`META_LAST_FAILURE`] và trả lỗi
 /// [`ImportFailed`].
 pub fn import_all(
     conn: &mut Connection,
@@ -215,6 +314,17 @@ pub fn import_all(
         sources_version: paths.version(),
         started_at: now_s.clone(),
         ..Default::default()
+    };
+    // Vẫn chạy các bước nạp khi dấu vân tay sai (rồi huỷ), để báo cáo thất bại đủ mọi vấn đề.
+    let fingerprint_errors: Vec<String> = match verify_fingerprints(paths) {
+        Ok(n) => {
+            rep.fingerprints_checked = n;
+            Vec::new()
+        }
+        Err(problems) => problems
+            .into_iter()
+            .map(|p| format!("Dấu vân tay: {p}"))
+            .collect(),
     };
     let tx = conn.transaction()?;
 
@@ -243,6 +353,7 @@ pub fn import_all(
     if rep.errors.is_empty() {
         rep.errors = missing_parts(&rep);
     }
+    rep.errors.splice(0..0, fingerprint_errors);
     rep.finished_at = db::ts(Utc::now());
 
     if !rep.errors.is_empty() {
@@ -260,13 +371,12 @@ pub fn import_all(
     }
 
     set_meta(&tx, META_REPORT, &serde_json::to_string(&rep)?, &now_s)?;
-    if let Some(v) = stamp(paths) {
-        set_meta(&tx, META_VERSION, &v, &now_s)?;
+    match stamp(paths) {
+        Some(v) => set_meta(&tx, META_VERSION, &v, &now_s)?,
+        None => delete_meta(&tx, META_VERSION)?,
     }
-    tx.execute(
-        "DELETE FROM content_meta WHERE key = ?1",
-        [META_LAST_FAILURE],
-    )?;
+    set_meta(&tx, META_IMPORTER, &IMPORTER_REVISION.to_string(), &now_s)?;
+    delete_meta(&tx, META_LAST_FAILURE)?;
     tx.commit()?;
 
     let cov = coverage::coverage_for_field(conn, FIELD_UNIHAN)?;
@@ -559,8 +669,9 @@ fn words_step(
 /// (id, vị trí trong danh sách) cho từ chỉ có kana.
 type LevelWords = (Vec<(i64, usize, i64)>, Vec<(i64, usize)>);
 
-/// Xếp thứ tự học trong từng cấp JLPT (tiêu chí thay cho «tần suất từ của JMdict», vì bản JSON
-/// của jmdict-simplified không có hạng tần suất từ):
+/// Xếp thứ tự học trong từng cấp JLPT. Quy tắc đã chốt thay cho «tần suất từ của JMdict» (ticket
+/// #30, ý 16#2; lý do ở `docs/architecture.md`, mục «Dữ liệu Mốc 1»): bản JSON đã ghim của
+/// jmdict-simplified không có nhãn tần suất từ, nên dùng hạng tần suất chữ của KANJIDIC2:
 /// - từ có chữ Hán: theo hạng tần suất KANJIDIC2 của chữ Hán ít gặp nhất trong từ (chữ không có
 ///   hạng tính là [`NO_FREQ_RANK`]), cùng hạng thì theo thứ tự danh sách JLPT;
 /// - từ chỉ có kana: giữ thứ tự danh sách JLPT và chèn xen đều giữa các từ có chữ Hán theo tỉ lệ

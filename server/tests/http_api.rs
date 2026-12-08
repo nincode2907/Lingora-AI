@@ -212,6 +212,9 @@ async fn retired_word_leaves_queue_and_rejects_answers() {
     assert_eq!(out["code"], "item_retired");
     let conn = shared.lock().unwrap();
     assert_eq!(memory::log_count(&conn).unwrap(), 0);
-    assert_eq!(memory::get_card(&conn, card_id).unwrap().unwrap(), card_before);
+    assert_eq!(
+        memory::get_card(&conn, card_id).unwrap().unwrap(),
+        card_before
+    );
     assert_eq!(memory::cards_of_item(&conn, word).unwrap().len(), 2);
 }

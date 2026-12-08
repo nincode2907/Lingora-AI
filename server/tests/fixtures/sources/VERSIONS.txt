@@ -1,1 +1,11 @@
 fixture-3: dữ liệu mẫu viết tay cho test, đủ năm cấp JLPT (số mục JMdict 91000xx là số giả)
+# Dòng sha256 do lệnh trong scripts/fetch-sources.sh tính; sửa tệp mẫu nào thì tính lại.
+sha256: 8c36ef68bf3dac9bc7d74e9188a9e7afd5a88b2bfcd8f7f96702f3fcb60aa79c  ./jlpt/n1.csv
+sha256: 0f9792e9997f5cb6975419a9f7640cbe85ec16f3ea8c18a553e92530100d5686  ./jlpt/n2.csv
+sha256: 3d6700c8b3876b38889768b94bd0c0cae0efb48369c37ef13a8b50b9a96b8b19  ./jlpt/n3.csv
+sha256: 670896bb22dd0205ceb0c711455fe645eb85d938cc4fa45cce94ab30718e9748  ./jlpt/n4.csv
+sha256: ad75fb1ce09ad75b1e1f297914c28f2f0ec9461bdfda62ce612141d3c76a51d2  ./jlpt/n5.csv
+sha256: 30fff8ea188f0523976db0217d4ebaac6812a6d7e7d4124e3cda5a9593e4d17a  ./jmdict-eng.json
+sha256: c2ff83a16210edb70f568a91be620acc95a56441ac563c07b643f6f15fb3f783  ./kanjidic2-all.json
+sha256: 96a5de1037f43a1c4c2a641a222819f84b1fc2779c68dcda3fba8a2bbc08b60d  ./kradfile.json
+sha256: 56827af0a6cfc815b6dbda31f2ef4c4756a8f8d0ad4fea9e912ba2b6b400d958  ./unihan/Unihan_Readings.txt
