@@ -1,0 +1,79 @@
+{
+  "version": "fixture",
+  "languages": ["eng"],
+  "commonOnly": false,
+  "dictDate": "2026-01-01",
+  "dictRevisions": [],
+  "tags": { "n": "noun (common) (futsuumeishi)", "v5m": "Godan verb with 'mu' ending" },
+  "words": [
+    {
+      "id": "9100001",
+      "kanji": [{ "common": true, "text": "学生", "tags": [] }],
+      "kana": [{ "common": true, "text": "がくせい", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [
+        {
+          "partOfSpeech": ["n"], "appliesToKanji": ["*"], "appliesToKana": ["*"],
+          "related": [], "antonym": [], "field": [], "dialect": [], "misc": [], "info": [], "languageSource": [],
+          "gloss": [{ "lang": "eng", "gender": null, "type": null, "text": "student" }]
+        }
+      ]
+    },
+    {
+      "id": "9100002",
+      "kanji": [{ "common": true, "text": "先生", "tags": [] }],
+      "kana": [{ "common": true, "text": "せんせい", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [
+        { "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "teacher" }, { "lang": "eng", "text": "master" }] },
+        { "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "doctor" }] }
+      ]
+    },
+    {
+      "id": "9100003",
+      "kanji": [{ "common": true, "text": "休む", "tags": [] }],
+      "kana": [{ "common": true, "text": "やすむ", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "to rest" }] }]
+    },
+    {
+      "id": "9100004",
+      "kanji": [{ "common": true, "text": "木", "tags": [] }],
+      "kana": [{ "common": true, "text": "き", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "tree" }] }]
+    },
+    {
+      "id": "9100005",
+      "kanji": [{ "common": true, "text": "本", "tags": [] }],
+      "kana": [{ "common": true, "text": "ほん", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "book" }] }]
+    },
+    {
+      "id": "9100006",
+      "kanji": [{ "common": false, "text": "有る", "tags": [] }, { "common": false, "text": "在る", "tags": [] }],
+      "kana": [{ "common": true, "text": "ある", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "to be" }, { "lang": "eng", "text": "to exist" }] }]
+    },
+    {
+      "id": "9100007",
+      "kanji": [{ "common": false, "text": "木霊", "tags": [] }],
+      "kana": [{ "common": false, "text": "こだま", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "echo" }] }]
+    },
+    {
+      "id": "9100008",
+      "kanji": [{ "common": true, "text": "林", "tags": [] }],
+      "kana": [{ "common": true, "text": "はやし", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "woods" }] }]
+    },
+    {
+      "id": "9100009",
+      "kanji": [{ "common": true, "text": "会う", "tags": [] }],
+      "kana": [{ "common": true, "text": "あう", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "to meet" }] }]
+    },
+    {
+      "id": "9100010",
+      "kanji": [{ "common": true, "text": "合う", "tags": [] }],
+      "kana": [{ "common": true, "text": "あう", "tags": [], "appliesToKanji": ["*"] }],
+      "sense": [{ "appliesToKanji": ["*"], "appliesToKana": ["*"], "gloss": [{ "lang": "eng", "text": "to match" }] }]
+    }
+  ]
+}

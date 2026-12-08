@@ -4,7 +4,7 @@
 
 Web app chạy Docker để học từ vựng, kanji và ngữ pháp tiếng Nhật: ôn ngắt quãng (FSRS), AI soạn bài và sinh bài tập qua codex-server. Một người dùng, chạy local, dùng được trên điện thoại như PWA.
 
-Trạng thái: mới dựng nền, chưa có mã nguồn. Xem `docs/plan.md` để biết các mốc.
+Trạng thái: đang làm Mốc 1 (khung app, kho kiến thức có liên kết, ôn từ N5 bằng thẻ lật, màn hình kanji và bản đồ thành phần). Xem `docs/plan.md` để biết các mốc.
 
 ## Tài liệu
 
@@ -15,27 +15,93 @@ Trạng thái: mới dựng nền, chưa có mã nguồn. Xem `docs/plan.md` đ�
 - `AGENTS.md`: luật làm việc cho AI trong repo này, gồm bảng tên thương hiệu.
 - `assets/brand/`: logo, favicon, icon PWA và `brand.json` (tên, slogan, màu).
 
-## Chạy local
-
-Chưa chạy được: `compose.yaml` cần `Dockerfile`, sẽ có ở mốc 1. Khi có:
+## Chạy bằng Docker
 
 ```sh
 cp .env.example .env
 docker compose up --build
 ```
 
-- Địa chỉ trực tiếp: <http://127.0.0.1:16200>
+- Địa chỉ: <http://127.0.0.1:16200>
+- Lần build đầu cần mạng: tải crate Rust, gói npm và dữ liệu gốc (JMdict, KANJIDIC2, KRADFILE, danh sách JLPT, Unihan). Lúc chạy thì không cần mạng.
+- Lần chạy đầu, máy chủ tự chạy migration rồi nạp dữ liệu gốc vào SQLite (xem log: số từ, số kanji, độ phủ Unihan). Lần sau chỉ nạp lại khi dữ liệu gốc đổi phiên bản; nạp lại không đụng thẻ ôn, nhật ký trả lời, trạng thái mục hay nội dung sửa tay.
+- Dữ liệu chạy nằm trong `./data` (gắn vào container ở `/data`): `data/lingora.db` là lịch sử học, đừng xoá.
 - Tên miền `language-learn.localhost` qua proxy local: chưa cấu hình, chưa kiểm tra.
-- Dữ liệu (SQLite, bộ dữ liệu gốc) nằm trong `./data`, gắn vào container ở `/data`.
+
+Ghim phiên bản dữ liệu gốc khi build (mặc định lấy bản mới nhất của jmdict-simplified, tag thật ghi ở trang «Nguồn dữ liệu»):
+
+```sh
+docker compose build --build-arg JMDICT_SIMPLIFIED_TAG=<tag>
+```
+
+Các ARG khác trong `Dockerfile`: `JLPT_BASE_URL` (thư mục chứa `n5.csv` … `n1.csv`), `UNIHAN_URL`.
+
+## Phát triển không dùng Docker
+
+Cần Rust (stable) và Node.js 22.
+
+```sh
+# Dữ liệu gốc (một lần; cần curl và unzip)
+sh scripts/fetch-sources.sh data/sources
+
+# Máy chủ: http://127.0.0.1:16200 (đọc data/sources, ghi data/lingora.db)
+cd server && DATA_DIR=../data cargo run
+
+# Giao diện dev: http://127.0.0.1:16201, gọi API ở cổng 16200
+cd web && npm install && npm run dev
+```
+
+## Kiểm tra
+
+```sh
+cd server && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd web && npm ci && npm run build
+docker compose up --build
+```
+
+`cargo test` dùng SQLite trong bộ nhớ và dữ liệu mẫu viết tay ở `server/tests/fixtures/` (không cần mạng).
 
 ## Cổng
 
-Khối cổng do Dev Hub cấp: 16200–16299. Web dùng 16200 (`APP_PORT`), chỉ mở trên `127.0.0.1`. Bảng đầy đủ ở `docs/architecture.md`.
+Khối cổng do Dev Hub cấp: 16200–16299. Web dùng 16200 (`APP_PORT`), chỉ mở trên `127.0.0.1`. Máy chủ dev của giao diện dùng 16201. Bảng đầy đủ ở `docs/architecture.md`.
 
-## Điện thoại qua Tailscale
+## Điện thoại qua Tailscale Serve
 
-Điện thoại vào app bằng Tailscale Serve (HTTPS trong mạng Tailscale, không mở ra internet). Hướng dẫn từng bước sẽ viết ở mốc 1, sau khi app chạy được.
+Điện thoại vào app bằng Tailscale Serve: HTTPS trong mạng Tailscale (tailnet), không mở ra internet. Cần máy tính và điện thoại cùng đăng nhập một tailnet, và tailnet đã bật HTTPS (MagicDNS + HTTPS certificates trong trang quản trị Tailscale).
+
+1. Chạy app: `docker compose up -d --build`, mở thử <http://127.0.0.1:16200> trên máy tính.
+2. Xem cấu hình Serve đang có, để không ghi đè dịch vụ khác trên cùng máy:
+
+   ```sh
+   tailscale serve status
+   ```
+
+3. Mở một cổng HTTPS trỏ vào app. Cú pháp dưới là của Tailscale bản mới; cổng HTTPS nào được phép thì kiểm bằng `tailscale serve --help` trên máy của sếp:
+
+   ```sh
+   tailscale serve --bg --https=16200 http://127.0.0.1:16200
+   ```
+
+4. Trên điện thoại (đã bật Tailscale), mở `https://<tên-máy>.<tên-tailnet>.ts.net:16200`. Tên đầy đủ xem bằng `tailscale status` hoặc trong trang quản trị.
+5. Cài như app:
+   - Android (Chrome): menu ⋮ → «Thêm vào màn hình chính» / «Cài đặt ứng dụng».
+   - iPhone (Safari): nút Chia sẻ → «Thêm vào MH chính».
+6. Tắt khi không dùng: `tailscale serve --https=16200 off`.
+
+Chưa kiểm trong lab: bước 3–5 cần máy có Tailscale và điện thoại thật.
 
 ## Biến môi trường
 
-Xem `.env.example`. `CODEX_SERVER_URL` để trống cho tới mốc 2.
+Xem `.env.example`. `CODEX_SERVER_URL` để trống cho tới mốc 2. Bên trong container còn có `DATA_DIR`, `SOURCES_DIR`, `WEB_DIR`, `BIND_ADDR` (đặt sẵn trong `Dockerfile`).
+
+## Dữ liệu gốc và ghi công
+
+| Nguồn | Dùng cho | Giấy phép |
+| --- | --- | --- |
+| JMdict (EDRDG), bản JSON của [jmdict-simplified](https://github.com/scriptin/jmdict-simplified) | Từ, cách đọc, nghĩa tiếng Anh, cờ thông dụng | EDRDG, Creative Commons Attribution-ShareAlike |
+| KANJIDIC2 (EDRDG) | Âm On, Kun, nghĩa, số nét, lớp, tần suất | EDRDG, như trên |
+| KRADFILE (EDRDG) | Thành phần cấu tạo kanji | EDRDG, như trên |
+| Danh sách JLPT của Jonathan Waller, bản có số mục JMdict từ [yomitan-jlpt-vocab](https://github.com/stephenmk/yomitan-jlpt-vocab) | Cấp độ từ | Không chính thức; điều khoản cần kiểm lại |
+| [Unihan](https://www.unicode.org/charts/unihan.html) (Unicode) | Âm Hán Việt (`kVietnamese`) | Giấy phép Unicode |
+
+Trong app, trang «Nguồn dữ liệu» ghi công các nguồn trên và hiện độ phủ Unihan.

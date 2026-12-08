@@ -1,0 +1,418 @@
+//! `memory`: lịch FSRS của từng thẻ ôn và nhật ký lượt trả lời.
+//!
+//! Bảng của module này: `review_card`, `review_log` (chỉ thêm, trigger chặn sửa và xoá).
+//! FSRS chỉ trả lời «khi nào ôn lại»; «học gì tiếp» là việc của `planner`.
+
+mod scheduler;
+
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+use crate::db;
+
+/// Kỹ năng của một thẻ ôn. Mốc 1 có hai kỹ năng cho từ vựng; «nhìn nghĩa nhớ từ» để Mốc 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Skill {
+    /// Hiểu nghĩa: nhìn từ (kèm cách đọc), nhớ nghĩa.
+    Meaning,
+    /// Đọc được: nhìn chữ viết, nhớ cách đọc.
+    Reading,
+}
+
+impl Skill {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Skill::Meaning => "meaning",
+            Skill::Reading => "reading",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "meaning" => Some(Skill::Meaning),
+            "reading" => Some(Skill::Reading),
+            _ => None,
+        }
+    }
+}
+
+/// Mức đánh giá một lượt trả lời (4 mức của FSRS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grade {
+    Again,
+    Hard,
+    Good,
+    Easy,
+}
+
+impl Grade {
+    /// 1 Quên, 2 Khó, 3 Được, 4 Dễ (giá trị lưu trong `review_log.rating`).
+    pub fn value(self) -> i64 {
+        match self {
+            Grade::Again => 1,
+            Grade::Hard => 2,
+            Grade::Good => 3,
+            Grade::Easy => 4,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardRow {
+    pub id: i64,
+    pub item_id: i64,
+    pub skill: String,
+    pub due: DateTime<Utc>,
+    pub stability: f64,
+    pub difficulty: f64,
+    pub elapsed_days: i64,
+    pub scheduled_days: i64,
+    pub reps: i64,
+    pub lapses: i64,
+    /// new, learning, review, relearning.
+    pub state: String,
+    pub last_review: Option<DateTime<Utc>>,
+}
+
+const CARD_COLUMNS: &str = "id, item_id, skill, due, stability, difficulty, elapsed_days, \
+                            scheduled_days, reps, lapses, state, last_review";
+
+fn read_card(r: &Row<'_>) -> rusqlite::Result<CardRow> {
+    Ok(CardRow {
+        id: r.get(0)?,
+        item_id: r.get(1)?,
+        skill: r.get(2)?,
+        due: db::ts_col(r, 3)?,
+        stability: r.get(4)?,
+        difficulty: r.get(5)?,
+        elapsed_days: r.get(6)?,
+        scheduled_days: r.get(7)?,
+        reps: r.get(8)?,
+        lapses: r.get(9)?,
+        state: r.get(10)?,
+        last_review: db::ts_col_opt(r, 11)?,
+    })
+}
+
+/// Tạo thẻ (nếu chưa có) cho một kỹ năng của mục; thẻ mới đến hạn ngay. Trả về id thẻ.
+pub fn ensure_card(
+    conn: &Connection,
+    item_id: i64,
+    skill: Skill,
+    now: DateTime<Utc>,
+) -> Result<i64> {
+    let now_s = db::ts(now);
+    conn.execute(
+        "INSERT INTO review_card (item_id, skill, due, state, created_at)
+         VALUES (?1, ?2, ?3, 'new', ?3)
+         ON CONFLICT (item_id, skill) DO NOTHING",
+        params![item_id, skill.as_str(), now_s],
+    )?;
+    Ok(conn.query_row(
+        "SELECT id FROM review_card WHERE item_id = ?1 AND skill = ?2",
+        params![item_id, skill.as_str()],
+        |r| r.get(0),
+    )?)
+}
+
+pub fn get_card(conn: &Connection, card_id: i64) -> Result<Option<CardRow>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {CARD_COLUMNS} FROM review_card WHERE id = ?1"),
+            [card_id],
+            read_card,
+        )
+        .optional()?)
+}
+
+pub fn cards_of_item(conn: &Connection, item_id: i64) -> Result<Vec<CardRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CARD_COLUMNS} FROM review_card WHERE item_id = ?1 ORDER BY id"
+    ))?;
+    let rows = stmt.query_map([item_id], read_card)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Mọi thẻ đã đến hạn, hạn sớm trước; thẻ cùng hạn thì «hiểu nghĩa» trước «đọc được».
+pub fn due_cards(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<CardRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CARD_COLUMNS} FROM review_card WHERE due <= ?1
+         ORDER BY due, CASE skill WHEN 'meaning' THEN 0 ELSE 1 END, id"
+    ))?;
+    let rows = stmt.query_map([db::ts(now)], read_card)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Các thẻ chưa đến hạn, hạn sớm trước (tối đa `limit`).
+pub fn upcoming_cards(conn: &Connection, now: DateTime<Utc>, limit: i64) -> Result<Vec<CardRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CARD_COLUMNS} FROM review_card WHERE due > ?1 ORDER BY due, id LIMIT ?2"
+    ))?;
+    let rows = stmt.query_map(params![db::ts(now), limit], read_card)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Một lượt trả lời gửi từ giao diện.
+#[derive(Debug, Clone)]
+pub struct Answer {
+    pub grade: Grade,
+    /// Lúc câu hỏi hiện lên.
+    pub shown_at: DateTime<Utc>,
+    /// Thời gian trả lời, tính từ lúc hiện câu tới lúc bấm mức đánh giá.
+    pub response_ms: i64,
+    /// Dạng bài (Mốc 1 chỉ có `flip`).
+    pub exercise_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnswerOutcome {
+    pub card_id: i64,
+    pub log_id: i64,
+    pub due: DateTime<Utc>,
+    pub state: String,
+    pub scheduled_days: i64,
+}
+
+/// Áp FSRS cho một lượt trả lời: đổi lịch của đúng thẻ đó và ghi một dòng nhật ký,
+/// trong cùng một giao dịch. Trả `None` nếu không có thẻ.
+pub fn answer(
+    conn: &mut Connection,
+    card_id: i64,
+    ans: &Answer,
+    now: DateTime<Utc>,
+) -> Result<Option<AnswerOutcome>> {
+    let tx = conn.transaction()?;
+    let Some(card) = get_card(&tx, card_id)? else {
+        return Ok(None);
+    };
+    let next = scheduler::schedule(&card, ans.grade, now)?;
+    tx.execute(
+        "UPDATE review_card SET due = ?2, stability = ?3, difficulty = ?4, elapsed_days = ?5,
+             scheduled_days = ?6, reps = ?7, lapses = ?8, state = ?9, last_review = ?10
+         WHERE id = ?1",
+        params![
+            card_id,
+            db::ts(next.due),
+            next.stability,
+            next.difficulty,
+            next.elapsed_days,
+            next.scheduled_days,
+            next.reps,
+            next.lapses,
+            next.state,
+            db::ts(next.last_review)
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO review_log (card_id, rating, exercise_type, shown_at, answered_at, response_ms,
+             state_before, due_before, due_after, stability_after, difficulty_after,
+             scheduled_days_after)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![
+            card_id,
+            ans.grade.value(),
+            ans.exercise_type,
+            db::ts(ans.shown_at),
+            db::ts(now),
+            ans.response_ms,
+            card.state,
+            db::ts(card.due),
+            db::ts(next.due),
+            next.stability,
+            next.difficulty,
+            next.scheduled_days
+        ],
+    )?;
+    let log_id = tx.last_insert_rowid();
+    tx.commit()?;
+    Ok(Some(AnswerOutcome {
+        card_id,
+        log_id,
+        due: next.due,
+        state: next.state.to_string(),
+        scheduled_days: next.scheduled_days,
+    }))
+}
+
+/// Một dòng nhật ký trả lời.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogRow {
+    pub id: i64,
+    pub card_id: i64,
+    pub rating: i64,
+    pub exercise_type: String,
+    pub shown_at: DateTime<Utc>,
+    pub answered_at: DateTime<Utc>,
+    pub response_ms: i64,
+}
+
+pub fn logs_of_card(conn: &Connection, card_id: i64) -> Result<Vec<LogRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, card_id, rating, exercise_type, shown_at, answered_at, response_ms
+         FROM review_log WHERE card_id = ?1 ORDER BY id",
+    )?;
+    let rows = stmt.query_map([card_id], |r| {
+        Ok(LogRow {
+            id: r.get(0)?,
+            card_id: r.get(1)?,
+            rating: r.get(2)?,
+            exercise_type: r.get(3)?,
+            shown_at: db::ts_col(r, 4)?,
+            answered_at: db::ts_col(r, 5)?,
+            response_ms: r.get(6)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+pub fn log_count(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM review_log", [], |r| r.get(0))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::{self, ItemSpec};
+    use chrono::{Duration, TimeZone};
+
+    fn t0() -> DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 12, 1, 2, 0, 0).unwrap()
+    }
+
+    fn setup() -> (Connection, i64) {
+        let conn = db::open_in_memory().unwrap();
+        let id = content::upsert_item(
+            &conn,
+            &ItemSpec {
+                lang: content::LANG_JA,
+                kind: content::KIND_WORD,
+                key: "学生|がくせい",
+                jlpt_level: Some(5),
+                is_common: true,
+                sort_rank: None,
+                source_ref: None,
+            },
+            &db::ts(t0()),
+        )
+        .unwrap();
+        (conn, id)
+    }
+
+    fn ans(grade: Grade, at: DateTime<Utc>) -> Answer {
+        Answer {
+            grade,
+            shown_at: at - Duration::milliseconds(4200),
+            response_ms: 4200,
+            exercise_type: "flip".into(),
+        }
+    }
+
+    #[test]
+    fn new_card_is_due_immediately_and_created_once() {
+        let (conn, item) = setup();
+        let a = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
+        let b = ensure_card(&conn, item, Skill::Meaning, t0() + Duration::hours(1)).unwrap();
+        assert_eq!(a, b);
+        let due = due_cards(&conn, t0()).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].state, "new");
+    }
+
+    #[test]
+    fn again_and_good_give_different_due() {
+        let (mut conn, item) = setup();
+        let again = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
+        let good = ensure_card(&conn, item, Skill::Reading, t0()).unwrap();
+        let a = answer(&mut conn, again, &ans(Grade::Again, t0()), t0()).unwrap().unwrap();
+        let g = answer(&mut conn, good, &ans(Grade::Good, t0()), t0()).unwrap().unwrap();
+        assert_ne!(a.due, g.due);
+        assert!(g.due > a.due, "Được phải hẹn muộn hơn Quên");
+        assert!(a.due > t0());
+    }
+
+    #[test]
+    fn interval_grows_with_repeated_good_answers() {
+        let (mut conn, item) = setup();
+        let card = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
+        let mut at = t0();
+        let mut gaps = Vec::new();
+        for _ in 0..4 {
+            let out = answer(&mut conn, card, &ans(Grade::Good, at), at).unwrap().unwrap();
+            gaps.push(out.due - at);
+            at = out.due;
+        }
+        assert!(gaps[3] > gaps[0], "khoảng cách ôn phải giãn ra: {gaps:?}");
+        assert_eq!(get_card(&conn, card).unwrap().unwrap().reps, 4);
+    }
+
+    #[test]
+    fn answering_one_skill_leaves_the_other_untouched() {
+        let (mut conn, item) = setup();
+        let meaning = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
+        let reading = ensure_card(&conn, item, Skill::Reading, t0()).unwrap();
+        let before = get_card(&conn, reading).unwrap().unwrap();
+        answer(&mut conn, meaning, &ans(Grade::Easy, t0()), t0()).unwrap().unwrap();
+        let after = get_card(&conn, reading).unwrap().unwrap();
+        assert_eq!(before, after);
+        assert_ne!(get_card(&conn, meaning).unwrap().unwrap().state, "new");
+    }
+
+    #[test]
+    fn every_answer_is_logged_with_response_time() {
+        let (mut conn, item) = setup();
+        let card = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
+        answer(&mut conn, card, &ans(Grade::Again, t0()), t0()).unwrap().unwrap();
+        let later = t0() + Duration::minutes(5);
+        answer(&mut conn, card, &ans(Grade::Good, later), later).unwrap().unwrap();
+        let logs = logs_of_card(&conn, card).unwrap();
+        assert_eq!(logs.len(), 2);
+        assert_eq!(logs[0].rating, 1);
+        assert_eq!(logs[1].rating, 3);
+        assert!(logs.iter().all(|l| l.response_ms == 4200));
+        assert_eq!(logs[1].answered_at, later);
+        assert_eq!(logs[1].shown_at, later - Duration::milliseconds(4200));
+        assert_eq!(logs[0].exercise_type, "flip");
+    }
+
+    #[test]
+    fn review_log_rejects_update_and_delete() {
+        let (mut conn, item) = setup();
+        let card = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
+        answer(&mut conn, card, &ans(Grade::Good, t0()), t0()).unwrap().unwrap();
+        assert!(conn.execute("UPDATE review_log SET rating = 4", []).is_err());
+        assert!(conn.execute("DELETE FROM review_log", []).is_err());
+        assert_eq!(log_count(&conn).unwrap(), 1);
+    }
+
+    #[test]
+    fn unknown_card_returns_none() {
+        let (mut conn, _) = setup();
+        assert!(answer(&mut conn, 999, &ans(Grade::Good, t0()), t0()).unwrap().is_none());
+        assert_eq!(log_count(&conn).unwrap(), 0);
+    }
+
+    #[test]
+    fn skill_names_round_trip() {
+        for s in [Skill::Meaning, Skill::Reading] {
+            assert_eq!(Skill::parse(s.as_str()), Some(s));
+        }
+        assert_eq!(Skill::parse("recall"), None);
+    }
+}

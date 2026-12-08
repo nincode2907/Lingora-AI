@@ -2,7 +2,7 @@
 
 Web app chạy Docker, một người dùng (sếp), chạy local: học từ vựng, kanji và ngữ pháp tiếng Nhật bằng ôn ngắt quãng (FSRS); AI (qua codex-server) soạn bài, sinh bài tập và phân tích lỗi. Dùng trên máy tính và điện thoại (PWA qua Tailscale Serve).
 
-Trạng thái: mới dựng nền, **chưa có mã nguồn**. Mốc 1 trong `docs/plan.md` dựng khung máy chủ, Dockerfile và giao diện.
+Trạng thái: đang làm Mốc 1 trong `docs/plan.md`. Đã có khung máy chủ (`server/`), giao diện (`web/`), `Dockerfile` và script tải dữ liệu gốc (`scripts/fetch-sources.sh`).
 
 ## Công nghệ (đã chốt)
 
@@ -75,7 +75,9 @@ Tên và logo đã chốt (ticket #35). Giao diện lấy chữ từ `assets/bra
 
 ## Kiểm tra và «xong»
 
-- Chưa có lệnh build/test nào. Ticket dựng khung ở mốc 1 phải ghi lệnh thật (build, test, lint, chạy dev) vào mục này và vào `README.md`.
+- Máy chủ (trong `server/`): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`. Test dùng SQLite trong bộ nhớ và dữ liệu mẫu ở `server/tests/fixtures/`, không cần mạng.
+- Giao diện (trong `web/`): `npm ci && npm run build`. Chạy dev: `npm run dev` (cổng 16201, gọi API ở 16200).
+- Cả app: `docker compose up --build`. Chạy máy chủ ngoài Docker: `sh scripts/fetch-sources.sh data/sources` một lần, rồi `cd server && DATA_DIR=../data cargo run`.
 - Một việc xong khi: đạt tiêu chí «Xong khi» của mốc, có test cho phần luật và phép tính (lịch ôn, chấm bài, tính điểm lộ trình, chuỗi ngày), chạy được bằng `docker compose up`, và đã thử trên khung nhìn điện thoại.
 
 ## Git workflow

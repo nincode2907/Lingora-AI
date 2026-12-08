@@ -1,0 +1,10 @@
+# Dữ liệu mẫu viết tay cho test, theo khuôn của Unihan_Readings.txt. Không phải bản trích Unihan thật.
+# 学 (U+5B66) cố ý không có kVietnamese, chỉ dạng phồn thể 學 (U+5B78) có.
+U+4F11	kVietnamese	hưu
+U+5B66	kMandarin	xué
+U+5B78	kVietnamese	học
+U+672C	kVietnamese	bản bổn
+U+6728	kVietnamese	mộc
+U+751F	kVietnamese	sanh sinh
+U+6797	kVietnamese	lâm
+U+68EE	kVietnamese	sâm

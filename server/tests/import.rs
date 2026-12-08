@@ -1,0 +1,209 @@
+//! Nạp dữ liệu mẫu (tests/fixtures/sources, viết tay theo khuôn jmdict-simplified, Unihan và
+//! danh sách JLPT) rồi kiểm liên kết, nạp lại, độ phủ và bộ xếp lộ trình.
+
+use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use lingora::content::import::{import_all, needs_import, ImportReport, SourcePaths};
+use lingora::content::{
+    self, coverage, LANG_JA, KIND_COMPONENT, KIND_KANJI, KIND_WORD, LINK_COMPONENT,
+    LINK_KANJI_IN_WORD,
+};
+use lingora::memory::{self, Answer, Grade, Skill};
+use lingora::{db, planner};
+use rusqlite::Connection;
+
+fn fixtures() -> SourcePaths {
+    SourcePaths::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/sources"))
+}
+
+fn t0() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 1, 2, 0, 0).unwrap()
+}
+
+fn imported() -> (Connection, ImportReport) {
+    let mut conn = db::open_in_memory().unwrap();
+    let rep = import_all(&mut conn, &fixtures(), t0()).unwrap();
+    assert!(rep.errors.is_empty(), "lỗi nạp: {:?}", rep.errors);
+    (conn, rep)
+}
+
+fn id(conn: &Connection, kind: &str, key: &str) -> i64 {
+    content::item_id(conn, LANG_JA, kind, key)
+        .unwrap()
+        .unwrap_or_else(|| panic!("không có {kind} {key}"))
+}
+
+fn table_count(conn: &Connection, table: &str) -> i64 {
+    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn links_words_to_kanji_and_kanji_to_components() {
+    let (conn, _) = imported();
+    let gakusei = id(&conn, KIND_WORD, "学生|がくせい");
+    let gaku = id(&conn, KIND_KANJI, "学");
+    let sei = id(&conn, KIND_KANJI, "生");
+    assert!(content::has_link(&conn, gakusei, gaku, LINK_KANJI_IN_WORD).unwrap());
+    assert!(content::has_link(&conn, gakusei, sei, LINK_KANJI_IN_WORD).unwrap());
+
+    let kyuu = id(&conn, KIND_KANJI, "休");
+    let ninben = id(&conn, KIND_COMPONENT, "亻");
+    let ki = id(&conn, KIND_COMPONENT, "木");
+    assert!(content::has_link(&conn, kyuu, ninben, LINK_COMPONENT).unwrap());
+    assert!(content::has_link(&conn, kyuu, ki, LINK_COMPONENT).unwrap());
+
+    // Chữ thay thế của KRADFILE không thành thành phần riêng.
+    assert!(content::item_id(&conn, LANG_JA, KIND_COMPONENT, "化").unwrap().is_none());
+    assert!(content::item_id(&conn, LANG_JA, KIND_COMPONENT, "⺌").unwrap().is_some());
+
+    let word = content::word_view(&conn, gakusei).unwrap().unwrap();
+    assert_eq!(word.kanji, ["学", "生"]);
+    assert_eq!(word.meanings, ["student"]);
+    assert_eq!(word.jlpt_level, Some(5));
+    assert!(word.is_common);
+}
+
+#[test]
+fn report_counts_matches_and_problems() {
+    let (_, rep) = imported();
+    assert_eq!(rep.kanji, 14);
+    assert_eq!(rep.kanji_joyo, 13);
+    assert_eq!(rep.kradfile_unknown_kanji, 1);
+    assert_eq!(rep.components, 20);
+    assert_eq!((rep.unihan_lines, rep.unihan_matched), (7, 6));
+
+    let n5 = rep.jlpt.iter().find(|s| s.level == 5).unwrap();
+    assert_eq!((n5.listed, n5.matched, n5.unmatched, n5.ambiguous), (8, 7, 1, 0));
+    assert_eq!(n5.match_percent, 87.5);
+    let n4 = rep.jlpt.iter().find(|s| s.level == 4).unwrap();
+    assert_eq!((n4.listed, n4.matched, n4.unmatched, n4.ambiguous), (4, 2, 1, 1));
+    assert_eq!(rep.jlpt[0].level, 5, "N5 đứng đầu báo cáo");
+
+    // 7 từ N5 + 林 (N4); 先生 ở N4 trùng với N5 nên không thêm.
+    assert_eq!(rep.words, 8);
+    assert_eq!(rep.duplicates, 1);
+    assert_eq!(rep.words_n5_common, 6);
+}
+
+#[test]
+fn kana_only_list_entry_matches_usually_kana_word() {
+    let (conn, _) = imported();
+    let aru = id(&conn, KIND_WORD, "ある|ある");
+    let w = content::word_view(&conn, aru).unwrap().unwrap();
+    assert!(w.kanji.is_empty());
+    assert!(w.is_common);
+    assert_eq!(w.meanings, ["to be; to exist"]);
+}
+
+#[test]
+fn reimport_keeps_cards_logs_and_manual_edits() {
+    let (mut conn, _) = imported();
+    let gakusei = id(&conn, KIND_WORD, "学生|がくせい");
+    content::set_manual_field(&conn, gakusei, "meanings_en", r#"["học sinh"]"#, &db::ts(t0()))
+        .unwrap();
+    let card = memory::ensure_card(&conn, gakusei, Skill::Meaning, t0()).unwrap();
+    let ans = Answer {
+        grade: Grade::Good,
+        shown_at: t0(),
+        response_ms: 3000,
+        exercise_type: "flip".into(),
+    };
+    memory::answer(&mut conn, card, &ans, t0()).unwrap().unwrap();
+    let card_before = memory::get_card(&conn, card).unwrap().unwrap();
+    let counts_before: Vec<i64> = ["knowledge_item", "item_field", "link"]
+        .iter()
+        .map(|t| table_count(&conn, t))
+        .collect();
+
+    let rep = import_all(&mut conn, &fixtures(), t0() + Duration::days(1)).unwrap();
+    assert!(rep.errors.is_empty(), "{:?}", rep.errors);
+
+    let counts_after: Vec<i64> = ["knowledge_item", "item_field", "link"]
+        .iter()
+        .map(|t| table_count(&conn, t))
+        .collect();
+    assert_eq!(counts_before, counts_after, "nạp lại không được tạo bản trùng");
+    assert_eq!(memory::get_card(&conn, card).unwrap().unwrap(), card_before);
+    assert_eq!(memory::log_count(&conn).unwrap(), 1);
+    let (value, origin) = content::field_with_origin(&conn, gakusei, "meanings_en")
+        .unwrap()
+        .unwrap();
+    assert_eq!((value.as_str(), origin.as_str()), (r#"["học sinh"]"#, "manual"));
+}
+
+#[test]
+fn needs_import_only_when_empty_or_version_changes() {
+    let mut conn = db::open_in_memory().unwrap();
+    assert!(needs_import(&conn, &fixtures()).unwrap());
+    import_all(&mut conn, &fixtures(), t0()).unwrap();
+    assert!(!needs_import(&conn, &fixtures()).unwrap());
+    let missing = SourcePaths::new("/khong/co/thu/muc/nay");
+    assert!(!needs_import(&conn, &missing).unwrap());
+}
+
+#[test]
+fn unihan_coverage_on_three_denominators() {
+    let (conn, _) = imported();
+    let cov = coverage::unihan_coverage(&conn).unwrap();
+    let get = |scope: &str| {
+        let c = cov.iter().find(|c| c.scope == scope).unwrap();
+        (c.total, c.covered, c.percent)
+    };
+    // 14 kanji, 6 chữ có kVietnamese (学 chỉ có ở dạng 學 nên không tính).
+    assert_eq!(get("all"), (14, 6, 42.9));
+    // 13 chữ jōyō (trừ 鬱).
+    assert_eq!(get("joyo"), (13, 6, 46.2));
+    // Kanji trong từ N5: 学 生 先 休 木 本 霊; có âm: 生 休 木 本.
+    assert_eq!(get("n5_words"), (7, 4, 57.1));
+}
+
+#[test]
+fn kanji_view_and_component_map() {
+    let (conn, _) = imported();
+    let kyuu = content::kanji_view(&conn, "休").unwrap().unwrap();
+    assert_eq!(kyuu.on, ["キュウ"]);
+    assert_eq!(kyuu.kun, ["やす.む"]);
+    assert_eq!(kyuu.strokes, Some(6));
+    assert_eq!(kyuu.han_viet, ["hưu"]);
+    let comps: Vec<&str> = kyuu.components.iter().map(|c| c.ch.as_str()).collect();
+    assert_eq!(comps, ["亻", "木"]);
+    let with_tree = kyuu.shared.iter().find(|g| g.component == "木").unwrap();
+    assert!(with_tree.kanji.iter().any(|k| k.ch == "林"));
+    assert!(with_tree.kanji.iter().all(|k| k.ch != "休"));
+    assert!(kyuu.words.iter().any(|w| w.written == "休む"));
+
+    let gaku = content::kanji_view(&conn, "学").unwrap().unwrap();
+    assert!(gaku.han_viet.is_empty(), "学 không có âm trong Unihan mẫu");
+
+    let tree = content::kanji_view(&conn, "木").unwrap().unwrap();
+    assert!(tree.as_component_count >= 7);
+
+    let map = content::component_map(&conn, "木", false).unwrap().unwrap();
+    assert!(map.has_kanji_page);
+    // 鬱 không phải jōyō, không có trong từ JLPT nên bị ẩn mặc định.
+    assert!(map.cells.iter().all(|c| c.ch != "鬱"));
+    assert!(!map.showing_all);
+    let all = content::component_map(&conn, "木", true).unwrap().unwrap();
+    assert_eq!(all.cells.len(), all.total);
+    assert!(all.cells.iter().any(|c| c.ch == "鬱"));
+    assert_eq!(all.cells.last().unwrap().ch, "鬱");
+
+    let ninben = content::component_map(&conn, "亻", false).unwrap().unwrap();
+    assert!(!ninben.has_kanji_page);
+    let chars: Vec<&str> = ninben.cells.iter().map(|c| c.ch.as_str()).collect();
+    assert_eq!(chars, ["体", "休"]);
+}
+
+#[test]
+fn planner_picks_only_n5_common_words_from_import() {
+    let (mut conn, _) = imported();
+    let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    let picked = planner::top_up_new_words(&mut conn, t0(), today).unwrap();
+    assert_eq!(picked.len(), 6);
+    let rare = id(&conn, KIND_WORD, "木霊|こだま");
+    let n4 = id(&conn, KIND_WORD, "林|はやし");
+    assert!(!picked.contains(&rare));
+    assert!(!picked.contains(&n4));
+    // Từ chỉ có kana xếp trước.
+    assert_eq!(picked[0], id(&conn, KIND_WORD, "ある|ある"));
+}
