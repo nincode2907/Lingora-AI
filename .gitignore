@@ -1,0 +1,23 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+
+# Dữ liệu chạy: SQLite, bộ dữ liệu gốc tải về
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Rust
+target/
+
+# Web
+node_modules/
+dist/
+build/
+release/
+.svelte-kit/
+*.tsbuildinfo

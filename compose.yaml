@@ -1,0 +1,17 @@
+# language-learn: khung ban đầu do My Lab tạo. Cổng lấy từ khối của project trong Dev Hub (16200–16299) và chỉ mở trên loopback.
+# Chưa có Dockerfile: ticket dựng khung ở mốc 1 thêm Dockerfile rồi mới `docker compose up --build`.
+name: language-learn
+services:
+  web:
+    build: .
+    ports:
+      - "127.0.0.1:${APP_PORT:-16200}:${APP_PORT:-16200}"
+    environment:
+      APP_PORT: "${APP_PORT:-16200}"
+      DATA_DIR: /data
+      CODEX_SERVER_URL: "${CODEX_SERVER_URL:-}"
+      TZ: "${TZ:-Asia/Ho_Chi_Minh}"
+    volumes:
+      # SQLite và bộ dữ liệu gốc; giữ lại khi dựng lại container.
+      - ./data:/data
+    restart: unless-stopped

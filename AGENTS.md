@@ -1,0 +1,65 @@
+# Language learn
+
+Web app chạy Docker, một người dùng (sếp), chạy local: học từ vựng, kanji và ngữ pháp tiếng Nhật bằng ôn ngắt quãng (FSRS); AI (qua codex-server) soạn bài, sinh bài tập và phân tích lỗi. Dùng trên máy tính và điện thoại (PWA qua Tailscale Serve).
+
+Trạng thái: mới dựng nền, **chưa có mã nguồn**. Mốc 1 trong `docs/plan.md` dựng khung máy chủ, Dockerfile và giao diện.
+
+## Công nghệ (đã chốt)
+
+- Máy chủ: Rust (Axum) + SQLite, lịch ôn bằng thư viện FSRS của Rust.
+- Giao diện: Svelte dạng PWA, ưu tiên điện thoại.
+- AI: gọi codex-server, chỉ gửi và nhận chữ.
+- Đóng gói: một container Docker phục vụ cả API lẫn giao diện đã build.
+
+## Đọc gì khi nào
+
+- Bố cục thư mục, 6 phần của máy chủ, quy ước dữ liệu và AI: `docs/architecture.md` — đọc trước khi thêm module, bảng hoặc lời gọi AI.
+- Chức năng đã chốt và lý do: `docs/features.md`. Mốc và tiêu chí xong: `docs/plan.md`. Ý tưởng gốc: `docs/idea.md`.
+- `docs/ban-bac.md` là biên bản bàn bạc dài (~590 dòng); chỉ tìm theo từ khoá khi cần lý do của một quyết định, đừng đọc cả tệp.
+- Chạy local, cổng, Tailscale: `README.md`.
+
+## Ranh giới kiến trúc
+
+- Máy chủ là một crate, tách 6 module: `profile` (hồ sơ người học), `planner` (bộ xếp lộ trình), `memory` (FSRS), `content` (nội dung), `assessment` (đánh giá), `motivation` (động lực). Module gọi nhau qua hàm công khai, không đọc thẳng bảng của module khác.
+- Tách «đơn vị kiến thức» (từ, kanji, mẫu ngữ pháp) và «thẻ ôn» (một kỹ năng của mục đó); mỗi thẻ có lịch FSRS riêng. Mọi lượt trả lời đều được ghi lại kèm thời gian trả lời.
+- Liên kết giữa các mục nằm trong một bảng liên kết chung có cột loại, trong SQLite. Không dùng cơ sở dữ liệu đồ thị hay vector.
+- Dữ liệu không gắn cứng vào tiếng Nhật: mục nào cũng có mã ngôn ngữ.
+- FSRS chỉ trả lời «khi nào ôn lại»; «học gì tiếp» là việc của `planner`, bằng luật tính điểm, có lưu lý do.
+
+## Luật về AI (bất biến)
+
+- Không gọi AI theo từng lần bấm nút. Chấm bài, lịch ôn, thống kê, chọn bài kế tiếp do app tự tính; AI chạy ở nền.
+- Kết quả AI phải đúng khuôn cố định, được kiểm tra rồi mới lưu, và lưu để dùng lại (không sinh lại).
+- AI không được ghi đè nội dung sếp đã sửa tay, cũng không ghi đè dữ liệu học.
+- Từ, cách đọc, cấp độ, dữ liệu kanji lấy từ dữ liệu gốc (JMdict, danh sách JLPT, KANJIDIC2, KRADFILE/KanjiVG, Unihan). AI không tự bịa từ; chỗ AI điền phải đánh dấu.
+- Ngắt codex-server thì vẫn ôn và học được nội dung đã lưu.
+- Bài tập chỉ thuộc bộ dạng cố định (chọn đáp án, điền chỗ trống, ghép cặp, sắp xếp câu); AI trả dữ liệu, giao diện tự dựng. AI không vẽ giao diện tuỳ ý.
+
+## Giao diện
+
+- Toàn bộ chữ hiển thị bằng tiếng Việt, `lang="vi"`, có favicon. Giữ nguyên thuật ngữ, tiếng Nhật và mã định danh.
+- Thiết kế cho màn hình điện thoại trước.
+- Không có điểm kinh nghiệm, lên cấp, linh vật, bảng xếp hạng, phần thưởng ảo hay thông báo dồn dập.
+
+## Cổng và môi trường
+
+- Khối cổng Dev Hub: 16200–16299. Web: 16200 (`APP_PORT`). Không dùng cổng ngoài khối, không sửa registry của Dev Hub.
+- Cổng chỉ mở trên loopback (`127.0.0.1`). Điện thoại vào qua Tailscale Serve; không mở ra internet.
+- Dữ liệu chạy (SQLite, bộ dữ liệu gốc tải về) nằm trong `data/`, không đưa vào git. Không đưa khoá bí mật vào repo; biến môi trường khai trong `.env.example`.
+
+## Không được làm
+
+- Không sửa `docs/ban-bac.md`, `docs/features.md`, `docs/idea.md`, `docs/plan.md`: các tệp này do Phòng ý tưởng quản lý.
+- Không tự tick việc ghi «sếp dùng thử» trong `docs/plan.md`; người tick.
+- Không tự chốt mục «Câu hỏi» còn mở trong `docs/plan.md`. Với chuỗi ngày học, luật cũ (ôn xong hết thẻ đến hạn) giữ nguyên cho tới khi sếp xác nhận.
+- Không làm tài khoản, nghe nói, hay chức năng thuộc «Đợt sau» và «Không làm» trong `docs/features.md` khi chưa có ticket.
+- Không xoá hay ghi đè `data/` (lịch sử học của sếp) nếu chưa được yêu cầu; đổi cấu trúc bảng bằng migration mới, không sửa migration đã chạy.
+
+## Kiểm tra và «xong»
+
+- Chưa có lệnh build/test nào. Ticket dựng khung ở mốc 1 phải ghi lệnh thật (build, test, lint, chạy dev) vào mục này và vào `README.md`.
+- Một việc xong khi: đạt tiêu chí «Xong khi» của mốc, có test cho phần luật và phép tính (lịch ôn, chấm bài, tính điểm lộ trình, chuỗi ngày), chạy được bằng `docker compose up`, và đã thử trên khung nhìn điện thoại.
+
+## Git workflow
+
+- Làm trên nhánh hiện tại; chỉ commit hoặc push khi chủ sở hữu yêu cầu.
