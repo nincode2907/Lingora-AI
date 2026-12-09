@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{today, with_db, ApiError, AppState, CardBrief};
-use crate::assessment::mistake::{self, CountOutcome};
 use crate::assessment;
+use crate::assessment::mistake::{self, CountOutcome};
 use crate::content::exercise::{self, PublicExercise};
 use crate::content::grammar::{self, GrammarBrief, GrammarRow, LinkError};
 use crate::content::{self, ORIGIN_MANUAL};
@@ -199,7 +199,13 @@ fn grammar_page(c: &Connection, id: i64, ai_enabled: bool) -> Result<GrammarPage
         examples: content::sentence::examples_of(c, id)?,
         doc_jobs: source_documents
             .iter()
-            .map(|d| ai::job_by_key(c, ai::schema::KIND_DOC_ITEM_ENRICH, &ai::doc_item_key(id, d.id)))
+            .map(|d| {
+                ai::job_by_key(
+                    c,
+                    ai::schema::KIND_DOC_ITEM_ENRICH,
+                    &ai::doc_item_key(id, d.id),
+                )
+            })
             .collect::<anyhow::Result<Vec<_>>>()?
             .into_iter()
             .flatten()
@@ -377,12 +383,13 @@ fn rejection(r: OverrideResult, log_id: i64) -> ApiError {
         },
         OverrideResult::NoSnapshot => ApiError::Conflict {
             code: "no_snapshot",
-            message: "Lượt này ghi trước khi có tính năng «tính là đúng» nên không dựng lại lịch được."
-                .to_string(),
+            message:
+                "Lượt này ghi trước khi có tính năng «tính là đúng» nên không dựng lại lịch được."
+                    .to_string(),
         },
-        OverrideResult::Done(_) => ApiError::Internal(anyhow::anyhow!(
-            "kết quả «Done» không phải lý do từ chối"
-        )),
+        OverrideResult::Done(_) => {
+            ApiError::Internal(anyhow::anyhow!("kết quả «Done» không phải lý do từ chối"))
+        }
     }
 }
 

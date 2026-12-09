@@ -70,7 +70,11 @@ pub async fn extract_text(bytes: &[u8]) -> Result<String, PdfError> {
 
 /// Tách chữ bằng chương trình `bin` (`bin -q -enc UTF-8 <tệp> -`), tối đa `timeout`. Chữ trả về đã
 /// chuẩn hoá và đã ghép các dòng bị ngắt giữa câu.
-pub async fn extract_text_with(bin: &str, bytes: &[u8], timeout: Duration) -> Result<String, PdfError> {
+pub async fn extract_text_with(
+    bin: &str,
+    bytes: &[u8],
+    timeout: Duration,
+) -> Result<String, PdfError> {
     if bytes.len() > MAX_PDF_BYTES {
         return Err(PdfError::BadInput(format!(
             "PDF lớn quá {} MB",
@@ -98,7 +102,9 @@ pub async fn extract_text_with(bin: &str, bytes: &[u8], timeout: Duration) -> Re
     let output = match result {
         Err(_) => return Err(PdfError::Timeout),
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(PdfError::Unsupported(format!("không tìm thấy chương trình «{bin}»")))
+            return Err(PdfError::Unsupported(format!(
+                "không tìm thấy chương trình «{bin}»"
+            )))
         }
         Ok(Err(e)) => return Err(PdfError::Failed(format!("không chạy được «{bin}»: {e}"))),
         Ok(Ok(o)) => o,

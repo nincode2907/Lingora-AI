@@ -63,9 +63,11 @@ fn parse_level(s: &str) -> Option<i64> {
 }
 
 fn column(header: &[String], name: &str) -> Option<usize> {
-    header
-        .iter()
-        .position(|h| h.trim().trim_start_matches('\u{feff}').eq_ignore_ascii_case(name))
+    header.iter().position(|h| {
+        h.trim()
+            .trim_start_matches('\u{feff}')
+            .eq_ignore_ascii_case(name)
+    })
 }
 
 /// Đọc nội dung CSV.
@@ -129,8 +131,8 @@ pub fn load(path: &Path) -> Result<Option<ParsedList>> {
     if !path.is_file() {
         return Ok(None);
     }
-    let text = fs::read_to_string(path)
-        .with_context(|| format!("không đọc được {}", path.display()))?;
+    let text =
+        fs::read_to_string(path).with_context(|| format!("không đọc được {}", path.display()))?;
     parse_list(&text).map(Some)
 }
 
@@ -191,7 +193,10 @@ mod tests {
     fn reads_columns_in_any_order_and_levels_with_n_prefix() {
         let p = parse_list("Level,Pattern,source\n N4 ,〜ので,x\n5,〜たい,\n").unwrap();
         assert_eq!(p.entries.len(), 2);
-        assert_eq!((p.entries[0].level, p.entries[0].pattern.as_str()), (4, "〜ので"));
+        assert_eq!(
+            (p.entries[0].level, p.entries[0].pattern.as_str()),
+            (4, "〜ので")
+        );
         assert_eq!(p.entries[0].source, "x");
         assert_eq!(p.entries[1].source, DEFAULT_SOURCE);
         assert_eq!(p.entries[1].meaning_en, "");

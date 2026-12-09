@@ -401,7 +401,15 @@ pub fn save_plain_example(
         set_ai_field(conn, id, FIELD_READING, r, now)?;
     }
     set_ai_field(conn, id, FIELD_TRANSLATION_VI, vi, now)?;
-    add_link_with_origin(conn, id, item_id, LINK_EXAMPLE_OF, Some(position), ORIGIN_AI, now)?;
+    add_link_with_origin(
+        conn,
+        id,
+        item_id,
+        LINK_EXAMPLE_OF,
+        Some(position),
+        ORIGIN_AI,
+        now,
+    )?;
     Ok(id)
 }
 

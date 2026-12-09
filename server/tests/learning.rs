@@ -466,7 +466,8 @@ fn quick_pack_keeps_unlocked_recall_cards_without_using_the_new_item_slot() {
         assert!(ids.contains(r), "thẻ recall đến hạn phải vào gói: {ids:?}");
     }
     assert!(
-        pack.new_item.is_none_or(|i| i != s.gakusei && i != s.sensei),
+        pack.new_item
+            .is_none_or(|i| i != s.gakusei && i != s.sensei),
         "từ đã học không phải mục mới: {:?}",
         pack.new_item
     );

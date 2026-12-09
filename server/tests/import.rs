@@ -531,5 +531,8 @@ fn grammar_list_is_loaded_by_level_and_reported() {
     assert_eq!(g.by_level.get(&3), Some(&1));
     assert!(g.invalid.is_empty(), "{:?}", g.invalid);
     assert_eq!(g.retired, 0);
-    assert_eq!(content::count_items(&conn, content::KIND_GRAMMAR).unwrap(), 8);
+    assert_eq!(
+        content::count_items(&conn, content::KIND_GRAMMAR).unwrap(),
+        8
+    );
 }

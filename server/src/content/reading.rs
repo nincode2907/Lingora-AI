@@ -74,7 +74,11 @@ pub fn insert_passage(conn: &Connection, p: &NewPassage<'_>, now: &str) -> Resul
     for (i, q) in p.questions.iter().enumerate() {
         conn.execute(
             "INSERT INTO reading_question (passage_id, position, payload) VALUES (?1, ?2, ?3)",
-            params![id, i as i64, serde_json::to_string(&Payload::Choice(q.clone()))?],
+            params![
+                id,
+                i as i64,
+                serde_json::to_string(&Payload::Choice(q.clone()))?
+            ],
         )?;
     }
     Ok(id)
@@ -274,6 +278,6 @@ mod tests {
         // Tài liệu ngắn: một đoạn trích ngắn vẫn dùng được nếu đủ MIN_EXCERPT_CHARS.
         assert!(document_excerpts("短い。").is_empty());
         let short = "これはテストの文章です。".repeat(4);
-        assert_eq!(document_excerpts(&short), [short.clone()]);
+        assert_eq!(document_excerpts(&short), std::slice::from_ref(&short));
     }
 }

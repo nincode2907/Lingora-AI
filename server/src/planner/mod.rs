@@ -317,7 +317,13 @@ pub fn create_lesson(
                     .collect();
                 ids.extend(more);
             }
-            let n = lesson::count_like(&tx, lesson::BASIS_LEVEL, Some(*level), None, lesson::ITEMS_WORD)? + 1;
+            let n = lesson::count_like(
+                &tx,
+                lesson::BASIS_LEVEL,
+                Some(*level),
+                None,
+                lesson::ITEMS_WORD,
+            )? + 1;
             (
                 ids,
                 format!("N{level} · Bài {n}"),
@@ -336,7 +342,13 @@ pub fn create_lesson(
                 .filter(|id| fresh(id))
                 .take(WORDS_PER_LESSON)
                 .collect();
-            let n = lesson::count_like(&tx, lesson::BASIS_TOPIC, None, Some(topic_id), lesson::ITEMS_WORD)? + 1;
+            let n = lesson::count_like(
+                &tx,
+                lesson::BASIS_TOPIC,
+                None,
+                Some(topic_id),
+                lesson::ITEMS_WORD,
+            )? + 1;
             (
                 ids,
                 format!("{name} · Bài {n}"),
@@ -498,7 +510,13 @@ pub fn create_grammar_lesson(
     if ids.is_empty() {
         return Ok(None);
     }
-    let n = lesson::count_like(&tx, lesson::BASIS_LEVEL, Some(level), None, lesson::ITEMS_GRAMMAR)? + 1;
+    let n = lesson::count_like(
+        &tx,
+        lesson::BASIS_LEVEL,
+        Some(level),
+        None,
+        lesson::ITEMS_GRAMMAR,
+    )? + 1;
     let id = lesson::insert_lesson(
         &tx,
         &lesson::NewLesson {

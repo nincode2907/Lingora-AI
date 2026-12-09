@@ -84,7 +84,10 @@ fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MistakeRow> {
         given: r.get(6)?,
         expected: r.get(7)?,
         status: r.get(8)?,
-        category_label: category.as_deref().and_then(category_label).map(str::to_string),
+        category_label: category
+            .as_deref()
+            .and_then(category_label)
+            .map(str::to_string),
         category,
         cause: r.get(10)?,
         confused_item_id: r.get(11)?,
@@ -202,7 +205,8 @@ pub fn apply_analysis(
     let error_count = profile::record_error(conn, m.item_id, &analysis.category, now)?;
     let mut reexplain_queued = false;
     if error_count >= profile::REEXPLAIN_AFTER {
-        reexplain_queued = ai::enqueue_reexplain(conn, m.item_id, &analysis.category, now)?.is_some();
+        reexplain_queued =
+            ai::enqueue_reexplain(conn, m.item_id, &analysis.category, now)?.is_some();
     }
     let mut confusable_linked = false;
     if analysis.category == CATEGORY_CONFUSABLE {

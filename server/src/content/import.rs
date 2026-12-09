@@ -181,9 +181,8 @@ pub fn needs_import(conn: &Connection, paths: &SourcePaths) -> Result<bool> {
     }
     // Tệp mẫu ngữ pháp mới được thả vào (VERSIONS.txt không đổi) mà kho chưa có mẫu nào.
     let grammar_pending = paths.grammar().is_file() && count_items(conn, KIND_GRAMMAR)? == 0;
-    let incomplete = count_items(conn, KIND_KANJI)? == 0
-        || count_words(conn, 5, true)? == 0
-        || grammar_pending;
+    let incomplete =
+        count_items(conn, KIND_KANJI)? == 0 || count_words(conn, 5, true)? == 0 || grammar_pending;
     if incomplete || stored_importer_revision(conn)? != Some(IMPORTER_REVISION) {
         return Ok(true);
     }
@@ -324,7 +323,10 @@ fn grammar_step(conn: &Connection, paths: &SourcePaths, now: &str) -> Result<Opt
         return Ok(None);
     };
     if list.entries.is_empty() {
-        bail!("{} không có dòng mẫu nào dùng được", paths.grammar().display());
+        bail!(
+            "{} không có dòng mẫu nào dùng được",
+            paths.grammar().display()
+        );
     }
     Ok(Some(import_grammar::import(conn, &list, now)?))
 }

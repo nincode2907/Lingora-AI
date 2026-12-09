@@ -160,7 +160,9 @@ pub fn errors_of(conn: &Connection, item_id: i64) -> Result<Vec<(String, i64)>> 
         "SELECT category, count FROM item_error WHERE item_id = ?1 AND count > 0
          ORDER BY count DESC, category",
     )?;
-    let rows = stmt.query_map([item_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+    let rows = stmt.query_map([item_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
     let mut out = Vec::new();
     for row in rows {
         out.push(row?);

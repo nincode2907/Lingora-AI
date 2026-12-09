@@ -105,7 +105,10 @@ async fn document_passage_is_a_verbatim_excerpt_and_answers_are_append_only() {
     let bad = ScriptedAi::new(|_| Ok(learned_reply(&learned_passage())));
     let out = ai::run_once(&db, &bad, t0()).await.unwrap().unwrap();
     assert!(matches!(out, RunOutcome::Failed { .. }), "{out:?}");
-    assert_eq!(count(&db.lock().unwrap(), "SELECT COUNT(*) FROM reading_passage"), 0);
+    assert_eq!(
+        count(&db.lock().unwrap(), "SELECT COUNT(*) FROM reading_passage"),
+        0
+    );
 
     let good = ScriptedAi::new(|_| Ok(document_reply()));
     let later = t0() + Duration::hours(1);
@@ -119,9 +122,16 @@ async fn document_passage_is_a_verbatim_excerpt_and_answers_are_append_only() {
     assert_eq!(p.source, reading_content::SOURCE_DOCUMENT);
     assert_eq!(p.document_id, Some(doc));
     let body = document::body(&c, doc).unwrap().unwrap();
-    assert!(body.contains(&p.body), "đoạn trích phải nguyên văn: {:?}", p.body);
+    assert!(
+        body.contains(&p.body),
+        "đoạn trích phải nguyên văn: {:?}",
+        p.body
+    );
     let n = p.body.chars().count();
-    assert!((reading_content::MIN_PASSAGE_CHARS..=reading_content::MAX_PASSAGE_CHARS).contains(&n), "{n}");
+    assert!(
+        (reading_content::MIN_PASSAGE_CHARS..=reading_content::MAX_PASSAGE_CHARS).contains(&n),
+        "{n}"
+    );
     assert_eq!(ensure_reading_ready(&c, later).unwrap().ready, Some(p.id));
 
     // Phương án hiện ra không lộ đáp án nằm ở vị trí cố định nào đó: đủ 4 phương án, có đáp án.
@@ -137,7 +147,11 @@ async fn document_passage_is_a_verbatim_excerpt_and_answers_are_append_only() {
     let missing = reading_assessment::submit(
         &tx,
         p.id,
-        &[Answer { question_id: qs[0].id, choice: "本を読みます".into(), response_ms: 10 }],
+        &[Answer {
+            question_id: qs[0].id,
+            choice: "本を読みます".into(),
+            response_ms: 10,
+        }],
         later,
         later,
         later.date_naive(),
@@ -153,8 +167,16 @@ async fn document_passage_is_a_verbatim_excerpt_and_answers_are_append_only() {
         &c,
         p.id,
         &[
-            Answer { question_id: qs[0].id, choice: "本を読みます".into(), response_ms: 15_000 },
-            Answer { question_id: qs[1].id, choice: "ひとつ".into(), response_ms: 30_000 },
+            Answer {
+                question_id: qs[0].id,
+                choice: "本を読みます".into(),
+                response_ms: 15_000,
+            },
+            Answer {
+                question_id: qs[1].id,
+                choice: "ひとつ".into(),
+                response_ms: 30_000,
+            },
         ],
         later,
         answered,
@@ -175,7 +197,9 @@ async fn document_passage_is_a_verbatim_excerpt_and_answers_are_append_only() {
     // G4: đọc hiểu không tạo thẻ ôn.
     assert_eq!(count(&c, "SELECT COUNT(*) FROM review_card"), cards_before);
     // Lượt làm chỉ thêm, không sửa hay xoá.
-    assert!(c.execute("UPDATE reading_attempt SET correct = 2", []).is_err());
+    assert!(c
+        .execute("UPDATE reading_attempt SET correct = 2", [])
+        .is_err());
     assert!(c.execute("DELETE FROM reading_answer", []).is_err());
 
     // Hồ sơ «Đọc hiểu».
@@ -185,9 +209,19 @@ async fn document_passage_is_a_verbatim_excerpt_and_answers_are_append_only() {
     let week = skills.reading.recent.iter().find(|r| r.days == 7).unwrap();
     assert_eq!((week.correct, week.total, week.percent), (1, 2, Some(50)));
     let later_skills = profile::skills(&c, answered + Duration::days(10)).unwrap();
-    let week = later_skills.reading.recent.iter().find(|r| r.days == 7).unwrap();
+    let week = later_skills
+        .reading
+        .recent
+        .iter()
+        .find(|r| r.days == 7)
+        .unwrap();
     assert_eq!((week.attempts, week.percent), (0, None));
-    let month = later_skills.reading.recent.iter().find(|r| r.days == 30).unwrap();
+    let month = later_skills
+        .reading
+        .recent
+        .iter()
+        .find(|r| r.days == 30)
+        .unwrap();
     assert_eq!(month.attempts, 1);
 
     // Bài đã làm: lần sau xếp việc soạn bài mới (đoạn trích kế tiếp).
@@ -201,9 +235,18 @@ fn review_queue_prepares_a_learned_passage_without_documents() {
     // mục đang học, không đợi sếp mở «Đọc hiểu».
     let mut conn = db::open_in_memory().unwrap();
     seed(&conn);
-    assert_eq!(count(&conn, "SELECT COUNT(*) FROM ai_job WHERE kind = 'reading_passage'"), 0);
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT COUNT(*) FROM ai_job WHERE kind = 'reading_passage'"
+        ),
+        0
+    );
     lingora::planner::review_queue(&mut conn, t0(), t0().date_naive(), 50).unwrap();
-    assert!(profile::learning_items(&conn).unwrap().len() >= 3, "điều kiện của test");
+    assert!(
+        profile::learning_items(&conn).unwrap().len() >= 3,
+        "điều kiện của test"
+    );
     let mode: String = conn
         .query_row(
             "SELECT json_extract(input, '$.mode') FROM ai_job
@@ -221,14 +264,24 @@ fn scheduling_a_lesson_prepares_a_learned_passage() {
     // mở «Đọc hiểu» hay «Ôn tập».
     let mut conn = db::open_in_memory().unwrap();
     seed(&conn);
-    let id = lingora::planner::create_lesson(&mut conn, &lingora::planner::LessonBasis::Level(5), t0())
-        .unwrap()
-        .unwrap();
-    assert_eq!(count(&conn, "SELECT COUNT(*) FROM ai_job WHERE kind = 'reading_passage'"), 0);
+    let id =
+        lingora::planner::create_lesson(&mut conn, &lingora::planner::LessonBasis::Level(5), t0())
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        count(
+            &conn,
+            "SELECT COUNT(*) FROM ai_job WHERE kind = 'reading_passage'"
+        ),
+        0
+    );
     lingora::planner::schedule_lesson(&mut conn, id, t0(), t0().date_naive())
         .unwrap()
         .unwrap();
-    assert!(profile::learning_items(&conn).unwrap().len() >= 3, "điều kiện của test");
+    assert!(
+        profile::learning_items(&conn).unwrap().len() >= 3,
+        "điều kiện của test"
+    );
     let mode: String = conn
         .query_row(
             "SELECT json_extract(input, '$.mode') FROM ai_job
@@ -251,7 +304,11 @@ async fn learned_passage_must_use_the_items_and_sources_alternate() {
     // Chưa có bài nào: bắt đầu bằng bài «từ mục đã học».
     ensure_reading_ready(&conn, t0()).unwrap();
     let input: String = conn
-        .query_row("SELECT input FROM ai_job WHERE kind = 'reading_passage'", [], |r| r.get(0))
+        .query_row(
+            "SELECT input FROM ai_job WHERE kind = 'reading_passage'",
+            [],
+            |r| r.get(0),
+        )
         .unwrap();
     let input: Value = serde_json::from_str(&input).unwrap();
     assert_eq!(input["mode"], "learned");
@@ -286,7 +343,11 @@ async fn learned_passage_must_use_the_items_and_sources_alternate() {
     let qs = reading_content::questions(&c, id).unwrap();
     let answers: Vec<Answer> = qs
         .iter()
-        .map(|q| Answer { question_id: q.id, choice: q.choice.correct.clone(), response_ms: 1 })
+        .map(|q| Answer {
+            question_id: q.id,
+            choice: q.choice.correct.clone(),
+            response_ms: 1,
+        })
         .collect();
     reading_assessment::submit(&c, id, &answers, later, later, later.date_naive())
         .unwrap()
@@ -366,11 +427,17 @@ async fn http_documents_and_reading_work_with_ai_off() {
     assert_eq!(page["progress"]["done"], 0);
     assert!(page["progress"]["pending"].as_u64().unwrap() >= 2);
     assert!(page["candidates"].as_array().unwrap().is_empty());
-    assert_eq!(page["enriching"], 0, "chưa nối mục nào: không có việc soạn theo tài liệu");
+    assert_eq!(
+        page["enriching"], 0,
+        "chưa nối mục nào: không có việc soạn theo tài liệu"
+    );
 
     // Việc soạn bài đọc được xếp ngay khi lưu tài liệu, chưa cần mở «Đọc hiểu».
     fn reading_jobs(c: &Connection) -> i64 {
-        count(c, "SELECT COUNT(*) FROM ai_job WHERE kind = 'reading_passage' AND status = 'pending'")
+        count(
+            c,
+            "SELECT COUNT(*) FROM ai_job WHERE kind = 'reading_passage' AND status = 'pending'",
+        )
     }
     assert_eq!(reading_jobs(&shared.lock().unwrap()), 1);
 
@@ -414,14 +481,22 @@ async fn http_documents_and_reading_work_with_ai_off() {
     assert_eq!(body["passage"]["id"], passage_id);
     assert_eq!(body["passage"]["document"]["id"], id);
     let qs = body["passage"]["questions"].as_array().unwrap();
-    assert!(qs.iter().all(|q| q.get("correct").is_none()), "không lộ đáp án");
+    assert!(
+        qs.iter().all(|q| q.get("correct").is_none()),
+        "không lộ đáp án"
+    );
     let answers: Vec<Value> = qs
         .iter()
         .map(|q| json!({ "question_id": q["id"], "choice": q["options"][0], "response_ms": 500 }))
         .collect();
     let req = json!({ "answers": answers, "response_ms": 2000 }).to_string();
-    let (status, body) =
-        call(addr, "POST", &format!("/api/reading/{passage_id}/answer"), Some(&req)).await;
+    let (status, body) = call(
+        addr,
+        "POST",
+        &format!("/api/reading/{passage_id}/answer"),
+        Some(&req),
+    )
+    .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["total"], 2);
     assert_eq!(body["translation_vi"], "Học sinh đọc sách mỗi ngày.");
@@ -432,8 +507,13 @@ async fn http_documents_and_reading_work_with_ai_off() {
 
     // Thiếu câu trả lời: 400.
     let req = json!({ "answers": [], "response_ms": 10 }).to_string();
-    let (status, _) =
-        call(addr, "POST", &format!("/api/reading/{passage_id}/answer"), Some(&req)).await;
+    let (status, _) = call(
+        addr,
+        "POST",
+        &format!("/api/reading/{passage_id}/answer"),
+        Some(&req),
+    )
+    .await;
     assert_eq!(status, 400);
 }
 
@@ -442,7 +522,13 @@ async fn http_pdf_without_extractor_reports_unsupported() {
     // Chương trình đọc PDF không có: báo 501, giao diện hướng dẫn dán chữ.
     std::env::set_var(lingora::content::pdf::ENV_BIN, "/khong/co/pdftotext");
     let (addr, _) = start(db::open_in_memory().unwrap()).await;
-    let (status, body) = call(addr, "POST", "/api/documents/pdf?name=a.pdf", Some("%PDF-1.4 gia")).await;
+    let (status, body) = call(
+        addr,
+        "POST",
+        "/api/documents/pdf?name=a.pdf",
+        Some("%PDF-1.4 gia"),
+    )
+    .await;
     assert_eq!(status, 501, "{body}");
     assert_eq!(body["code"], "pdf_unsupported");
 }

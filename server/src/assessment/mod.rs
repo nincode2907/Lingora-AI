@@ -116,7 +116,12 @@ pub fn check_kana(typed: &str, reading: &str) -> bool {
 pub fn normalize_answer(s: &str) -> String {
     normalize_kana(s)
         .chars()
-        .filter(|c| !matches!(c, '。' | '、' | '．' | '，' | '.' | ',' | '!' | '！' | '?' | '？'))
+        .filter(|c| {
+            !matches!(
+                c,
+                '。' | '、' | '．' | '，' | '.' | ',' | '!' | '！' | '?' | '？'
+            )
+        })
         .collect::<String>()
         .to_lowercase()
 }
@@ -173,7 +178,9 @@ pub fn check_cloze(typed: &str, row: &ExerciseRow) -> bool {
 /// «Sắp xếp câu»: đúng khi thứ tự là một trong các thứ tự hợp lệ của bài (thứ tự mẫu, thứ tự AI kèm,
 /// thứ tự sếp thêm); thứ tự không phải hoán vị của các mảnh thì sai.
 pub fn check_ordering(order: &[usize], row: &ExerciseRow) -> bool {
-    exercise::valid_orders(row).iter().any(|o| o.as_slice() == order)
+    exercise::valid_orders(row)
+        .iter()
+        .any(|o| o.as_slice() == order)
 }
 
 /// «Ghép cặp»: đúng khi ghép đủ mọi vế trái và mỗi cặp là một cặp của bài.
@@ -205,7 +212,9 @@ pub fn grade_exercise(row: &ExerciseRow, response: &Response) -> Result<Verdict,
         (Payload::Choice(c), Response::Choice(chosen)) => {
             (check_exercise_choice(chosen, &c.correct), chosen.clone())
         }
-        (Payload::Cloze(_), Response::Typed(typed)) => (check_cloze(typed, row), typed.trim().to_string()),
+        (Payload::Cloze(_), Response::Typed(typed)) => {
+            (check_cloze(typed, row), typed.trim().to_string())
+        }
         (Payload::Ordering(_), Response::Order(order)) => (
             check_ordering(order, row),
             serde_json::to_string(order).map_err(|e| e.to_string())?,
@@ -302,7 +311,11 @@ mod tests {
         let mut r = row(Payload::Ordering(OrderingPayload {
             hint_vi: "Tôi ăn cơm.".to_string(),
             sentence: "私はご飯を食べます。".to_string(),
-            pieces: vec!["私は".to_string(), "ご飯を".to_string(), "食べます。".to_string()],
+            pieces: vec![
+                "私は".to_string(),
+                "ご飯を".to_string(),
+                "食べます。".to_string(),
+            ],
             alt_orders: vec![vec![1, 0, 2]],
         }));
         assert!(check_ordering(&[0, 1, 2], &r));
@@ -323,7 +336,11 @@ mod tests {
         };
         let r = row(Payload::Matching(MatchingPayload {
             hint_vi: "Ghép".to_string(),
-            pairs: vec![pair("から", "vì (chủ quan)"), pair("ので", "vì (khách quan)"), pair("ために", "để")],
+            pairs: vec![
+                pair("から", "vì (chủ quan)"),
+                pair("ので", "vì (khách quan)"),
+                pair("ために", "để"),
+            ],
         }));
         let ok = vec![
             ("ので".to_string(), "vì (khách quan)".to_string()),
@@ -346,7 +363,11 @@ mod tests {
             stem: "雨＿＿、行きません。".to_string(),
             hint_vi: "Vì mưa.".to_string(),
             correct: "ので".to_string(),
-            distractors: vec!["ように".to_string(), "ために".to_string(), "のに".to_string()],
+            distractors: vec![
+                "ように".to_string(),
+                "ために".to_string(),
+                "のに".to_string(),
+            ],
         }));
         let v = grade_exercise(&r, &Response::Choice("ように".to_string())).unwrap();
         assert!(!v.correct);
