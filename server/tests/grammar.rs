@@ -1062,8 +1062,11 @@ fn prompt_key_follows_what_the_learner_sees() {
     let key = |v: Value| serde_json::from_value::<Payload>(v).unwrap().prompt_key();
     // Câu sắp xếp: cùng gợi ý và cùng các mảnh, khác thứ tự mẫu → cùng đề.
     let mut shuffled = ordering_json();
+    shuffled["sentence"] = json!("すしを私は食べたいです。");
     shuffled["pieces"] = json!(["すしを", "私は", "食べたい", "です。"]);
     shuffled["alt_orders"] = json!([]);
+    // Bản đảo phải đúng khuôn (qua được bước kiểm trước khi lưu) thì phép so trùng mới có nghĩa.
+    exercise::validate_payload(&serde_json::from_value(shuffled.clone()).unwrap()).unwrap();
     assert_eq!(key(ordering_json()), key(shuffled));
     // Khác gợi ý hoặc khác mảnh → đề khác.
     let mut other_hint = ordering_json();
