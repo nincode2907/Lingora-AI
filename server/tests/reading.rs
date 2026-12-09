@@ -215,6 +215,31 @@ fn review_queue_prepares_a_learned_passage_without_documents() {
     assert_eq!(mode, "learned");
 }
 
+#[test]
+fn scheduling_a_lesson_prepares_a_learned_passage() {
+    // Sếp học từ qua «Bài học» rồi bấm «Thêm vào lịch ôn»: bài đọc được xếp ngay, không đợi sếp
+    // mở «Đọc hiểu» hay «Ôn tập».
+    let mut conn = db::open_in_memory().unwrap();
+    seed(&conn);
+    let id = lingora::planner::create_lesson(&mut conn, &lingora::planner::LessonBasis::Level(5), t0())
+        .unwrap()
+        .unwrap();
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM ai_job WHERE kind = 'reading_passage'"), 0);
+    lingora::planner::schedule_lesson(&mut conn, id, t0(), t0().date_naive())
+        .unwrap()
+        .unwrap();
+    assert!(profile::learning_items(&conn).unwrap().len() >= 3, "điều kiện của test");
+    let mode: String = conn
+        .query_row(
+            "SELECT json_extract(input, '$.mode') FROM ai_job
+             WHERE kind = 'reading_passage' AND status = 'pending'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(mode, "learned");
+}
+
 #[tokio::test]
 async fn learned_passage_must_use_the_items_and_sources_alternate() {
     let conn = db::open_in_memory().unwrap();

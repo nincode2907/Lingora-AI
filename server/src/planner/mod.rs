@@ -442,6 +442,7 @@ pub fn schedule_lesson(
         }
         lesson::mark_scheduled(&tx, lesson_id, &crate::db::ts(now))?;
         tx.commit()?;
+        document::ensure_reading_ready(conn, now)?;
         return Ok(Some(out));
     }
     for item in lesson::lesson_items(&tx, lesson_id)? {
@@ -468,6 +469,8 @@ pub fn schedule_lesson(
     lesson::mark_scheduled(&tx, lesson_id, &crate::db::ts(now))?;
     tx.commit()?;
     out.kanji_cards = top_up_kanji(conn, now, today)?.len();
+    // Vừa có thêm mục đang học: xếp sẵn bài đọc ngay, không đợi sếp mở «Đọc hiểu».
+    document::ensure_reading_ready(conn, now)?;
     Ok(Some(out))
 }
 

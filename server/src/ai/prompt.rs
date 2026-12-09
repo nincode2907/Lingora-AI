@@ -523,7 +523,7 @@ pub fn reading_passage(input: &ReadingInput) -> String {
                \"questions\": [{question_schema}]\n\
              }}\n\n\
              Yêu cầu:\n\
-             - Đoạn văn tự nhiên, từ vựng dễ; dùng ĐỦ MỌI mục trong danh sách trên, viết đúng chữ như trong danh sách (được chia động từ).\n\
+             - Đoạn văn tự nhiên, từ vựng dễ; dùng ĐỦ MỌI mục trong danh sách trên; mỗi mục có ít nhất một lần viết đúng nguyên dạng như trong danh sách (chữ viết hoặc cách đọc trong ngoặc), động từ và tính từ giữ dạng từ điển ở lần đó, không chia (ví dụ 行く: 学校に行くのが好きです).\n\
              {question_rule}"
         ));
     }
