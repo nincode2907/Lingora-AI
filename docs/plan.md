@@ -36,10 +36,10 @@ Xong khi: Một bài ngữ pháp có giải thích tiếng Việt (sửa tay đ�
 
 Xong khi: Sếp dán một đoạn tài liệu hoặc tải một file text/PDF có chữ, app liệt kê từ và mẫu ngữ pháp tìm được kèm cách đọc đã đối chiếu từ điển; sếp chọn xong thì các mục đó có nghĩa tiếng Việt, ví dụ, bài tập, nằm trong lịch ôn và xem được mục nào đến từ tài liệu nào. Mở được một bài đọc hiểu gồm một đoạn văn ngắn kèm 2–3 câu chọn đáp án; làm xong thì kết quả hiện trong hồ sơ người học ở kỹ năng đọc, còn đoạn văn không vào lịch ôn.
 
-- [ ] Nhận tài liệu: dán chữ, file text, PDF có chữ; app tự tách chữ và cắt đoạn tài liệu dài
-- [ ] AI rút từ và mẫu ngữ pháp, đối chiếu từ điển; màn hình duyệt để sếp chọn mục thêm vào kho, mục được nối với tài liệu nguồn, mục đã có không thêm trùng
-- [ ] AI soạn nghĩa, ví dụ và bài tập cho mục đã chọn, dựa vào chính tài liệu
-- [ ] Đọc hiểu cơ bản: AI soạn đoạn văn ngắn từ mục đã học hoặc trích từ tài liệu, kèm 2–3 câu chọn đáp án; kết quả ghi vào hồ sơ người học như một kỹ năng riêng
+- [x] Nhận tài liệu: dán chữ, file text, PDF có chữ; app tự tách chữ và cắt đoạn tài liệu dài
+- [x] AI rút từ và mẫu ngữ pháp, đối chiếu từ điển; màn hình duyệt để sếp chọn mục thêm vào kho, mục được nối với tài liệu nguồn, mục đã có không thêm trùng
+- [x] AI soạn nghĩa, ví dụ và bài tập cho mục đã chọn, dựa vào chính tài liệu
+- [x] Đọc hiểu cơ bản: AI soạn đoạn văn ngắn từ mục đã học hoặc trích từ tài liệu, kèm 2–3 câu chọn đáp án; kết quả ghi vào hồ sơ người học như một kỹ năng riêng
 - [ ] Sếp nhập thử một tài liệu thật, làm thử một bài đọc và kiểm tra kết quả _(sếp dùng thử)_
 
 ## Mốc 5 · Khảo sát, bộ xếp lộ trình, động lực và dùng thật
