@@ -1,0 +1,99 @@
+//! Lớp nối với thư viện `rs-fsrs`. Mọi chỗ dùng kiểu của `rs-fsrs` nằm trong tệp này,
+//! để khi thư viện đổi API thì chỉ phải sửa một nơi.
+
+use anyhow::{anyhow, Result};
+use chrono::{DateTime, Utc};
+use rs_fsrs::{Card, Parameters, Rating, State, FSRS};
+
+use super::{CardRow, Grade};
+
+/// Lịch mới của một thẻ sau một lượt trả lời.
+#[derive(Debug, Clone)]
+pub struct Scheduled {
+    pub due: DateTime<Utc>,
+    pub stability: f64,
+    pub difficulty: f64,
+    pub elapsed_days: i64,
+    pub scheduled_days: i64,
+    pub reps: i64,
+    pub lapses: i64,
+    pub state: &'static str,
+    pub last_review: DateTime<Utc>,
+}
+
+pub fn schedule(stored: &CardRow, grade: Grade, now: DateTime<Utc>) -> Result<Scheduled> {
+    let fsrs = FSRS::new(Parameters::default());
+    let rating = to_rating(grade);
+    let record_log = fsrs.repeat(to_fsrs(stored, now), now);
+    let next: Card = record_log
+        .get(&rating)
+        .map(|info| info.card.clone())
+        .ok_or_else(|| anyhow!("rs-fsrs không trả lịch cho mức {}", grade.value()))?;
+    Ok(Scheduled {
+        due: next.due,
+        stability: next.stability,
+        difficulty: next.difficulty,
+        elapsed_days: to_i64(next.elapsed_days),
+        scheduled_days: to_i64(next.scheduled_days),
+        reps: to_i64(next.reps),
+        lapses: to_i64(next.lapses),
+        state: state_str(&next.state),
+        last_review: now,
+    })
+}
+
+fn to_rating(grade: Grade) -> Rating {
+    match grade {
+        Grade::Again => Rating::Again,
+        Grade::Hard => Rating::Hard,
+        Grade::Good => Rating::Good,
+        Grade::Easy => Rating::Easy,
+    }
+}
+
+fn parse_state(s: &str) -> State {
+    match s {
+        "learning" => State::Learning,
+        "review" => State::Review,
+        "relearning" => State::Relearning,
+        _ => State::New,
+    }
+}
+
+fn state_str(s: &State) -> &'static str {
+    match s {
+        State::New => "new",
+        State::Learning => "learning",
+        State::Review => "review",
+        State::Relearning => "relearning",
+    }
+}
+
+/// Dựng lại thẻ `rs-fsrs` từ các cột đã lưu. Thẻ mới dùng thẻ trắng của thư viện.
+fn to_fsrs(c: &CardRow, now: DateTime<Utc>) -> Card {
+    let mut card = Card::new();
+    card.due = c.due;
+    if c.state == "new" {
+        return card;
+    }
+    card.stability = c.stability;
+    card.difficulty = c.difficulty;
+    card.elapsed_days = from_i64(c.elapsed_days);
+    card.scheduled_days = from_i64(c.scheduled_days);
+    card.reps = from_i64(c.reps);
+    card.lapses = from_i64(c.lapses);
+    card.state = parse_state(&c.state);
+    card.last_review = c.last_review.unwrap_or(now);
+    card
+}
+
+// Kiểu số nguyên của các trường trong `rs-fsrs` có thể khác nhau giữa các bản (i32, i64, u32...);
+// hai hàm dưới đổi qua lại với i64 mà không phụ thuộc kiểu cụ thể.
+
+fn to_i64<T: TryInto<i64>>(v: T) -> i64 {
+    v.try_into().unwrap_or(i64::MAX)
+}
+
+fn from_i64<T: TryFrom<i64> + Default>(v: i64) -> T {
+    T::try_from(v).unwrap_or_default()
+}

@@ -1,0 +1,116 @@
+//! Khởi động: mở SQLite và chạy migration → nạp dữ liệu gốc nếu kho trống (hoặc nguồn hay bộ
+//! nạp đổi phiên bản) → bổ sung thẻ ôn còn thiếu cho từ đang học → phục vụ API và giao diện.
+//!
+//! Biến môi trường:
+//! - `APP_PORT` (mặc định 16200), `BIND_ADDR` (mặc định 127.0.0.1; trong container là 0.0.0.0)
+//! - `DATA_DIR` (mặc định `./data`): chứa `lingora.db`
+//! - `SOURCES_DIR` (mặc định `$DATA_DIR/sources`): dữ liệu gốc đã tải
+//! - `WEB_DIR` (mặc định `../web/dist`): giao diện đã build
+//! - `TZ`: múi giờ tính «ngày học»
+
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use lingora::content::import::{self, SourcePaths};
+use lingora::{db, http};
+
+fn env_or(key: &str, default: &str) -> String {
+    std::env::var(key)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| default.to_string())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .init();
+
+    let port: u16 = env_or("APP_PORT", "16200")
+        .parse()
+        .context("APP_PORT phải là số cổng")?;
+    let bind: IpAddr = env_or("BIND_ADDR", "127.0.0.1")
+        .parse()
+        .context("BIND_ADDR phải là địa chỉ IP")?;
+    let data_dir = PathBuf::from(env_or("DATA_DIR", "./data"));
+    let default_sources = data_dir.join("sources");
+    let sources_dir = PathBuf::from(env_or("SOURCES_DIR", &default_sources.to_string_lossy()));
+    let web_dir = PathBuf::from(env_or("WEB_DIR", "../web/dist"));
+
+    let db_path = data_dir.join("lingora.db");
+    let conn = tokio::task::spawn_blocking(move || -> Result<rusqlite::Connection> {
+        let mut conn = db::open(&db_path)?;
+        let paths = SourcePaths::new(sources_dir);
+        if import::needs_import(&conn, &paths)? {
+            tracing::info!("nạp dữ liệu gốc từ {} ...", paths.dir.display());
+            match import::import_all(&mut conn, &paths, chrono::Utc::now()) {
+                Ok(rep) => tracing::info!(
+                    "đã nạp: {} từ ({} từ N5 thông dụng), {} kanji, {} thành phần",
+                    rep.words,
+                    rep.words_n5_common,
+                    rep.kanji,
+                    rep.components
+                ),
+                // Nạp không đủ thì giao dịch đã huỷ: app vẫn chạy với kho cũ (nếu có), lần khởi
+                // động sau sẽ thử nạp lại. Lỗi khác (CSDL hỏng…) thì dừng hẳn.
+                Err(e) if e.is::<import::ImportFailed>() => {
+                    tracing::error!("{e:#}; app chạy với kho hiện có, khởi động lại để thử nạp lại")
+                }
+                Err(e) => return Err(e),
+            }
+        } else if !paths.dir.is_dir() {
+            tracing::warn!(
+                "không thấy thư mục dữ liệu gốc {}; app chạy với kho hiện có",
+                paths.dir.display()
+            );
+        }
+        Ok(conn)
+    })
+    .await
+    .context("luồng khởi tạo CSDL dừng bất thường")??;
+
+    let web = if web_dir.join("index.html").is_file() {
+        Some(web_dir)
+    } else {
+        tracing::warn!(
+            "không thấy giao diện đã build ở {}; chỉ phục vụ /api",
+            web_dir.display()
+        );
+        None
+    };
+
+    let app = http::router(http::AppState::new(conn), web);
+    let addr = SocketAddr::new(bind, port);
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("không mở được cổng {addr}"))?;
+    tracing::info!("Lingora AI chạy ở http://{addr}");
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut s) => {
+                s.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
+    }
+    tracing::info!("đang dừng máy chủ");
+}

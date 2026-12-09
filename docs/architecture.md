@@ -2,12 +2,12 @@
 
 Tài liệu tham chiếu cho người và AI viết mã. Nguồn quyết định: `idea.md`, `features.md`, `plan.md`. Tệp này chỉ ghi quy ước triển khai; nếu lệch với ba tệp kia thì ba tệp kia đúng.
 
-Phần ghi **(đề xuất)** chưa được kiểm bằng mã chạy thật; ticket dựng khung ở mốc 1 xác nhận hoặc sửa rồi cập nhật tệp này.
+Bố cục thư mục và các lựa chọn ở «Việc mốc 1 đã quyết» đã có mã theo (ticket #30). Phần còn ghi **(đề xuất)** thì chưa có mã.
 
-## Bố cục thư mục (đề xuất)
+## Bố cục thư mục
 
 ```text
-server/                 crate Rust (Axum)
+server/                 crate Rust (Axum); thư viện `lingora` + chương trình `lingora-server`
   src/
     profile/            hồ sơ người học: trạng thái mục, nhóm lỗi, độ vững
     planner/            bộ xếp lộ trình: tính điểm, chặng, cột mốc, lý do
@@ -15,13 +15,15 @@ server/                 crate Rust (Axum)
     content/            dữ liệu gốc, đơn vị kiến thức, liên kết, bài học, bài tập
     assessment/         chấm bài, bài dò, phân tích lỗi
     motivation/         tiến bộ, thành tựu, nhịp học, thời gian học
-    ai/                 client codex-server, khuôn dữ liệu, hàng đợi việc nền
+    ai/                 client codex-server, khuôn dữ liệu, hàng đợi việc nền (đề xuất, mốc 2)
     http/               route Axum, phục vụ giao diện đã build
-    db/                 kết nối SQLite
-  migrations/           migration SQL đánh số, chỉ thêm mới
-web/                    giao diện Svelte (PWA)
+    db/                 kết nối SQLite, bộ chạy migration
+  migrations/           migration SQL đánh số, chỉ thêm mới (nhúng vào mã lúc build)
+  tests/                test tích hợp, dữ liệu mẫu trong tests/fixtures/
+web/                    giao diện Svelte (PWA), Vite thuần, router dạng hash
+scripts/fetch-sources.sh  tải dữ liệu gốc (chạy ở tầng build của Docker)
 data/                   SQLite và bộ dữ liệu gốc tải về (không vào git)
-Dockerfile              build web, build server, ảnh chạy
+Dockerfile              tải dữ liệu gốc, build web, build server, ảnh chạy
 compose.yaml
 ```
 
@@ -82,12 +84,28 @@ Phải kiểm tra điều khoản và ghi công nguồn trong app khi nạp ở 
 | Cổng | Dịch vụ | Trạng thái |
 | --- | --- | --- |
 | 16200 | Web (API và giao diện đã build), `APP_PORT` | Dev Hub đã cấp |
-| 16201 | Máy chủ dev của giao diện (Vite), nếu cần khi phát triển | Đề xuất, trong khối, chưa ghi vào registry |
+| 16201 | Máy chủ dev của giao diện (Vite, `npm run dev`) | Dùng khi phát triển, trong khối, chưa ghi vào registry |
 | 16202–16299 | Chưa dùng | |
 
-## Việc để mốc 1 quyết
+## Việc mốc 1 đã quyết
 
-- Thư viện FSRS: bản chỉ xếp lịch hay bản có cả tối ưu tham số (nặng hơn khi build).
-- Thư viện SQLite (`sqlx` hay `rusqlite`) và công cụ migration.
-- SvelteKit dạng tĩnh hay Svelte với Vite thuần.
-- KRADFILE hay KanjiVG cho thành phần kanji.
+- **FSRS:** crate `rs-fsrs` (chỉ xếp lịch, không tối ưu tham số). Mọi chỗ dùng kiểu của crate nằm trong `server/src/memory/scheduler.rs`.
+- **SQLite:** `rusqlite` (bản `bundled`) với bộ chạy migration tự viết: tệp `server/migrations/NNNN_*.sql` được nhúng vào mã, bảng `schema_migration` ghi bản đã chạy. Một kết nối dùng chung (`Mutex<Connection>`), truy cập trong `spawn_blocking`.
+- **Giao diện:** Svelte với Vite thuần, router dạng hash tự viết, không dùng SvelteKit. Tên, slogan, màu và icon lấy từ `assets/brand/` lúc build (manifest PWA được sinh từ `brand.json`).
+- **Thành phần kanji:** KRADFILE (bản JSON của jmdict-simplified); chữ thay thế của KRADFILE (ví dụ `化` đứng cho `亻`) được đổi sang dạng hiển thị. KanjiVG để dành cho thứ tự nét.
+
+## Dữ liệu Mốc 1 (đã có mã)
+
+- Đơn vị kiến thức: `knowledge_item` (`lang`, `kind` = `word` | `kanji` | `component`, `key`, cấp JLPT, cờ thông dụng, hạng, `retired_at`). Khoá của từ là `chữ viết|cách đọc`.
+- Từ không còn trong danh sách đã đối chiếu (ví dụ do bộ nạp cũ nạp sai) không bị xoá: lần nạp đặt `retired_at` (migration `0002`). Từ đó không còn là bài mới, không vào hàng đợi ôn, máy chủ từ chối lượt trả lời mới (409, mã `item_retired`); thẻ, nhật ký và trạng thái vẫn giữ. Nạp lại mà từ xuất hiện lại thì bỏ dấu.
+- Trường kèm nguồn: `item_field` (`origin` = `source` | `ai` | `manual`). Nạp lại chỉ cập nhật dòng `source`.
+- Liên kết: `link(from_id, to_id, kind)`; Mốc 1 dùng `kanji_in_word` (từ → kanji) và `component` (kanji → thành phần).
+- Thẻ ôn: `review_card` (khoá `(item_id, skill)`); Mốc 1 có `meaning` và `reading` cho mọi từ (từ chỉ có kana thì thẻ `reading` là đọc to từ kana). Khởi động thì bổ sung thẻ còn thiếu cho từ đang học (kho cũ có từ kana chỉ có thẻ `meaning`); không đổi lịch thẻ đã có, không đụng từ «đã biết» hay «bỏ». Nhật ký: `review_log`, trigger chặn UPDATE và DELETE.
+- Trạng thái mục: `item_state` (`learning`, `mastered`, `known_before`, `dropped`); mục chưa có dòng là «chưa học».
+- Chọn từ mới: `plan_pick` lưu lý do và ngày (giờ địa phương); tối đa 10 từ N5 thông dụng mỗi ngày.
+- Thứ tự từ mới (trong từng cấp JLPT, ghi vào `sort_rank` lúc nạp), **đã chốt** (ticket #30, ý 16#2, thay cho «tần suất từ của JMdict» trong kế hoạch): từ có chữ Hán xếp theo hạng tần suất KANJIDIC2 của chữ Hán ít gặp nhất trong từ (lưu ở trường `kanji_rank`; chữ không có hạng tính là 3000), cùng hạng thì theo thứ tự danh sách JLPT; từ chỉ có kana giữ thứ tự danh sách JLPT và được chèn xen đều theo tỉ lệ, không dồn lên đầu. Lý do không dùng tần suất từ: bản đã ghim `3.6.2+20261201004531` của jmdict-simplified chỉ có cờ `common`, không có nhãn tần suất (`nfXX`); nhãn này chỉ có trong JMdict XML của EDRDG, mà tệp đó đổi hằng ngày, không ghim được phiên bản (build Docker sẽ không lặp lại được). Hạng KANJIDIC2 cũng đếm từ báo chí như `nfXX`, đã ghim theo bản jmdict-simplified và có test. Muốn đổi sang tần suất từ thật thì cần một nguồn tần suất từ ghim được phiên bản; đó là quyết định của sếp ở mốc sau, đổi xong thì tăng `IMPORTER_REVISION`.
+- Đối chiếu JLPT–JMdict: dòng có `jmdict_seq` chỉ tính «khớp» khi mục đó có đúng cặp chữ viết – cách đọc của dòng; lệch cặp thì báo riêng và không nạp. Dòng không có số mục (hoặc số mục không còn trong JMdict) thì khớp theo cặp.
+- KANJIDIC2 dùng bản `kanjidic2-all` (đủ chữ); nghĩa chỉ lấy tiếng Anh, chữ không có nghĩa tiếng Anh vẫn vào kho.
+- Nạp dữ liệu là một giao dịch «tất cả hoặc không»; báo cáo lần thành công lưu ở `content_meta.import_report`, lần thất bại ở `content_meta.import_last_failure`. Lần nạp chỉ được ghi nhận khi đủ năm danh sách JLPT (`n5.csv` … `n1.csv`), tệp nào cũng có dòng từ và có dòng khớp JMdict.
+- Máy chủ nạp lại khi nội dung `VERSIONS.txt` đổi (lưu ở `content_meta.sources_version`) hoặc khi số bản bộ nạp (`IMPORTER_REVISION` trong `server/src/content/import.rs`, lưu ở `content_meta.importer_revision`) đổi. Đổi cách nạp thì tăng số bản.
+- `scripts/fetch-sources.sh` tải vào một thư mục tạm, kiểm từng tệp (không rỗng, JSON đủ dấu đóng, danh sách JLPT có dòng từ, Unihan có `kVietnamese`), rồi mới thay thư mục đích; bị ngắt giữa chừng thì bộ nguồn cũ còn nguyên.
