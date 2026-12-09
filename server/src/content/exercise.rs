@@ -359,9 +359,34 @@ pub fn insert_exercise(
     Ok(conn.last_insert_rowid())
 }
 
+/// Lưu một bài AI soạn dựa vào một tài liệu (bài luyện của mục lấy từ tài liệu). Bài này không bị
+/// gỡ khi AI soạn lại bài luyện chung của mục; đề trùng một bài đang dùng thì bỏ qua. Trả id bài mới,
+/// `None` khi trùng.
+pub fn insert_document_exercise(
+    conn: &Connection,
+    item_id: i64,
+    document_id: i64,
+    payload: &Payload,
+    now: &str,
+) -> Result<Option<i64>> {
+    let key = payload.prompt_key();
+    if practice_exercises(conn, item_id)?
+        .iter()
+        .any(|r| r.payload.prompt_key() == key)
+    {
+        return Ok(None);
+    }
+    let id = insert_exercise(conn, item_id, PURPOSE_PRACTICE, None, payload, "ai", now)?;
+    conn.execute(
+        "UPDATE exercise SET document_id = ?2 WHERE id = ?1",
+        params![id, document_id],
+    )?;
+    Ok(Some(id))
+}
+
 /// Đặt `retired_at` cho bài do AI soạn trước đó của cùng (mục, mục đích, mục đối chiếu) để bài mới
-/// thay vào. Bài do sếp tạo, bài sếp đã lưu thêm đáp án («tính là đúng và nhớ câu này») và lượt sai
-/// cũ trỏ tới bài cũ vẫn giữ nguyên.
+/// thay vào. Bài do sếp tạo, bài sếp đã lưu thêm đáp án («tính là đúng và nhớ câu này»), bài soạn
+/// từ tài liệu (`document_id`) và lượt sai cũ trỏ tới bài cũ vẫn giữ nguyên.
 pub fn retire_ai_exercises(
     conn: &Connection,
     item_id: i64,
@@ -372,7 +397,7 @@ pub fn retire_ai_exercises(
     Ok(conn.execute(
         "UPDATE exercise SET retired_at = ?4
          WHERE item_id = ?1 AND purpose = ?2 AND contrast_with IS ?3
-           AND origin = 'ai' AND retired_at IS NULL
+           AND origin = 'ai' AND retired_at IS NULL AND document_id IS NULL
            AND NOT EXISTS (SELECT 1 FROM exercise_answer a WHERE a.exercise_id = exercise.id)",
         params![item_id, purpose, contrast_with, now],
     )?)

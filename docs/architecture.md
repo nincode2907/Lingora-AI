@@ -198,3 +198,52 @@ Mọi kết quả qua `deny_unknown_fields` và kiểm riêng trong `server/src/
 ### Chưa kiểm được ở ticket này
 
 Máy làm ticket không có Rust toolchain, Docker lẫn trình duyệt: mã Rust chưa biên dịch, chưa chạy `cargo test`; giao diện Svelte chưa build (chỉ chạy được `node --test` cho phần logic) và chưa xem trên điện thoại; giao thức codex-server vẫn là giả định của Mốc 2; chất lượng giải thích và bài tập tiếng Việt của AI chưa đánh giá được.
+
+## Việc mốc 4 đã quyết (ticket #33)
+
+### Nhập tài liệu (`content::document`, migration `0008`)
+
+- Tài liệu là mục `kind = 'document'` (migration dựng lại bảng `knowledge_item` để thêm loại này) kèm dòng `document` (tên, nguồn `paste` / `text` / `pdf`, tên tệp, chữ đã chuẩn hoá, số ký tự). Nhập lại đúng chữ đó thì dùng lại tài liệu cũ.
+- Ba cách nhập: dán chữ; tệp chữ **giải mã ở trình duyệt** (`web/src/text-decode.js`: BOM, rồi UTF-8 → Shift_JIS → EUC-JP bằng `TextDecoder` chế độ `fatal`, nhiều cách cùng giải được thì chọn bản giống tiếng Nhật nhất), máy chủ chỉ nhận chữ; PDF gửi nguyên tệp tới `POST /api/documents/pdf`, máy chủ gọi chương trình ngoài `pdftotext` (biến `PDFTOTEXT_BIN`, mặc định `pdftotext`; tối đa 20 MB, 60 giây). Không có chương trình thì trả **501 `pdf_unsupported`** và giao diện hướng dẫn dán chữ; PDF ảnh quét (không có lớp chữ) trả 422 `pdf_no_text`; PDF hỏng 422 `pdf_failed`.
+- **Dockerfile chưa đổi**: muốn đọc PDF trong container cần thêm gói `poppler-utils` (và `poppler-data` cho phông CJK) vào ảnh chạy — chờ sếp duyệt việc thêm gói.
+- Chuẩn hoá: bỏ BOM, `\r\n` → `\n`, bỏ ký tự điều khiển, gộp dòng trống; PDF ghép thêm các dòng bị ngắt giữa câu. Giới hạn **100 000 ký tự** (quá thì 413 `too_long`). Chia đoạn khoảng 1 200 ký tự, cắt ở cuối câu (`document_chunk`).
+
+### Rút từ và mẫu (`doc_extract` v1) — AI đề xuất, app quyết
+
+| Loại việc | Khoá | Đầu vào | Kết quả được ghi |
+| --- | --- | --- | --- |
+| `doc_extract` | `doc:{tài liệu}:chunk:{đoạn}` | chữ của đoạn, tối đa 40 mẫu trong kho có lõi xuất hiện trong đoạn (`grammar::candidates_in_text`) | mỗi từ `{surface, written, reading}`; id mẫu chỉ trong danh sách gửi kèm; mẫu ngoài danh sách (chỉ để biết) |
+| `doc_item_enrich` | `item:{mục}:doc:{tài liệu}` | chữ của mục, tối đa 3 câu nguyên văn tài liệu có chứa mục | nghĩa tiếng Việt theo ngữ cảnh; 1–2 câu ví dụ, **ít nhất một câu đúng nguyên văn tài liệu**; với mẫu thêm 2–4 bài thuộc bốn dạng cố định |
+| `reading_passage` | `learned:{id,…}` hoặc `doc:{t}:chunk:{đ}:x:{k}` | xem phần đọc hiểu | bài đọc và 2–3 câu hỏi chọn đáp án |
+
+- `surface` không có nguyên văn trong đoạn thì bỏ từ đó (`dropped`); id mẫu ngoài danh sách hoặc cách đọc không phải kana thì bỏ cả kết quả.
+- **App** đối chiếu từng từ với bảng tra JMdict `dict_form (written, reading, seq, common, meanings_en)`, dựng lại mỗi lần nạp dữ liệu gốc (mọi cặp chữ viết × cách đọc áp dụng, và mỗi cách đọc kana; `IMPORTER_REVISION` 2 → 3 nên cài đặt cũ nạp lại một lần). Kết quả: `match`; `reading_mismatch` (chữ viết có, cách đọc khác: nhận thì theo cách đọc của từ điển); `not_found` (không thêm được). Mẫu: `listed` (thêm được) hoặc `unlisted` (chỉ hiện).
+- Màn duyệt (`#/document/{id}`) chia nhóm: khớp từ điển, cách đọc khác từ điển, đã có trong kho (mục đã có trạng thái học: chọn thì chỉ ghi nguồn), mẫu ngữ pháp, không có trong từ điển, mẫu ngoài danh sách.
+
+### Nhận vào kho (`planner::document::accept_document_candidates`)
+
+- Từ chưa có trong kho thì tạo theo JMdict: `jlpt_level` để trống, `source_ref = jmdict:{seq}`, trường gốc `written`, `reading`, `meanings_en`, nối kanji có trong kho. Nạp lại dữ liệu gốc **không** đánh dấu `retired_at` các từ đã nối với tài liệu.
+- Từ vừa tạo theo JMdict và mẫu chưa đụng tới (mẫu luôn có sẵn trong danh sách): bắt đầu học, tạo thẻ như bài học (từ: «hiểu nghĩa», «đọc được»; mẫu: «dùng trong câu»), ghi `plan_pick` loại `document` — **không tính** vào giới hạn từ mới mỗi ngày; xếp `word_enrich` / `grammar_enrich` như bài học và `doc_item_enrich`.
+- Từ đã có trong kho (kể cả từ JLPT chưa học), mẫu đã có trạng thái học, mục không còn trong dữ liệu gốc: **chỉ nối** `source_document` (origin `manual`), không tạo thẻ, không đổi lịch ôn hay dữ liệu học; vẫn xếp `doc_item_enrich` (trừ mục không còn trong dữ liệu gốc).
+- Trang tài liệu cho xem câu ví dụ và tài liệu nguồn của từ đã có trong kho («Xem ví dụ và nguồn»), vì chưa có trang riêng cho từ.
+- Nội dung soạn theo tài liệu ghi với `item_field.source = 'document'`: việc soạn chung (`word_enrich`, `grammar_enrich`) không ghi đè nghĩa đó và không gỡ câu ví dụ của tài liệu; bản sếp sửa tay vẫn thắng tất cả. Bài tập soạn theo tài liệu gắn `exercise.document_id` và không bị việc `grammar_exercises` cho nghỉ.
+- Trang từ (trong bài học) và trang mẫu hiện «Từ tài liệu: …»; trang mẫu hiện thêm câu ví dụ.
+
+### Đọc hiểu (`content::reading`, `assessment::reading`)
+
+- Hai nguồn, xoay vòng: **từ mục đã học** — gửi 5 mục đang học (ưu tiên mục chưa dùng ở bài nào), AI viết đoạn 150–400 ký tự, cần ít nhất 3 mục đang học mới soạn; app kiểm độ dài và đoạn văn dùng **đủ mọi mục** đã gửi, mỗi mục ít nhất một lần đúng nguyên dạng đã gửi (chữ viết, hoặc cách đọc từ 2 ký tự; động từ, tính từ ở dạng từ điển, không đoán dạng chia); yêu cầu soạn bài dặn AI cùng quy tắc này; **trích tài liệu** — app trích nguyên văn các câu liền nhau của tài liệu (150–400 ký tự, đoạn cuối ≥ 40), AI chỉ ra câu hỏi và bản dịch, trả cả đoạn văn thì bỏ kết quả.
+- Luôn giữ sẵn một bài chưa làm (`planner::document::ensure_reading_ready`, gọi khi lưu tài liệu, khi lấy hàng ôn (từ mới vừa vào lịch), khi «Thêm vào lịch ôn» một bài học, khi mở màn và sau khi nộp); chỉ xếp việc, không gọi AI. AI tắt thì việc nằm chờ; bài đã có vẫn làm được.
+- 2–3 câu hỏi dạng `choice`, chấm ngay theo đáp án đã lưu; bản gửi giao diện không có đáp án. Mỗi lượt làm ghi `reading_attempt` và `reading_answer` (**chỉ thêm**, trigger chặn sửa và xoá). Đọc hiểu **không tạo thẻ ôn**.
+- Hồ sơ `GET /api/profile/skills`: «Đọc hiểu» = số lượt, câu đúng / tổng câu và phần trăm trong 7 và 30 ngày, lần làm gần nhất (`#/profile`).
+
+### API mới
+
+`POST /api/documents` (`{title?, text, source_kind: paste|text, file_name?}`), `POST /api/documents/pdf?name=&title=` (thân là tệp PDF), `GET /api/documents`, `GET /api/documents/{id}`, `POST /api/documents/{id}/accept` (`{candidate_ids}`), `GET /api/reading/next`, `POST /api/reading/{id}/answer` (`{answers: [{question_id, choice, response_ms}], response_ms}`), `GET /api/profile/skills`. `GET /api/grammar/{id}` trả thêm `examples`, `source_documents`, `doc_jobs`; từ trong `GET /api/lessons/{id}` có thêm `documents`.
+
+### Chưa làm ở mốc này
+
+Đọc chữ trong ảnh (OCR), ảnh, đường link web, bộ tách từ hình thái học, ưu tiên mục của tài liệu trong lộ trình (để Mốc 5).
+
+### Chưa kiểm được ở ticket #33
+
+Máy làm ticket không có Rust toolchain: mã Rust và migration `0008` (dựng lại `knowledge_item`) chưa biên dịch, `cargo test` chưa chạy; chỉ `node --test` cho phần giao diện (29 test qua). Chưa đo thời gian nạp lại với `IMPORTER_REVISION` 3; `pdftotext` chưa thử với PDF thật (và chưa có trong ảnh Docker); chất lượng rút từ của AI (G1) chỉ biết khi sếp dùng thử.

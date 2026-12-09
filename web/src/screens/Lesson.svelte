@@ -9,6 +9,7 @@
   import { href } from '../router.js';
   import EditableField from '../components/EditableField.svelte';
   import OriginBadge from '../components/OriginBadge.svelte';
+  import SourceDocs from '../components/SourceDocs.svelte';
 
   let { id } = $props();
 
@@ -208,6 +209,8 @@
           placeholder="Không có cảnh báo"
         />
       {/if}
+
+      <SourceDocs documents={w.documents ?? []} />
 
       {#if w.examples.length}
         <div class="label muted small">Câu ví dụ <OriginBadge origin="ai" /></div>

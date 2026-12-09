@@ -22,6 +22,7 @@ use crate::assessment::mistake::{self, WrongAnswer};
 use crate::content::{self, coverage, exercise, import, lesson, topic};
 use crate::{ai, assessment, db, memory, motivation, planner, profile};
 
+mod documents;
 mod grammar;
 
 /// Số thẻ tối đa mỗi lần lấy hàng đợi.
@@ -91,6 +92,7 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/components/{ch}", get(component_map))
         .route("/stats/coverage", get(stats_coverage))
         .merge(grammar::routes())
+        .merge(documents::routes())
         .fallback(api_not_found)
         .with_state(state);
     let app = Router::new().nest("/api", api);
@@ -112,6 +114,12 @@ pub enum ApiError {
     NotFound(String),
     /// Yêu cầu hợp lệ nhưng trái với trạng thái hiện tại; `code` để giao diện xử lý riêng.
     Conflict {
+        code: &'static str,
+        message: String,
+    },
+    /// Lỗi kèm mã riêng và mã trạng thái HTTP tuỳ chọn (ví dụ 413, 422, 501).
+    Coded {
+        status: StatusCode,
         code: &'static str,
         message: String,
     },
@@ -143,6 +151,11 @@ impl IntoResponse for ApiError {
             ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, m, None),
             ApiError::NotFound(m) => (StatusCode::NOT_FOUND, m, None),
             ApiError::Conflict { code, message } => (StatusCode::CONFLICT, message, Some(code)),
+            ApiError::Coded {
+                status,
+                code,
+                message,
+            } => (status, message, Some(code)),
             ApiError::Internal(e) => {
                 tracing::error!("lỗi máy chủ: {e:#}");
                 (

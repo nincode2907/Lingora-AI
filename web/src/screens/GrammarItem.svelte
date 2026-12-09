@@ -13,6 +13,7 @@
   import ExerciseBody from '../components/ExerciseBody.svelte';
   import OriginBadge from '../components/OriginBadge.svelte';
   import OverrideBar from '../components/OverrideBar.svelte';
+  import SourceDocs from '../components/SourceDocs.svelte';
 
   let { id } = $props();
 
@@ -275,6 +276,18 @@
     {/if}
   {/each}
 
+  <SourceDocs documents={data.source_documents ?? []} />
+  {#each data.doc_jobs ?? [] as j (j.id)}
+    {#if j.status === 'failed'}
+      <p class="error small">
+        Soạn theo tài liệu: {j.error}
+        <button class="btn link" disabled={busy} onclick={() => retry(j.id)}>Thử lại</button>
+      </p>
+    {:else if j.status === 'pending' || j.status === 'running'}
+      <p class="muted small">Soạn nghĩa và ví dụ theo tài liệu: {JOB_LABEL[j.status]}…</p>
+    {/if}
+  {/each}
+
   <section class="card">
     <h2>Giải thích</h2>
     <EditableField
@@ -287,6 +300,21 @@
       placeholder="Chưa có giải thích (AI soạn ở nền, hoặc tự viết)"
       onsaved={() => load()}
     />
+    {#if data.examples?.length}
+      <div class="label muted small">Câu ví dụ</div>
+      {#each data.examples as ex (ex.id)}
+        <div class="gexample">
+          <div class="ja">{ex.text}</div>
+          {#if ex.reading}<div class="ja muted small">{ex.reading}</div>{/if}
+          <EditableField
+            itemId={ex.id}
+            field="translation_vi"
+            value={ex.translation_vi?.value ?? ''}
+            origin={ex.translation_vi?.origin ?? ''}
+          />
+        </div>
+      {/each}
+    {/if}
     {#if data.explanation_alt?.value}
       <div class="alt">
         <div class="label muted small">
@@ -507,5 +535,10 @@
   }
   .mistake {
     margin: 6px 0 0;
+  }
+  .gexample {
+    margin: 8px 0;
+    padding-left: 8px;
+    border-left: 3px solid var(--theme);
   }
 </style>

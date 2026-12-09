@@ -74,7 +74,10 @@
   <div class="two">
     <a class="btn block" href="#/review">Ôn tập</a>
     <a class="btn block" href="#/lessons">Bài học</a>
-    <a class="btn block wide" href="#/grammar">Ngữ pháp</a>
+    <a class="btn block" href="#/grammar">Ngữ pháp</a>
+    <a class="btn block" href="#/reading">Đọc hiểu</a>
+    <a class="btn block" href="#/documents">Tài liệu</a>
+    <a class="btn block" href="#/profile">Hồ sơ</a>
   </div>
 </section>
 
@@ -164,9 +167,6 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
-  }
-  .wide {
-    grid-column: 1 / -1;
   }
   .sugg {
     list-style: none;

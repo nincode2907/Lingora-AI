@@ -1,10 +1,13 @@
 //! `content`: dữ liệu gốc, đơn vị kiến thức, trường kèm nguồn và bảng liên kết chung.
 //!
 //! Bảng của module này: `knowledge_item`, `item_field`, `link`, `content_meta`, `lesson`,
-//! `lesson_item`.
+//! `lesson_item`, `exercise`, tài liệu (`document`, `document_chunk`, `document_candidate`), bảng tra
+//! JMdict `dict_form`, bài đọc (`reading_passage`, `reading_question`).
 //! Module khác chỉ đọc nội dung qua các hàm công khai ở đây.
 
 pub mod coverage;
+pub mod dictionary;
+pub mod document;
 pub mod exercise;
 pub mod grammar;
 pub mod import;
@@ -16,6 +19,8 @@ mod import_kradfile;
 mod import_unihan;
 mod json_stream;
 pub mod lesson;
+pub mod pdf;
+pub mod reading;
 pub mod sentence;
 pub mod topic;
 
@@ -38,6 +43,8 @@ pub const KIND_COMPONENT: &str = "component";
 pub const KIND_SENTENCE: &str = "sentence";
 pub const KIND_TOPIC: &str = "topic";
 pub const KIND_GRAMMAR: &str = "grammar";
+/// Tài liệu sếp nhập (Mốc 4); nội dung ở bảng `document`.
+pub const KIND_DOCUMENT: &str = "document";
 
 /// Liên kết từ → kanji có trong từ.
 pub const LINK_KANJI_IN_WORD: &str = "kanji_in_word";
@@ -53,6 +60,8 @@ pub const LINK_TOPIC: &str = "topic";
 pub const LINK_PREREQUISITE: &str = "prerequisite";
 /// Hai mẫu dễ nhầm; luôn có cả hai chiều.
 pub const LINK_CONFUSABLE: &str = "confusable";
+/// Mục (từ, mẫu ngữ pháp) → tài liệu nguồn mà sếp đã chọn mục đó từ.
+pub const LINK_SOURCE_DOCUMENT: &str = "source_document";
 
 pub const ORIGIN_SOURCE: &str = "source";
 pub const ORIGIN_AI: &str = "ai";
@@ -195,6 +204,41 @@ pub fn set_ai_field(
         params![item_id, field, value, now],
     )?;
     Ok(n > 0)
+}
+
+/// Ghi trường do AI soạn kèm tên nguồn riêng (ví dụ `document` cho nghĩa soạn theo ngữ cảnh tài
+/// liệu). Cùng luật với [`set_ai_field`]: không ghi đè bản sửa tay hay dữ liệu gốc.
+pub fn set_ai_field_from(
+    conn: &Connection,
+    item_id: i64,
+    field: &str,
+    value: &str,
+    source: &str,
+    now: &str,
+) -> Result<bool> {
+    let n = conn.execute(
+        "INSERT INTO item_field (item_id, field, value, origin, source, updated_at)
+         VALUES (?1, ?2, ?3, 'ai', ?4, ?5)
+         ON CONFLICT (item_id, field) DO UPDATE SET
+             value = excluded.value,
+             source = excluded.source,
+             updated_at = excluded.updated_at
+         WHERE item_field.origin = 'ai'",
+        params![item_id, field, value, source, now],
+    )?;
+    Ok(n > 0)
+}
+
+/// Nguồn chi tiết (cột `source`) của một trường, ví dụ `codex`, `document`, `jmdict`.
+pub fn field_source(conn: &Connection, item_id: i64, field: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT source FROM item_field WHERE item_id = ?1 AND field = ?2",
+            params![item_id, field],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 /// Kiểu giá trị của một trường sửa tay được.
@@ -471,6 +515,11 @@ pub fn item_key(conn: &Connection, id: i64) -> Result<Option<String>> {
         .optional()?)
 }
 
+/// Cấp JLPT của một mục (`None` khi không có mục hoặc mục ngoài danh sách JLPT).
+pub fn jlpt_level_of(conn: &Connection, id: i64) -> Result<Option<i64>> {
+    Ok(item_by_id(conn, id)?.and_then(|i| i.jlpt_level))
+}
+
 pub fn item_exists(conn: &Connection, id: i64) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM knowledge_item WHERE id = ?1)",
@@ -696,6 +745,8 @@ pub struct WordView {
     pub han_viet_warning: Option<Sourced<String>>,
     /// Câu ví dụ đã lưu.
     pub examples: Vec<sentence::SentenceView>,
+    /// Tài liệu nguồn mà sếp chọn từ này từ đó (rỗng nếu không có).
+    pub documents: Vec<document::DocumentRef>,
 }
 
 impl WordView {
@@ -747,6 +798,7 @@ pub fn word_view(conn: &Connection, item_id: i64) -> Result<Option<WordView>> {
         han_viet: sourced_text(&fo, FIELD_HAN_VIET),
         han_viet_warning: sourced_text(&fo, FIELD_HAN_VIET_WARNING),
         examples: sentence::examples_of(conn, item.id)?,
+        documents: document::documents_of_item(conn, item.id)?,
     }))
 }
 

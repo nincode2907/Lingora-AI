@@ -101,7 +101,7 @@ fn links_words_to_kanji_and_kanji_to_components() {
 
 #[test]
 fn report_counts_matches_and_problems() {
-    let (_, rep) = imported();
+    let (conn, rep) = imported();
     // 15 chữ trong KANJIDIC2 mẫu, kể cả 乂 chỉ có nghĩa tiếng Pháp (bản «all»).
     assert_eq!(rep.kanji, 15);
     assert_eq!(rep.kanji_joyo, 13);
@@ -144,6 +144,10 @@ fn report_counts_matches_and_problems() {
     assert_eq!(rep.duplicates, 1);
     assert_eq!(rep.words_n5_common, 6);
     assert_eq!(rep.words_retired, 0);
+    // Bảng tra JMdict (Mốc 4): mỗi cặp (chữ viết, cách đọc áp dụng) và mỗi cách đọc kana của 13 mục;
+    // 有る/在る đọc ある cho 3 dòng, 12 mục còn lại mỗi mục 2 dòng.
+    assert_eq!(rep.dict_forms, 27);
+    assert_eq!(table_count(&conn, "dict_form"), 27);
 }
 
 #[test]
@@ -187,6 +191,8 @@ fn reimport_keeps_cards_logs_and_manual_edits() {
 
     let rep = import_all(&mut conn, &fixtures(), t0() + Duration::days(1)).unwrap();
     assert!(rep.errors.is_empty(), "{:?}", rep.errors);
+    // Bảng tra JMdict dựng lại từ đầu, không nhân đôi.
+    assert_eq!(table_count(&conn, "dict_form"), 27);
 
     let counts_after: Vec<i64> = ["knowledge_item", "item_field", "link"]
         .iter()

@@ -399,6 +399,28 @@ fn all_grammar(conn: &Connection) -> Result<Vec<Raw>> {
     Ok(out)
 }
 
+/// Mẫu trong kho có lõi (mẫu bỏ «〜») xuất hiện nguyên văn trong `text`, lõi dài trước (lõi ngắn
+/// như «に» khớp gần như mọi câu nên xếp sau), tối đa `cap`. Dùng làm danh sách cho AI chọn khi rút
+/// mẫu từ tài liệu: AI chỉ được chọn trong danh sách này.
+pub fn candidates_in_text(conn: &Connection, text: &str, cap: usize) -> Result<Vec<Candidate>> {
+    let mut found: Vec<(usize, Option<i64>, Raw)> = all_grammar(conn)?
+        .into_iter()
+        .filter_map(|r| {
+            let core = core_of(&r.cand.pattern);
+            if core.is_empty() || !text.contains(core.as_str()) {
+                return None;
+            }
+            Some((core.chars().count(), r.cand.level, r))
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then(b.1.unwrap_or(0).cmp(&a.1.unwrap_or(0)))
+            .then(a.2.cand.id.cmp(&b.2.cand.id))
+    });
+    Ok(found.into_iter().take(cap).map(|(_, _, r)| r.cand).collect())
+}
+
 /// Mẫu có thể là «cần biết trước» của `item_id`: cấp dễ hơn, hoặc cùng cấp nhưng đứng trước trong
 /// thứ tự học; gần mẫu này nhất trước, tối đa `cap`.
 pub fn prerequisite_candidates(conn: &Connection, item_id: i64, cap: usize) -> Result<Vec<Candidate>> {

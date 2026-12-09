@@ -247,3 +247,62 @@ mod tests {
         assert_eq!(state_of(&conn, a).unwrap(), Some(ItemState::Dropped));
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Kỹ năng (Mốc 4: «Đọc hiểu»)
+
+/// Tỉ lệ đúng trong một khoảng ngày.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct Rate {
+    pub days: i64,
+    pub attempts: i64,
+    pub correct: i64,
+    pub total: i64,
+    /// Phần trăm câu đúng (làm tròn); `None` khi chưa có câu nào.
+    pub percent: Option<i64>,
+}
+
+/// Kỹ năng «Đọc hiểu» trong hồ sơ: số lượt đã làm, tỉ lệ đúng 7 và 30 ngày, lần làm gần nhất.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct ReadingSkill {
+    pub attempts: i64,
+    pub last_at: Option<String>,
+    pub recent: Vec<Rate>,
+}
+
+/// Các kỹ năng hiện có trong hồ sơ.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Skills {
+    pub reading: ReadingSkill,
+}
+
+/// Khoảng ngày tính tỉ lệ đúng của kỹ năng.
+pub const SKILL_WINDOWS: [i64; 2] = [7, 30];
+
+fn percent(correct: i64, total: i64) -> Option<i64> {
+    (total > 0).then(|| (correct * 100 + total / 2) / total)
+}
+
+/// Tóm tắt kỹ năng của người học, lấy từ kết quả chấm của `assessment`.
+pub fn skills(conn: &Connection, now: DateTime<Utc>) -> Result<Skills> {
+    use crate::assessment::reading as r;
+    let all = r::tally_since(conn, None)?;
+    let mut recent = Vec::new();
+    for days in SKILL_WINDOWS {
+        let t = r::tally_since(conn, Some(now - chrono::Duration::days(days)))?;
+        recent.push(Rate {
+            days,
+            attempts: t.attempts,
+            correct: t.correct,
+            total: t.total,
+            percent: percent(t.correct, t.total),
+        });
+    }
+    Ok(Skills {
+        reading: ReadingSkill {
+            attempts: all.attempts,
+            last_at: r::last_attempt_at(conn)?.map(db::ts),
+            recent,
+        },
+    })
+}
