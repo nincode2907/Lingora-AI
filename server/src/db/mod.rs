@@ -22,7 +22,30 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "0002_item_retired",
         include_str!("../../migrations/0002_item_retired.sql"),
     ),
+    (
+        3,
+        "0003_item_kinds",
+        include_str!("../../migrations/0003_item_kinds.sql"),
+    ),
+    (
+        4,
+        "0004_ai_job",
+        include_str!("../../migrations/0004_ai_job.sql"),
+    ),
+    (
+        5,
+        "0005_lesson",
+        include_str!("../../migrations/0005_lesson.sql"),
+    ),
+    (
+        6,
+        "0006_study_session",
+        include_str!("../../migrations/0006_study_session.sql"),
+    ),
 ];
+
+/// Dòng đầu của migration cần tắt khoá ngoại (dựng lại bảng theo cách 12 bước của SQLite).
+const FOREIGN_KEYS_OFF: &str = "-- lingora:foreign_keys_off";
 
 /// Mở (hoặc tạo) tệp SQLite rồi chạy các migration còn thiếu.
 pub fn open(path: &Path) -> Result<Connection> {
@@ -57,6 +80,16 @@ fn configure(conn: &Connection) -> Result<()> {
 
 /// Chạy các migration chưa chạy, mỗi bản trong một giao dịch.
 pub fn migrate(conn: &mut Connection) -> Result<()> {
+    migrate_to(conn, i64::MAX)
+}
+
+/// Chạy các migration chưa chạy có số bản không quá `last`. Dùng trực tiếp trong test để dựng kho
+/// ở một bản cũ (ví dụ kho Mốc 1) rồi nâng cấp.
+///
+/// Migration có dòng đầu `-- lingora:foreign_keys_off` (dựng lại bảng) chạy khi khoá ngoại tắt:
+/// tắt trước giao dịch (SQLite không đổi được trong giao dịch), kiểm `PRAGMA foreign_key_check`
+/// trước khi commit (có dòng lỗi thì huỷ cả migration), rồi bật lại.
+pub fn migrate_to(conn: &mut Connection, last: i64) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS schema_migration (
              version    INTEGER PRIMARY KEY,
@@ -65,6 +98,9 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
          );",
     )?;
     for (version, name, sql) in MIGRATIONS {
+        if *version > last {
+            break;
+        }
         let done: bool = conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM schema_migration WHERE version = ?1)",
             [version],
@@ -73,17 +109,58 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
         if done {
             continue;
         }
-        let tx = conn.transaction()?;
-        tx.execute_batch(sql)
-            .with_context(|| format!("migration {name} lỗi"))?;
-        tx.execute(
-            "INSERT INTO schema_migration (version, name, applied_at) VALUES (?1, ?2, ?3)",
-            params![version, name, ts(Utc::now())],
-        )?;
-        tx.commit()?;
+        let fk_off = sql.starts_with(FOREIGN_KEYS_OFF);
+        if fk_off {
+            conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
+        }
+        let res = run_one(conn, *version, name, sql, fk_off);
+        if fk_off {
+            conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+        }
+        res?;
         tracing::info!("đã chạy migration {name}");
     }
     Ok(())
+}
+
+fn run_one(
+    conn: &mut Connection,
+    version: i64,
+    name: &str,
+    sql: &str,
+    fk_check: bool,
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute_batch(sql)
+        .with_context(|| format!("migration {name} lỗi"))?;
+    if fk_check {
+        let broken = {
+            let mut stmt = tx.prepare("PRAGMA foreign_key_check")?;
+            let mut rows = stmt.query([])?;
+            let mut n = 0usize;
+            while rows.next()?.is_some() {
+                n += 1;
+            }
+            n
+        };
+        if broken > 0 {
+            anyhow::bail!("migration {name}: {broken} dòng sai khoá ngoại, đã huỷ");
+        }
+    }
+    tx.execute(
+        "INSERT INTO schema_migration (version, name, applied_at) VALUES (?1, ?2, ?3)",
+        params![version, name, ts(Utc::now())],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Mở CSDL trong bộ nhớ, cấu hình như bản thật nhưng chưa chạy migration nào. Dùng cho test nâng
+/// cấp kho cũ (gọi [`migrate_to`] sau đó).
+pub fn open_in_memory_unmigrated() -> Result<Connection> {
+    let conn = Connection::open_in_memory()?;
+    configure(&conn)?;
+    Ok(conn)
 }
 
 /// Thời điểm UTC dạng `2026-12-01T02:00:00.000Z`: cùng độ dài nên so sánh chuỗi được.

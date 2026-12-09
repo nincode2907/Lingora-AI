@@ -1,6 +1,9 @@
 // Router dạng hash, tự viết: chỉ có vài màn hình.
 //   #/                 màn hình chính
-//   #/review           ôn thẻ lật
+//   #/review           ôn tập (thẻ lật, chọn nghĩa, gõ cách đọc)
+//   #/quick            buổi 5 phút (Lingora Quick)
+//   #/lessons          bài học: tạo theo cấp hoặc chủ đề
+//   #/lesson/3         xem, sửa và thêm một bài vào lịch ôn
 //   #/kanji/学         màn hình kanji
 //   #/component/木     bản đồ thành phần
 //   #/sources          nguồn dữ liệu và độ phủ
@@ -19,6 +22,12 @@ export function parse(hash) {
   switch (name) {
     case 'review':
       return { name: 'review' };
+    case 'quick':
+      return { name: 'quick' };
+    case 'lessons':
+      return { name: 'lessons' };
+    case 'lesson':
+      return /^\d+$/.test(arg ?? '') ? { name: 'lesson', id: Number(arg) } : { name: 'lessons' };
     case 'kanji':
       return arg ? { name: 'kanji', ch: arg } : { name: 'home' };
     case 'component':

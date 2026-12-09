@@ -1,17 +1,42 @@
 <script>
+  import brand from '../../../assets/brand/brand.json';
   import { href } from '../router.js';
+  import OriginBadge from './OriginBadge.svelte';
 
-  /** card: một phần tử của /api/review/queue; flipped: đã lật chưa; onflip: bấm để lật. */
+  /**
+   * Thẻ lật. card: một phần tử của hàng đợi ôn (`word` cho thẻ từ, `kanji` cho thẻ kanji);
+   * flipped: đã lật chưa; onflip: bấm để lật.
+   *
+   * Kỹ năng: meaning (nhìn từ nhớ nghĩa), reading (nhìn chữ nhớ cách đọc), recall (nhìn nghĩa nhớ
+   * từ), kanji (nhìn chữ nhớ nghĩa và âm Hán Việt).
+   */
   let { card, flipped, onflip } = $props();
 
-  const word = $derived(card.word);
-  const kanaOnly = $derived(word.written === word.reading);
+  const SKILL_LABEL = {
+    meaning: 'Hiểu nghĩa',
+    reading: 'Đọc được',
+    recall: 'Nhìn nghĩa nhớ từ',
+    kanji: 'Kanji',
+  };
+
+  const word = $derived(card.word ?? null);
+  const kanji = $derived(card.kanji ?? null);
+  const kanaOnly = $derived(word ? word.written === word.reading : false);
+  const vi = $derived(word?.meanings_vi?.value?.length ? word.meanings_vi : null);
+  const meanings = $derived(vi ? vi.value : (word?.meanings ?? []));
+  const kanjiVi = $derived(kanji?.meanings_vi?.value?.length ? kanji.meanings_vi : null);
+  const warning = $derived(word?.han_viet_warning?.value ? word.han_viet_warning : null);
+  const example = $derived(word?.examples?.[0] ?? null);
   const prompt = $derived(
-    card.skill !== 'reading'
-      ? 'Từ này nghĩa là gì?'
-      : kanaOnly
-        ? 'Đọc to từ này (viết bằng kana), rồi lật để kiểm tra.'
-        : 'Từ này đọc thế nào?',
+    card.skill === 'kanji'
+      ? 'Chữ này nghĩa là gì, âm Hán Việt là gì?'
+      : card.skill === 'recall'
+        ? 'Từ tiếng Nhật nào mang nghĩa này?'
+        : card.skill !== 'reading'
+          ? 'Từ này nghĩa là gì?'
+          : kanaOnly
+            ? 'Đọc to từ này (viết bằng kana), rồi lật để kiểm tra.'
+            : 'Từ này đọc thế nào?',
   );
 </script>
 
@@ -30,16 +55,23 @@
   }}
 >
   <div class="meta">
-    <span class="badge">{card.skill === 'reading' ? 'Đọc được' : 'Hiểu nghĩa'}</span>
-    {#if word.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
-    {#if card.state === 'new'}<span class="badge">Từ mới</span>{/if}
+    <span class="badge">{SKILL_LABEL[card.skill] ?? card.skill}</span>
+    {#if word?.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
+    {#if card.state === 'new'}<span class="badge">Mới</span>{/if}
   </div>
 
   <div class="front">
-    {#if card.skill === 'meaning' && !kanaOnly}
-      <div class="reading ja">{word.reading}</div>
+    {#if kanji}
+      <div class="written ja">{kanji.literal}</div>
+    {:else if card.skill === 'recall'}
+      <div class="recall-meaning">{meanings.join('; ')}</div>
+      {#if !vi}<div class="muted small">Nghĩa tiếng Anh, tạm</div>{/if}
+    {:else}
+      {#if card.skill === 'meaning' && !kanaOnly}
+        <div class="reading ja">{word.reading}</div>
+      {/if}
+      <div class="written ja">{word.written}</div>
     {/if}
-    <div class="written ja">{word.written}</div>
     {#if !flipped}
       <p class="muted">{prompt}</p>
       <p class="muted small">Chạm vào thẻ để xem đáp án</p>
@@ -48,26 +80,78 @@
 
   {#if flipped}
     <div class="back">
-      {#if card.skill === 'reading' || kanaOnly}
-        <div class="answer-reading ja">{word.reading}</div>
-      {/if}
-      <div class="label muted small">Nghĩa (tiếng Anh, tạm)</div>
-      {#if word.meanings.length}
-        <ol class="meanings">
-          {#each word.meanings as m, i (i)}
-            <li>{m}</li>
-          {/each}
-        </ol>
-      {:else}
-        <p class="muted">Chưa có nghĩa trong dữ liệu.</p>
-      {/if}
-      {#if word.kanji.length}
-        <div class="label muted small">Chữ Hán trong từ</div>
-        <div class="chips">
-          {#each word.kanji as k (k)}
-            <a class="chip ja" href={href('kanji', k)} onclick={(e) => e.stopPropagation()}>{k}</a>
-          {/each}
+      {#if kanji}
+        <div class="hanviet">
+          {#if kanji.han_viet.length}
+            {kanji.han_viet.join(', ')}
+            <OriginBadge origin={kanji.han_viet_origin} aiLabel="AI điền" />
+          {:else}
+            <span class="muted small">Âm Hán Việt: chưa có</span>
+          {/if}
         </div>
+        {#if kanjiVi}
+          <div>{kanjiVi.value.join('; ')} <OriginBadge origin={kanjiVi.origin} /></div>
+        {:else if kanji.meanings.length}
+          <div>{kanji.meanings.join('; ')} <span class="muted small">(tiếng Anh, tạm)</span></div>
+        {/if}
+        <div class="muted small ja">
+          {#if kanji.on.length}On: {kanji.on.join('、')}{/if}
+          {#if kanji.kun.length}&nbsp;· Kun: {kanji.kun.join('、')}{/if}
+        </div>
+        {#if kanji.mnemonic?.value}
+          <div class="mnemonic">
+            <div class="label muted small">
+              Mẹo nhớ {kanji.mnemonic.origin === 'ai' ? `do ${brand.features.coach} nghĩ ra, không phải nguồn gốc thật của chữ` : ''}
+            </div>
+            {kanji.mnemonic.value}
+          </div>
+        {/if}
+        <a class="small" href={href('kanji', kanji.literal)} onclick={(e) => e.stopPropagation()}>Xem chữ này</a>
+      {:else}
+        {#if card.skill === 'recall'}
+          <div class="answer-word ja">{word.written}</div>
+          {#if !kanaOnly}<div class="answer-reading ja">{word.reading}</div>{/if}
+        {:else if card.skill === 'reading' || kanaOnly}
+          <div class="answer-reading ja">{word.reading}</div>
+        {/if}
+        {#if card.skill !== 'recall'}
+          <div class="label muted small">
+            {vi ? 'Nghĩa' : 'Nghĩa (tiếng Anh, tạm)'}
+            {#if vi}<OriginBadge origin={vi.origin} />{/if}
+          </div>
+          {#if meanings.length}
+            <ol class="meanings">
+              {#each meanings as m, i (i)}
+                <li>{m}</li>
+              {/each}
+            </ol>
+          {:else}
+            <p class="muted">Chưa có nghĩa trong dữ liệu.</p>
+          {/if}
+        {/if}
+        {#if word.han_viet?.value}
+          <div class="small">
+            Hán Việt: <strong class="hv">{word.han_viet.value}</strong>
+            <OriginBadge origin={word.han_viet.origin} />
+          </div>
+        {/if}
+        {#if warning}
+          <div class="warning small">⚠ {warning.value}</div>
+        {/if}
+        {#if example}
+          <div class="example">
+            <div class="ja">{example.text}</div>
+            {#if example.translation_vi}<div class="muted small">{example.translation_vi.value}</div>{/if}
+          </div>
+        {/if}
+        {#if word.kanji.length}
+          <div class="label muted small">Chữ Hán trong từ</div>
+          <div class="chips">
+            {#each word.kanji as k (k)}
+              <a class="chip ja" href={href('kanji', k)} onclick={(e) => e.stopPropagation()}>{k}</a>
+            {/each}
+          </div>
+        {/if}
       {/if}
     </div>
   {/if}
@@ -105,16 +189,35 @@
     line-height: 1.2;
     word-break: keep-all;
   }
+  .recall-meaning {
+    font-size: 1.5rem;
+    font-weight: 600;
+  }
   .back {
     border-top: 1px dashed var(--line);
     padding-top: 12px;
     display: grid;
     gap: 8px;
   }
+  .answer-word {
+    font-size: 2.4rem;
+    text-align: center;
+    font-weight: 600;
+  }
   .answer-reading {
     font-size: 1.8rem;
     text-align: center;
     color: var(--theme);
+  }
+  .hanviet,
+  .hv {
+    font-weight: 700;
+    color: var(--theme);
+    text-transform: uppercase;
+  }
+  .hanviet {
+    font-size: 1.4rem;
+    text-align: center;
   }
   .meanings {
     margin: 0;
@@ -123,5 +226,17 @@
   }
   .label {
     margin-top: 4px;
+  }
+  .warning {
+    background: #fff4dc;
+    border: 1px solid #f1d79c;
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .mnemonic,
+  .example {
+    background: var(--bg);
+    border-radius: 10px;
+    padding: 8px 10px;
   }
 </style>

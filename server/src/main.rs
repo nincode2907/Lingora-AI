@@ -7,11 +7,16 @@
 //! - `SOURCES_DIR` (mặc định `$DATA_DIR/sources`): dữ liệu gốc đã tải
 //! - `WEB_DIR` (mặc định `../web/dist`): giao diện đã build
 //! - `TZ`: múi giờ tính «ngày học»
+//! - `CODEX_SERVER_URL`: địa chỉ codex-server (`http://...`). Để trống thì app vẫn chạy (ôn, học nội
+//!   dung đã lưu, buổi 5 phút); việc AI chỉ xếp hàng, chạy khi có địa chỉ.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
+use std::sync::Arc;
+
+use lingora::ai::{self, client::HttpAiClient};
 use lingora::content::import::{self, SourcePaths};
 use lingora::{db, http};
 
@@ -66,6 +71,10 @@ async fn main() -> Result<()> {
                 paths.dir.display()
             );
         }
+        let reset = ai::reset_running(&conn, chrono::Utc::now())?;
+        if reset > 0 {
+            tracing::info!("đặt lại {reset} việc AI đang chạy dở về hàng chờ");
+        }
         Ok(conn)
     })
     .await
@@ -81,7 +90,26 @@ async fn main() -> Result<()> {
         None
     };
 
-    let app = http::router(http::AppState::new(conn), web);
+    let mut state = http::AppState::new(conn);
+    match std::env::var("CODEX_SERVER_URL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+    {
+        None => tracing::info!(
+            "chưa đặt CODEX_SERVER_URL: việc AI chỉ xếp hàng; ôn và học nội dung đã lưu vẫn chạy"
+        ),
+        Some(url) => match HttpAiClient::from_url(&url) {
+            Ok(client) => {
+                let handle = ai::AiHandle::enabled();
+                ai::spawn_worker(state.db(), Arc::new(client), handle.clone());
+                state = state.with_ai(handle);
+                tracing::info!("đã bật tác vụ AI nền (codex-server: {url})");
+            }
+            Err(e) => tracing::error!("CODEX_SERVER_URL không dùng được: {e:#}; tắt phần AI"),
+        },
+    }
+
+    let app = http::router(state, web);
     let addr = SocketAddr::new(bind, port);
     let listener = tokio::net::TcpListener::bind(addr)
         .await

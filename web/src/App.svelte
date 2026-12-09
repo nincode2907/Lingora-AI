@@ -4,6 +4,9 @@
   import { parse } from './router.js';
   import Home from './screens/Home.svelte';
   import Review from './screens/Review.svelte';
+  import Quick from './screens/Quick.svelte';
+  import Lessons from './screens/Lessons.svelte';
+  import Lesson from './screens/Lesson.svelte';
   import Kanji from './screens/Kanji.svelte';
   import ComponentMap from './screens/ComponentMap.svelte';
   import Sources from './screens/Sources.svelte';
@@ -26,14 +29,23 @@
     <span>{brand.appName}</span>
   </a>
   <nav>
+    <a href="#/lessons" class:active={route.name === 'lessons' || route.name === 'lesson'}>Bài học</a>
     <a href="#/review" class:active={route.name === 'review'}>Ôn tập</a>
-    <a href="#/sources" class:active={route.name === 'sources'}>Nguồn dữ liệu</a>
+    <a href="#/sources" class:active={route.name === 'sources'}>Nguồn</a>
   </nav>
 </header>
 
 <main>
   {#if route.name === 'review'}
     <Review />
+  {:else if route.name === 'quick'}
+    <Quick />
+  {:else if route.name === 'lessons'}
+    <Lessons />
+  {:else if route.name === 'lesson'}
+    {#key route.id}
+      <Lesson id={route.id} />
+    {/key}
   {:else if route.name === 'kanji'}
     {#key route.ch}
       <Kanji ch={route.ch} />

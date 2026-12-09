@@ -1,9 +1,24 @@
-// Trạng thái một lượt ôn thẻ lật, tách khỏi giao diện để kiểm được bằng `node --test`.
+// Trạng thái một lượt ôn, tách khỏi giao diện để kiểm được bằng `node --test`.
 //
-// Quy tắc chính: mỗi lần danh sách thẻ đổi (trả lời xong, gỡ thẻ của một từ, tải lại hàng đợi), thẻ
-// đang hiện được bắt đầu lại: chưa lật, mốc giờ hiện thẻ mới. Nhờ vậy, khi gỡ thẻ bị máy chủ từ
-// chối rồi tải lại mà lần tải lỗi, thẻ kế tiếp không lộ đáp án và thời gian trả lời không tính từ
-// lúc hiện thẻ trước.
+// Mỗi thẻ có dạng bài do máy chủ chọn (`card.exercise.type`):
+//   - `flip`: lật thẻ rồi tự chấm bằng 4 nút (`grade`);
+//   - `choice`: chọn một nghĩa (`choose`), máy chủ chấm;
+//   - `kana_input`: gõ cách đọc bằng kana (`type`), máy chủ chấm.
+// Câu do máy chủ chấm hiện kết quả (`feedback`) và chờ bấm «Tiếp» (`next`) mới sang thẻ kế.
+//
+// Quy tắc chính: mỗi lần danh sách thẻ đổi (trả lời xong, gỡ thẻ của một mục, tải lại hàng đợi), thẻ
+// đang hiện được bắt đầu lại: chưa lật, chưa có kết quả, mốc giờ hiện thẻ mới. Nhờ vậy, khi gỡ thẻ
+// bị máy chủ từ chối rồi tải lại mà lần tải lỗi, thẻ kế tiếp không lộ đáp án và thời gian trả lời
+// không tính từ lúc hiện thẻ trước.
+
+export const EXERCISE_FLIP = 'flip';
+export const EXERCISE_CHOICE = 'choice';
+export const EXERCISE_KANA = 'kana_input';
+
+/** Dạng bài của một thẻ (thẻ cũ không có `exercise` thì là thẻ lật). */
+export function exerciseType(card) {
+  return card?.exercise?.type ?? EXERCISE_FLIP;
+}
 
 export class ReviewSession {
   /**
@@ -25,12 +40,14 @@ export class ReviewSession {
     this.error = '';
     // Lần tải gần nhất thất bại: không được báo «đã ôn hết», vì chưa biết hàng đợi thật.
     this.loadFailed = false;
-    // Báo nhẹ khi thẻ bị gỡ vì từ đã bị bỏ, đánh dấu «đã biết» hoặc không còn trong danh sách.
+    // Báo nhẹ khi thẻ bị gỡ vì mục đã bị bỏ, đánh dấu «đã biết» hoặc không còn trong danh sách.
     this.notice = '';
     this.nextDue = null;
     this.flipped = false;
+    // Kết quả câu do máy chủ chấm: { correct, expected, given }.
+    this.feedback = null;
     this.reviewed = 0;
-    // Lúc thẻ hiện lên: ghi kèm lượt trả lời (thời gian trả lời tính từ đây tới lúc bấm mức).
+    // Lúc thẻ hiện lên: ghi kèm lượt trả lời (thời gian trả lời tính từ đây tới lúc trả lời).
     this.shownAt = '';
     this.shownPerf = 0;
   }
@@ -43,9 +60,10 @@ export class ReviewSession {
     this.onChange(this);
   }
 
-  /** Bắt đầu thẻ đang hiện: chưa lật, mốc giờ mới. */
+  /** Bắt đầu thẻ đang hiện: chưa lật, chưa có kết quả, mốc giờ mới. */
   startCard() {
     this.flipped = false;
+    this.feedback = null;
     this.shownAt = this.now().toISOString();
     this.shownPerf = this.perf();
   }
@@ -62,9 +80,16 @@ export class ReviewSession {
   }
 
   flip() {
-    if (!this.current || this.busy) return;
+    if (!this.current || this.busy || exerciseType(this.current) !== EXERCISE_FLIP) return;
     this.flipped = true;
     this.changed();
+  }
+
+  /** Lấy danh sách thẻ từ máy chủ. Lớp con (buổi 5 phút) đổi chỗ này. */
+  async fetchCards() {
+    const q = await this.api.queue();
+    this.nextDue = q.next_due;
+    return q.cards;
   }
 
   async load() {
@@ -72,10 +97,9 @@ export class ReviewSession {
     this.error = '';
     this.changed();
     try {
-      const q = await this.api.queue();
-      this.nextDue = q.next_due;
+      const cards = await this.fetchCards();
       this.loadFailed = false;
-      this.setCards(q.cards);
+      this.setCards(cards);
     } catch (e) {
       this.error = e.message;
       this.loadFailed = true;
@@ -90,32 +114,66 @@ export class ReviewSession {
     if (this.cards.length === 0) await this.load();
   }
 
+  /** Trường thêm vào mỗi lượt trả lời (buổi 5 phút thêm `session_id`). */
+  answerExtras() {
+    return {};
+  }
+
+  /** Thẻ lật: chấm bằng nút again, hard, good, easy (phải lật trước). */
   async grade(rating) {
     const card = this.current;
-    if (!card || this.busy || !this.flipped) return;
+    if (!card || !this.flipped || exerciseType(card) !== EXERCISE_FLIP) return;
+    await this.submit(card, { rating }, EXERCISE_FLIP);
+  }
+
+  /** «Chọn nghĩa»: gửi phương án đã chọn. */
+  async choose(option) {
+    const card = this.current;
+    if (!card || this.feedback || exerciseType(card) !== EXERCISE_CHOICE) return;
+    await this.submit(card, { choice: option }, EXERCISE_CHOICE);
+  }
+
+  /** «Gõ cách đọc»: gửi chữ đã gõ (không rỗng). */
+  async type(text) {
+    const card = this.current;
+    const typed = String(text ?? '').trim();
+    if (!card || this.feedback || !typed || exerciseType(card) !== EXERCISE_KANA) return;
+    await this.submit(card, { typed }, EXERCISE_KANA);
+  }
+
+  async submit(card, payload, exercise) {
+    if (this.busy) return;
     this.busy = true;
     this.error = '';
     this.notice = '';
     this.changed();
     const responseMs = Math.max(0, Math.round(this.perf() - this.shownPerf));
     try {
-      await this.api.answer(card.card_id, {
-        rating,
+      const out = await this.api.answer(card.card_id, {
+        ...payload,
         response_ms: responseMs,
         shown_at: this.shownAt,
-        exercise_type: 'flip',
+        exercise_type: exercise,
+        ...this.answerExtras(),
       });
       this.reviewed += 1;
-      this.setCards(this.cards.slice(1));
-      await this.refillIfEmpty();
+      if (exercise === EXERCISE_FLIP) {
+        await this.advance();
+      } else {
+        this.feedback = {
+          correct: Boolean(out?.correct),
+          expected: out?.expected ?? '',
+          given: payload.choice ?? payload.typed ?? '',
+        };
+      }
     } catch (e) {
       if (e.status === 409 || e.status === 404) {
-        // Máy chủ không nhận lượt này (từ đã bị bỏ / đã biết ở thiết bị khác, không còn trong danh
-        // sách, hoặc thẻ không còn): gỡ mọi thẻ của từ đó (thẻ kế được bắt đầu lại ngay), rồi tải
-        // lại hàng đợi từ máy chủ.
+        // Máy chủ không nhận lượt này (mục đã bị bỏ / đã biết ở thiết bị khác, không còn trong danh
+        // sách, hoặc thẻ không còn): gỡ mọi thẻ của mục đó (thẻ kế được bắt đầu lại ngay), rồi tải
+        // lại danh sách.
         this.notice = e.message;
         this.removeItem(card.item_id);
-        await this.load();
+        await this.afterRejected();
       } else {
         this.error = e.message;
       }
@@ -125,7 +183,31 @@ export class ReviewSession {
     }
   }
 
-  /** «Đã biết» (`known`) hoặc «Bỏ từ này» (`drop`) cho từ của thẻ đang hiện. */
+  /** Sau lượt bị máy chủ từ chối. Ôn thường: tải lại hàng đợi. */
+  async afterRejected() {
+    await this.load();
+  }
+
+  /** Sang thẻ kế. */
+  async advance() {
+    this.setCards(this.cards.slice(1));
+    await this.refillIfEmpty();
+  }
+
+  /** «Tiếp» sau câu do máy chủ chấm. */
+  async next() {
+    if (!this.feedback || this.busy) return;
+    this.busy = true;
+    this.changed();
+    try {
+      await this.advance();
+    } finally {
+      this.busy = false;
+      this.changed();
+    }
+  }
+
+  /** «Đã biết» (`known`) hoặc «Bỏ từ này» (`drop`) cho mục của thẻ đang hiện. */
   async setItem(kind) {
     const card = this.current;
     if (!card || this.busy) return;

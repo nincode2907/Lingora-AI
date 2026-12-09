@@ -218,3 +218,293 @@ async fn retired_word_leaves_queue_and_rejects_answers() {
     );
     assert_eq!(memory::cards_of_item(&conn, word).unwrap().len(), 2);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Mốc 2
+
+mod common;
+
+/// Máy chủ trên kho mẫu của `common` (không nối codex-server).
+async fn start_seeded() -> (SocketAddr, Arc<Mutex<rusqlite::Connection>>, common::Seed) {
+    let conn = db::open_in_memory().unwrap();
+    let s = common::seed(&conn);
+    let shared = Arc::new(Mutex::new(conn));
+    let app = http::router(http::AppState::shared(shared.clone()), None);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (addr, shared, s)
+}
+
+fn shown_at() -> String {
+    db::ts(chrono::Utc::now() - chrono::Duration::seconds(4))
+}
+
+/// Bài theo cấp: tạo, xem, sửa nghĩa ngay trên thẻ, thêm vào lịch; chưa nối AI thì việc AI chờ.
+#[tokio::test]
+async fn lesson_flow_without_codex_server() {
+    let (addr, shared, s) = start_seeded().await;
+    let (status, page) = call(addr, "POST", "/api/lessons", Some(r#"{"level":5}"#)).await;
+    assert_eq!(status, 200, "{page}");
+    let id = page["id"].as_i64().unwrap();
+    assert_eq!(page["title"], "N5 · Bài 1");
+    assert_eq!(page["words"].as_array().unwrap().len(), 6);
+    assert_eq!(page["ai_enabled"], false);
+    let job = &page["jobs"][s.gakusei.to_string()];
+    assert_eq!(job["status"], "pending", "{page}");
+
+    let (status, _) = call(addr, "POST", "/api/lessons", Some(r#"{"level":9}"#)).await;
+    assert_eq!(status, 400);
+    let (status, _) = call(
+        addr,
+        "POST",
+        "/api/lessons",
+        Some(r#"{"topic":"khong-co"}"#),
+    )
+    .await;
+    assert_eq!(status, 400);
+
+    // Sửa nghĩa ngay trên thẻ.
+    let (status, out) = call(
+        addr,
+        "PUT",
+        &format!("/api/items/{}/fields/meanings_vi", s.gakusei),
+        Some(r#"{"value":"học sinh; sinh viên"}"#),
+    )
+    .await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["origin"], "manual");
+    let (status, _) = call(
+        addr,
+        "PUT",
+        &format!("/api/items/{}/fields/written", s.gakusei),
+        Some(r#"{"value":"x"}"#),
+    )
+    .await;
+    assert_eq!(status, 400, "trường gốc không sửa tay được");
+    let (_, page) = call(addr, "GET", &format!("/api/lessons/{id}"), None).await;
+    let w = page["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == s.gakusei)
+        .unwrap();
+    assert_eq!(
+        w["meanings_vi"]["value"],
+        serde_json::json!(["học sinh", "sinh viên"])
+    );
+    assert_eq!(w["meanings_vi"]["origin"], "manual");
+
+    let (status, out) = call(addr, "POST", &format!("/api/lessons/{id}/schedule"), None).await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["new_cards"], 12);
+    let (_, summary) = call(addr, "GET", "/api/summary", None).await;
+    assert_eq!(
+        summary["new_today"], 0,
+        "từ của bài không tính vào giới hạn ngày"
+    );
+
+    // «Soạn lại» khi chưa nối AI: chỉ xếp hàng, không lỗi.
+    let (status, out) = call(addr, "POST", &format!("/api/lessons/{id}/regenerate"), None).await;
+    assert_eq!(status, 200, "{out}");
+    let (_, jobs) = call(addr, "GET", "/api/ai/jobs", None).await;
+    assert_eq!(jobs["enabled"], false);
+    assert!(jobs["counts"]["pending"].as_i64().unwrap() > 0);
+    let _ = shared;
+}
+
+/// «Chọn nghĩa» và «gõ cách đọc» chấm ở máy chủ.
+#[tokio::test]
+async fn choice_and_kana_answers_are_graded_by_server() {
+    let (addr, shared, s) = start_seeded().await;
+    let (meaning, reading) = {
+        let mut c = shared.lock().unwrap();
+        let now = db::ts(chrono::Utc::now());
+        for (id, m) in [
+            (s.gakusei, "học sinh"),
+            (s.sensei, "giáo viên"),
+            (s.watashi, "tôi"),
+            (s.hon, "sách"),
+        ] {
+            content::set_ai_field(
+                &c,
+                id,
+                "meanings_vi",
+                &serde_json::to_string(&[m]).unwrap(),
+                &now,
+            )
+            .unwrap();
+        }
+        let t = chrono::Utc::now() - chrono::Duration::days(3);
+        let meaning = memory::ensure_card(&c, s.gakusei, memory::Skill::Meaning, t).unwrap();
+        let reading = memory::ensure_card(&c, s.gakusei, memory::Skill::Reading, t).unwrap();
+        lingora::profile::start_learning(&c, s.gakusei, t).unwrap();
+        for card in [meaning, reading] {
+            let ans = memory::Answer {
+                grade: memory::Grade::Good,
+                shown_at: t,
+                response_ms: 3000,
+                exercise_type: "flip".into(),
+                session_id: None,
+            };
+            memory::answer(&mut c, card, &ans, t).unwrap().unwrap();
+        }
+        (meaning, reading)
+    };
+    let (_, queue) = call(addr, "GET", "/api/review/queue", None).await;
+    let cards = queue["cards"].as_array().unwrap();
+    let mc = cards.iter().find(|c| c["card_id"] == meaning).unwrap();
+    assert_eq!(mc["exercise"]["type"], "choice", "{mc}");
+    assert_eq!(mc["exercise"]["options"].as_array().unwrap().len(), 4);
+    let rc = cards.iter().find(|c| c["card_id"] == reading).unwrap();
+    assert_eq!(rc["exercise"]["type"], "kana_input");
+
+    let body = format!(
+        r#"{{"exercise_type":"choice","choice":"giáo viên","response_ms":2000,"shown_at":"{}"}}"#,
+        shown_at()
+    );
+    let (status, out) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{meaning}/answer"),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["correct"], false);
+    assert_eq!(out["rating"], "again");
+    assert_eq!(out["expected"], "học sinh");
+
+    let body = format!(
+        r#"{{"exercise_type":"kana_input","typed":" ガクセイ ","response_ms":2000,"shown_at":"{}"}}"#,
+        shown_at()
+    );
+    let (status, out) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{reading}/answer"),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["correct"], true);
+    assert_eq!(out["rating"], "good");
+
+    // Dạng bài không hợp kỹ năng: 400, không ghi.
+    let before = memory::log_count(&shared.lock().unwrap()).unwrap();
+    let body = format!(
+        r#"{{"exercise_type":"kana_input","typed":"がくせい","response_ms":2000,"shown_at":"{}"}}"#,
+        shown_at()
+    );
+    let (status, _) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{meaning}/answer"),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 400);
+    assert_eq!(memory::log_count(&shared.lock().unwrap()).unwrap(), before);
+    let logs = memory::logs_of_card(&shared.lock().unwrap(), meaning).unwrap();
+    assert_eq!(logs.last().unwrap().exercise_type, "choice");
+}
+
+/// Buổi 5 phút khi chưa nối codex-server (và có việc AI đang chờ): vào học ngay, trả lời trong buổi,
+/// tổng kết đếm đúng theo buổi; hai lựa chọn khi hết gói.
+#[tokio::test]
+async fn quick_session_works_without_codex_server() {
+    let (addr, shared, s) = start_seeded().await;
+    {
+        let c = shared.lock().unwrap();
+        lingora::ai::enqueue_word(&c, s.gakusei, chrono::Utc::now(), false).unwrap();
+    }
+    let (status, start) = call(addr, "POST", "/api/quick/start", None).await;
+    assert_eq!(status, 200, "{start}");
+    let sid = start["session_id"].as_i64().unwrap();
+    let cards = start["cards"].as_array().unwrap();
+    assert!(!cards.is_empty(), "có 1 mục mới: {start}");
+    assert_eq!(start["new_item"], s.gakusei);
+
+    for card in cards {
+        let id = card["card_id"].as_i64().unwrap();
+        let body = format!(
+            r#"{{"rating":"good","response_ms":4000,"shown_at":"{}","session_id":{sid}}}"#,
+            shown_at()
+        );
+        let (status, out) = call(
+            addr,
+            "POST",
+            &format!("/api/cards/{id}/answer"),
+            Some(&body),
+        )
+        .await;
+        assert_eq!(status, 200, "{out}");
+    }
+    let body = format!(
+        r#"{{"rating":"good","response_ms":4000,"shown_at":"{}","session_id":999}}"#,
+        shown_at()
+    );
+    let first = cards[0]["card_id"].as_i64().unwrap();
+    let (status, _) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{first}/answer"),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 400, "buổi không có");
+
+    let (status, sum) = call(
+        addr,
+        "POST",
+        &format!("/api/quick/{sid}/finish"),
+        Some(r#"{"outcome":"done"}"#),
+    )
+    .await;
+    assert_eq!(status, 200, "{sum}");
+    assert_eq!(sum["cards_reviewed"], cards.len());
+    assert_eq!(sum["new_items"], 1);
+    assert_eq!(sum["minutes"], 1);
+    assert_eq!(sum["outcome"], "done");
+    let (status, _) = call(
+        addr,
+        "POST",
+        &format!("/api/quick/{sid}/finish"),
+        Some(r#"{"outcome":"later"}"#),
+    )
+    .await;
+    assert_eq!(status, 400);
+    // Việc AI vẫn chờ, không ai gọi codex-server.
+    let (_, jobs) = call(addr, "GET", "/api/ai/jobs", None).await;
+    assert_eq!(jobs["counts"]["pending"], 1);
+}
+
+/// «Luyện tập chữ này»: chữ vào lịch ôn ngay; màn hình kanji thấy thẻ; gợi ý không có chữ đó.
+#[tokio::test]
+async fn practice_kanji_button_adds_card() {
+    let (addr, _shared, _s) = start_seeded().await;
+    // %E4%BC%91 = 休
+    let (_, page) = call(addr, "GET", "/api/kanji/%E4%BC%91", None).await;
+    assert!(page["card"].is_null(), "{page}");
+    let (status, out) = call(addr, "POST", "/api/kanji/%E4%BC%91/practice", None).await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["created"], true);
+    let (_, page) = call(addr, "GET", "/api/kanji/%E4%BC%91", None).await;
+    assert_eq!(page["card"]["state"], "new");
+    assert_eq!(page["literal"], "休");
+    let (status, sugg) = call(addr, "GET", "/api/kanji/suggestions", None).await;
+    assert_eq!(status, 200, "{sugg}");
+    let list = sugg["suggestions"].as_array().unwrap();
+    assert!(list.iter().all(|g| g["ch"] != "休" && g["ch"] != "木"));
+    let (_, queue) = call(addr, "GET", "/api/review/queue", None).await;
+    let kanji_card = queue["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["skill"] == "kanji")
+        .expect("thẻ kanji trong hàng đợi");
+    assert_eq!(kanji_card["kanji"]["literal"], "休");
+    assert_eq!(kanji_card["exercise"]["type"], "flip");
+}

@@ -15,7 +15,7 @@ server/                 crate Rust (Axum); thư viện `lingora` + chương trì
     content/            dữ liệu gốc, đơn vị kiến thức, liên kết, bài học, bài tập
     assessment/         chấm bài, bài dò, phân tích lỗi
     motivation/         tiến bộ, thành tựu, nhịp học, thời gian học
-    ai/                 client codex-server, khuôn dữ liệu, hàng đợi việc nền (đề xuất, mốc 2)
+    ai/                 client codex-server, khuôn dữ liệu, hàng đợi việc nền (mốc 2)
     http/               route Axum, phục vụ giao diện đã build
     db/                 kết nối SQLite, bộ chạy migration
   migrations/           migration SQL đánh số, chỉ thêm mới (nhúng vào mã lúc build)
@@ -58,7 +58,7 @@ Chỉ module `ai` nói chuyện với codex-server. Các module khác gọi `ai`
 - Việc AI chạy ở nền, có trạng thái (chờ, đang chạy, xong, lỗi) và thử lại được. Giao diện không chờ AI để chấm bài hay mở buổi học.
 - Lưu kèm kết quả: loại việc, phiên bản khuôn, thời điểm. Không gọi lại cho cùng đầu vào đã có kết quả.
 - Tài liệu dài do app tách chữ và cắt đoạn trước khi gửi.
-- Địa chỉ codex-server lấy từ biến môi trường `CODEX_SERVER_URL`. Giao thức của codex-server chưa được ghi lại ở đây; ticket mốc 2 đọc từ project codex-server rồi bổ sung.
+- Địa chỉ codex-server lấy từ biến môi trường `CODEX_SERVER_URL`. Giao thức: xem «Giao thức codex-server» bên dưới (đang giả định, chưa đối chiếu).
 
 ## Quy ước giao diện
 
@@ -109,3 +109,40 @@ Phải kiểm tra điều khoản và ghi công nguồn trong app khi nạp ở 
 - Nạp dữ liệu là một giao dịch «tất cả hoặc không»; báo cáo lần thành công lưu ở `content_meta.import_report`, lần thất bại ở `content_meta.import_last_failure`. Lần nạp chỉ được ghi nhận khi đủ năm danh sách JLPT (`n5.csv` … `n1.csv`), tệp nào cũng có dòng từ và có dòng khớp JMdict.
 - Máy chủ nạp lại khi nội dung `VERSIONS.txt` đổi (lưu ở `content_meta.sources_version`) hoặc khi số bản bộ nạp (`IMPORTER_REVISION` trong `server/src/content/import.rs`, lưu ở `content_meta.importer_revision`) đổi. Đổi cách nạp thì tăng số bản.
 - `scripts/fetch-sources.sh` tải vào một thư mục tạm, kiểm từng tệp (không rỗng, JSON đủ dấu đóng, danh sách JLPT có dòng từ, Unihan có `kVietnamese`), rồi mới thay thư mục đích; bị ngắt giữa chừng thì bộ nguồn cũ còn nguyên.
+
+## Việc mốc 2 đã quyết (ticket #31)
+
+### Giao thức codex-server (giả định, chưa đối chiếu)
+
+Ticket #31 không được đọc project codex-server (dịch vụ dùng chung), nên giao thức dưới đây là giả định; phần gọi nằm gọn trong `server/src/ai/client.rs`, đổi giao thức chỉ sửa tệp đó.
+
+- App gửi `POST <CODEX_SERVER_URL>` (đúng địa chỉ trong biến, gồm cả đường dẫn), thân JSON `{"prompt": "...", "task": "<loại việc>", "schema_version": n}`, chờ tối đa 180 giây.
+- Thân trả về là JSON có một trong các trường chuỗi `output`, `text`, `result`, `content`, `response` thì lấy trường đó; không thì lấy nguyên thân. Chữ lấy được phải là đúng một đối tượng JSON (được phép bọc trong khối ```json), rồi qua phần kiểm khuôn.
+- HTTP/1.1 thuần qua `tokio` (chỉ `http://`, không TLS, không thêm phụ thuộc). Mã khác 2xx, lỗi kết nối hay quá giờ đều tính là lỗi của việc (thử lại sau).
+
+### Hàng đợi việc AI (`ai_job`, migration `0004`)
+
+- Loại việc và khuôn v1: `word_enrich` (nghĩa tiếng Việt, âm Hán Việt của từ, cảnh báo Hán Việt dễ hiểu sai, 1–2 câu ví dụ có tách thành phần), `kanji_enrich` (nghĩa tiếng Việt, mẹo nhớ, âm Hán Việt khi Unihan không có), `topic_tag` (gắn mỗi từ vào một chủ đề trong danh sách cố định). Khuôn và phần kiểm ở `server/src/ai/schema.rs` (thừa trường cũng là sai khuôn).
+- Mỗi `(loại, phiên bản khuôn, đầu vào)` một dòng; có kết quả rồi thì xếp lại không gọi lại. «Soạn lại» (sếp bấm) đặt dòng về chờ. Trạng thái `pending`, `running`, `done`, `failed`; lỗi thì thử lại tối đa 3 lần, cách 2, 4 phút; sau đó «Thử lại» bằng tay. Khởi động thì việc `running` dở được đặt lại về chờ.
+- Tác vụ nền chỉ chạy khi có `CODEX_SERVER_URL`; khoá CSDL không giữ trong lúc chờ AI. Kết quả ghi trong một giao dịch: sai khuôn thì không ghi gì.
+- Kiểm máy được: âm Hán Việt của từ phải có số tiếng bằng số chữ Hán và mỗi tiếng nằm trong âm Unihan (hoặc sếp sửa) của chữ đó nếu chữ có âm; từ không có chữ Hán thì không có âm Hán Việt; câu ví dụ ghép các thành phần lại phải ra đúng câu và phải có từ được minh hoạ.
+
+### Nội dung AI và sửa tay
+
+- Trường mới: từ `meanings_vi` (mảng), `han_viet` (chữ), `han_viet_warning` (chữ rỗng là «không cần cảnh báo»); kanji `meanings_vi`, `mnemonic`, `han_viet_ai` (âm AI điền, trường riêng; màn hình ưu tiên `han_viet` của Unihan hoặc sếp sửa và gắn nhãn «AI điền»); câu `text`, `reading`, `translation_vi`, `tokens`, `unmatched`.
+- `set_ai_field` chỉ ghi khi trường chưa có hoặc đang là bản AI: không ghi đè dữ liệu gốc hay bản sửa tay. Danh sách trường sửa tay được: `EDITABLE_FIELDS` trong `server/src/content/mod.rs` (`PUT /api/items/{id}/fields/{field}`).
+- Câu ví dụ là mục `kind = 'sentence'` (migration `0003` dựng lại `knowledge_item` theo cách 12 bước của SQLite để thêm loại `sentence`, `topic`; bộ chạy migration tắt khoá ngoại cho migration có dòng `-- lingora:foreign_keys_off` và kiểm `foreign_key_check` trước khi commit). Liên kết: `example_of` (câu → từ), `word_in_sentence` (câu → từng từ trong kho, `position` là thứ tự thành phần), origin `ai`. Thành phần nội dung không khớp kho được ghi vào `unmatched` để sếp duyệt. Soạn lại thì câu cũ của AI (chưa sửa tay) được gỡ khỏi từ, câu đã sửa tay giữ lại.
+- Chủ đề: danh sách cố định 12 chủ đề + «Khác» (`server/src/content/topic.rs`, chờ sếp duyệt), mục `kind = 'topic'`, liên kết `topic` (từ → chủ đề).
+
+### Bài học, dạng bài, thẻ mới
+
+- Bài học (`lesson`, `lesson_item`, migration `0005`): 10 từ chưa học, chưa nằm trong bài nào, theo cấp (thông dụng trước, theo `sort_rank`) hoặc theo chủ đề. Tạo bài thì xếp việc AI cho từ và kanji. «Thêm vào lịch ôn» tạo thẻ «hiểu nghĩa», «đọc được» và không tính vào giới hạn 10 từ mới mỗi ngày: `plan_pick.kind` (`daily`, `lesson`, `kanji`, `kanji_manual`, `quick`, `recall`), giới hạn ngày chỉ đếm `daily`.
+- Dạng bài (luật ở `planner::exercise_for`, không gọi AI): lượt đầu của thẻ là thẻ lật; «hiểu nghĩa» là «chọn nghĩa» khi từ có nghĩa tiếng Việt và đủ 3 phương án nhiễu (nghĩa đầu của từ khác, ưu tiên cùng cấp, thứ tự cố định theo thẻ và số lượt); «đọc được» của từ có chữ Hán là «gõ cách đọc bằng kana»; còn lại thẻ lật. Máy chủ chấm: đúng → «Được», sai → «Quên»; kana so sau khi đổi katakana sang hiragana và bỏ khoảng trắng. Chưa có bộ đổi romaji.
+- Thẻ `recall` («nhìn nghĩa nhớ từ») mở khi thẻ `meaning` và `reading` của từ đều không còn mới và `scheduled_days ≥ 7`.
+- Thẻ `kanji`: tự mở tối đa 5 chữ mỗi ngày cho chữ trong từ đang học (thông dụng trước); «Luyện tập chữ này» mở ngay, không tính giới hạn. Gợi ý chữ mới: chữ trong từ N5 hoặc từ đang học, chưa có thẻ, xếp theo số thành phần chung với chữ đã có thẻ; chữ là thành phần của chữ đã có thẻ không được gợi ý; thành phần không bao giờ thành thẻ hay điều kiện học trước.
+
+### Buổi 5 phút (Lingora Quick)
+
+- `planner::quick`: cỡ gói = 300 giây ÷ trung vị `response_ms` của 200 lượt gần nhất (mỗi lượt tối đa 60 giây; chưa có dữ liệu thì 12 giây), giới hạn 8–30. Thẻ đến hạn sớm nhất trước; còn chỗ thì thêm đúng 1 mục mới (từ chưa học đầu tiên của bài đã soạn chưa thêm vào lịch; không có thì từ N5 kế tiếp nếu ngày còn chỗ). Không lấy thẻ chưa đến hạn để lấp chỗ.
+- Thứ tự theo độ nhớ FSRS lúc mở buổi (R = (1 + 19/81 · t/S)^-0.5; thẻ mới tính là khó nhất): ¼ dễ nhất đầu, nhóm khó ở giữa, nhóm dễ kế tiếp ở cuối.
+- `study_session` (migration `0006`, module `motivation`), `review_log.session_id`. Tổng kết: số thẻ khác nhau đã ôn, số mục lần đầu ôn trong buổi, số phút (làm tròn lên, mỗi câu tối đa 60 giây), lựa chọn `more` hoặc `done`.

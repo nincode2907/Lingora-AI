@@ -3,8 +3,10 @@
   import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
   import { href } from '../router.js';
+  import OriginBadge from '../components/OriginBadge.svelte';
 
   let summary = $state(null);
+  let suggestions = $state([]);
   let error = $state('');
   let lookup = $state('');
 
@@ -13,6 +15,11 @@
       summary = await api.summary();
     } catch (e) {
       error = e.message;
+    }
+    try {
+      suggestions = (await api.kanjiSuggestions()).suggestions;
+    } catch {
+      // Gợi ý kanji không bắt buộc cho màn hình chính.
     }
   });
 
@@ -23,10 +30,17 @@
   }
 </script>
 
+<a class="btn primary block quick" href="#/quick">
+  <span>Bắt đầu 5 phút</span>
+  <span class="small sub">{brand.features.quick}</span>
+</a>
+
 <section class="hero">
-  <img src="/brand/icon-192.png" alt="" width="72" height="72" />
-  <h1>{brand.appName}</h1>
-  <p class="muted">{brand.slogan}</p>
+  <img src="/brand/icon-192.png" alt="" width="56" height="56" />
+  <div>
+    <h1>{brand.appName}</h1>
+    <p class="muted">{brand.slogan}</p>
+  </div>
 </section>
 
 {#if error}
@@ -57,8 +71,31 @@
   {:else if !error}
     <p class="muted">Đang tải…</p>
   {/if}
-  <a class="btn primary block" href="#/review">Bắt đầu ôn từ N5</a>
+  <div class="two">
+    <a class="btn block" href="#/review">Ôn tập</a>
+    <a class="btn block" href="#/lessons">Bài học</a>
+  </div>
 </section>
+
+{#if suggestions.length}
+  <h2>Chữ Hán gợi ý học tiếp</h2>
+  <p class="muted small">Theo nhóm chung thành phần với chữ đã học; bấm vào chữ rồi chọn «Luyện tập chữ này».</p>
+  <ul class="sugg">
+    {#each suggestions.slice(0, 6) as g (g.ch)}
+      <li>
+        <a class="chip ja" href={href('kanji', g.ch)}>{g.ch}</a>
+        <div>
+          <div>
+            {#if g.han_viet.length}<strong class="hv">{g.han_viet.join(', ')}</strong>
+              <OriginBadge origin={g.han_viet_origin} aiLabel="AI điền" />{/if}
+            {#if g.meaning}<span class="muted"> · {g.meaning}</span>{/if}
+          </div>
+          <div class="muted small">{g.reason}</div>
+        </div>
+      </li>
+    {/each}
+  </ul>
+{/if}
 
 <h2>Tra chữ Hán</h2>
 <form class="lookup" onsubmit={openKanji}>
@@ -81,19 +118,32 @@
 </p>
 
 <style>
+  .quick {
+    flex-direction: column;
+    min-height: 72px;
+    font-size: 1.25rem;
+    gap: 2px;
+    background: var(--theme);
+  }
+  .quick .sub {
+    font-weight: 500;
+    opacity: 0.85;
+  }
   .hero {
-    text-align: center;
-    padding: 8px 0 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 0;
   }
   .hero h1 {
-    margin: 8px 0 4px;
-    font-size: 1.6rem;
+    margin: 0;
+    font-size: 1.3rem;
   }
   .hero p {
     margin: 0;
   }
   .hero img {
-    border-radius: 18px;
+    border-radius: 14px;
   }
   .today {
     display: grid;
@@ -108,6 +158,31 @@
   .stats strong {
     display: block;
     font-size: 1.5rem;
+  }
+  .two {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .sugg {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .sugg li {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 8px 10px;
+  }
+  .hv {
+    color: var(--theme);
+    text-transform: uppercase;
   }
   .lookup {
     display: flex;
