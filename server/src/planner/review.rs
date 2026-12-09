@@ -66,7 +66,9 @@ fn build_input(
         .take(3)
         .map(|(c, n)| {
             (
-                assessment::category_label(&c).unwrap_or(c.as_str()).to_string(),
+                assessment::category_label(&c)
+                    .unwrap_or(c.as_str())
+                    .to_string(),
                 n,
             )
         })
@@ -196,7 +198,11 @@ pub fn decide(
     }
     conn.execute(
         "UPDATE plan_review SET status = ?2, decided_at = ?3 WHERE id = ?1",
-        params![id, if approve { "approved" } else { "rejected" }, db::ts(now)],
+        params![
+            id,
+            if approve { "approved" } else { "rejected" },
+            db::ts(now)
+        ],
     )?;
     if !approve {
         return Ok(Ok(None));

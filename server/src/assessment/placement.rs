@@ -336,7 +336,13 @@ pub fn start(
     conn.execute(
         "INSERT INTO placement_test (goal_id, self_level, questions, note, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![goal_id, self_level, serde_json::to_string(&questions)?, note, db::ts(now)],
+        params![
+            goal_id,
+            self_level,
+            serde_json::to_string(&questions)?,
+            note,
+            db::ts(now)
+        ],
     )?;
     Ok(Started {
         test_id: conn.last_insert_rowid(),
@@ -420,10 +426,16 @@ pub fn submit(
     let mut seen = HashSet::new();
     for a in answers {
         if a.position >= questions.len() {
-            return Ok(Err(SubmitError::Bad(format!("không có câu {}", a.position))));
+            return Ok(Err(SubmitError::Bad(format!(
+                "không có câu {}",
+                a.position
+            ))));
         }
         if !seen.insert(a.position) {
-            return Ok(Err(SubmitError::Bad(format!("câu {} gửi hai lần", a.position))));
+            return Ok(Err(SubmitError::Bad(format!(
+                "câu {} gửi hai lần",
+                a.position
+            ))));
         }
         if !(0..=crate::http::MAX_RESPONSE_MS).contains(&a.response_ms) {
             return Ok(Err(SubmitError::Bad("response_ms không hợp lệ".into())));
@@ -480,10 +492,12 @@ pub fn submit(
             total: t,
         })
         .collect();
-    levels.sort_by(|a, b| b.level.cmp(&a.level));
+    levels.sort_by_key(|a| std::cmp::Reverse(a.level));
     let suggest = levels
         .iter()
-        .filter(|l| l.total >= SUGGEST_MIN_QUESTIONS && l.correct * 100 >= SUGGEST_PERCENT * l.total)
+        .filter(|l| {
+            l.total >= SUGGEST_MIN_QUESTIONS && l.correct * 100 >= SUGGEST_PERCENT * l.total
+        })
         .filter_map(|l| l.level)
         .collect();
     let correct = results.iter().filter(|r| r.correct).count() as i64;
@@ -505,7 +519,11 @@ pub fn results(conn: &Connection) -> Result<Vec<(i64, bool, String)>> {
         "SELECT item_id, correct, answered_at FROM placement_answer ORDER BY answered_at, id",
     )?;
     let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, String>(2)?))
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, bool>(1)?,
+            r.get::<_, String>(2)?,
+        ))
     })?;
     let mut out = Vec::new();
     for row in rows {
@@ -529,10 +547,11 @@ pub fn verified_since(conn: &Connection, since: DateTime<Utc>) -> Result<HashSet
 
 /// Thời gian trả lời các câu bài dò từ `since`: (lúc trả lời, mili giây). Để tính thời gian học.
 pub fn answer_times(conn: &Connection, since: DateTime<Utc>) -> Result<Vec<(DateTime<Utc>, i64)>> {
-    let mut stmt = conn.prepare(
-        "SELECT answered_at, response_ms FROM placement_answer WHERE answered_at >= ?1",
-    )?;
-    let rows = stmt.query_map([db::ts(since)], |r| Ok((db::ts_col(r, 0)?, r.get::<_, i64>(1)?)))?;
+    let mut stmt = conn
+        .prepare("SELECT answered_at, response_ms FROM placement_answer WHERE answered_at >= ?1")?;
+    let rows = stmt.query_map([db::ts(since)], |r| {
+        Ok((db::ts_col(r, 0)?, r.get::<_, i64>(1)?))
+    })?;
     let mut out = Vec::new();
     for row in rows {
         out.push(row?);
@@ -560,7 +579,10 @@ mod tests {
         assert_eq!(level_plan(Some(4)), vec![(5, 5), (4, 8), (3, 7)]);
         assert_eq!(level_plan(Some(1)), vec![(2, 8), (1, 12)]);
         for l in [None, Some(1), Some(3), Some(5)] {
-            assert_eq!(level_plan(l).iter().map(|x| x.1).sum::<usize>(), TARGET_QUESTIONS);
+            assert_eq!(
+                level_plan(l).iter().map(|x| x.1).sum::<usize>(),
+                TARGET_QUESTIONS
+            );
         }
     }
 

@@ -230,7 +230,14 @@ pub fn kana_words(conn: &Connection, level: i64, n: usize, rank0: i64) -> Vec<i6
             let b = KANA[(i / KANA.len() + level as usize * 3) % KANA.len()];
             let c = KANA[(level as usize + 7) % KANA.len()];
             let text = format!("{a}{b}{c}{}", "ー".repeat(i / 400));
-            word(conn, &text, &text, level, rank0 + i as i64, &format!("w{level}-{i}"))
+            word(
+                conn,
+                &text,
+                &text,
+                level,
+                rank0 + i as i64,
+                &format!("w{level}-{i}"),
+            )
         })
         .collect()
 }

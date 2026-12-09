@@ -17,11 +17,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::score::{Blocked, Context, Scored};
-use super::{day_key, day_start_utc, excluded_items, local_day, quick, NEW_KANJI_PER_DAY, NEW_WORDS_PER_DAY};
+use super::{
+    day_key, day_start_utc, excluded_items, local_day, quick, NEW_KANJI_PER_DAY, NEW_WORDS_PER_DAY,
+};
 use crate::content::{self, KIND_GRAMMAR, KIND_KANJI, KIND_WORD};
 use crate::memory;
-use crate::profile::goal::{self, Gap, Goal, LevelCoverage};
 use crate::profile;
+use crate::profile::goal::{self, Gap, Goal, LevelCoverage};
 use crate::{db, motivation};
 
 /// Mỗi thẻ mới tốn khoảng chừng này lượt trả lời (ngày đầu vài lượt, cộng phần ôn những ngày sau).
@@ -58,7 +60,11 @@ const INTRO_KINDS: &[&str] = &[
     super::PICK_KANJI,
 ];
 /// Loại lần chọn tự động theo số thẻ mới của ngày.
-const DAILY_KINDS: &[&str] = &[super::PICK_DAILY, super::PICK_DAILY_GRAMMAR, super::PICK_KANJI];
+const DAILY_KINDS: &[&str] = &[
+    super::PICK_DAILY,
+    super::PICK_DAILY_GRAMMAR,
+    super::PICK_KANJI,
+];
 
 // ---------------------------------------------------------------------------------------------
 // Số thẻ mới mỗi ngày
@@ -102,9 +108,8 @@ impl DailyQuota {
     pub fn planned_by_kind(&self) -> [i64; 3] {
         let mut k = [self.words, self.grammar, self.kanji];
         if self.extra > 0 {
-            let to_words = !self.has_goal
-                || self.words > self.extra
-                || (self.grammar == 0 && self.kanji == 0);
+            let to_words =
+                !self.has_goal || self.words > self.extra || (self.grammar == 0 && self.kanji == 0);
             let i = if to_words {
                 0
             } else if self.grammar > self.extra {
@@ -147,7 +152,10 @@ pub fn review_load(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> R
     let start = day_start_utc(today);
     let end = day_start_utc(today + Duration::days(1));
     let hidden = excluded_items(conn)?;
-    let picked: HashSet<i64> = super::picks_on(conn, today)?.into_iter().map(|p| p.item_id).collect();
+    let picked: HashSet<i64> = super::picks_on(conn, today)?
+        .into_iter()
+        .map(|p| p.item_id)
+        .collect();
     let mut cards: HashSet<i64> = HashSet::new();
     for c in memory::due_cards(conn, end.max(now))? {
         if c.state != "new" && !hidden.contains(&c.item_id) && !picked.contains(&c.item_id) {
@@ -162,7 +170,12 @@ pub fn review_load(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> R
     Ok(cards.len() as i64)
 }
 
-fn compute_quota(conn: &Connection, g: &Goal, now: DateTime<Utc>, today: NaiveDate) -> Result<DailyQuota> {
+fn compute_quota(
+    conn: &Connection,
+    g: &Goal,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<DailyQuota> {
     let recent = memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?;
     let spc = quick::seconds_per_card_ms(&recent);
     let due = review_load(conn, now, today)?;
@@ -187,8 +200,7 @@ fn compute_quota(conn: &Connection, g: &Goal, now: DateTime<Utc>, today: NaiveDa
     let vocab = !g.skips(goal::SKILL_VOCABULARY);
     // Chữ Hán có suất riêng, không phụ thuộc từ vựng (mục tiêu tập trung chữ Hán vẫn có chữ mới).
     let kanji_on = !g.skips(goal::SKILL_KANJI) && content::count_items(conn, KIND_KANJI)? > 0;
-    let grammar_on =
-        !g.skips(goal::SKILL_GRAMMAR) && content::count_items(conn, KIND_GRAMMAR)? > 0;
+    let grammar_on = !g.skips(goal::SKILL_GRAMMAR) && content::count_items(conn, KIND_GRAMMAR)? > 0;
     let mut kanji = if kanji_on {
         (cards / 5).min(NEW_KANJI_PER_DAY)
     } else {
@@ -348,7 +360,11 @@ fn sections(level: i64) -> Vec<Section> {
         vec![
             Section {
                 name: "Kiến thức ngôn ngữ (chữ, từ vựng, ngữ pháp)",
-                skills: &[goal::SKILL_VOCABULARY, goal::SKILL_KANJI, goal::SKILL_GRAMMAR],
+                skills: &[
+                    goal::SKILL_VOCABULARY,
+                    goal::SKILL_KANJI,
+                    goal::SKILL_GRAMMAR,
+                ],
                 pass_mark: "19/60",
             },
             Section {
@@ -530,7 +546,8 @@ fn eta(
         (
             Some(today),
             Some(today + Duration::days(SOLID_LAG_DAYS)),
-            "Đã bắt đầu học mọi mục trong phạm vi; ước thêm khoảng 2 tuần để các mục vững.".to_string(),
+            "Đã bắt đầu học mọi mục trong phạm vi; ước thêm khoảng 2 tuần để các mục vững."
+                .to_string(),
         )
     } else if pace.per_day <= 0.0 {
         (
@@ -542,7 +559,10 @@ fn eta(
         let days = (after_today as f64 / pace.per_day).ceil() as i64;
         let done = today + Duration::days(days);
         let basis = if pace.basis == "observed" {
-            format!("nhịp thật 7 ngày gần nhất ({:.1} mục mới mỗi ngày)", pace.per_day)
+            format!(
+                "nhịp thật 7 ngày gần nhất ({:.1} mục mới mỗi ngày)",
+                pace.per_day
+            )
         } else {
             format!(
                 "kế hoạch {} mục mới mỗi ngày (chưa đủ 7 ngày học thật để tính theo nhịp thật)",
@@ -576,7 +596,11 @@ fn eta(
 
 /// Ngày dự kiến đạt mục tiêu hiện hành (cho lần rà hằng tuần); `None` khi chưa có mục tiêu hoặc chưa
 /// ước được.
-pub fn roadmap_eta(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Option<NaiveDate>> {
+pub fn roadmap_eta(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<Option<NaiveDate>> {
     let Some(g) = goal::current_goal(conn)? else {
         return Ok(None);
     };
@@ -656,7 +680,10 @@ fn stage_name(ctx: &Context, items: &[i64], floor: i64) -> String {
             *levels.entry(l).or_default() += 1;
         }
     }
-    let level = levels.iter().max_by_key(|(l, c)| (**c, **l)).map(|(l, _)| *l);
+    let level = levels
+        .iter()
+        .max_by_key(|(l, c)| (**c, **l))
+        .map(|(l, _)| *l);
     if gaps * 2 >= n {
         format!("Lấp lỗ hổng N{}", level.unwrap_or(floor))
     } else if docs * 2 >= n {
@@ -733,10 +760,7 @@ pub struct Milestone {
     pub kanji: usize,
 }
 
-fn stage_views(
-    conn: &Connection,
-    stages: &[StagePlan],
-) -> Result<(Vec<StageView>, Vec<Vec<i64>>)> {
+fn stage_views(conn: &Connection, stages: &[StagePlan]) -> Result<(Vec<StageView>, Vec<Vec<i64>>)> {
     let touched = profile::touched_items(conn)?;
     let kinds = content::item_kinds(conn)?;
     let mut views = Vec::new();
@@ -937,11 +961,13 @@ pub fn version_count(conn: &Connection) -> Result<i64> {
 
 fn item_text(conn: &Connection, id: i64) -> Result<String> {
     let key = content::item_key(conn, id)?.unwrap_or_default();
-    Ok(if content::item_kind(conn, id)?.as_deref() == Some(KIND_WORD) {
-        content::split_word_key(&key).0
-    } else {
-        key
-    })
+    Ok(
+        if content::item_kind(conn, id)?.as_deref() == Some(KIND_WORD) {
+            content::split_word_key(&key).0
+        } else {
+            key
+        },
+    )
 }
 
 /// Lập (lại) lộ trình theo mục tiêu hiện hành và lưu một bản mới kèm lý do. Bản trước vẫn giữ.
@@ -996,7 +1022,10 @@ pub fn finalize(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resu
     if finalized(conn)? {
         return Ok(conn.query_row("SELECT MAX(id) FROM plan_version", [], |r| r.get(0))?);
     }
-    conn.execute("DELETE FROM plan_day WHERE local_day = ?1", [day_key(today)])?;
+    conn.execute(
+        "DELETE FROM plan_day WHERE local_day = ?1",
+        [day_key(today)],
+    )?;
     save_version(conn, "Chốt lộ trình sau khảo sát và bài dò", now, today)
 }
 
@@ -1014,7 +1043,10 @@ pub fn change_goal(
     if let Err(e) = goal::add_goal(conn, g, reason, now)? {
         return Ok(Err(e));
     }
-    conn.execute("DELETE FROM plan_day WHERE local_day = ?1", [day_key(today)])?;
+    conn.execute(
+        "DELETE FROM plan_day WHERE local_day = ?1",
+        [day_key(today)],
+    )?;
     if !finalized(conn)? {
         return Ok(Ok(None));
     }
@@ -1118,19 +1150,21 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
         Some((_, s)) if s.goal_id == g.id => s,
         _ => {
             save_version(conn, "Lập lộ trình theo mục tiêu hiện hành", now, today)?;
-            latest_snapshot(conn)?.map(|(_, s)| s).unwrap_or_else(|| Snapshot {
-                goal_id: g.id,
-                goal_label: g.label(),
-                minutes_per_day: g.minutes_per_day,
-                eta: None,
-                pace_per_day: 0.0,
-                words_per_day: 0,
-                grammar_per_day: 0,
-                kanji_per_day: 0,
-                stages: Vec::new(),
-                next_items: Vec::new(),
-                warnings: Vec::new(),
-            })
+            latest_snapshot(conn)?
+                .map(|(_, s)| s)
+                .unwrap_or_else(|| Snapshot {
+                    goal_id: g.id,
+                    goal_label: g.label(),
+                    minutes_per_day: g.minutes_per_day,
+                    eta: None,
+                    pace_per_day: 0.0,
+                    words_per_day: 0,
+                    grammar_per_day: 0,
+                    kanji_per_day: 0,
+                    stages: Vec::new(),
+                    next_items: Vec::new(),
+                    warnings: Vec::new(),
+                })
         }
     };
     let quota = daily_quota(conn, now, today)?;

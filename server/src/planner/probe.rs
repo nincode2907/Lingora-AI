@@ -19,9 +19,9 @@ use serde::Serialize;
 use super::{day_key, record_pick, WORD_SKILLS};
 use crate::assessment::placement::{self, PublicQuestion, Question};
 use crate::content::{self, KIND_GRAMMAR, KIND_KANJI, KIND_WORD};
+use crate::db;
 use crate::memory::{self, Skill};
 use crate::profile::{self, ItemState};
-use crate::db;
 
 /// Số câu dò tối đa mỗi buổi «Ôn tập» (buổi 5 phút: 1 câu).
 pub const PROBES_PER_SESSION: usize = 2;
@@ -82,7 +82,12 @@ fn candidates(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result
         })
         .map(|(id, _)| id)
         .collect();
-    ids.sort_by_key(|id| ((id.wrapping_mul(2_654_435_761) + salt * 7919) % 1_000_003, *id));
+    ids.sort_by_key(|id| {
+        (
+            (id.wrapping_mul(2_654_435_761) + salt * 7919) % 1_000_003,
+            *id,
+        )
+    });
     Ok(ids)
 }
 
@@ -110,13 +115,19 @@ pub fn todays(
         if out.len() >= want {
             break;
         }
-        let Some(q) = placement::question_for(conn, item, item.wrapping_add(now.timestamp() / 86_400))?
+        let Some(q) =
+            placement::question_for(conn, item, item.wrapping_add(now.timestamp() / 86_400))?
         else {
             continue;
         };
         conn.execute(
             "INSERT INTO probe (item_id, local_day, question, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![item, day_key(today), serde_json::to_string(&q)?, db::ts(now)],
+            params![
+                item,
+                day_key(today),
+                serde_json::to_string(&q)?,
+                db::ts(now)
+            ],
         )?;
         out.push(ProbeCard {
             id: conn.last_insert_rowid(),
@@ -238,7 +249,11 @@ pub fn results(conn: &Connection) -> Result<Vec<(i64, bool, String)>> {
          ORDER BY answered_at, id",
     )?;
     let rows = stmt.query_map([], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, String>(2)?))
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, bool>(1)?,
+            r.get::<_, String>(2)?,
+        ))
     })?;
     let mut out = Vec::new();
     for row in rows {
@@ -247,17 +262,21 @@ pub fn results(conn: &Connection) -> Result<Vec<(i64, bool, String)>> {
     Ok(out)
 }
 
-/// Thời gian trả lời câu dò từ `since`: (lúc trả lời, mili giây, buổi học).
-pub fn answer_times(
-    conn: &Connection,
-    since: DateTime<Utc>,
-) -> Result<Vec<(DateTime<Utc>, i64, Option<i64>)>> {
+/// Một lượt trả lời câu dò: (lúc trả lời, mili giây, buổi học).
+pub type AnswerTime = (DateTime<Utc>, i64, Option<i64>);
+
+/// Thời gian trả lời câu dò từ `since`.
+pub fn answer_times(conn: &Connection, since: DateTime<Utc>) -> Result<Vec<AnswerTime>> {
     let mut stmt = conn.prepare(
         "SELECT answered_at, response_ms, session_id FROM probe
          WHERE answered_at IS NOT NULL AND answered_at >= ?1",
     )?;
     let rows = stmt.query_map([db::ts(since)], |r| {
-        Ok((db::ts_col(r, 0)?, r.get::<_, i64>(1)?, r.get::<_, Option<i64>>(2)?))
+        Ok((
+            db::ts_col(r, 0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, Option<i64>>(2)?,
+        ))
     })?;
     let mut out = Vec::new();
     for row in rows {

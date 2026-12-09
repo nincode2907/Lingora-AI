@@ -140,7 +140,12 @@ pub fn validate(g: &NewGoal) -> std::result::Result<Option<NaiveDate>, String> {
             return Err(format!("kỹ năng trùng: {s}"));
         }
     }
-    let exam = match g.exam_date.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let exam = match g
+        .exam_date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         None => None,
         Some(s) => Some(
             NaiveDate::parse_from_str(s, "%Y-%m-%d")
@@ -190,7 +195,10 @@ pub fn add_goal(
         )));
     }
     conn.execute(
-        &format!("INSERT INTO learner_goal ({}) VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", COLUMNS),
+        &format!(
+            "INSERT INTO learner_goal ({}) VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            COLUMNS
+        ),
         params![
             g.kind,
             g.target_level,
@@ -228,9 +236,8 @@ pub fn goal(conn: &Connection, id: i64) -> Result<Option<Goal>> {
 
 /// Lúc đặt mục tiêu đầu tiên (lần khảo sát đầu); `None` khi chưa có mục tiêu.
 pub fn first_goal_at(conn: &Connection) -> Result<Option<DateTime<Utc>>> {
-    let first: Option<String> = conn.query_row("SELECT MIN(created_at) FROM learner_goal", [], |r| {
-        r.get(0)
-    })?;
+    let first: Option<String> =
+        conn.query_row("SELECT MIN(created_at) FROM learner_goal", [], |r| r.get(0))?;
     Ok(first.as_deref().and_then(|s| db::parse_ts(s).ok()))
 }
 
@@ -389,7 +396,7 @@ pub fn coverage(conn: &Connection) -> Result<Vec<LevelCoverage>> {
             })
         })
         .collect();
-    out.sort_by(|a, b| b.level.cmp(&a.level));
+    out.sort_by_key(|a| std::cmp::Reverse(a.level));
     Ok(out)
 }
 

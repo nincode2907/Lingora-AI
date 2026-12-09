@@ -154,8 +154,9 @@ pub fn mark_of(conn: &Connection, day: NaiveDate) -> Result<DayMark> {
 
 /// Mức đã ghi của mọi ngày.
 pub fn marks(conn: &Connection) -> Result<BTreeMap<NaiveDate, DayMark>> {
-    let mut stmt =
-        conn.prepare("SELECT local_day, studied, rhythm, goal, extra FROM day_status ORDER BY local_day")?;
+    let mut stmt = conn.prepare(
+        "SELECT local_day, studied, rhythm, goal, extra FROM day_status ORDER BY local_day",
+    )?;
     let rows = stmt.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -287,7 +288,9 @@ pub fn rhythm(conn: &Connection, today: NaiveDate) -> Result<Rhythm> {
         streak: streak_of(&counted, today),
         regular_days,
         window_days: REGULARITY_DAYS,
-        rule: format!("{rule} Mỗi tuần được nghỉ một ngày mà chuỗi không đứt; ngày nghỉ không cộng dồn."),
+        rule: format!(
+            "{rule} Mỗi tuần được nghỉ một ngày mà chuỗi không đứt; ngày nghỉ không cộng dồn."
+        ),
         calendar,
     })
 }
@@ -309,14 +312,20 @@ mod tests {
     #[test]
     fn one_rest_day_per_week_keeps_the_streak() {
         // Thứ Hai, (nghỉ thứ Ba), thứ Tư, thứ Năm.
-        let s = streak_of(&set(&["2026-12-07", "2026-12-09", "2026-12-10"]), d("2026-12-10"));
+        let s = streak_of(
+            &set(&["2026-12-07", "2026-12-09", "2026-12-10"]),
+            d("2026-12-10"),
+        );
         assert_eq!(s.current, 3);
         assert!(s.rest_used_this_week);
     }
 
     #[test]
     fn second_rest_day_in_same_week_breaks_it() {
-        let s = streak_of(&set(&["2026-12-07", "2026-12-09", "2026-12-11"]), d("2026-12-11"));
+        let s = streak_of(
+            &set(&["2026-12-07", "2026-12-09", "2026-12-11"]),
+            d("2026-12-11"),
+        );
         assert_eq!(s.current, 1);
         assert_eq!(s.best, 2);
     }
@@ -324,7 +333,9 @@ mod tests {
     #[test]
     fn rest_days_do_not_accumulate_across_weeks() {
         // Tuần 30/11 không nghỉ; tuần 07/12 nghỉ thứ Ba và thứ Tư: đứt dù tuần trước chưa dùng.
-        let mut days: Vec<String> = (0..7).map(|i| (d("2026-11-30") + Duration::days(i)).to_string()).collect();
+        let mut days: Vec<String> = (0..7)
+            .map(|i| (d("2026-11-30") + Duration::days(i)).to_string())
+            .collect();
         days.push("2026-12-07".into());
         days.push("2026-12-10".into());
         let refs: Vec<&str> = days.iter().map(String::as_str).collect();
@@ -336,7 +347,10 @@ mod tests {
     #[test]
     fn rest_day_on_sunday_and_monday_are_different_weeks() {
         // Nghỉ Chủ nhật 06/12 (tuần trước) và thứ Hai 07/12 (tuần này): không đứt.
-        let s = streak_of(&set(&["2026-12-04", "2026-12-05", "2026-12-08"]), d("2026-12-08"));
+        let s = streak_of(
+            &set(&["2026-12-04", "2026-12-05", "2026-12-08"]),
+            d("2026-12-08"),
+        );
         assert_eq!(s.current, 3);
     }
 
@@ -350,6 +364,9 @@ mod tests {
 
     #[test]
     fn empty_history_has_no_streak() {
-        assert_eq!(streak_of(&HashSet::new(), d("2026-12-09")), Streak::default());
+        assert_eq!(
+            streak_of(&HashSet::new(), d("2026-12-09")),
+            Streak::default()
+        );
     }
 }

@@ -9,9 +9,9 @@ use std::collections::{HashMap, HashSet};
 
 use common::{kana_words, noon, seed};
 use lingora::assessment::placement::{self, Answer};
+use lingora::db;
 use lingora::planner::{self, roadmap};
 use lingora::profile::{self, goal, ItemState};
-use lingora::db;
 use rusqlite::Connection;
 
 fn general_goal(minutes: i64) -> goal::NewGoal {
@@ -57,7 +57,10 @@ fn right_answers_become_known_wrong_ones_become_gaps_and_known_items_are_never_n
     let mut wrong = HashSet::new();
     for (pos, q) in started.questions.iter().enumerate() {
         let expected = &right[&q.item_id];
-        assert!(q.options.contains(expected), "phương án phải có đáp án đúng");
+        assert!(
+            q.options.contains(expected),
+            "phương án phải có đáp án đúng"
+        );
         assert_eq!(q.options.len(), placement::OPTIONS);
         let choice = match pos % 4 {
             // Đúng.
@@ -83,7 +86,9 @@ fn right_answers_become_known_wrong_ones_become_gaps_and_known_items_are_never_n
         });
     }
     let tx = conn.transaction().unwrap();
-    let out = placement::submit(&tx, started.test_id, &answers, now).unwrap().unwrap();
+    let out = placement::submit(&tx, started.test_id, &answers, now)
+        .unwrap()
+        .unwrap();
     tx.commit().unwrap();
     roadmap::finalize(&conn, now, day).unwrap().unwrap();
     assert_eq!(out.total, 20);
@@ -91,10 +96,20 @@ fn right_answers_become_known_wrong_ones_become_gaps_and_known_items_are_never_n
     assert_eq!(out.known_marked, known.len());
     assert_eq!(out.gaps, wrong.len());
     for id in &known {
-        assert_eq!(profile::state_of(&conn, *id).unwrap(), Some(ItemState::KnownBefore));
+        assert_eq!(
+            profile::state_of(&conn, *id).unwrap(),
+            Some(ItemState::KnownBefore)
+        );
     }
-    let gaps: HashSet<i64> = goal::gaps(&conn).unwrap().iter().map(|g| g.item_id).collect();
-    assert_eq!(gaps, wrong, "mọi câu sai hoặc «Không biết» là lỗ hổng, câu đúng thì không");
+    let gaps: HashSet<i64> = goal::gaps(&conn)
+        .unwrap()
+        .iter()
+        .map(|g| g.item_id)
+        .collect();
+    assert_eq!(
+        gaps, wrong,
+        "mọi câu sai hoặc «Không biết» là lỗ hổng, câu đúng thì không"
+    );
 
     // Nộp lại: bị từ chối, không ghi thêm.
     let again = placement::submit(&conn, started.test_id, &answers, now).unwrap();
@@ -112,14 +127,21 @@ fn right_answers_become_known_wrong_ones_become_gaps_and_known_items_are_never_n
             picked.insert(id);
         }
     }
-    assert!(picked.is_disjoint(&known), "mục «đã biết» bị chọn làm bài mới");
+    assert!(
+        picked.is_disjoint(&known),
+        "mục «đã biết» bị chọn làm bài mới"
+    );
     let first_day: Vec<_> = planner::picks_on(&conn, day).unwrap();
     assert!(
         first_day.iter().any(|p| wrong.contains(&p.item_id)),
         "lỗ hổng phải được ưu tiên ngay ngày đầu"
     );
     let with_detail = first_day.iter().filter(|p| p.score.is_some()).count();
-    assert_eq!(with_detail, first_day.len(), "mỗi lần chọn theo lộ trình có thành phần điểm");
+    assert_eq!(
+        with_detail,
+        first_day.len(),
+        "mỗi lần chọn theo lộ trình có thành phần điểm"
+    );
 }
 
 #[test]
@@ -152,8 +174,14 @@ fn self_level_centers_the_test_and_bulk_known_keeps_items_already_learning() {
     profile::start_learning(&conn, n4[0], noon(0)).unwrap();
     let out = goal::mark_known_bulk(&conn, &n4, noon(0)).unwrap();
     assert_eq!((out.marked, out.kept), (29, 1));
-    assert_eq!(profile::state_of(&conn, n4[0]).unwrap(), Some(ItemState::Learning));
-    assert_eq!(profile::state_of(&conn, n4[1]).unwrap(), Some(ItemState::KnownBefore));
+    assert_eq!(
+        profile::state_of(&conn, n4[0]).unwrap(),
+        Some(ItemState::Learning)
+    );
+    assert_eq!(
+        profile::state_of(&conn, n4[1]).unwrap(),
+        Some(ItemState::KnownBefore)
+    );
 }
 
 /// Trả lời đúng mọi câu trừ câu có vị trí trong `wrong_at`; trả id các mục trả lời sai.
@@ -183,7 +211,9 @@ fn answer_all(
         })
         .collect();
     let tx = conn.transaction().unwrap();
-    placement::submit(&tx, started.test_id, &answers, noon(0)).unwrap().unwrap();
+    placement::submit(&tx, started.test_id, &answers, noon(0))
+        .unwrap()
+        .unwrap();
     tx.commit().unwrap();
     wrong
 }
@@ -204,8 +234,13 @@ fn survey_finalizes_the_roadmap_only_after_the_placement_test() {
     let t = planner::today::today(&mut conn, now, day).unwrap();
     assert!(t.survey_pending);
     assert!(planner::picks_on(&conn, day).unwrap().is_empty());
-    assert!(planner::top_up_new_words(&mut conn, now, day).unwrap().is_empty());
-    assert!(planner::quick::build_pack(&mut conn, now, day).unwrap().new_item.is_none());
+    assert!(planner::top_up_new_words(&mut conn, now, day)
+        .unwrap()
+        .is_empty());
+    assert!(planner::quick::build_pack(&mut conn, now, day)
+        .unwrap()
+        .new_item
+        .is_none());
     // Tải lại giữa bài dò rồi gửi lại khảo sát: vẫn chưa chốt, bài dò vẫn hỏi các từ N5 đầu.
     roadmap::change_goal(&conn, &general_goal(20), "Khảo sát đầu tiên", now, day)
         .unwrap()
@@ -214,7 +249,10 @@ fn survey_finalizes_the_roadmap_only_after_the_placement_test() {
     let g = goal::current_goal(&conn).unwrap().unwrap();
     let started = placement::start(&conn, Some(g.id), None, now).unwrap();
     assert_eq!(started.questions.len(), placement::TARGET_QUESTIONS);
-    assert!(started.questions.iter().any(|q| q.item_id == ids[0]), "từ đầu tiên chưa bị app tự xếp");
+    assert!(
+        started.questions.iter().any(|q| q.item_id == ids[0]),
+        "từ đầu tiên chưa bị app tự xếp"
+    );
     let right = meanings(&ids, 5);
     let wrong = answer_all(&mut conn, &started, &right, &[1]);
     let known: HashSet<i64> = started
@@ -226,9 +264,15 @@ fn survey_finalizes_the_roadmap_only_after_the_placement_test() {
 
     // Chốt sau bài dò: bản đầu tiên, chặng và bài kế tiếp không gồm mục «đã biết», có lỗ hổng.
     let v = roadmap::finalize(&conn, now, day).unwrap().unwrap();
-    assert_eq!(roadmap::finalize(&conn, now, day).unwrap(), Some(v), "chốt lại thì giữ nguyên");
+    assert_eq!(
+        roadmap::finalize(&conn, now, day).unwrap(),
+        Some(v),
+        "chốt lại thì giữ nguyên"
+    );
     assert_eq!(roadmap::version_count(&conn).unwrap(), 1);
-    let r = roadmap::roadmap(&conn, now, day).unwrap().expect("đã chốt thì có lộ trình");
+    let r = roadmap::roadmap(&conn, now, day)
+        .unwrap()
+        .expect("đã chốt thì có lộ trình");
     let next: HashSet<i64> = r.next_items.iter().map(|n| n.item_id).collect();
     assert!(next.is_disjoint(&known));
     assert!(next.is_superset(&wrong), "lỗ hổng là bài kế tiếp");

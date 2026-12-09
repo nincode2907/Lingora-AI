@@ -25,7 +25,10 @@ fn wrong_probe_puts_the_item_back_into_learning_with_cards_and_a_reason() {
     let cards = probe::todays(&conn, now, day, probe::PROBES_PER_SESSION).unwrap();
     assert_eq!(cards.len(), probe::PROBES_PER_SESSION);
     let known: HashSet<i64> = ids[..10].iter().copied().collect();
-    assert!(cards.iter().all(|c| known.contains(&c.question.item_id)), "chỉ dò mục «đã biết»");
+    assert!(
+        cards.iter().all(|c| known.contains(&c.question.item_id)),
+        "chỉ dò mục «đã biết»"
+    );
     // Mở lại khi chưa trả lời: cùng các câu đó, không thêm.
     let again = probe::todays(&conn, now, day, probe::PROBES_PER_SESSION).unwrap();
     assert_eq!(
@@ -35,12 +38,20 @@ fn wrong_probe_puts_the_item_back_into_learning_with_cards_and_a_reason() {
 
     let wrong_item = cards[0].question.item_id;
     let tx = conn.transaction().unwrap();
-    let out = probe::answer(&tx, cards[0].id, None, 5000, None, now, day).unwrap().unwrap();
+    let out = probe::answer(&tx, cards[0].id, None, 5000, None, now, day)
+        .unwrap()
+        .unwrap();
     tx.commit().unwrap();
     assert!(!out.correct);
     assert!(out.reopened);
-    assert_eq!(profile::state_of(&conn, wrong_item).unwrap(), Some(ItemState::Learning));
-    assert!(!memory::cards_of_item(&conn, wrong_item).unwrap().is_empty(), "phải có thẻ ôn");
+    assert_eq!(
+        profile::state_of(&conn, wrong_item).unwrap(),
+        Some(ItemState::Learning)
+    );
+    assert!(
+        !memory::cards_of_item(&conn, wrong_item).unwrap().is_empty(),
+        "phải có thẻ ôn"
+    );
     let pick = planner::picks_on(&conn, day)
         .unwrap()
         .into_iter()
@@ -48,7 +59,10 @@ fn wrong_probe_puts_the_item_back_into_learning_with_cards_and_a_reason() {
         .expect("phải có lần chọn kèm lý do");
     assert_eq!(pick.kind, probe::PICK_PROBE);
     assert!(!pick.reason.is_empty());
-    assert!(goal::gap_ids(&conn).unwrap().contains(&wrong_item), "câu dò sai là lỗ hổng");
+    assert!(
+        goal::gap_ids(&conn).unwrap().contains(&wrong_item),
+        "câu dò sai là lỗ hổng"
+    );
 
     // Câu thứ hai trả lời đúng: giữ «đã biết».
     let right_item = cards[1].question.item_id;
@@ -57,7 +71,10 @@ fn wrong_probe_puts_the_item_back_into_learning_with_cards_and_a_reason() {
         .unwrap()
         .unwrap();
     assert!(out.correct && !out.reopened);
-    assert_eq!(profile::state_of(&conn, right_item).unwrap(), Some(ItemState::KnownBefore));
+    assert_eq!(
+        profile::state_of(&conn, right_item).unwrap(),
+        Some(ItemState::KnownBefore)
+    );
     // Mỗi câu trả lời một lần.
     assert_eq!(
         probe::answer(&conn, cards[1].id, None, 3000, None, now, day).unwrap(),
@@ -72,8 +89,13 @@ fn wrong_probe_puts_the_item_back_into_learning_with_cards_and_a_reason() {
     assert!(!asked.contains(&later[0].question.item_id));
     // Mục vừa dò đúng không bị dò lại ngay hôm sau.
     let next = noon(2);
-    let tomorrow =
-        probe::todays(&conn, next, planner::local_day(next), probe::PROBES_PER_SESSION).unwrap();
+    let tomorrow = probe::todays(
+        &conn,
+        next,
+        planner::local_day(next),
+        probe::PROBES_PER_SESSION,
+    )
+    .unwrap();
     assert!(tomorrow.iter().all(|c| c.question.item_id != right_item));
 }
 
@@ -111,15 +133,20 @@ fn wrong_probe_brings_a_long_scheduled_card_due_now_and_keeps_old_logs() {
 
     let now = at + Duration::days(1);
     let day = planner::local_day(now);
-    assert!(memory::cards_of_item(&conn, item)
-        .unwrap()
-        .iter()
-        .all(|c| c.due > now && c.is_solid()), "thẻ đang hẹn lịch dài");
+    assert!(
+        memory::cards_of_item(&conn, item)
+            .unwrap()
+            .iter()
+            .all(|c| c.due > now && c.is_solid()),
+        "thẻ đang hẹn lịch dài"
+    );
     let cards = probe::todays(&conn, now, day, 1).unwrap();
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].question.item_id, item);
     let tx = conn.transaction().unwrap();
-    let out = probe::answer(&tx, cards[0].id, None, 4000, None, now, day).unwrap().unwrap();
+    let out = probe::answer(&tx, cards[0].id, None, 4000, None, now, day)
+        .unwrap()
+        .unwrap();
     tx.commit().unwrap();
     assert!(out.reopened);
 
@@ -139,7 +166,10 @@ fn wrong_probe_brings_a_long_scheduled_card_due_now_and_keeps_old_logs() {
     let p = progress::progress(&conn, now, day).unwrap();
     assert_eq!(p.solid_now, goal::solid_items(&conn).unwrap().len() as i64);
     let q = planner::review_queue(&mut conn, now, day, 50).unwrap();
-    assert!(q.cards.iter().any(|c| c.item_id == item), "hôm nay có thẻ để ôn lại");
+    assert!(
+        q.cards.iter().any(|c| c.item_id == item),
+        "hôm nay có thẻ để ôn lại"
+    );
 }
 
 #[test]
@@ -158,5 +188,8 @@ fn probes_join_the_review_queue_only_when_there_are_cards() {
     goal::mark_known_bulk(&empty, &ids, noon(0)).unwrap();
     let q = planner::review_queue(&mut empty, now, day, 50).unwrap();
     assert!(q.cards.is_empty());
-    assert!(q.probes.is_empty(), "không có thẻ để ôn thì không tự mở câu dò");
+    assert!(
+        q.probes.is_empty(),
+        "không có thẻ để ôn thì không tự mở câu dò"
+    );
 }

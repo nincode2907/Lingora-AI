@@ -178,7 +178,10 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
     let quota = roadmap::daily_quota(conn, now, today)?;
     let picks = picks_on(conn, today)?;
     let picked_w = picks.iter().filter(|p| p.kind == PICK_DAILY).count() as i64;
-    let picked_g = picks.iter().filter(|p| p.kind == PICK_DAILY_GRAMMAR).count() as i64;
+    let picked_g = picks
+        .iter()
+        .filter(|p| p.kind == PICK_DAILY_GRAMMAR)
+        .count() as i64;
     // Đủ số mục mới của ngày, hoặc không còn ứng viên để chọn thêm. Lộ trình chưa chốt (khảo sát còn
     // dở) thì chưa có bài mới nào phải học.
     let (short_w, short_g) = (picked_w < quota.words, picked_g < quota.grammar);
@@ -269,7 +272,12 @@ fn item_text(conn: &Connection, id: i64) -> Result<(String, String)> {
 
 /// Ghép mục «vì sao»: đếm thành phần điểm của các lần chọn hôm nay (và các loại chọn khác), kèm lý
 /// do của khối ôn.
-fn why(conn: &Connection, picks: &[TodayPick], scored: &[super::PickRow], w: &Work) -> Result<Vec<String>> {
+fn why(
+    conn: &Connection,
+    picks: &[TodayPick],
+    scored: &[super::PickRow],
+    w: &Work,
+) -> Result<Vec<String>> {
     let _ = conn;
     let mut out = Vec::new();
     if w.review_left + w.review_done > 0 {
@@ -299,7 +307,14 @@ fn why(conn: &Connection, picks: &[TodayPick], scored: &[super::PickRow], w: &Wo
     }
     let n_scored = scored.iter().filter(|p| p.score.is_some()).count();
     if n_scored > 0 {
-        let order = ["gap", "document", "scope", "unlocks", "common", "easier_level"];
+        let order = [
+            "gap",
+            "document",
+            "scope",
+            "unlocks",
+            "common",
+            "easier_level",
+        ];
         let mut bits = Vec::new();
         for code in order {
             if let Some((label, n)) = parts.get(code) {
@@ -320,7 +335,10 @@ fn why(conn: &Connection, picks: &[TodayPick], scored: &[super::PickRow], w: &Wo
             "{manual} mục sếp tự thêm hôm nay (bài học, tài liệu), không tính vào số bài mới của lộ trình."
         ));
     }
-    let probes = picks.iter().filter(|p| p.pick_kind == super::probe::PICK_PROBE).count();
+    let probes = picks
+        .iter()
+        .filter(|p| p.pick_kind == super::probe::PICK_PROBE)
+        .count();
     if probes > 0 {
         out.push(format!(
             "{probes} mục «đã biết» trả lời sai câu dò nên quay lại lịch học."
@@ -349,12 +367,23 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     levels.rhythm |= mark.rhythm;
     levels.goal |= mark.goal;
     let quota = roadmap::daily_quota(conn, now, today)?;
-    let spc = quick::seconds_per_card_ms(&memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?);
+    let spc =
+        quick::seconds_per_card_ms(&memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?);
     let mut blocks = Vec::new();
     for (key, done) in required_blocks(&w) {
         let (title, done_count, left, mins) = match key {
-            BLOCK_REVIEW => ("Ôn thẻ đến hạn", w.review_done, w.review_left, minutes(w.review_left * spc)),
-            BLOCK_GAPS => ("Lấp lỗ hổng", w.gap_done, w.gap_left, minutes(w.gap_left * spc * 2)),
+            BLOCK_REVIEW => (
+                "Ôn thẻ đến hạn",
+                w.review_done,
+                w.review_left,
+                minutes(w.review_left * spc),
+            ),
+            BLOCK_GAPS => (
+                "Lấp lỗ hổng",
+                w.gap_done,
+                w.gap_left,
+                minutes(w.gap_left * spc * 2),
+            ),
             _ => (
                 "Học mới",
                 w.new_done,
@@ -383,7 +412,11 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
             title: "Đọc hiểu".into(),
             done_count: i64::from(w.reading_done),
             total: 1,
-            minutes: if w.reading_done { 0 } else { minutes(ms.min(10 * 60_000)) },
+            minutes: if w.reading_done {
+                0
+            } else {
+                minutes(ms.min(10 * 60_000))
+            },
             done: w.reading_done,
             required: false,
             link: "#/reading".into(),

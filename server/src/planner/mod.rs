@@ -167,7 +167,14 @@ pub(crate) fn record_pick_scored(
     conn.execute(
         "INSERT INTO plan_pick (item_id, reason, picked_at, local_day, kind, score_detail)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![item_id, reason, crate::db::ts(now), day_key(today), kind, detail],
+        params![
+            item_id,
+            reason,
+            crate::db::ts(now),
+            day_key(today),
+            kind,
+            detail
+        ],
     )?;
     Ok(())
 }
@@ -279,7 +286,15 @@ fn goal_top_up(
             picked_w + i as i64 + 1,
             quota.words
         );
-        record_pick_scored(tx, s.item.id, &reason, PICK_DAILY, Some(&s.detail), now, today)?;
+        record_pick_scored(
+            tx,
+            s.item.id,
+            &reason,
+            PICK_DAILY,
+            Some(&s.detail),
+            now,
+            today,
+        )?;
         out.push(s.item.id);
     }
     let (grammar, _) = ctx.candidates(content::KIND_GRAMMAR);
@@ -304,7 +319,15 @@ fn goal_top_up(
         ai::enqueue_grammar(tx, s.item.id, now, false)?;
         out.push(s.item.id);
     }
-    out.extend(goal_pick_kanji(tx, &ctx, quota.kanji, picked_k, room_k, now, today)?);
+    out.extend(goal_pick_kanji(
+        tx,
+        &ctx,
+        quota.kanji,
+        picked_k,
+        room_k,
+        now,
+        today,
+    )?);
     Ok(out)
 }
 
@@ -333,7 +356,15 @@ fn goal_pick_kanji(
             picked + i as i64 + 1,
             limit
         );
-        record_pick_scored(conn, s.item.id, &reason, PICK_KANJI, Some(&s.detail), now, today)?;
+        record_pick_scored(
+            conn,
+            s.item.id,
+            &reason,
+            PICK_KANJI,
+            Some(&s.detail),
+            now,
+            today,
+        )?;
         ai::enqueue_kanji(conn, s.item.id, now, false)?;
         out.push(s.item.id);
     }

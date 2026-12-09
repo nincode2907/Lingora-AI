@@ -85,7 +85,13 @@ fn quick_day(conn: &mut Connection, d: i64, only: Option<usize>) -> (i64, i64) {
         t += Duration::seconds(7);
         answer(conn, c.id, c.item_id, t, Some(sid));
     }
-    motivation::finish_session(conn, sid, motivation::Outcome::Done, t + Duration::seconds(1)).unwrap();
+    motivation::finish_session(
+        conn,
+        sid,
+        motivation::Outcome::Done,
+        t + Duration::seconds(1),
+    )
+    .unwrap();
     motivation::after_activity(conn, t + Duration::seconds(1), day).unwrap();
     (n as i64, sid)
 }
@@ -148,13 +154,19 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     }
     let total: i64 = answers.values().sum();
     // Tổng tích luỹ cùng nguồn với từng ngày: gồm cả bài đọc.
-    assert_eq!(time::total_seconds(&conn, today).unwrap(), secs.values().sum::<i64>());
+    assert_eq!(
+        time::total_seconds(&conn, today).unwrap(),
+        secs.values().sum::<i64>()
+    );
     // H3: buổi 5 phút hôm nay khớp thời gian học của ngày.
     let summary = motivation::summary(&conn, last_session).unwrap().unwrap();
     assert_eq!(summary.seconds, time::seconds_on(&conn, today).unwrap());
 
     let p = progress::progress(&conn, end(), today).unwrap();
-    assert_eq!(p.total_minutes, time::minutes_of(total * MS / 1000 + reading_secs));
+    assert_eq!(
+        p.total_minutes,
+        time::minutes_of(total * MS / 1000 + reading_secs)
+    );
     // So với hôm qua.
     assert_eq!(p.vs_yesterday.today_answers, answers[&LAST]);
     assert_eq!(p.vs_yesterday.yesterday_answers, answers[&(LAST - 1)]);
@@ -163,7 +175,12 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
         time::minutes_of(answers[&(LAST - 1)] * MS / 1000)
     );
     // Tiến bộ tuần: tuần này (14/12), tuần 07/12, tuần 30/11.
-    assert_eq!(p.weeks.len(), 3, "{:?}", p.weeks.iter().map(|w| &w.label).collect::<Vec<_>>());
+    assert_eq!(
+        p.weeks.len(),
+        3,
+        "{:?}",
+        p.weeks.iter().map(|w| &w.label).collect::<Vec<_>>()
+    );
     let week2: i64 = (6..=12).map(|d| answers[&d]).sum();
     let week1: i64 = (0..=5).map(|d| answers[&d]).sum();
     assert_eq!(p.weeks[1].answers, week2);
@@ -173,13 +190,19 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     assert!(p.weeks[1].new_items > 0 && p.weeks[2].new_items > 0);
     // Ba thẻ: số «vững» tăng dần theo độ rộng.
     let gained: Vec<i64> = p.tabs.iter().map(|t| t.solid_gained).collect();
-    assert!(gained[0] <= gained[1] && gained[1] <= gained[2], "{gained:?}");
+    assert!(
+        gained[0] <= gained[1] && gained[1] <= gained[2],
+        "{gained:?}"
+    );
     // H2: «vững» dựng từ nhật ký khớp số đếm trực tiếp từ thẻ.
     let direct = goal::solid_items(&conn).unwrap().len() as i64;
     assert!(direct > 0);
     assert_eq!(p.solid_now, direct);
     assert_eq!(p.timeline.last().unwrap().solid, direct);
-    assert!(p.timeline.windows(2).all(|w| w[0].solid <= w[1].solid), "toàn «Được»/«Dễ» thì không giảm");
+    assert!(
+        p.timeline.windows(2).all(|w| w[0].solid <= w[1].solid),
+        "toàn «Được»/«Dễ» thì không giảm"
+    );
 
     // Lịch ô màu và độ đều đặn.
     let r = rhythm::rhythm(&conn, today).unwrap();
@@ -243,7 +266,11 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     assert!(rhythm::mark_of(&conn, day_of(d)).unwrap().goal);
     // Mức tính từ việc trong ngày (không dựa vào mức đã ghi) cũng là «đạt mục tiêu».
     let quick_done = motivation::quick_finished_on(&conn, day_of(d)).unwrap();
-    assert!(planner::today::day_levels(&conn, last_answer, day_of(d), quick_done).unwrap().goal);
+    assert!(
+        planner::today::day_levels(&conn, last_answer, day_of(d), quick_done)
+            .unwrap()
+            .goal
+    );
 
     // Đạt mục tiêu rồi bấm «Học thêm»: thanh vẫn đầy, vẫn «đạt mục tiêu»; phần thêm là việc không
     // bắt buộc, còn chờ học.
@@ -254,9 +281,17 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     assert!(t.levels.goal, "{:?}", t.levels);
     assert_eq!(t.fill_percent, 100);
     assert!(t.quota.extra > 0);
-    let new_block = t.blocks.iter().find(|b| b.key == planner::today::BLOCK_NEW).expect("khối học mới");
+    let new_block = t
+        .blocks
+        .iter()
+        .find(|b| b.key == planner::today::BLOCK_NEW)
+        .expect("khối học mới");
     assert!(!new_block.done && !new_block.required, "{new_block:?}");
-    assert!(t.blocks.iter().filter(|b| b.required).all(|b| b.done), "{:?}", t.blocks);
+    assert!(
+        t.blocks.iter().filter(|b| b.required).all(|b| b.done),
+        "{:?}",
+        t.blocks
+    );
 }
 
 /// Trả lời «Dễ» một thẻ lúc `at` rồi ghi mức của ngày (như máy chủ).
@@ -283,7 +318,11 @@ fn learn_more_label_waits_for_answers_and_due_cards_stay_required() {
     let day = planner::local_day(t);
     planner::top_up_new_words(&mut conn, t, day).unwrap();
     // Học hết thẻ mới bằng «Dễ» (sang lịch ngày sau): đạt mục tiêu ở lượt cuối, chưa có lượt thêm.
-    let first: Vec<i64> = memory::due_cards(&conn, t).unwrap().iter().map(|c| c.id).collect();
+    let first: Vec<i64> = memory::due_cards(&conn, t)
+        .unwrap()
+        .iter()
+        .map(|c| c.id)
+        .collect();
     assert!(!first.is_empty());
     for id in &first {
         t += Duration::seconds(7);
@@ -298,7 +337,10 @@ fn learn_more_label_waits_for_answers_and_due_cards_stay_required() {
     assert!(!added.is_empty(), "còn từ N5 để học thêm");
     let v = planner::today::today(&mut conn, t, day).unwrap();
     assert!(v.levels.goal && v.quota.extra > 0);
-    assert!(!v.extra, "mới bấm «Học thêm», chưa trả lời thẻ nào trong lô mới");
+    assert!(
+        !v.extra,
+        "mới bấm «Học thêm», chưa trả lời thẻ nào trong lô mới"
+    );
 
     // Một thẻ đã học đến hạn lại trong ngày (như thẻ FSRS đến hạn buổi chiều).
     let again = first[0];
@@ -310,7 +352,11 @@ fn learn_more_label_waits_for_answers_and_due_cards_stay_required() {
     .unwrap();
     t += Duration::seconds(1);
     let v = planner::today::today(&mut conn, t, day).unwrap();
-    assert!(v.levels.goal, "mức đã đạt trên thanh không tụt: {:?}", v.levels);
+    assert!(
+        v.levels.goal,
+        "mức đã đạt trên thanh không tụt: {:?}",
+        v.levels
+    );
     assert_eq!(v.fill_percent, 100);
     let block = |key: &str| v.blocks.iter().find(|b| b.key == key).cloned();
     let review = block(planner::today::BLOCK_REVIEW).expect("khối ôn đến hạn");
@@ -373,7 +419,7 @@ fn read_one_passage(conn: &Connection, d: i64) -> i64 {
 
 #[test]
 fn quick_finish_alone_keeps_rhythm_but_not_the_streak_by_default() {
-    assert!(!rhythm::RHYTHM_KEEPS_STREAK, "luật cũ đến khi sếp quyết");
+    const { assert!(!rhythm::RHYTHM_KEEPS_STREAK, "luật cũ đến khi sếp quyết") };
     let mark = rhythm::DayMark {
         rhythm: true,
         ..Default::default()
@@ -387,7 +433,10 @@ async fn evidence_uses_only_items_new_last_week_and_bad_ai_output_stores_nothing
     let TwoWeeks { conn, .. } = two_weeks();
     let today = day_of(LAST);
     assert!(evidence::maybe_enqueue(&conn, end(), today).unwrap());
-    assert!(!evidence::maybe_enqueue(&conn, end(), today).unwrap(), "mỗi tuần một lần");
+    assert!(
+        !evidence::maybe_enqueue(&conn, end(), today).unwrap(),
+        "mỗi tuần một lần"
+    );
     let input: String = conn
         .query_row(
             "SELECT input FROM ai_job WHERE kind = ?1",
@@ -396,18 +445,29 @@ async fn evidence_uses_only_items_new_last_week_and_bad_ai_output_stores_nothing
         )
         .unwrap();
     let input: schema::ReadingInput = serde_json::from_str(&input).unwrap();
-    assert!((3..=5).contains(&input.items.len()), "{}", input.items.len());
+    assert!(
+        (3..=5).contains(&input.items.len()),
+        "{}",
+        input.items.len()
+    );
     let first = memory::first_answer_by_item(&conn).unwrap();
     let week_start = planner::day_start_utc(day_of(6));
     let week_end = planner::day_start_utc(day_of(LAST));
     for it in &input.items {
         let t = first[&it.id];
-        assert!(t >= week_start && t < week_end, "mục {} học từ trước tuần vừa qua", it.id);
+        assert!(
+            t >= week_start && t < week_end,
+            "mục {} học từ trước tuần vừa qua",
+            it.id
+        );
     }
     let pending = evidence::latest(&conn, today).unwrap();
     assert_eq!(pending.status, "pending");
     assert!(pending.passage.is_none());
-    assert!(pending.stats.answers > 0, "số liệu tuần vẫn hiện khi chưa có đoạn văn");
+    assert!(
+        pending.stats.answers > 0,
+        "số liệu tuần vẫn hiện khi chưa có đoạn văn"
+    );
 
     let db = Arc::new(Mutex::new(conn));
     let bad = ScriptedAi::new(|req| {
@@ -442,7 +502,8 @@ async fn call(addr: SocketAddr, method: &str, path: &str, body: Option<&str>) ->
     let json = if payload.trim().is_empty() {
         Value::Null
     } else {
-        serde_json::from_str(payload).unwrap_or_else(|e| panic!("không đọc được JSON: {e}: {payload}"))
+        serde_json::from_str(payload)
+            .unwrap_or_else(|e| panic!("không đọc được JSON: {e}: {payload}"))
     };
     (status, json)
 }
@@ -484,10 +545,20 @@ async fn with_ai_off_survey_roadmap_today_and_progress_still_work() {
     let (s, v) = call(addr, "POST", "/api/placement/start", Some("{}")).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["questions"].as_array().unwrap().len(), 20);
-    assert!(v["questions"][0].get("accepted").is_none(), "không lộ đáp án");
+    assert!(
+        v["questions"][0].get("accepted").is_none(),
+        "không lộ đáp án"
+    );
     let test_id = v["test_id"].as_i64().unwrap();
-    let body = json!({"answers": [{"position": 0, "choice": null, "response_ms": 3000}]}).to_string();
-    let (s, v) = call(addr, "POST", &format!("/api/placement/{test_id}/submit"), Some(&body)).await;
+    let body =
+        json!({"answers": [{"position": 0, "choice": null, "response_ms": 3000}]}).to_string();
+    let (s, v) = call(
+        addr,
+        "POST",
+        &format!("/api/placement/{test_id}/submit"),
+        Some(&body),
+    )
+    .await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["gaps"], 1);
     let (s, v) = call(addr, "POST", "/api/roadmap/finalize", None).await;
@@ -497,7 +568,11 @@ async fn with_ai_off_survey_roadmap_today_and_progress_still_work() {
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["survey_pending"], false, "{v}");
     assert!(v["roadmap"]["eta"]["note"].is_string());
-    assert_eq!(v["roadmap"]["warnings"].as_array().unwrap().len(), 1, "bỏ phần nghe khi thi JLPT");
+    assert_eq!(
+        v["roadmap"]["warnings"].as_array().unwrap().len(),
+        1,
+        "bỏ phần nghe khi thi JLPT"
+    );
     let (s, v) = call(addr, "GET", "/api/today", None).await;
     assert_eq!(s, 200, "{v}");
     assert!(v["blocks"].as_array().is_some_and(|b| !b.is_empty()), "{v}");
@@ -535,7 +610,9 @@ async fn opening_the_review_queue_queues_the_weekly_plan_review() {
         minutes_per_day: 15,
         skipped_skills: vec![],
     };
-    planner::roadmap::change_goal(&conn, &g, "Khảo sát đầu tiên", at, day).unwrap().unwrap();
+    planner::roadmap::change_goal(&conn, &g, "Khảo sát đầu tiên", at, day)
+        .unwrap()
+        .unwrap();
     planner::roadmap::finalize(&conn, at, day).unwrap().unwrap();
     let count = |c: &Connection| -> i64 {
         c.query_row(
@@ -556,9 +633,9 @@ async fn opening_the_review_queue_queues_the_weekly_plan_review() {
 
     let (s, v) = call(addr, "GET", "/api/review/queue", None).await;
     assert_eq!(s, 200, "{v}");
-    assert_eq!(count(&*shared.lock().unwrap()), 1);
+    assert_eq!(count(&shared.lock().unwrap()), 1);
     // Mỗi tuần một lần: mở lại không xếp thêm.
     let (s, v) = call(addr, "GET", "/api/review/queue", None).await;
     assert_eq!(s, 200, "{v}");
-    assert_eq!(count(&*shared.lock().unwrap()), 1);
+    assert_eq!(count(&shared.lock().unwrap()), 1);
 }

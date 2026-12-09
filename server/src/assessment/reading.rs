@@ -185,7 +185,11 @@ pub fn attempted_passages(conn: &Connection) -> Result<HashSet<i64>> {
 }
 
 /// Số lượt làm bài đọc trong khoảng [start, end).
-pub fn attempts_between(conn: &Connection, start: DateTime<Utc>, end: DateTime<Utc>) -> Result<i64> {
+pub fn attempts_between(
+    conn: &Connection,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM reading_attempt WHERE answered_at >= ?1 AND answered_at < ?2",
         params![db::ts(start), db::ts(end)],

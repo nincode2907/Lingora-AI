@@ -762,7 +762,9 @@ pub fn card_histories(conn: &Connection) -> Result<Vec<CardHistory>> {
 }
 
 /// Lần trả lời đầu tiên của từng mục (bất kỳ thẻ nào).
-pub fn first_answer_by_item(conn: &Connection) -> Result<std::collections::HashMap<i64, DateTime<Utc>>> {
+pub fn first_answer_by_item(
+    conn: &Connection,
+) -> Result<std::collections::HashMap<i64, DateTime<Utc>>> {
     let mut stmt = conn.prepare(
         "SELECT c.item_id, MIN(l.answered_at) FROM review_log l
          JOIN review_card c ON c.id = l.card_id GROUP BY c.item_id",
@@ -788,7 +790,10 @@ pub fn recalled_count(conn: &Connection) -> Result<i64> {
 }
 
 /// Lượt trả lời gần nhất trước `before`.
-pub fn last_answer_before(conn: &Connection, before: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> {
+pub fn last_answer_before(
+    conn: &Connection,
+    before: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>> {
     Ok(conn
         .query_row(
             "SELECT answered_at FROM review_log WHERE answered_at < ?1

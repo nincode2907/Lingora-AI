@@ -165,7 +165,15 @@ fn pick_new_item(
                         s.detail.reason(),
                         quota.words
                     );
-                    record_pick_scored(&tx, s.item.id, &reason, PICK_DAILY, Some(&s.detail), now, today)?;
+                    record_pick_scored(
+                        &tx,
+                        s.item.id,
+                        &reason,
+                        PICK_DAILY,
+                        Some(&s.detail),
+                        now,
+                        today,
+                    )?;
                     tx.commit()?;
                     return Ok(Some(s.item.id));
                 }

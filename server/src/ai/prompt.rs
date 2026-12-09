@@ -559,14 +559,21 @@ pub fn plan_review(input: &crate::ai::schema::PlanReviewInput) -> String {
         input.week_start,
         input.goal,
         input.minutes_per_day,
-        if input.skipped_skills.is_empty() { "không".to_string() } else { input.skipped_skills.join(", ") },
+        if input.skipped_skills.is_empty() {
+            "không".to_string()
+        } else {
+            input.skipped_skills.join(", ")
+        },
         input.planned_new_per_day,
         input.avg_minutes,
         input.days_studied,
         input.quick_more,
         input.quick_done,
         input.new_items,
-        input.recall_percent.map(|p| format!("{p}%")).unwrap_or_else(|| "chưa có".into()),
+        input
+            .recall_percent
+            .map(|p| format!("{p}%"))
+            .unwrap_or_else(|| "chưa có".into()),
         input.due_backlog,
         errors,
         input.eta.clone().unwrap_or_else(|| "chưa ước được".into()),

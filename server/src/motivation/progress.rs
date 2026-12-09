@@ -182,7 +182,15 @@ impl From<Period> for WeekStats {
 pub fn week_stats(conn: &Connection, week: NaiveDate) -> Result<WeekStats> {
     let idx = SolidIndex::load(conn)?;
     let first = memory::first_answer_by_item(conn)?;
-    let p = period(conn, &idx, &first, "week", "Tuần", week, week + Duration::days(6))?;
+    let p = period(
+        conn,
+        &idx,
+        &first,
+        "week",
+        "Tuần",
+        week,
+        week + Duration::days(6),
+    )?;
     Ok(p.into())
 }
 
@@ -255,8 +263,24 @@ pub fn progress(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resu
     let first = memory::first_answer_by_item(conn)?;
     let tabs = vec![
         period(conn, &idx, &first, "today", "Hôm nay", today, today)?,
-        period(conn, &idx, &first, "7d", "7 ngày", today - Duration::days(6), today)?,
-        period(conn, &idx, &first, "30d", "30 ngày", today - Duration::days(29), today)?,
+        period(
+            conn,
+            &idx,
+            &first,
+            "7d",
+            "7 ngày",
+            today - Duration::days(6),
+            today,
+        )?,
+        period(
+            conn,
+            &idx,
+            &first,
+            "30d",
+            "30 ngày",
+            today - Duration::days(29),
+            today,
+        )?,
     ];
     let this_week = monday(today);
     let mut weeks = Vec::new();
@@ -267,11 +291,23 @@ pub fn progress(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resu
         } else {
             format!("Tuần {}", w.format("%d/%m"))
         };
-        let p = period(conn, &idx, &first, "week", &label, w, (w + Duration::days(6)).min(today))?;
+        let p = period(
+            conn,
+            &idx,
+            &first,
+            "week",
+            &label,
+            w,
+            (w + Duration::days(6)).min(today),
+        )?;
         weeks.push(p);
     }
     // Bỏ các tuần cũ chưa có gì ở cuối danh sách.
-    while weeks.len() > 1 && weeks.last().is_some_and(|p| p.answers == 0 && p.seconds == 0) {
+    while weeks.len() > 1
+        && weeks
+            .last()
+            .is_some_and(|p| p.answers == 0 && p.seconds == 0)
+    {
         weeks.pop();
     }
     let mut timeline = Vec::new();

@@ -97,7 +97,10 @@ pub fn latest(conn: &Connection, today: NaiveDate) -> Result<Evidence> {
     let passage = reading_content::passage_by_key(conn, &key)?;
     let queued = ai::job_keys(conn, schema::KIND_PROGRESS_EVIDENCE)?.contains(&key);
     let (status, note) = if passage.is_some() {
-        ("ready", "Đoạn văn chỉ dùng mục sếp mới học tuần trước mà vẫn nhớ.".to_string())
+        (
+            "ready",
+            "Đoạn văn chỉ dùng mục sếp mới học tuần trước mà vẫn nhớ.".to_string(),
+        )
     } else if queued {
         (
             "pending",

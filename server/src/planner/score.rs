@@ -185,7 +185,12 @@ impl Context {
     pub fn missing_prereqs(&self, id: i64) -> Vec<i64> {
         self.prereq
             .get(&id)
-            .map(|v| v.iter().copied().filter(|p| !self.ready.contains(p)).collect())
+            .map(|v| {
+                v.iter()
+                    .copied()
+                    .filter(|p| !self.ready.contains(p))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -212,7 +217,11 @@ impl Context {
         let floor = self.goal.floor_level();
         if self.goal.in_scope(it.level) {
             let level = it.level.unwrap_or(floor);
-            push("scope", format!("thuộc phạm vi mục tiêu (N{level})"), P_SCOPE);
+            push(
+                "scope",
+                format!("thuộc phạm vi mục tiêu (N{level})"),
+                P_SCOPE,
+            );
             push(
                 "easier_level",
                 format!("cấp dễ hơn N{floor}, học trước"),
@@ -230,7 +239,11 @@ impl Context {
                 P_COMMON,
             );
         }
-        if let Some(word) = self.learning_kanji.get(&it.id).filter(|_| it.kind == KIND_KANJI) {
+        if let Some(word) = self
+            .learning_kanji
+            .get(&it.id)
+            .filter(|_| it.kind == KIND_KANJI)
+        {
             push(
                 "learning_word",
                 format!("có trong từ đang học «{word}»"),
@@ -257,7 +270,11 @@ impl Context {
             );
         }
         if self.gaps.contains(&it.id) {
-            push("gap", "lấp lỗ hổng (sai ở bài dò hoặc câu dò)".into(), P_GAP);
+            push(
+                "gap",
+                "lấp lỗ hổng (sai ở bài dò hoặc câu dò)".into(),
+                P_GAP,
+            );
         }
         let total = parts.iter().map(|p| p.points).sum();
         ScoreDetail { total, parts }

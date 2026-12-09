@@ -14,11 +14,11 @@ use common::{kana_words, noon, pattern};
 use lingora::ai::client::ScriptedAi;
 use lingora::ai::{self, schema, RunOutcome};
 use lingora::content::{self, KIND_GRAMMAR, LINK_PREREQUISITE};
+use lingora::db;
 use lingora::memory::{self, Answer, Grade, Skill};
 use lingora::motivation::achievement;
 use lingora::planner::{self, review, roadmap, score};
 use lingora::profile::goal;
-use lingora::db;
 use rusqlite::Connection;
 use serde_json::json;
 
@@ -36,7 +36,9 @@ fn new_goal(kind: &str, target: Option<i64>, minutes: i64, skipped: &[&str]) -> 
 /// Đặt hoặc đổi mục tiêu; lần đầu thì chốt lộ trình ngay (như sau khảo sát và bài dò).
 fn set_goal(conn: &Connection, g: &goal::NewGoal, reason: &str, at: chrono::DateTime<chrono::Utc>) {
     let day = planner::local_day(at);
-    roadmap::change_goal(conn, g, reason, at, day).unwrap().unwrap();
+    roadmap::change_goal(conn, g, reason, at, day)
+        .unwrap()
+        .unwrap();
     roadmap::finalize(conn, at, day).unwrap().unwrap();
 }
 
@@ -65,16 +67,26 @@ fn prerequisite_blocks_a_pattern_until_the_required_one_is_solid() {
     let base = pattern(&conn, "〜です", 5, 1);
     let next = pattern(&conn, "〜でした", 5, 2);
     content::add_link(&conn, next, base, LINK_PREREQUISITE, None, &common::now_s()).unwrap();
-    set_goal(&conn, &new_goal(goal::GOAL_JLPT, Some(5), 20, &[]), "Thi N5", noon(0));
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_JLPT, Some(5), 20, &[]),
+        "Thi N5",
+        noon(0),
+    );
     let g = goal::current_goal(&conn).unwrap().unwrap();
 
-    let (cands, blocked) = score::Context::load(&conn, &g).unwrap().candidates(KIND_GRAMMAR);
+    let (cands, blocked) = score::Context::load(&conn, &g)
+        .unwrap()
+        .candidates(KIND_GRAMMAR);
     let ids: Vec<i64> = cands.iter().map(|c| c.item.id).collect();
     assert_eq!(ids, vec![base]);
     assert_eq!(blocked.len(), 1);
     assert_eq!(blocked[0].item_id, next);
     assert_eq!(blocked[0].missing, vec!["〜です".to_string()]);
-    assert!(cands[0].detail.has("unlocks"), "mẫu mở đường cho mẫu khác được cộng điểm");
+    assert!(
+        cands[0].detail.has("unlocks"),
+        "mẫu mở đường cho mẫu khác được cộng điểm"
+    );
 
     // Đang học nhưng chưa vững: vẫn chặn.
     let card = memory::ensure_card(&conn, base, Skill::Usage, noon(0)).unwrap();
@@ -87,7 +99,9 @@ fn prerequisite_blocks_a_pattern_until_the_required_one_is_solid() {
         exercise_type: "cloze".into(),
         session_id: None,
     };
-    memory::answer(&mut conn, card, &ans(at), at).unwrap().unwrap();
+    memory::answer(&mut conn, card, &ans(at), at)
+        .unwrap()
+        .unwrap();
     let ctx = score::Context::load(&conn, &g).unwrap();
     assert_eq!(ctx.missing_prereqs(next), vec![base]);
     // Ôn tới khi lịch giãn từ 7 ngày: mẫu sau được chọn.
@@ -97,11 +111,18 @@ fn prerequisite_blocks_a_pattern_until_the_required_one_is_solid() {
             break;
         }
         at = at.max(row.due);
-        memory::answer(&mut conn, card, &ans(at), at).unwrap().unwrap();
+        memory::answer(&mut conn, card, &ans(at), at)
+            .unwrap()
+            .unwrap();
     }
-    let (cands, blocked) = score::Context::load(&conn, &g).unwrap().candidates(KIND_GRAMMAR);
+    let (cands, blocked) = score::Context::load(&conn, &g)
+        .unwrap()
+        .candidates(KIND_GRAMMAR);
     assert!(blocked.is_empty());
-    assert_eq!(cands.iter().map(|c| c.item.id).collect::<Vec<_>>(), vec![next]);
+    assert_eq!(
+        cands.iter().map(|c| c.item.id).collect::<Vec<_>>(),
+        vec![next]
+    );
 }
 
 #[test]
@@ -113,9 +134,17 @@ fn changing_the_goal_changes_next_items_and_eta_keeps_old_versions_and_achieveme
     }
     let now = noon(0);
     let day = planner::local_day(now);
-    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 10, &[]), "Khảo sát đầu tiên", now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 10, &[]),
+        "Khảo sát đầu tiên",
+        now,
+    );
     let before = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
-    assert!(before.next_items.iter().any(|n| n.kind == content::KIND_WORD));
+    assert!(before
+        .next_items
+        .iter()
+        .any(|n| n.kind == content::KIND_WORD));
     assert!(before.eta.date.is_some(), "{}", before.eta.note);
     achievement::award(&conn, "test_badge", "Thử", "Thành tựu dựng tay", now, day).unwrap();
     let badges = achievement::count(&conn).unwrap();
@@ -138,9 +167,15 @@ fn changing_the_goal_changes_next_items_and_eta_keeps_old_versions_and_achieveme
     assert_eq!(after.versions.len(), 2);
     let reasons: Vec<&str> = after.versions.iter().map(|v| v.reason.as_str()).collect();
     assert!(reasons.contains(&"Tập trung ngữ pháp trước"), "{reasons:?}");
-    assert!(reasons.iter().any(|r| r.contains("Chốt lộ trình")), "{reasons:?}");
+    assert!(
+        reasons.iter().any(|r| r.contains("Chốt lộ trình")),
+        "{reasons:?}"
+    );
     assert_eq!(goal::goal_history(&conn).unwrap().len(), 2);
-    assert!(achievement::count(&conn).unwrap() >= badges, "thành tựu không bao giờ mất");
+    assert!(
+        achievement::count(&conn).unwrap() >= badges,
+        "thành tựu không bao giờ mất"
+    );
     // Bản lộ trình chỉ thêm.
     assert!(conn.execute("DELETE FROM plan_version", []).is_err());
 }
@@ -151,7 +186,12 @@ fn learn_more_adds_new_cards_today_and_recomputes_the_eta() {
     kana_words(&conn, 5, 80, 100);
     let now = noon(0);
     let day = planner::local_day(now);
-    set_goal(&conn, &new_goal(goal::GOAL_JLPT, Some(5), 10, &[]), "Thi N5", now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_JLPT, Some(5), 10, &[]),
+        "Thi N5",
+        now,
+    );
     planner::top_up_new_words(&mut conn, now, day).unwrap();
     let before_q = roadmap::daily_quota(&conn, now, day).unwrap();
     let before = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
@@ -173,7 +213,10 @@ fn learn_more_adds_new_cards_today_and_recomputes_the_eta() {
     );
     assert!(after.eta.date <= before.eta.date);
     if before.pace.per_day <= roadmap::EXTRA_BATCH as f64 {
-        assert!(after.eta.date < before.eta.date, "học thêm một lô phải kéo ngày dự kiến sớm hơn");
+        assert!(
+            after.eta.date < before.eta.date,
+            "học thêm một lô phải kéo ngày dự kiến sớm hơn"
+        );
     }
 }
 
@@ -183,7 +226,12 @@ fn kanji_are_scored_into_the_roadmap_even_when_vocabulary_is_skipped() {
     let s = common::seed(&conn);
     let now = noon(0);
     let day = planner::local_day(now);
-    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 20, &[]), "Khảo sát đầu tiên", now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 20, &[]),
+        "Khảo sát đầu tiên",
+        now,
+    );
     let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
     assert!(r.quota.kanji > 0);
     assert!(r.eta.remaining_kanji > 0);
@@ -199,7 +247,10 @@ fn kanji_are_scored_into_the_roadmap_even_when_vocabulary_is_skipped() {
         .collect();
     assert!(!kanji_picks.is_empty());
     for p in &kanji_picks {
-        let d = p.score.as_ref().expect("chữ chọn theo lộ trình có thành phần điểm");
+        let d = p
+            .score
+            .as_ref()
+            .expect("chữ chọn theo lộ trình có thành phần điểm");
         assert!(d.has("scope") && d.has("common"), "{}", p.reason);
         assert!(p.reason.contains("Chữ mới thứ"), "{}", p.reason);
     }
@@ -234,7 +285,12 @@ fn kanji_are_scored_into_the_roadmap_even_when_vocabulary_is_skipped() {
 fn changing_only_minutes_after_a_week_changes_pace_eta_and_next_items() {
     let mut conn = db::open_in_memory().unwrap();
     kana_words(&conn, 5, 300, 100);
-    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 30, &[]), "Khảo sát đầu tiên", noon(0));
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 30, &[]),
+        "Khảo sát đầu tiên",
+        noon(0),
+    );
     for d in 0..=8 {
         let at = noon(d);
         planner::top_up_new_words(&mut conn, at, planner::local_day(at)).unwrap();
@@ -246,16 +302,35 @@ fn changing_only_minutes_after_a_week_changes_pace_eta_and_next_items() {
 
     // Chỉ giảm số phút (không đổi kỹ năng): nhịp theo ngân sách mới ngay.
     let later = now + Duration::hours(1);
-    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 10, &[]), "Bớt thời gian", later);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 10, &[]),
+        "Bớt thời gian",
+        later,
+    );
     let after = roadmap::roadmap(&conn, later, day).unwrap().unwrap();
     assert_eq!(after.pace.basis, "planned");
     assert!(after.quota.new_items() < before.quota.new_items());
-    assert!(after.pace.per_day < before.pace.per_day, "{:?} {:?}", before.pace, after.pace);
-    assert!(after.eta.date > before.eta.date, "{:?} {:?}", before.eta, after.eta);
+    assert!(
+        after.pace.per_day < before.pace.per_day,
+        "{:?} {:?}",
+        before.pace,
+        after.pace
+    );
+    assert!(
+        after.eta.date > before.eta.date,
+        "{:?} {:?}",
+        before.eta,
+        after.eta
+    );
     let days = |r: &roadmap::Roadmap| -> Vec<_> {
         r.next_items.iter().map(|n| (n.item_id, n.day)).collect()
     };
-    assert_ne!(days(&before), days(&after), "ngày học dự kiến của bài kế tiếp đổi theo");
+    assert_ne!(
+        days(&before),
+        days(&after),
+        "ngày học dự kiến của bài kế tiếp đổi theo"
+    );
     assert_eq!(after.versions[0].reason, "Bớt thời gian");
 }
 
@@ -268,16 +343,33 @@ fn next_items_dated_today_follow_the_room_left_for_each_kind() {
     let day = planner::local_day(now);
     // Hôm nay đã xếp bài theo 20 phút (đủ suất chữ Hán), rồi tăng lên 60 phút: suất còn lại chủ yếu
     // là từ, khác tỉ lệ từ/chữ Hán mỗi ngày.
-    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 20, &[]), "Khảo sát đầu tiên", now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 20, &[]),
+        "Khảo sát đầu tiên",
+        now,
+    );
     planner::top_up_new_words(&mut conn, now, day).unwrap();
     let later = now + Duration::hours(1);
-    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 60, &[]), "Thêm thời gian", later);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 60, &[]),
+        "Thêm thời gian",
+        later,
+    );
     let r = roadmap::roadmap(&conn, later, day).unwrap().unwrap();
     // Bộ xếp chọn đúng các mục Lộ trình ghi «hôm nay», không mục nào ghi ngày sau.
     let picked: Vec<i64> = planner::top_up_new_words(&mut conn, later, day).unwrap();
-    assert!(!picked.is_empty(), "tăng thời gian thì còn chỗ cho bài mới hôm nay");
-    let today_ids: Vec<i64> =
-        r.next_items.iter().filter(|n| n.day == day).map(|n| n.item_id).collect();
+    assert!(
+        !picked.is_empty(),
+        "tăng thời gian thì còn chỗ cho bài mới hôm nay"
+    );
+    let today_ids: Vec<i64> = r
+        .next_items
+        .iter()
+        .filter(|n| n.day == day)
+        .map(|n| n.item_id)
+        .collect();
     for n in &r.next_items {
         assert_eq!(
             picked.contains(&n.item_id),
@@ -295,8 +387,15 @@ fn next_items_dated_today_follow_the_room_left_for_each_kind() {
         let d = day + Duration::days(k);
         let kinds = [content::KIND_WORD, KIND_GRAMMAR, content::KIND_KANJI];
         for (i, kind) in kinds.into_iter().enumerate() {
-            let n = r.next_items.iter().filter(|n| n.day == d && n.kind == kind).count() as i64;
-            assert!(n <= planned[i], "{kind} ngày {d}: {n} mục, suất {planned:?}");
+            let n = r
+                .next_items
+                .iter()
+                .filter(|n| n.day == d && n.kind == kind)
+                .count() as i64;
+            assert!(
+                n <= planned[i],
+                "{kind} ngày {d}: {n} mục, suất {planned:?}"
+            );
         }
     }
 }
@@ -319,11 +418,18 @@ fn next_items_do_not_date_a_kind_with_no_daily_quota() {
             exercise_type: "choice".into(),
             session_id: None,
         };
-        memory::answer(&mut conn, card, &ans, past).unwrap().unwrap();
+        memory::answer(&mut conn, card, &ans, past)
+            .unwrap()
+            .unwrap();
     }
     let now = noon(0);
     let day = planner::local_day(now);
-    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 5, &[]), "Khảo sát đầu tiên", now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 5, &[]),
+        "Khảo sát đầu tiên",
+        now,
+    );
     planner::top_up_new_words(&mut conn, now, day).unwrap();
     let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
     assert_eq!(r.quota.planned_by_kind()[2], 0, "{:?}", r.quota);
@@ -332,7 +438,10 @@ fn next_items_do_not_date_a_kind_with_no_daily_quota() {
     assert!(
         r.next_items.iter().all(|n| n.kind != content::KIND_KANJI),
         "chữ Hán không có suất thì không hẹn ngày: {:?}",
-        r.next_items.iter().map(|n| (&n.kind, n.day)).collect::<Vec<_>>()
+        r.next_items
+            .iter()
+            .map(|n| (&n.kind, n.day))
+            .collect::<Vec<_>>()
     );
 }
 
@@ -348,21 +457,37 @@ fn next_items_after_learn_more_keep_each_kinds_nearest_days() {
     }
     let now = noon(0);
     let day = planner::local_day(now);
-    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 5, &[]), "Khảo sát đầu tiên", now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 5, &[]),
+        "Khảo sát đầu tiên",
+        now,
+    );
     planner::top_up_new_words(&mut conn, now, day).unwrap();
     roadmap::add_extra(&mut conn, now, day).unwrap();
     let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
     let planned = r.quota.planned_by_kind();
-    assert!(r.quota.extra > 0 && planned.iter().all(|&p| p > 0), "{:?}", r.quota);
+    assert!(
+        r.quota.extra > 0 && planned.iter().all(|&p| p > 0),
+        "{:?}",
+        r.quota
+    );
     assert_eq!(r.next_items.len(), roadmap::NEXT_ITEMS);
     let days: Vec<_> = r.next_items.iter().map(|n| n.day).collect();
-    assert!(days.windows(2).all(|w| w[0] <= w[1]), "xếp theo ngày: {days:?}");
+    assert!(
+        days.windows(2).all(|w| w[0] <= w[1]),
+        "xếp theo ngày: {days:?}"
+    );
     let last = *days.last().unwrap();
     let kinds = [content::KIND_WORD, KIND_GRAMMAR, content::KIND_KANJI];
     let mut d = day + Duration::days(1);
     while d < last {
         for (i, kind) in kinds.into_iter().enumerate() {
-            let n = r.next_items.iter().filter(|n| n.day == d && n.kind == kind).count() as i64;
+            let n = r
+                .next_items
+                .iter()
+                .filter(|n| n.day == d && n.kind == kind)
+                .count() as i64;
             assert_eq!(n, planned[i], "{kind} ngày {d}: suất {:?}", r.quota);
         }
         d += Duration::days(1);
@@ -379,17 +504,31 @@ fn next_items_after_today_follow_each_kinds_daily_quota() {
     let kj = common::kanji(&conn, "学", &["học"], Some(63), "study");
     let now = noon(0);
     let day = planner::local_day(now);
-    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 5, &[]), "Khảo sát đầu tiên", now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 5, &[]),
+        "Khảo sát đầu tiên",
+        now,
+    );
     goal::mark_known_bulk(&conn, &[p, kj], now).unwrap();
     planner::top_up_new_words(&mut conn, now, day).unwrap();
     planner::top_up_kanji(&conn, now, day).unwrap();
     let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
     let planned = r.quota.planned_by_kind();
-    assert!(planned[0] > 0 && planned[1] + planned[2] > 0, "{:?}", r.quota);
     assert!(
-        r.next_items.iter().all(|n| n.kind == content::KIND_WORD && n.day > day),
+        planned[0] > 0 && planned[1] + planned[2] > 0,
+        "{:?}",
+        r.quota
+    );
+    assert!(
+        r.next_items
+            .iter()
+            .all(|n| n.kind == content::KIND_WORD && n.day > day),
         "chỉ còn từ, và hôm nay đã xếp đủ: {:?}",
-        r.next_items.iter().map(|n| (&n.kind, n.day)).collect::<Vec<_>>()
+        r.next_items
+            .iter()
+            .map(|n| (&n.kind, n.day))
+            .collect::<Vec<_>>()
     );
     for k in 1..=2 {
         let d = day + Duration::days(k);
@@ -411,7 +550,11 @@ fn jlpt_goal_skipping_listening_warns_but_documents_goal_does_not() {
     let g = goal::current_goal(&conn).unwrap().unwrap();
     let w = roadmap::exam_warnings(&g);
     assert_eq!(w.len(), 1, "{w:?}");
-    assert!(w[0].contains("Nghe hiểu") && w[0].contains("19/60"), "{}", w[0]);
+    assert!(
+        w[0].contains("Nghe hiểu") && w[0].contains("19/60"),
+        "{}",
+        w[0]
+    );
 
     set_goal(
         &conn,
@@ -428,15 +571,34 @@ fn goal_survey_rejects_bad_input_and_goal_versions_are_append_only() {
     let conn = db::open_in_memory().unwrap();
     let now = noon(0);
     let day = planner::local_day(now);
-    let bad = roadmap::change_goal(&conn, &new_goal(goal::GOAL_JLPT, None, 30, &[]), "x", now, day)
-        .unwrap();
+    let bad = roadmap::change_goal(
+        &conn,
+        &new_goal(goal::GOAL_JLPT, None, 30, &[]),
+        "x",
+        now,
+        day,
+    )
+    .unwrap();
     assert!(bad.is_err(), "thi JLPT phải có cấp");
-    let bad = roadmap::change_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 1, &[]), "x", now, day)
-        .unwrap();
+    let bad = roadmap::change_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 1, &[]),
+        "x",
+        now,
+        day,
+    )
+    .unwrap();
     assert!(bad.is_err(), "số phút ngoài 5–240");
     assert!(goal::current_goal(&conn).unwrap().is_none());
-    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 30, &[]), "Khảo sát đầu tiên", now);
-    assert!(conn.execute("UPDATE learner_goal SET minutes_per_day = 99", []).is_err());
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 30, &[]),
+        "Khảo sát đầu tiên",
+        now,
+    );
+    assert!(conn
+        .execute("UPDATE learner_goal SET minutes_per_day = 99", [])
+        .is_err());
     assert!(conn.execute("DELETE FROM learner_goal", []).is_err());
 }
 
@@ -456,21 +618,31 @@ fn proposal(minutes: i64) -> String {
 async fn weekly_review_is_a_proposal_until_approved_and_bad_schema_stores_nothing() {
     let conn = db::open_in_memory().unwrap();
     kana_words(&conn, 5, 40, 100);
-    set_goal(&conn, &new_goal(goal::GOAL_JLPT, Some(5), 20, &[]), "Thi N5", noon(0));
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_JLPT, Some(5), 20, &[]),
+        "Thi N5",
+        noon(0),
+    );
     // Tuần đầu chưa rà.
     assert!(!review::maybe_enqueue(&conn, noon(3), planner::local_day(noon(3))).unwrap());
     let now = noon(8);
     let day = planner::local_day(now);
     assert!(review::maybe_enqueue(&conn, now, day).unwrap());
-    assert!(!review::maybe_enqueue(&conn, now, day).unwrap(), "mỗi tuần một lần");
+    assert!(
+        !review::maybe_enqueue(&conn, now, day).unwrap(),
+        "mỗi tuần một lần"
+    );
     let db = Arc::new(Mutex::new(conn));
 
     // Kết quả sai khuôn (đổi số phút quá gấp đôi, thừa trường): không ghi gì.
     let bad = ScriptedAi::new(|req| {
         assert_eq!(req.kind, schema::KIND_PLAN_REVIEW);
-        Ok(json!({"summary_vi": "Tuần ổn định, học đều.", "minutes_per_day": 200,
+        Ok(
+            json!({"summary_vi": "Tuần ổn định, học đều.", "minutes_per_day": 200,
                   "reason_vi": "Tăng mạnh cho nhanh.", "extra": 1})
-        .to_string())
+            .to_string(),
+        )
     });
     let out = ai::run_once(&db, &bad, now).await.unwrap().unwrap();
     assert!(matches!(out, RunOutcome::Failed { .. }), "{out:?}");
@@ -494,7 +666,9 @@ async fn weekly_review_is_a_proposal_until_approved_and_bad_schema_stores_nothin
     let versions = roadmap::version_count(&c).unwrap();
 
     // Sếp duyệt: phiên bản mục tiêu mới và bản lộ trình mới kèm lý do.
-    let v = review::decide(&c, list[0].id, true, retry_at, day).unwrap().unwrap();
+    let v = review::decide(&c, list[0].id, true, retry_at, day)
+        .unwrap()
+        .unwrap();
     assert!(v.is_some());
     assert_eq!(goal::current_goal(&c).unwrap().unwrap().minutes_per_day, 30);
     assert_eq!(roadmap::version_count(&c).unwrap(), versions + 1);

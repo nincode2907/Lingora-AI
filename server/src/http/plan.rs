@@ -108,7 +108,9 @@ async fn placement_start(
     Json(body): Json<PlacementStartBody>,
 ) -> Result<Json<placement::Started>, ApiError> {
     if body.self_level.is_some_and(|l| !(1..=5).contains(&l)) {
-        return Err(ApiError::BadRequest("cấp tự đánh giá phải từ 1 tới 5".into()));
+        return Err(ApiError::BadRequest(
+            "cấp tự đánh giá phải từ 1 tới 5".into(),
+        ));
     }
     let now = Utc::now();
     with_db(&s, move |c| {
@@ -180,7 +182,10 @@ async fn known_bulk(
         return Err(ApiError::BadRequest("cấp JLPT phải từ 1 tới 5".into()));
     }
     let kinds = if body.kinds.is_empty() {
-        vec![content::KIND_WORD.to_string(), content::KIND_GRAMMAR.to_string()]
+        vec![
+            content::KIND_WORD.to_string(),
+            content::KIND_GRAMMAR.to_string(),
+        ]
     } else {
         body.kinds
     };
@@ -333,7 +338,9 @@ async fn probe_answer(
     .map(Json)
 }
 
-async fn list_reviews(State(s): State<AppState>) -> Result<Json<Vec<review::ReviewView>>, ApiError> {
+async fn list_reviews(
+    State(s): State<AppState>,
+) -> Result<Json<Vec<review::ReviewView>>, ApiError> {
     with_db(&s, |c| Ok(review::list(c)?)).await.map(Json)
 }
 

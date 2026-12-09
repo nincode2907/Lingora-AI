@@ -86,7 +86,10 @@ pub fn total_seconds(conn: &Connection, today: NaiveDate) -> Result<i64> {
 
 /// Số giây học trong một ngày.
 pub fn seconds_on(conn: &Connection, day: NaiveDate) -> Result<i64> {
-    Ok(seconds_by_day(conn, day, day)?.get(&day).copied().unwrap_or(0))
+    Ok(seconds_by_day(conn, day, day)?
+        .get(&day)
+        .copied()
+        .unwrap_or(0))
 }
 
 /// Số phút, làm tròn lên (có học thì ít nhất 1 phút).

@@ -50,7 +50,13 @@ pub fn award(
     let n = conn.execute(
         "INSERT OR IGNORE INTO achievement (code, title, detail, local_day, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![code, title, detail, today.format("%Y-%m-%d").to_string(), db::ts(now)],
+        params![
+            code,
+            title,
+            detail,
+            today.format("%Y-%m-%d").to_string(),
+            db::ts(now)
+        ],
     )?;
     Ok((n > 0).then(|| Achievement {
         code: code.into(),

@@ -188,7 +188,11 @@ pub fn quick_finished_on(conn: &Connection, day: NaiveDate) -> Result<bool> {
 }
 
 /// Số buổi 5 phút kết thúc bằng «học thêm 5 phút» và bằng «xong hôm nay» trong khoảng ngày [from, to].
-pub fn quick_outcomes_between(conn: &Connection, from: NaiveDate, to: NaiveDate) -> Result<(i64, i64)> {
+pub fn quick_outcomes_between(
+    conn: &Connection,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<(i64, i64)> {
     Ok(conn.query_row(
         "SELECT COALESCE(SUM(outcome = 'more'), 0), COALESCE(SUM(outcome = 'done'), 0)
          FROM study_session WHERE local_day >= ?1 AND local_day <= ?2",
