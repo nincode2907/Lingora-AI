@@ -77,7 +77,10 @@ pub fn accept_document_candidates(
             return Ok(Some(Err(format!("ứng viên {id} không thuộc tài liệu này"))));
         }
         if !document::is_addable(&c) {
-            return Ok(Some(Err(format!("«{}» không thêm được vào kho", c.surface))));
+            return Ok(Some(Err(format!(
+                "«{}» không thêm được vào kho",
+                c.surface
+            ))));
         }
         rows.push(c);
     }
@@ -91,7 +94,10 @@ pub fn accept_document_candidates(
                 // Chỉ ứng viên từ mới tới đây (mẫu luôn có id trong kho).
                 let (Some(w), Some(r), Some(seq)) = (&c.dict_written, &c.dict_reading, &c.dict_seq)
                 else {
-                    return Ok(Some(Err(format!("«{}» không thêm được vào kho", c.surface))));
+                    return Ok(Some(Err(format!(
+                        "«{}» không thêm được vào kho",
+                        c.surface
+                    ))));
                 };
                 let Some(form) = dictionary::form(&tx, w, r, seq)? else {
                     return Ok(Some(Err(format!(
@@ -116,7 +122,11 @@ pub fn accept_document_candidates(
         let mut new_cards = 0;
         if untouched {
             profile::start_learning(&tx, item, now)?;
-            let skills: &[Skill] = if is_grammar { &[Skill::Usage] } else { &WORD_SKILLS };
+            let skills: &[Skill] = if is_grammar {
+                &[Skill::Usage]
+            } else {
+                &WORD_SKILLS
+            };
             for skill in skills {
                 if memory::create_card_if_missing(&tx, item, *skill, now)? {
                     new_cards += 1;
@@ -187,6 +197,10 @@ pub fn unattempted_passages(conn: &Connection) -> Result<Vec<i64>> {
 
 /// Giữ sẵn một bài đọc chưa làm: còn bài thì thôi; chưa có thì xếp một việc soạn bài (nếu chưa có
 /// việc nào đang chờ). Không gọi AI trực tiếp.
+/// Một cách chọn chất liệu cho bài đọc: trả khoá việc AI và đầu vào, hoặc `None` khi hết chất liệu.
+type ReadingPick =
+    fn(&Connection, &HashSet<String>) -> Result<Option<(String, schema::ReadingInput)>>;
+
 pub fn ensure_reading_ready(conn: &Connection, now: DateTime<Utc>) -> Result<ReadingPrep> {
     let ready = unattempted_passages(conn)?.into_iter().next();
     let pending = ai::open_jobs(conn, schema::KIND_READING_PASSAGE)? > 0;
@@ -200,12 +214,11 @@ pub fn ensure_reading_ready(conn: &Connection, now: DateTime<Utc>) -> Result<Rea
     let keys = ai::job_keys(conn, schema::KIND_READING_PASSAGE)?;
     let prefer_document =
         reading_content::last_source(conn)?.as_deref() == Some(reading_content::SOURCE_LEARNED);
-    let order: [fn(&Connection, &HashSet<String>) -> Result<Option<(String, schema::ReadingInput)>>; 2] =
-        if prefer_document {
-            [next_document_input, next_learned_input]
-        } else {
-            [next_learned_input, next_document_input]
-        };
+    let order: [ReadingPick; 2] = if prefer_document {
+        [next_document_input, next_learned_input]
+    } else {
+        [next_learned_input, next_document_input]
+    };
     for pick in order {
         if let Some((key, input)) = pick(conn, &keys)? {
             ai::enqueue_reading(conn, &key, &input, now)?;
@@ -295,7 +308,11 @@ fn next_learned_input(
         sorted.sort_unstable();
         let key = format!(
             "learned:{}",
-            sorted.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+            sorted
+                .iter()
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
         );
         if keys.contains(&key) {
             continue;
@@ -327,7 +344,10 @@ fn next_document_input(
     keys: &HashSet<String>,
 ) -> Result<Option<(String, schema::ReadingInput)>> {
     for c in document::all_chunks(conn)? {
-        for (k, excerpt) in reading_content::document_excerpts(&c.text).into_iter().enumerate() {
+        for (k, excerpt) in reading_content::document_excerpts(&c.text)
+            .into_iter()
+            .enumerate()
+        {
             let key = format!("doc:{}:chunk:{}:x:{k}", c.document_id, c.id);
             if keys.contains(&key) {
                 continue;

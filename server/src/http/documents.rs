@@ -245,7 +245,10 @@ async fn list_documents(State(s): State<AppState>) -> Result<Json<Value>, ApiErr
             items.push(DocumentListItem {
                 progress,
                 candidates: cands.len(),
-                accepted: cands.iter().filter(|c| c.accepted_item_id.is_some()).count(),
+                accepted: cands
+                    .iter()
+                    .filter(|c| c.accepted_item_id.is_some())
+                    .count(),
                 doc,
             });
         }
@@ -309,7 +312,11 @@ struct ExampleBrief {
 /// kể cả khi từ đã có trong kho; chọn thì vẫn chỉ ghi nguồn cho từ đã có.
 fn group_of(kind: &str, dict_status: &str, addable: bool, in_store: bool) -> &'static str {
     if kind == document::CANDIDATE_GRAMMAR {
-        return if addable { GROUP_GRAMMAR } else { GROUP_GRAMMAR_UNLISTED };
+        return if addable {
+            GROUP_GRAMMAR
+        } else {
+            GROUP_GRAMMAR_UNLISTED
+        };
     }
     match dict_status {
         document::STATUS_READING_MISMATCH => GROUP_READING_MISMATCH,
@@ -335,7 +342,12 @@ fn candidate_view(
     let mut examples = Vec::new();
     let mut documents = Vec::new();
     if row.kind == document::CANDIDATE_GRAMMAR {
-        if let Some(g) = row.grammar_id.map(|id| content::grammar::brief(c, id)).transpose()?.flatten() {
+        if let Some(g) = row
+            .grammar_id
+            .map(|id| content::grammar::brief(c, id))
+            .transpose()?
+            .flatten()
+        {
             meanings = g
                 .meanings_vi
                 .map(|m| m.value)
@@ -344,7 +356,11 @@ fn candidate_view(
             pattern = Some(g.pattern);
             level = g.level;
         }
-    } else if let Some(w) = item_id.map(|id| content::word_view(c, id)).transpose()?.flatten() {
+    } else if let Some(w) = item_id
+        .map(|id| content::word_view(c, id))
+        .transpose()?
+        .flatten()
+    {
         meanings = w.display_meanings().to_vec();
         level = w.jlpt_level;
         examples = w
@@ -358,22 +374,26 @@ fn candidate_view(
             })
             .collect();
         documents = w.documents;
-    } else if let (Some(w), Some(r), Some(seq)) = (&row.dict_written, &row.dict_reading, &row.dict_seq) {
+    } else if let (Some(w), Some(r), Some(seq)) =
+        (&row.dict_written, &row.dict_reading, &row.dict_seq)
+    {
         if let Some(f) = dictionary::form(c, w, r, seq)? {
             meanings = f.meanings_en;
         }
     }
     let addable = document::is_addable(&row);
     let group = group_of(&row.kind, &row.dict_status, addable, item_id.is_some());
-    if !contexts.contains_key(&row.chunk_id) {
+    if let std::collections::hash_map::Entry::Vacant(e) = contexts.entry(row.chunk_id) {
         let sents = document::chunk_row(c, row.chunk_id)?
             .map(|ch| document::sentences(&ch.text))
             .unwrap_or_default();
-        contexts.insert(row.chunk_id, sents);
+        e.insert(sents);
     }
-    let context = contexts
-        .get(&row.chunk_id)
-        .and_then(|ss| ss.iter().find(|s| s.contains(row.surface.as_str())).cloned());
+    let context = contexts.get(&row.chunk_id).and_then(|ss| {
+        ss.iter()
+            .find(|s| s.contains(row.surface.as_str()))
+            .cloned()
+    });
     Ok(CandidateView {
         id: row.id,
         kind: row.kind,
@@ -649,7 +669,13 @@ mod tests {
             group_of(word, document::STATUS_READING_MISMATCH, true, false),
             GROUP_READING_MISMATCH
         );
-        assert_eq!(group_of(word, document::STATUS_MATCH, true, true), GROUP_IN_STORE);
-        assert_eq!(group_of(word, document::STATUS_MATCH, true, false), GROUP_MATCH);
+        assert_eq!(
+            group_of(word, document::STATUS_MATCH, true, true),
+            GROUP_IN_STORE
+        );
+        assert_eq!(
+            group_of(word, document::STATUS_MATCH, true, false),
+            GROUP_MATCH
+        );
     }
 }

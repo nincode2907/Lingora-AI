@@ -28,7 +28,9 @@ fn sources() -> SourcePaths {
 
 fn fixture(name: &str) -> String {
     std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/documents").join(name),
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/documents")
+            .join(name),
     )
     .unwrap()
 }
@@ -206,9 +208,16 @@ fn document_is_normalized_chunked_and_deduplicated() {
         assert!(c.text.chars().count() <= document::CHUNK_CHARS);
         assert!(c.text.trim_end().ends_with('。'), "{:?}", c.text);
     }
-    let joined: String = chunks.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join("");
+    let joined: String = chunks
+        .iter()
+        .map(|c| c.text.as_str())
+        .collect::<Vec<_>>()
+        .join("");
     let compact = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
-    assert_eq!(compact(&joined), compact(&document::body(&conn, long).unwrap().unwrap()));
+    assert_eq!(
+        compact(&joined),
+        compact(&document::body(&conn, long).unwrap().unwrap())
+    );
 }
 
 #[test]
@@ -290,7 +299,9 @@ async fn grammar_id_outside_the_list_fails_the_job() {
         panic!("phải lỗi: {out:?}");
     };
     assert!(error.contains("không nằm trong danh sách"), "{error}");
-    assert!(document::candidates(&db.lock().unwrap(), doc).unwrap().is_empty());
+    assert!(document::candidates(&db.lock().unwrap(), doc)
+        .unwrap()
+        .is_empty());
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -316,7 +327,10 @@ async fn accepting_creates_new_words_links_existing_ones_and_queues_document_enr
     let day = planner::local_day(t0());
     let (gakusei, aru_kanji, kara) = {
         let mut c = db.lock().unwrap();
-        assert!(word_id(&c, "在る", "ある").is_none(), "在る chưa có trong kho trước khi nhận");
+        assert!(
+            word_id(&c, "在る", "ある").is_none(),
+            "在る chưa có trong kho trước khi nhận"
+        );
         let ids = cands_by_surface(&c, doc, &["学生", "在る", "先生", "から"]);
         let out = accept_document_candidates(&mut c, doc, &ids, t0(), day)
             .unwrap()
@@ -325,7 +339,11 @@ async fn accepting_creates_new_words_links_existing_ones_and_queues_document_enr
         assert_eq!(out.accepted.len(), 4);
         let action = |surface: &str| {
             let id = cands_by_surface(&c, doc, &[surface])[0];
-            out.accepted.iter().find(|a| a.candidate_id == id).unwrap().action
+            out.accepted
+                .iter()
+                .find(|a| a.candidate_id == id)
+                .unwrap()
+                .action
         };
         // 学生, 先生 là từ JLPT đã có trong kho (chưa học): chỉ nối nguồn, lịch ôn giữ nguyên.
         assert_eq!(action("学生"), "linked");
@@ -339,7 +357,11 @@ async fn accepting_creates_new_words_links_existing_ones_and_queues_document_enr
         let aru = word_id(&c, "在る", "ある").unwrap();
         assert_eq!(content::jlpt_level_of(&c, aru).unwrap(), None);
         let src: String = c
-            .query_row("SELECT source_ref FROM knowledge_item WHERE id = ?1", [aru], |r| r.get(0))
+            .query_row(
+                "SELECT source_ref FROM knowledge_item WHERE id = ?1",
+                [aru],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(src, "jmdict:9100006");
         for skill in [Skill::Meaning, Skill::Reading] {
@@ -351,13 +373,20 @@ async fn accepting_creates_new_words_links_existing_ones_and_queues_document_enr
         assert_eq!(document::documents_of_item(&c, sensei).unwrap().len(), 1);
 
         let gakusei = word_id(&c, "学生", "がくせい").unwrap();
-        for (item, skill) in [(gakusei, Skill::Meaning), (gakusei, Skill::Reading), (sensei, Skill::Meaning)] {
+        for (item, skill) in [
+            (gakusei, Skill::Meaning),
+            (gakusei, Skill::Reading),
+            (sensei, Skill::Meaning),
+        ] {
             assert!(memory::card_of(&c, item, skill).unwrap().is_none());
         }
         assert_eq!(profile::state_of(&c, gakusei).unwrap(), None);
         let kara = grammar_id(&c, "〜から");
         assert!(memory::card_of(&c, kara, Skill::Usage).unwrap().is_some());
-        assert_eq!(profile::state_of(&c, kara).unwrap(), Some(profile::ItemState::Learning));
+        assert_eq!(
+            profile::state_of(&c, kara).unwrap(),
+            Some(profile::ItemState::Learning)
+        );
 
         // Lần chọn ghi loại `document`, không tính vào giới hạn từ mới mỗi ngày.
         let picks: i64 = c
@@ -374,7 +403,14 @@ async fn accepting_creates_new_words_links_existing_ones_and_queues_document_enr
         let refs = document::documents_of_item(&c, gakusei).unwrap();
         assert_eq!(refs.len(), 1);
         assert_eq!(refs[0].id, doc);
-        assert_eq!(content::word_view(&c, gakusei).unwrap().unwrap().documents.len(), 1);
+        assert_eq!(
+            content::word_view(&c, gakusei)
+                .unwrap()
+                .unwrap()
+                .documents
+                .len(),
+            1
+        );
 
         // «Không có trong từ điển» không thêm được.
         let bad = cands_by_surface(&c, doc, &["机"]);
@@ -387,7 +423,12 @@ async fn accepting_creates_new_words_links_existing_ones_and_queues_document_enr
         // Việc soạn theo tài liệu đã xếp cho từ và mẫu có câu trong tài liệu.
         for item in [gakusei, kara] {
             let key = ai::doc_item_key(item, doc);
-            assert!(ai::job_by_key(&c, KIND_DOC_ITEM_ENRICH, &key).unwrap().is_some(), "{key}");
+            assert!(
+                ai::job_by_key(&c, KIND_DOC_ITEM_ENRICH, &key)
+                    .unwrap()
+                    .is_some(),
+                "{key}"
+            );
         }
         (gakusei, aru, kara)
     };
@@ -401,15 +442,24 @@ async fn accepting_creates_new_words_links_existing_ones_and_queues_document_enr
             .unwrap();
         assert!(meanings.contains("theo tài liệu"), "{meanings}");
         assert_eq!(
-            content::field_source(&c, gakusei, content::FIELD_MEANINGS_VI).unwrap().as_deref(),
+            content::field_source(&c, gakusei, content::FIELD_MEANINGS_VI)
+                .unwrap()
+                .as_deref(),
             Some("document")
         );
         let examples = sentence::examples_of(&c, gakusei).unwrap();
-        assert!(examples.iter().any(|e| e.text == "学生は本を読みます。"), "{examples:?}");
+        assert!(
+            examples.iter().any(|e| e.text == "学生は本を読みます。"),
+            "{examples:?}"
+        );
 
         // Mẫu: câu ví dụ nguyên văn tài liệu và bài tập gắn với tài liệu.
         let g = sentence::examples_of(&c, kara).unwrap();
-        assert!(g.iter().any(|e| e.text == "先生は森で休むから、学生も休みたい。"), "{g:?}");
+        assert!(
+            g.iter()
+                .any(|e| e.text == "先生は森で休むから、学生も休みたい。"),
+            "{g:?}"
+        );
         let n: i64 = c
             .query_row(
                 "SELECT COUNT(*) FROM exercise WHERE item_id = ?1 AND document_id = ?2",
@@ -434,7 +484,10 @@ async fn accepting_creates_new_words_links_existing_ones_and_queues_document_enr
         .unwrap();
     assert!(meanings.contains("theo tài liệu"), "{meanings}");
     let examples = sentence::examples_of(&c, gakusei).unwrap();
-    assert!(examples.iter().any(|e| e.text == "学生は本を読みます。"), "{examples:?}");
+    assert!(
+        examples.iter().any(|e| e.text == "学生は本を読みます。"),
+        "{examples:?}"
+    );
 }
 
 /// Kết quả `doc_item_enrich` sai khuôn thì bỏ cả kết quả (không ghi gì); nghĩa sếp sửa tay không bị
@@ -457,8 +510,14 @@ async fn bad_document_enrichment_writes_nothing_and_manual_meaning_wins() {
             .unwrap()
             .unwrap();
         let gakusei = word_id(&c, "学生", "がくせい").unwrap();
-        content::set_manual_field(&c, gakusei, content::FIELD_MEANINGS_VI, r#"["học sinh (sếp sửa)"]"#, &now_s())
-            .unwrap();
+        content::set_manual_field(
+            &c,
+            gakusei,
+            content::FIELD_MEANINGS_VI,
+            r#"["học sinh (sếp sửa)"]"#,
+            &now_s(),
+        )
+        .unwrap();
         (gakusei, grammar_id(&c, "〜から"))
     };
 
@@ -501,14 +560,24 @@ async fn bad_document_enrichment_writes_nothing_and_manual_meaning_wins() {
                 .unwrap()
                 .unwrap();
             assert_ne!(job.status, "done", "{job:?}");
-            assert!(job.error.as_deref().unwrap_or("").contains(needle), "{job:?}");
+            assert!(
+                job.error.as_deref().unwrap_or("").contains(needle),
+                "{job:?}"
+            );
         }
         assert_eq!(
-            count(&c, "SELECT COUNT(*) FROM exercise WHERE document_id IS NOT NULL"),
+            count(
+                &c,
+                "SELECT COUNT(*) FROM exercise WHERE document_id IS NOT NULL"
+            ),
             0
         );
         let g = sentence::examples_of(&c, kara).unwrap();
-        assert!(g.iter().all(|e| e.text != "先生は森で休むから、学生も休みたい。"), "{g:?}");
+        assert!(
+            g.iter()
+                .all(|e| e.text != "先生は森で休むから、学生も休みたい。"),
+            "{g:?}"
+        );
         assert!(sentence::examples_of(&c, gakusei).unwrap().is_empty());
     }
 
@@ -532,7 +601,10 @@ async fn bad_document_enrichment_writes_nothing_and_manual_meaning_wins() {
     assert_eq!(meanings, r#"["học sinh (sếp sửa)"]"#);
     assert_eq!(origin, "manual");
     let examples = sentence::examples_of(&c, gakusei).unwrap();
-    assert!(examples.iter().any(|e| e.text == "学生は本を読みます。"), "{examples:?}");
+    assert!(
+        examples.iter().any(|e| e.text == "学生は本を読みます。"),
+        "{examples:?}"
+    );
 }
 
 #[tokio::test]
@@ -551,7 +623,9 @@ async fn items_with_learning_state_are_only_linked() {
     // 学生 đang học (đã có thẻ và một lượt ôn), 森 sếp đã bấm «đã biết».
     profile::start_learning(&c, gakusei, t0()).unwrap();
     memory::ensure_card(&c, gakusei, Skill::Meaning, t0()).unwrap();
-    let card = memory::card_of(&c, gakusei, Skill::Meaning).unwrap().unwrap();
+    let card = memory::card_of(&c, gakusei, Skill::Meaning)
+        .unwrap()
+        .unwrap();
     memory::answer_in(
         &c,
         card.id,
@@ -569,7 +643,9 @@ async fn items_with_learning_state_are_only_linked() {
     profile::mark_known(&c, mori, t0()).unwrap();
     let before_cards = count(&c, "SELECT COUNT(*) FROM review_card");
     let before_logs = count(&c, "SELECT COUNT(*) FROM review_log");
-    let card_before = memory::card_of(&c, gakusei, Skill::Meaning).unwrap().unwrap();
+    let card_before = memory::card_of(&c, gakusei, Skill::Meaning)
+        .unwrap()
+        .unwrap();
 
     let ids = cands_by_surface(&c, doc, &["学生", "森"]);
     let out = accept_document_candidates(&mut c, doc, &ids, t0(), day)
@@ -580,9 +656,14 @@ async fn items_with_learning_state_are_only_linked() {
     assert_eq!(out.new_cards, 0);
     assert_eq!(count(&c, "SELECT COUNT(*) FROM review_card"), before_cards);
     assert_eq!(count(&c, "SELECT COUNT(*) FROM review_log"), before_logs);
-    let card_after = memory::card_of(&c, gakusei, Skill::Meaning).unwrap().unwrap();
+    let card_after = memory::card_of(&c, gakusei, Skill::Meaning)
+        .unwrap()
+        .unwrap();
     assert_eq!(card_after.due, card_before.due);
-    assert_eq!(profile::state_of(&c, mori).unwrap(), Some(profile::ItemState::KnownBefore));
+    assert_eq!(
+        profile::state_of(&c, mori).unwrap(),
+        Some(profile::ItemState::KnownBefore)
+    );
     assert_eq!(
         count(&c, "SELECT COUNT(*) FROM plan_pick WHERE kind = 'document'"),
         0
@@ -643,10 +724,16 @@ async fn pdf_text_is_extracted_and_wrapped_lines_joined() {
 async fn pdf_errors_are_reported() {
     let t = StdDuration::from_secs(10);
     let missing = pdf::extract_text_with("/khong/co/pdftotext", PDF, t).await;
-    assert!(matches!(missing, Err(pdf::PdfError::Unsupported(_))), "{missing:?}");
+    assert!(
+        matches!(missing, Err(pdf::PdfError::Unsupported(_))),
+        "{missing:?}"
+    );
 
     let not_pdf = pdf::extract_text_with("/bin/true", b"hello", t).await;
-    assert!(matches!(not_pdf, Err(pdf::PdfError::BadInput(_))), "{not_pdf:?}");
+    assert!(
+        matches!(not_pdf, Err(pdf::PdfError::BadInput(_))),
+        "{not_pdf:?}"
+    );
 
     let fail = script("fail.sh", "echo 'Syntax Error' >&2; exit 3");
     let failed = pdf::extract_text_with(fail.to_str().unwrap(), PDF, t).await;
@@ -662,7 +749,10 @@ async fn pdf_errors_are_reported() {
     let slow = script("slow.sh", "sleep 5");
     let timeout =
         pdf::extract_text_with(slow.to_str().unwrap(), PDF, StdDuration::from_millis(300)).await;
-    assert!(matches!(timeout, Err(pdf::PdfError::Timeout)), "{timeout:?}");
+    assert!(
+        matches!(timeout, Err(pdf::PdfError::Timeout)),
+        "{timeout:?}"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -714,9 +804,14 @@ fn upgrading_a_milestone_3_store_keeps_everything() {
 
     assert_eq!(snapshot(&conn), before);
     assert_eq!(memory::get_card(&conn, card).unwrap().unwrap(), card_before);
-    assert_eq!(content::item_kind(&conn, s.gakusei).unwrap().as_deref(), Some(KIND_WORD));
+    assert_eq!(
+        content::item_kind(&conn, s.gakusei).unwrap().as_deref(),
+        Some(KIND_WORD)
+    );
     let fk_errors: i64 = conn
-        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(fk_errors, 0);
     let doc = create(&conn, "学生は本を読みます。");

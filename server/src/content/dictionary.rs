@@ -121,7 +121,12 @@ pub fn lookup(conn: &Connection, written: &str, reading: &str) -> Result<Lookup>
 }
 
 /// Đúng một dạng (chữ viết, cách đọc, số mục) nếu có.
-pub fn form(conn: &Connection, written: &str, reading: &str, seq: &str) -> Result<Option<DictForm>> {
+pub fn form(
+    conn: &Connection,
+    written: &str,
+    reading: &str,
+    seq: &str,
+) -> Result<Option<DictForm>> {
     Ok(forms_by_written(conn, written)?
         .into_iter()
         .find(|f| f.reading == reading && f.seq == seq))
@@ -161,8 +166,14 @@ mod tests {
             Lookup::ReadingMismatch(f) => assert_eq!(f.reading, "きょう"),
             other => panic!("{other:?}"),
         }
-        assert_eq!(lookup(&conn, "明後日", "あさって").unwrap(), Lookup::NotFound);
+        assert_eq!(
+            lookup(&conn, "明後日", "あさって").unwrap(),
+            Lookup::NotFound
+        );
         // Dạng kana của mục có chữ Hán; katakana tính như hiragana.
-        assert!(matches!(lookup(&conn, "きょう", "キョウ").unwrap(), Lookup::Match(_)));
+        assert!(matches!(
+            lookup(&conn, "きょう", "キョウ").unwrap(),
+            Lookup::Match(_)
+        ));
     }
 }

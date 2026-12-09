@@ -475,7 +475,11 @@ fn grade_answer(
                 .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
             let meanings = word.display_meanings().to_vec();
             let correct = assessment::check_choice(chosen, &meanings);
-            Ok(Graded::auto(correct, meanings.join("; "), chosen.to_string()))
+            Ok(Graded::auto(
+                correct,
+                meanings.join("; "),
+                chosen.to_string(),
+            ))
         }
         assessment::EXERCISE_KANA_INPUT => {
             if card.skill != memory::Skill::Reading.as_str() {
@@ -938,8 +942,9 @@ async fn create_lesson(
             let id = planner::create_grammar_lesson(c, level, now)?.ok_or_else(|| {
                 ApiError::Conflict {
                     code: "no_grammar",
-                    message: "Không còn mẫu ngữ pháp chưa học cho cấp này (hoặc chưa nạp danh sách mẫu)."
-                        .to_string(),
+                    message:
+                        "Không còn mẫu ngữ pháp chưa học cho cấp này (hoặc chưa nạp danh sách mẫu)."
+                            .to_string(),
                 }
             })?;
             lesson_page(c, id, ai_enabled)
@@ -951,12 +956,10 @@ async fn create_lesson(
     let basis = match (body.level, body.topic) {
         (Some(level), None) if (1..=5).contains(&level) => planner::LessonBasis::Level(level),
         (None, Some(t)) if topic::is_topic(&t) => planner::LessonBasis::Topic(t),
-        _ => {
-            return Err(ApiError::BadRequest(
-                "Chọn đúng một: level (1–5), topic (mã chủ đề có trong danh sách) hoặc grammar_level"
-                    .to_string(),
-            ))
-        }
+        _ => return Err(ApiError::BadRequest(
+            "Chọn đúng một: level (1–5), topic (mã chủ đề có trong danh sách) hoặc grammar_level"
+                .to_string(),
+        )),
     };
     let now = Utc::now();
     let ai_enabled = s.ai.is_enabled();

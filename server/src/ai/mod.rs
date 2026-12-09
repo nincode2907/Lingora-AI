@@ -29,6 +29,7 @@ use crate::assessment::{self, mistake};
 use crate::content::exercise::{self, PURPOSE_CONTRAST, PURPOSE_PRACTICE};
 use crate::content::grammar as grammar_content;
 use crate::content::{self, sentence, topic};
+use crate::content::{dictionary, document, reading as reading_content};
 use crate::db;
 use client::{AiClient, AiRequest};
 use schema::{
@@ -39,7 +40,6 @@ use schema::{
     KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE,
     KIND_READING_PASSAGE, KIND_TOPIC_TAG, KIND_WORD_ENRICH,
 };
-use crate::content::{dictionary, document, reading as reading_content};
 
 /// Số lần thử tối đa cho một việc trước khi dừng hẳn ở «lỗi» chờ sếp kiểm (giao diện hiện toast,
 /// sếp bấm «Thử lại» được). Codex-server tắt cả vài giờ thì việc vẫn tự chạy lại khi cổng ổn.
@@ -308,7 +308,10 @@ pub fn grammar_input(conn: &Connection, id: i64) -> Result<Option<GrammarInput>>
     }))
 }
 
-pub fn grammar_exercises_input(conn: &Connection, id: i64) -> Result<Option<GrammarExercisesInput>> {
+pub fn grammar_exercises_input(
+    conn: &Connection,
+    id: i64,
+) -> Result<Option<GrammarExercisesInput>> {
     let Some(g) = grammar_content::brief(conn, id)? else {
         return Ok(None);
     };
@@ -343,7 +346,14 @@ pub fn enqueue_grammar(
     }
     if let Some(input) = grammar_exercises_input(conn, id)? {
         let value = serde_json::to_value(&input)?;
-        enqueue(conn, KIND_GRAMMAR_EXERCISES, &item_key(id), &value, now, force)?;
+        enqueue(
+            conn,
+            KIND_GRAMMAR_EXERCISES,
+            &item_key(id),
+            &value,
+            now,
+            force,
+        )?;
         n += 1;
     }
     Ok(n)
@@ -463,12 +473,24 @@ pub fn enqueue_contrast(
         .query_row(
             "SELECT json_extract(result, '$.skipped') IS NOT NULL FROM ai_job
              WHERE kind = ?1 AND schema_version = ?2 AND input_key = ?3 AND status = 'done'",
-            params![KIND_GRAMMAR_CONTRAST, schema::version_of(KIND_GRAMMAR_CONTRAST), key],
+            params![
+                KIND_GRAMMAR_CONTRAST,
+                schema::version_of(KIND_GRAMMAR_CONTRAST),
+                key
+            ],
             |r| r.get(0),
         )
         .optional()?
         .unwrap_or(false);
-    enqueue(conn, KIND_GRAMMAR_CONTRAST, &key, &value, now, skipped_before).map(Some)
+    enqueue(
+        conn,
+        KIND_GRAMMAR_CONTRAST,
+        &key,
+        &value,
+        now,
+        skipped_before,
+    )
+    .map(Some)
 }
 
 /// Xếp việc giảng lại một mẫu theo cách khác sau khi sai cùng một nhóm lỗi nhiều lần. Mỗi
@@ -532,8 +554,7 @@ pub fn doc_item_key(item_id: i64, document_id: i64) -> String {
 pub fn enqueue_document(conn: &Connection, document_id: i64, now: DateTime<Utc>) -> Result<usize> {
     let mut n = 0;
     for c in document::chunks(conn, document_id)? {
-        let grammar =
-            grammar_content::candidates_in_text(conn, &c.text, DOC_GRAMMAR_CANDIDATES)?;
+        let grammar = grammar_content::candidates_in_text(conn, &c.text, DOC_GRAMMAR_CANDIDATES)?;
         let input = DocExtractInput {
             document_id,
             chunk_id: c.id,
@@ -577,7 +598,14 @@ pub fn doc_item_input(
                     .into_iter()
                     .map(|(ch, han_viet)| schema::KanjiHint { ch, han_viet })
                     .collect();
-                (content::KIND_WORD, w.written, w.reading, w.jlpt_level, w.meanings, kanji)
+                (
+                    content::KIND_WORD,
+                    w.written,
+                    w.reading,
+                    w.jlpt_level,
+                    w.meanings,
+                    kanji,
+                )
             }
             Some(content::KIND_GRAMMAR) => {
                 let Some(g) = grammar_content::brief(conn, item_id)? else {
@@ -588,7 +616,14 @@ pub fn doc_item_input(
                     needles.push(core);
                 }
                 let meanings = g.meaning_en.into_iter().collect();
-                (content::KIND_GRAMMAR, g.pattern, String::new(), g.level, meanings, Vec::new())
+                (
+                    content::KIND_GRAMMAR,
+                    g.pattern,
+                    String::new(),
+                    g.level,
+                    meanings,
+                    Vec::new(),
+                )
             }
             _ => return Ok(None),
         };
@@ -897,12 +932,8 @@ fn build_request(job: &Claimed) -> Result<AiRequest, String> {
             prompt::grammar_reexplain(&parse_input::<ReexplainInput>(&job.input)?)
         }
         KIND_DOC_EXTRACT => prompt::doc_extract(&parse_input::<DocExtractInput>(&job.input)?),
-        KIND_DOC_ITEM_ENRICH => {
-            prompt::doc_item_enrich(&parse_input::<DocItemInput>(&job.input)?)
-        }
-        KIND_READING_PASSAGE => {
-            prompt::reading_passage(&parse_input::<ReadingInput>(&job.input)?)
-        }
+        KIND_DOC_ITEM_ENRICH => prompt::doc_item_enrich(&parse_input::<DocItemInput>(&job.input)?),
+        KIND_READING_PASSAGE => prompt::reading_passage(&parse_input::<ReadingInput>(&job.input)?),
         KIND_PLAN_REVIEW => {
             prompt::plan_review(&parse_input::<schema::PlanReviewInput>(&job.input)?)
         }
@@ -959,8 +990,7 @@ fn apply_result(
                 Ok(c) => c,
                 Err(e) => return Ok(Err(e)),
             };
-            if let Err(e) =
-                sentence::check_example_targets(conn, input.item_id, &checked.examples)?
+            if let Err(e) = sentence::check_example_targets(conn, input.item_id, &checked.examples)?
             {
                 return Ok(Err(e));
             }
@@ -1113,8 +1143,20 @@ fn apply_result(
                 &checked.explanation_vi,
                 now,
             )?;
-            exercise::retire_ai_exercises(conn, input.a.id, PURPOSE_CONTRAST, Some(input.b.id), now)?;
-            exercise::retire_ai_exercises(conn, input.b.id, PURPOSE_CONTRAST, Some(input.a.id), now)?;
+            exercise::retire_ai_exercises(
+                conn,
+                input.a.id,
+                PURPOSE_CONTRAST,
+                Some(input.b.id),
+                now,
+            )?;
+            exercise::retire_ai_exercises(
+                conn,
+                input.b.id,
+                PURPOSE_CONTRAST,
+                Some(input.a.id),
+                now,
+            )?;
             for e in &checked.exercises {
                 let other = if e.about_id == input.a.id {
                     input.b.id
@@ -1360,8 +1402,7 @@ fn apply_doc_item(
                 now,
             )?;
             for (i, ex) in examples.iter().enumerate() {
-                let (sid, _) =
-                    sentence::save_example(conn, input.item_id, i as i64 - 10, ex, now)?;
+                let (sid, _) = sentence::save_example(conn, input.item_id, i as i64 - 10, ex, now)?;
                 sentence::mark_document_sentence(conn, sid, now)?;
             }
         }

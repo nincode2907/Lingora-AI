@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "viewports": {
+    "mobile": { "width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": true },
+    "desktop": { "width": 1440, "height": 900 }
+  },
+  "targets": [
+    { "id": "home", "name": "Màn hình chính", "route": "/#/", "viewports": ["mobile", "desktop"] },
+    { "id": "review", "name": "Ôn tập", "route": "/#/review", "viewports": ["mobile", "desktop"] },
+    { "id": "quick", "name": "Lingora Quick", "route": "/#/quick", "viewports": ["mobile"] },
+    { "id": "lessons", "name": "Bài học", "route": "/#/lessons", "viewports": ["mobile", "desktop"] },
+    { "id": "grammar", "name": "Ngữ pháp", "route": "/#/grammar", "viewports": ["mobile", "desktop"] },
+    { "id": "documents", "name": "Tài liệu", "route": "/#/documents", "viewports": ["mobile"] },
+    { "id": "reading", "name": "Đọc hiểu", "route": "/#/reading", "viewports": ["mobile"] },
+    { "id": "profile", "name": "Hồ sơ kỹ năng", "route": "/#/profile", "viewports": ["mobile", "desktop"] },
+    { "id": "sources", "name": "Nguồn dữ liệu", "route": "/#/sources", "viewports": ["mobile"] }
+  ]
+}

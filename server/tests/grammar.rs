@@ -98,7 +98,8 @@ fn matching_json() -> Value {
 }
 
 fn exercises_reply() -> String {
-    json!({"exercises": [choice_json(), cloze_json(), ordering_json(), matching_json()]}).to_string()
+    json!({"exercises": [choice_json(), cloze_json(), ordering_json(), matching_json()]})
+        .to_string()
 }
 
 fn enrich_reply(prereqs: &[i64]) -> String {
@@ -141,7 +142,11 @@ fn import_loads_patterns_by_level_and_reimport_keeps_ids_and_manual_links() {
         .into_iter()
         .map(|r| r.pattern)
         .collect();
-    assert_eq!(n5, ["〜は〜です", "〜たい", "〜から", "〜てください"], "theo thứ tự trong tệp");
+    assert_eq!(
+        n5,
+        ["〜は〜です", "〜たい", "〜から", "〜てください"],
+        "theo thứ tự trong tệp"
+    );
     assert_eq!(grammar_content::list(&conn, None).unwrap().len(), 8);
 
     let kara = gid(&conn, "〜から");
@@ -167,11 +172,18 @@ fn import_loads_patterns_by_level_and_reimport_keeps_ids_and_manual_links() {
     let rep = import_all(&mut conn, &fixtures(), t0() + Duration::days(1)).unwrap();
     assert!(rep.errors.is_empty(), "{:?}", rep.errors);
     assert_eq!(gid(&conn, "〜から"), kara, "id giữ nguyên");
-    assert_eq!(grammar_content::list(&conn, None).unwrap().len(), 8, "không tạo bản trùng");
+    assert_eq!(
+        grammar_content::list(&conn, None).unwrap().len(),
+        8,
+        "không tạo bản trùng"
+    );
     assert!(content::has_link(&conn, node, kara, LINK_PREREQUISITE).unwrap());
     let b = grammar_content::brief(&conn, kara).unwrap().unwrap();
     let e = b.explanation_vi.unwrap();
-    assert_eq!((e.value.as_str(), e.origin.as_str()), ("Giải thích do sếp viết tay.", "manual"));
+    assert_eq!(
+        (e.value.as_str(), e.origin.as_str()),
+        ("Giải thích do sếp viết tay.", "manual")
+    );
 }
 
 #[test]
@@ -244,7 +256,10 @@ async fn ai_writes_explanation_prerequisites_and_three_or_more_exercise_kinds() 
     kinds.sort();
     kinds.dedup();
     assert!(kinds.len() >= 3, "phải có ít nhất 3 dạng bài: {kinds:?}");
-    assert!(rows.iter().all(|r| !r.payload.hint_vi().is_empty()), "bài nào cũng có gợi ý tiếng Việt");
+    assert!(
+        rows.iter().all(|r| !r.payload.hint_vi().is_empty()),
+        "bài nào cũng có gợi ý tiếng Việt"
+    );
 }
 
 #[tokio::test]
@@ -307,15 +322,27 @@ async fn malformed_results_are_rejected_and_nothing_is_saved() {
         drain(&db, &fake, t0(), 4).await;
         let c = db.lock().unwrap();
         let job = ai::job_for_item(&c, kind, id).unwrap().unwrap();
-        assert_eq!(job.status, "pending", "{kind}: kết quả hỏng không được nhận");
+        assert_eq!(
+            job.status, "pending",
+            "{kind}: kết quả hỏng không được nhận"
+        );
         assert!(job.error.unwrap().contains("sai khuôn"), "{kind}");
-        assert!(exercise::practice_exercises(&c, id).unwrap().is_empty(), "{kind}");
         assert!(
-            grammar_content::linked(&c, id, LINK_PREREQUISITE).unwrap().is_empty(),
+            exercise::practice_exercises(&c, id).unwrap().is_empty(),
             "{kind}"
         );
         assert!(
-            grammar_content::brief(&c, id).unwrap().unwrap().explanation_vi.is_none(),
+            grammar_content::linked(&c, id, LINK_PREREQUISITE)
+                .unwrap()
+                .is_empty(),
+            "{kind}"
+        );
+        assert!(
+            grammar_content::brief(&c, id)
+                .unwrap()
+                .unwrap()
+                .explanation_vi
+                .is_none(),
             "{kind}"
         );
     }
@@ -344,7 +371,9 @@ async fn prerequisite_cycle_from_ai_is_rejected() {
         );
         let r = grammar_content::set_ai_prerequisites(&c, node, &[kara], &now_s()).unwrap();
         assert!(r.is_err(), "vòng phải bị từ chối");
-        assert!(grammar_content::linked(&c, node, LINK_PREREQUISITE).unwrap().is_empty());
+        assert!(grammar_content::linked(&c, node, LINK_PREREQUISITE)
+            .unwrap()
+            .is_empty());
     }
 }
 
@@ -366,19 +395,37 @@ async fn manual_edits_and_links_survive_regenerate_and_dismissed_ai_links_stay_g
     drain(&db, &fake, t0(), 4).await;
     {
         let c = db.lock().unwrap();
-        assert_eq!(grammar_content::linked(&c, kara, LINK_PREREQUISITE).unwrap().len(), 2);
+        assert_eq!(
+            grammar_content::linked(&c, kara, LINK_PREREQUISITE)
+                .unwrap()
+                .len(),
+            2
+        );
         // Sếp sửa giải thích, gỡ một mẫu AI đề xuất.
-        content::edit_field(&c, kara, content::FIELD_EXPLANATION_VI, &json!("Bản của sếp."), &now_s())
-            .unwrap()
-            .unwrap();
+        content::edit_field(
+            &c,
+            kara,
+            content::FIELD_EXPLANATION_VI,
+            &json!("Bản của sếp."),
+            &now_s(),
+        )
+        .unwrap()
+        .unwrap();
         assert!(grammar_content::remove_link(&c, kara, tai, LINK_PREREQUISITE, &now_s()).unwrap());
         // «Soạn lại»: AI trả lại cùng đề xuất.
         ai::enqueue_grammar(&c, kara, t0() + Duration::hours(1), true).unwrap();
     }
     drain(&db, &fake, t0() + Duration::hours(1), 4).await;
     let c = db.lock().unwrap();
-    let e = grammar_content::brief(&c, kara).unwrap().unwrap().explanation_vi.unwrap();
-    assert_eq!((e.value.as_str(), e.origin.as_str()), ("Bản của sếp.", "manual"));
+    let e = grammar_content::brief(&c, kara)
+        .unwrap()
+        .unwrap()
+        .explanation_vi
+        .unwrap();
+    assert_eq!(
+        (e.value.as_str(), e.origin.as_str()),
+        ("Bản của sếp.", "manual")
+    );
     let pre: Vec<i64> = grammar_content::linked(&c, kara, LINK_PREREQUISITE)
         .unwrap()
         .into_iter()
@@ -393,8 +440,16 @@ async fn manual_edits_and_links_survive_regenerate_and_dismissed_ai_links_stay_g
 fn stored(conn: &Connection, item: i64, payload: Value) -> exercise::ExerciseRow {
     let p: Payload = serde_json::from_value(payload).unwrap();
     exercise::validate_payload(&p).unwrap();
-    let id = exercise::insert_exercise(conn, item, exercise::PURPOSE_PRACTICE, None, &p, "ai", &now_s())
-        .unwrap();
+    let id = exercise::insert_exercise(
+        conn,
+        item,
+        exercise::PURPOSE_PRACTICE,
+        None,
+        &p,
+        "ai",
+        &now_s(),
+    )
+    .unwrap();
     exercise::exercise(conn, id).unwrap().unwrap()
 }
 
@@ -414,21 +469,47 @@ fn all_four_kinds_are_graded_without_ai() {
     let cloze = stored(&conn, kara, cloze_json());
     for ok in ["本", "雑誌", "ほん", "ホン", " ざっし "] {
         assert!(
-            assessment::grade_exercise(&cloze, &Response::Typed(ok.into())).unwrap().correct,
+            assessment::grade_exercise(&cloze, &Response::Typed(ok.into()))
+                .unwrap()
+                .correct,
             "{ok} phải đúng"
         );
     }
     let v = assessment::grade_exercise(&cloze, &Response::Typed("新聞".into())).unwrap();
     assert!(!v.correct);
-    assert!(!assessment::grade_exercise(&cloze, &Response::Typed("".into())).unwrap().correct);
+    assert!(
+        !assessment::grade_exercise(&cloze, &Response::Typed("".into()))
+            .unwrap()
+            .correct
+    );
 
     // Sắp xếp câu: thứ tự mẫu và thứ tự AI kèm đúng; thứ tự khác và hoán vị hỏng sai.
     let ordering = stored(&conn, kara, ordering_json());
-    assert!(assessment::grade_exercise(&ordering, &Response::Order(vec![0, 1, 2, 3])).unwrap().correct);
-    assert!(assessment::grade_exercise(&ordering, &Response::Order(vec![1, 0, 2, 3])).unwrap().correct);
-    assert!(!assessment::grade_exercise(&ordering, &Response::Order(vec![3, 2, 1, 0])).unwrap().correct);
-    assert!(!assessment::grade_exercise(&ordering, &Response::Order(vec![0, 0, 2, 3])).unwrap().correct);
-    assert!(!assessment::grade_exercise(&ordering, &Response::Order(vec![0, 1, 2])).unwrap().correct);
+    assert!(
+        assessment::grade_exercise(&ordering, &Response::Order(vec![0, 1, 2, 3]))
+            .unwrap()
+            .correct
+    );
+    assert!(
+        assessment::grade_exercise(&ordering, &Response::Order(vec![1, 0, 2, 3]))
+            .unwrap()
+            .correct
+    );
+    assert!(
+        !assessment::grade_exercise(&ordering, &Response::Order(vec![3, 2, 1, 0]))
+            .unwrap()
+            .correct
+    );
+    assert!(
+        !assessment::grade_exercise(&ordering, &Response::Order(vec![0, 0, 2, 3]))
+            .unwrap()
+            .correct
+    );
+    assert!(
+        !assessment::grade_exercise(&ordering, &Response::Order(vec![0, 1, 2]))
+            .unwrap()
+            .correct
+    );
 
     // Ghép cặp.
     let matching = stored(&conn, kara, matching_json());
@@ -437,12 +518,24 @@ fn all_four_kinds_are_graded_without_ai() {
         ("〜から".into(), "vì (chủ quan)".into()),
         ("〜たい".into(), "muốn làm".into()),
     ];
-    assert!(assessment::grade_exercise(&matching, &Response::Pairs(good.clone())).unwrap().correct);
+    assert!(
+        assessment::grade_exercise(&matching, &Response::Pairs(good.clone()))
+            .unwrap()
+            .correct
+    );
     let mut swapped = good.clone();
     swapped[0].1 = "muốn làm".into();
     swapped[2].1 = "vì (khách quan)".into();
-    assert!(!assessment::grade_exercise(&matching, &Response::Pairs(swapped)).unwrap().correct);
-    assert!(!assessment::grade_exercise(&matching, &Response::Pairs(good[..2].to_vec())).unwrap().correct);
+    assert!(
+        !assessment::grade_exercise(&matching, &Response::Pairs(swapped))
+            .unwrap()
+            .correct
+    );
+    assert!(
+        !assessment::grade_exercise(&matching, &Response::Pairs(good[..2].to_vec()))
+            .unwrap()
+            .correct
+    );
 
     // Kiểu trả lời không hợp dạng bài là lỗi của giao diện, không phải câu sai.
     assert!(assessment::grade_exercise(&choice, &Response::Order(vec![0])).is_err());
@@ -465,7 +558,12 @@ fn public_view_never_contains_the_answer() {
 // ---------------------------------------------------------------------------------------------
 // 4. «Tính là đúng»
 
-fn grade_usage_card(conn: &mut Connection, card: i64, grade: Grade, at: DateTime<Utc>) -> memory::AnswerOutcome {
+fn grade_usage_card(
+    conn: &mut Connection,
+    card: i64,
+    grade: Grade,
+    at: DateTime<Utc>,
+) -> memory::AnswerOutcome {
     let a = Answer {
         grade,
         shown_at: at,
@@ -481,21 +579,36 @@ fn count_as_correct_reschedules_like_good_and_keeps_the_original_log() {
     let mut conn = imported();
     let kara = gid(&conn, "〜から");
     planner::schedule_grammar_item(&conn, kara, "test", t0(), planner::local_day(t0())).unwrap();
-    let card = memory::card_of(&conn, kara, Skill::Usage).unwrap().unwrap().id;
+    let card = memory::card_of(&conn, kara, Skill::Usage)
+        .unwrap()
+        .unwrap()
+        .id;
 
     // Thẻ đối chứng: cùng lịch xuất phát, trả lời «Được» đúng lúc đó.
     let twin_item = gid(&conn, "〜たい");
-    planner::schedule_grammar_item(&conn, twin_item, "test", t0(), planner::local_day(t0())).unwrap();
-    let twin = memory::card_of(&conn, twin_item, Skill::Usage).unwrap().unwrap().id;
+    planner::schedule_grammar_item(&conn, twin_item, "test", t0(), planner::local_day(t0()))
+        .unwrap();
+    let twin = memory::card_of(&conn, twin_item, Skill::Usage)
+        .unwrap()
+        .unwrap()
+        .id;
     let good = grade_usage_card(&mut conn, twin, Grade::Good, t0());
 
     let wrong = grade_usage_card(&mut conn, card, Grade::Again, t0());
     let logs_before = memory::log_count(&conn).unwrap();
     let wrong_due = memory::get_card(&conn, card).unwrap().unwrap().due;
-    assert_ne!(wrong_due, good.due, "chấm sai thì lịch ngắn hơn lịch «Được»");
+    assert_ne!(
+        wrong_due, good.due,
+        "chấm sai thì lịch ngắn hơn lịch «Được»"
+    );
 
-    let out = mistake::count_as_correct(&conn, wrong.log_id, false, t0() + Duration::minutes(1)).unwrap();
-    let CountOutcome::Done { outcome, saved_answer } = out else {
+    let out =
+        mistake::count_as_correct(&conn, wrong.log_id, false, t0() + Duration::minutes(1)).unwrap();
+    let CountOutcome::Done {
+        outcome,
+        saved_answer,
+    } = out
+    else {
         panic!("phải sửa được: {out:?}");
     };
     assert!(!saved_answer);
@@ -513,7 +626,11 @@ fn count_as_correct_reschedules_like_good_and_keeps_the_original_log() {
     assert_eq!(memory::override_count(&conn).unwrap(), 1);
     assert!(memory::is_overridden(&conn, wrong.log_id).unwrap());
     let rating: i64 = conn
-        .query_row("SELECT rating FROM review_log WHERE id = ?1", [wrong.log_id], |r| r.get(0))
+        .query_row(
+            "SELECT rating FROM review_log WHERE id = ?1",
+            [wrong.log_id],
+            |r| r.get(0),
+        )
         .unwrap();
     assert_eq!(rating, Grade::Again.value(), "dòng gốc giữ nguyên");
 
@@ -527,7 +644,10 @@ fn count_as_correct_refuses_old_logs_and_correct_answers() {
     let mut conn = imported();
     let kara = gid(&conn, "〜から");
     planner::schedule_grammar_item(&conn, kara, "test", t0(), planner::local_day(t0())).unwrap();
-    let card = memory::card_of(&conn, kara, Skill::Usage).unwrap().unwrap().id;
+    let card = memory::card_of(&conn, kara, Skill::Usage)
+        .unwrap()
+        .unwrap()
+        .id;
 
     let first = grade_usage_card(&mut conn, card, Grade::Again, t0());
     let second = grade_usage_card(&mut conn, card, Grade::Good, t0() + Duration::days(1));
@@ -541,7 +661,10 @@ fn count_as_correct_refuses_old_logs_and_correct_answers() {
         memory::override_answer(&conn, second.log_id, false, t0()).unwrap(),
         OverrideResult::NotWrong
     );
-    assert_eq!(memory::override_answer(&conn, 987_654, false, t0()).unwrap(), OverrideResult::NoLog);
+    assert_eq!(
+        memory::override_answer(&conn, 987_654, false, t0()).unwrap(),
+        OverrideResult::NoLog
+    );
     assert_eq!(memory::override_count(&conn).unwrap(), 0);
 }
 
@@ -551,7 +674,10 @@ fn saved_answer_makes_the_same_cloze_answer_correct_next_time() {
     let kara = gid(&conn, "〜から");
     let cloze = stored(&conn, kara, cloze_json());
     planner::schedule_grammar_item(&conn, kara, "test", t0(), planner::local_day(t0())).unwrap();
-    let card = memory::card_of(&conn, kara, Skill::Usage).unwrap().unwrap().id;
+    let card = memory::card_of(&conn, kara, Skill::Usage)
+        .unwrap()
+        .unwrap()
+        .id;
 
     let typed = "冊子";
     let verdict = assessment::grade_exercise(&cloze, &Response::Typed(typed.into())).unwrap();
@@ -580,9 +706,17 @@ fn saved_answer_makes_the_same_cloze_answer_correct_next_time() {
     assert_eq!(mistake::get(&conn, m).unwrap().unwrap().status, "cancelled");
 
     let reread = exercise::exercise(&conn, cloze.id).unwrap().unwrap();
-    assert!(assessment::grade_exercise(&reread, &Response::Typed(typed.into())).unwrap().correct);
+    assert!(
+        assessment::grade_exercise(&reread, &Response::Typed(typed.into()))
+            .unwrap()
+            .correct
+    );
     // Các đáp án có sẵn vẫn đúng.
-    assert!(assessment::grade_exercise(&reread, &Response::Typed("本".into())).unwrap().correct);
+    assert!(
+        assessment::grade_exercise(&reread, &Response::Typed("本".into()))
+            .unwrap()
+            .correct
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -596,7 +730,10 @@ fn wrong_answer(
     at: DateTime<Utc>,
 ) -> (i64, i64, i64) {
     planner::schedule_grammar_item(conn, item, "test", at, planner::local_day(at)).unwrap();
-    let card = memory::card_of(conn, item, Skill::Usage).unwrap().unwrap().id;
+    let card = memory::card_of(conn, item, Skill::Usage)
+        .unwrap()
+        .unwrap()
+        .id;
     let out = grade_usage_card(conn, card, Grade::Again, at);
     let m = mistake::record_wrong(
         conn,
@@ -682,9 +819,18 @@ async fn confusing_two_patterns_links_them_queues_contrast_and_rechecks_next_day
     // Hai mẫu được nối «dễ nhầm» cả hai chiều, có bài đối chiếu.
     assert!(content::has_link(&c, kara, node, LINK_CONFUSABLE).unwrap());
     assert!(content::has_link(&c, node, kara, LINK_CONFUSABLE).unwrap());
-    assert!(grammar_content::contrast_note(&c, kara, node).unwrap().unwrap().contains("khách quan"));
-    assert_eq!(exercise::contrast_exercises(&c, kara, node).unwrap().len(), 1);
-    assert_eq!(exercise::contrast_exercises(&c, node, kara).unwrap().len(), 1);
+    assert!(grammar_content::contrast_note(&c, kara, node)
+        .unwrap()
+        .unwrap()
+        .contains("khách quan"));
+    assert_eq!(
+        exercise::contrast_exercises(&c, kara, node).unwrap().len(),
+        1
+    );
+    assert_eq!(
+        exercise::contrast_exercises(&c, node, kara).unwrap().len(),
+        1
+    );
 
     // Câu kiểm tra lại hẹn sang ngày địa phương kế tiếp: cùng ngày chưa tới hạn, hôm sau thì tới.
     assert_eq!(recheck::open_count(&c).unwrap(), 1);
@@ -692,7 +838,10 @@ async fn confusing_two_patterns_links_them_queues_contrast_and_rechecks_next_day
     assert!(recheck::due(&c, today).unwrap().is_empty());
     let card = memory::card_of(&c, kara, Skill::Usage).unwrap().unwrap();
     let same_day = planner::exercise_for_on(&c, &card, today).unwrap();
-    assert_eq!(same_day.recheck_id, None, "cùng ngày: chưa hỏi câu kiểm tra lại");
+    assert_eq!(
+        same_day.recheck_id, None,
+        "cùng ngày: chưa hỏi câu kiểm tra lại"
+    );
     let tomorrow = today + Duration::days(1);
     let due = recheck::due(&c, tomorrow).unwrap();
     assert_eq!(due.len(), 1);
@@ -708,7 +857,9 @@ async fn confusing_two_patterns_links_them_queues_contrast_and_rechecks_next_day
     // Hỏi bằng bài đối chiếu khi đã có; thẻ trả ra bài đúng mẫu và có recheck_id.
     let ex = planner::exercise_for_on(&c, first, tomorrow).unwrap();
     assert!(ex.recheck_id.is_some());
-    let asked = exercise::exercise(&c, ex.exercise_id.unwrap()).unwrap().unwrap();
+    let asked = exercise::exercise(&c, ex.exercise_id.unwrap())
+        .unwrap()
+        .unwrap();
     assert_eq!(asked.purpose, exercise::PURPOSE_CONTRAST);
     assert_ne!(asked.id, choice_id);
 
@@ -743,7 +894,16 @@ async fn count_as_correct_retracts_the_error_and_cancels_the_recheck() {
             t0(),
         )
         .unwrap();
-        assert!(matches!(applied, Applied::Analyzed { confusable_linked: true, .. }), "{applied:?}");
+        assert!(
+            matches!(
+                applied,
+                Applied::Analyzed {
+                    confusable_linked: true,
+                    ..
+                }
+            ),
+            "{applied:?}"
+        );
         assert_eq!(recheck::open_count(&c).unwrap(), 1);
         assert_eq!(profile::error_count(&c, kara, "confusable").unwrap(), 1);
 
@@ -775,9 +935,15 @@ async fn three_errors_in_the_same_category_queue_exactly_one_reexplain_that_keep
     let kara = {
         let c = db.lock().unwrap();
         let kara = gid(&c, "〜から");
-        content::edit_field(&c, kara, content::FIELD_EXPLANATION_VI, &json!("Giải thích gốc của sếp."), &now_s())
-            .unwrap()
-            .unwrap();
+        content::edit_field(
+            &c,
+            kara,
+            content::FIELD_EXPLANATION_VI,
+            &json!("Giải thích gốc của sếp."),
+            &now_s(),
+        )
+        .unwrap()
+        .unwrap();
         kara
     };
     let analysis = |category: &str| Analysis {
@@ -800,31 +966,87 @@ async fn three_errors_in_the_same_category_queue_exactly_one_reexplain_that_keep
         let c = db.lock().unwrap();
         let a1 = mistake::apply_analysis(&c, ms[0], &analysis("particle"), t0()).unwrap();
         let a2 = mistake::apply_analysis(&c, ms[1], &analysis("particle"), t0()).unwrap();
-        assert!(matches!(a1, Applied::Analyzed { error_count: 1, reexplain_queued: false, .. }), "{a1:?}");
-        assert!(matches!(a2, Applied::Analyzed { error_count: 2, reexplain_queued: false, .. }), "{a2:?}");
+        assert!(
+            matches!(
+                a1,
+                Applied::Analyzed {
+                    error_count: 1,
+                    reexplain_queued: false,
+                    ..
+                }
+            ),
+            "{a1:?}"
+        );
+        assert!(
+            matches!(
+                a2,
+                Applied::Analyzed {
+                    error_count: 2,
+                    reexplain_queued: false,
+                    ..
+                }
+            ),
+            "{a2:?}"
+        );
         let n: i64 = c
-            .query_row("SELECT COUNT(*) FROM ai_job WHERE kind = ?1", [KIND_GRAMMAR_REEXPLAIN], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM ai_job WHERE kind = ?1",
+                [KIND_GRAMMAR_REEXPLAIN],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(n, 0, "chưa đủ 3 lần");
         let a3 = mistake::apply_analysis(&c, ms[2], &analysis("particle"), t0()).unwrap();
-        assert!(matches!(a3, Applied::Analyzed { error_count: 3, reexplain_queued: true, .. }), "{a3:?}");
+        assert!(
+            matches!(
+                a3,
+                Applied::Analyzed {
+                    error_count: 3,
+                    reexplain_queued: true,
+                    ..
+                }
+            ),
+            "{a3:?}"
+        );
         // Lần thứ tư cùng nhóm: vẫn chỉ một việc giảng lại cho (mẫu, nhóm).
         mistake::apply_analysis(&c, ms[3], &analysis("particle"), t0()).unwrap();
         let n: i64 = c
-            .query_row("SELECT COUNT(*) FROM ai_job WHERE kind = ?1", [KIND_GRAMMAR_REEXPLAIN], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM ai_job WHERE kind = ?1",
+                [KIND_GRAMMAR_REEXPLAIN],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(n, 1);
+        // Bốn phân tích ở trên được ghi tay thay cho việc AI nền: gỡ bốn việc phân tích mà
+        // `record_wrong` đã xếp sẵn, để `drain` dưới đây chỉ chạy việc giảng lại.
+        let removed = c
+            .execute(
+                "DELETE FROM ai_job WHERE kind = ?1",
+                [KIND_MISTAKE_ANALYSIS],
+            )
+            .unwrap();
+        assert_eq!(removed, 4);
     }
     let fake = ScriptedAi::new(|req| {
         assert_eq!(req.kind, KIND_GRAMMAR_REEXPLAIN);
-        assert!(req.prompt.contains("Quên vị trí trợ từ."), "cách giảng lại phải dựa vào nguyên nhân đã ghi");
-        Ok(json!({"explanation_alt_vi": "Hãy nghĩ «から» như dấu «vì thế» đặt ngay sau lý do."}).to_string())
+        assert!(
+            req.prompt.contains("Quên vị trí trợ từ."),
+            "cách giảng lại phải dựa vào nguyên nhân đã ghi"
+        );
+        Ok(
+            json!({"explanation_alt_vi": "Hãy nghĩ «から» như dấu «vì thế» đặt ngay sau lý do."})
+                .to_string(),
+        )
     });
     assert_eq!(drain(&db, &fake, t0() + Duration::days(5), 5).await, 1);
     let c = db.lock().unwrap();
     let b = grammar_content::brief(&c, kara).unwrap().unwrap();
     let orig = b.explanation_vi.unwrap();
-    assert_eq!((orig.value.as_str(), orig.origin.as_str()), ("Giải thích gốc của sếp.", "manual"));
+    assert_eq!(
+        (orig.value.as_str(), orig.origin.as_str()),
+        ("Giải thích gốc của sếp.", "manual")
+    );
     let alt = b.explanation_alt.unwrap();
     assert!(alt.value.contains("vì thế"));
     assert_eq!(alt.origin, "ai");
@@ -841,17 +1063,25 @@ async fn analysis_with_a_pattern_outside_the_store_is_rejected() {
         kara
     };
     let fake = ScriptedAi::new(|_| {
-        Ok(json!({"category": "confusable", "cause_vi": "x", "confused_pattern_id": 999999}).to_string())
+        Ok(
+            json!({"category": "confusable", "cause_vi": "x", "confused_pattern_id": 999999})
+                .to_string(),
+        )
     });
     let out = ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
     assert!(matches!(out, RunOutcome::Failed { .. }), "{out:?}");
-    let c = db.lock().unwrap();
-    assert_eq!(profile::error_count(&c, kara, "confusable").unwrap(), 0);
-    assert_eq!(mistake::count_by_status(&c, "pending").unwrap(), 1);
+    {
+        let c = db.lock().unwrap();
+        assert_eq!(profile::error_count(&c, kara, "confusable").unwrap(), 0);
+        assert_eq!(mistake::count_by_status(&c, "pending").unwrap(), 1);
+    }
     // Nhóm lỗi ngoài danh sách cố định cũng bị bỏ.
-    drop(c);
-    let fake = ScriptedAi::new(|_| Ok(json!({"category": "tự bịa", "cause_vi": "x", "confused_pattern_id": null}).to_string()));
-    let out = ai::run_once(&db, &fake, t0() + Duration::hours(1)).await.unwrap();
+    let fake = ScriptedAi::new(|_| {
+        Ok(json!({"category": "tự bịa", "cause_vi": "x", "confused_pattern_id": null}).to_string())
+    });
+    let out = ai::run_once(&db, &fake, t0() + Duration::hours(1))
+        .await
+        .unwrap();
     // Việc đang chờ thử lại (15 phút): tới lượt thì gọi và vẫn bị bỏ.
     assert!(matches!(out, Some(RunOutcome::Failed { .. })), "{out:?}");
 }
@@ -867,7 +1097,11 @@ async fn app_keeps_working_with_ai_off() {
         let c = db.lock().unwrap();
         // Bài do sếp tự thêm vẫn chấm được khi AI tắt.
         let row = stored(&c, kara, choice_json());
-        assert!(assessment::grade_exercise(&row, &Response::Choice("から".into())).unwrap().correct);
+        assert!(
+            assessment::grade_exercise(&row, &Response::Choice("から".into()))
+                .unwrap()
+                .correct
+        );
         ai::enqueue_grammar(&c, kara, t0(), false).unwrap();
     }
     let off = ScriptedAi::failing();
@@ -875,7 +1109,9 @@ async fn app_keeps_working_with_ai_off() {
     let c = db.lock().unwrap();
     // Việc AI lỗi thì chờ thử lại; mẫu, thẻ và bài đã có vẫn dùng được.
     assert!(grammar_content::brief(&c, kara).unwrap().is_some());
-    assert!(planner::schedule_grammar_item(&c, kara, "test", t0(), planner::local_day(t0())).unwrap());
+    assert!(
+        planner::schedule_grammar_item(&c, kara, "test", t0(), planner::local_day(t0())).unwrap()
+    );
     let card = memory::card_of(&c, kara, Skill::Usage).unwrap().unwrap();
     let ex = planner::exercise_for_on(&c, &card, planner::local_day(t0())).unwrap();
     assert!(ex.kind == "flip" || ex.exercise_id.is_some());
@@ -905,15 +1141,24 @@ fn quick_pack_includes_a_due_recheck_even_when_the_fsrs_card_is_not_due() {
     let later = t0() + Duration::days(1);
     let tomorrow = planner::local_day(later);
     assert!(
-        !memory::due_cards(&conn, later).unwrap().iter().any(|c| c.id == card),
+        !memory::due_cards(&conn, later)
+            .unwrap()
+            .iter()
+            .any(|c| c.id == card),
         "điều kiện của test: thẻ chưa đến hạn FSRS"
     );
     assert_eq!(recheck::due(&conn, tomorrow).unwrap().len(), 1);
 
     let pack = quick::build_pack(&mut conn, later, tomorrow).unwrap();
-    assert!(pack.cards.iter().any(|c| c.id == card), "gói 5 phút phải có câu kiểm tra lại");
+    assert!(
+        pack.cards.iter().any(|c| c.id == card),
+        "gói 5 phút phải có câu kiểm tra lại"
+    );
     let q = planner::review_queue(&mut conn, later, tomorrow, 50).unwrap();
-    assert!(q.cards.iter().any(|c| c.id == card), "Ôn tập cũng có (cùng quy tắc)");
+    assert!(
+        q.cards.iter().any(|c| c.id == card),
+        "Ôn tập cũng có (cùng quy tắc)"
+    );
 }
 
 #[tokio::test]
@@ -928,7 +1173,16 @@ async fn count_as_correct_retracts_the_ai_confusable_link_and_skips_the_pending_
         let choice = stored(&c, kara, choice_json());
         let (m, log, _) = wrong_answer(&mut c, kara, &choice, t0());
         let applied = mistake::apply_analysis(&c, m, &confusable_analysis(node), t0()).unwrap();
-        assert!(matches!(applied, Applied::Analyzed { confusable_linked: true, .. }), "{applied:?}");
+        assert!(
+            matches!(
+                applied,
+                Applied::Analyzed {
+                    confusable_linked: true,
+                    ..
+                }
+            ),
+            "{applied:?}"
+        );
         assert!(content::has_link(&c, kara, node, LINK_CONFUSABLE).unwrap());
         log
     };
@@ -957,11 +1211,16 @@ async fn count_as_correct_retracts_the_ai_confusable_link_and_skips_the_pending_
         .to_string()),
     });
     drain(&db, &fake, t0(), 10).await;
-    let c = db.lock().unwrap();
-    assert!(grammar_content::contrast_note(&c, kara, node).unwrap().is_none());
-    assert!(exercise::contrast_exercises(&c, kara, node).unwrap().is_empty());
-    assert!(!content::has_link(&c, kara, node, LINK_CONFUSABLE).unwrap());
-    drop(c);
+    {
+        let c = db.lock().unwrap();
+        assert!(grammar_content::contrast_note(&c, kara, node)
+            .unwrap()
+            .is_none());
+        assert!(exercise::contrast_exercises(&c, kara, node)
+            .unwrap()
+            .is_empty());
+        assert!(!content::has_link(&c, kara, node, LINK_CONFUSABLE).unwrap());
+    }
 
     // Sau đó sếp thật sự nhầm cùng cặp: việc đối chiếu đã bị bỏ qua lần trước phải xếp lại và soạn.
     {
@@ -969,13 +1228,27 @@ async fn count_as_correct_retracts_the_ai_confusable_link_and_skips_the_pending_
         let choice = stored(&c, kara, choice_json());
         let (m, _, _) = wrong_answer(&mut c, kara, &choice, t0() + Duration::hours(3));
         let applied =
-            mistake::apply_analysis(&c, m, &confusable_analysis(node), t0() + Duration::hours(3)).unwrap();
-        assert!(matches!(applied, Applied::Analyzed { confusable_linked: true, .. }), "{applied:?}");
+            mistake::apply_analysis(&c, m, &confusable_analysis(node), t0() + Duration::hours(3))
+                .unwrap();
+        assert!(
+            matches!(
+                applied,
+                Applied::Analyzed {
+                    confusable_linked: true,
+                    ..
+                }
+            ),
+            "{applied:?}"
+        );
     }
     drain(&db, &fake, t0() + Duration::hours(3), 10).await;
     let c = db.lock().unwrap();
-    assert!(grammar_content::contrast_note(&c, kara, node).unwrap().is_some());
-    assert!(!exercise::contrast_exercises(&c, kara, node).unwrap().is_empty());
+    assert!(grammar_content::contrast_note(&c, kara, node)
+        .unwrap()
+        .is_some());
+    assert!(!exercise::contrast_exercises(&c, kara, node)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -985,7 +1258,9 @@ fn count_as_correct_keeps_a_manual_confusable_link_or_one_backed_by_another_mist
     let choice = stored(&conn, kara, choice_json());
 
     // Sếp tự nối trước: lỗi bị sửa chấm oan không làm mất liên kết của sếp.
-    grammar_content::add_manual_link(&conn, kara, node, LINK_CONFUSABLE, &now_s()).unwrap().unwrap();
+    grammar_content::add_manual_link(&conn, kara, node, LINK_CONFUSABLE, &now_s())
+        .unwrap()
+        .unwrap();
     let (m, log, _) = wrong_answer(&mut conn, kara, &choice, t0());
     mistake::apply_analysis(&conn, m, &confusable_analysis(node), t0()).unwrap();
     mistake::count_as_correct(&conn, log, false, t0()).unwrap();
@@ -1001,7 +1276,13 @@ fn count_as_correct_keeps_the_ai_link_when_another_mistake_backs_it() {
     let (m1, log1, _) = wrong_answer(&mut conn, kara, &choice, t0());
     let (m2, _, _) = wrong_answer(&mut conn, kara, &choice, t0() + Duration::hours(1));
     mistake::apply_analysis(&conn, m1, &confusable_analysis(node), t0()).unwrap();
-    mistake::apply_analysis(&conn, m2, &confusable_analysis(node), t0() + Duration::hours(1)).unwrap();
+    mistake::apply_analysis(
+        &conn,
+        m2,
+        &confusable_analysis(node),
+        t0() + Duration::hours(1),
+    )
+    .unwrap();
     // Lượt đầu không còn là lượt mới nhất của thẻ nên không sửa được; kiểm trực tiếp phần thu hồi
     // bằng cách sửa lượt mới nhất (m2): m1 vẫn làm căn cứ.
     let log2: i64 = mistake::get(&conn, m2).unwrap().unwrap().log_id;
@@ -1023,13 +1304,24 @@ async fn regenerate_keeps_exercises_the_boss_saved_an_answer_for() {
         let choice = stored(&c, kara, choice_json());
         let (_, log, _) = wrong_answer(&mut c, kara, &cloze, t0());
         let res = mistake::count_as_correct(&c, log, true, t0()).unwrap();
-        assert!(matches!(res, CountOutcome::Done { saved_answer: true, .. }), "{res:?}");
+        assert!(
+            matches!(
+                res,
+                CountOutcome::Done {
+                    saved_answer: true,
+                    ..
+                }
+            ),
+            "{res:?}"
+        );
         (cloze.id, choice.id)
     };
     let fake = ScriptedAi::new(move |req| match req.kind.as_str() {
         KIND_GRAMMAR_ENRICH => Ok(enrich_reply(&[])),
         KIND_GRAMMAR_EXERCISES => Ok(exercises_reply()),
-        _ => Ok(json!({"category": "other", "cause_vi": "x", "confused_pattern_id": null}).to_string()),
+        _ => Ok(
+            json!({"category": "other", "cause_vi": "x", "confused_pattern_id": null}).to_string(),
+        ),
     });
     {
         let c = db.lock().unwrap();
@@ -1037,9 +1329,19 @@ async fn regenerate_keeps_exercises_the_boss_saved_an_answer_for() {
     }
     drain(&db, &fake, t0() + Duration::hours(1), 6).await;
     let c = db.lock().unwrap();
-    let ids: Vec<i64> = exercise::practice_exercises(&c, kara).unwrap().iter().map(|r| r.id).collect();
-    assert!(ids.contains(&cloze_id), "bài có đáp án sếp lưu phải được giữ: {ids:?}");
-    assert!(!ids.contains(&choice_id), "bài AI chưa có đáp án sếp lưu được thay bằng bài mới");
+    let ids: Vec<i64> = exercise::practice_exercises(&c, kara)
+        .unwrap()
+        .iter()
+        .map(|r| r.id)
+        .collect();
+    assert!(
+        ids.contains(&cloze_id),
+        "bài có đáp án sếp lưu phải được giữ: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&choice_id),
+        "bài AI chưa có đáp án sếp lưu được thay bằng bài mới"
+    );
     // Lần soạn mới cũng sinh lại đúng câu điền đó: chỉ còn một bản, là bản có đáp án đã lưu.
     let clozes = exercise::practice_exercises(&c, kara)
         .unwrap()
@@ -1050,11 +1352,18 @@ async fn regenerate_keeps_exercises_the_boss_saved_an_answer_for() {
     for r in exercise::practice_exercises(&c, kara).unwrap() {
         if r.payload.kind() == "cloze" {
             let g = assessment::grade_exercise(&r, &Response::Typed("まで".into())).unwrap();
-            assert!(g.correct, "đáp án sếp đã lưu phải đúng trên mọi câu đang hiển thị");
+            assert!(
+                g.correct,
+                "đáp án sếp đã lưu phải đúng trên mọi câu đang hiển thị"
+            );
         }
     }
     let kept = exercise::exercise(&c, cloze_id).unwrap().unwrap();
-    assert!(assessment::grade_exercise(&kept, &Response::Typed("まで".into())).unwrap().correct);
+    assert!(
+        assessment::grade_exercise(&kept, &Response::Typed("まで".into()))
+            .unwrap()
+            .correct
+    );
 }
 
 #[test]
@@ -1082,16 +1391,35 @@ fn prompt_key_follows_what_the_learner_sees() {
 #[test]
 fn a_removed_manual_link_is_not_added_back_by_ai() {
     let conn = imported();
-    let (kara, desu, node) = (gid(&conn, "〜から"), gid(&conn, "〜は〜です"), gid(&conn, "〜ので"));
-    grammar_content::add_manual_link(&conn, kara, desu, LINK_PREREQUISITE, &now_s()).unwrap().unwrap();
+    let (kara, desu, node) = (
+        gid(&conn, "〜から"),
+        gid(&conn, "〜は〜です"),
+        gid(&conn, "〜ので"),
+    );
+    grammar_content::add_manual_link(&conn, kara, desu, LINK_PREREQUISITE, &now_s())
+        .unwrap()
+        .unwrap();
     assert!(grammar_content::remove_link(&conn, kara, desu, LINK_PREREQUISITE, &now_s()).unwrap());
-    grammar_content::set_ai_prerequisites(&conn, kara, &[desu], &now_s()).unwrap().unwrap();
-    assert!(grammar_content::linked(&conn, kara, LINK_PREREQUISITE).unwrap().is_empty());
+    grammar_content::set_ai_prerequisites(&conn, kara, &[desu], &now_s())
+        .unwrap()
+        .unwrap();
+    assert!(grammar_content::linked(&conn, kara, LINK_PREREQUISITE)
+        .unwrap()
+        .is_empty());
 
-    grammar_content::add_manual_link(&conn, kara, node, LINK_CONFUSABLE, &now_s()).unwrap().unwrap();
+    grammar_content::add_manual_link(&conn, kara, node, LINK_CONFUSABLE, &now_s())
+        .unwrap()
+        .unwrap();
     assert!(grammar_content::remove_link(&conn, kara, node, LINK_CONFUSABLE, &now_s()).unwrap());
     assert!(!grammar_content::add_ai_confusable(&conn, kara, node, &now_s()).unwrap());
     // Sếp thêm lại thì được (bỏ dấu «đã gỡ»).
-    grammar_content::add_manual_link(&conn, kara, desu, LINK_PREREQUISITE, &now_s()).unwrap().unwrap();
-    assert_eq!(grammar_content::linked(&conn, kara, LINK_PREREQUISITE).unwrap().len(), 1);
+    grammar_content::add_manual_link(&conn, kara, desu, LINK_PREREQUISITE, &now_s())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        grammar_content::linked(&conn, kara, LINK_PREREQUISITE)
+            .unwrap()
+            .len(),
+        1
+    );
 }

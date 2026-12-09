@@ -364,7 +364,12 @@ async fn example_must_use_the_same_reading_as_the_word() {
             common::word(&c, "今日", "こんにち", 5, 21, "these days"),
         )
     };
-    let reply = Arc::new(Mutex::new(simple_reply("今日", "こんにち", "hôm nay", None)));
+    let reply = Arc::new(Mutex::new(simple_reply(
+        "今日",
+        "こんにち",
+        "hôm nay",
+        None,
+    )));
     let r = reply.clone();
     let fake = ScriptedAi::new(move |_| Ok(r.lock().unwrap().clone()));
     ai::enqueue_word(&db.lock().unwrap(), kyou, t0(), false).unwrap();

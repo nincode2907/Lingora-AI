@@ -309,7 +309,8 @@ pub struct ExerciseRow {
     pub extra_answers: Vec<String>,
 }
 
-const COLUMNS: &str = "id, item_id, purpose, contrast_with, origin, payload, retired_at IS NOT NULL";
+const COLUMNS: &str =
+    "id, item_id, purpose, contrast_with, origin, payload, retired_at IS NOT NULL";
 
 fn read_row(conn: &Connection, r: &rusqlite::Row<'_>) -> rusqlite::Result<ExerciseRow> {
     let id: i64 = r.get(0)?;
@@ -317,8 +318,8 @@ fn read_row(conn: &Connection, r: &rusqlite::Row<'_>) -> rusqlite::Result<Exerci
     let payload: Payload = serde_json::from_str(&text).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
     })?;
-    let extra_answers = extra_answers(conn, id)
-        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+    let extra_answers =
+        extra_answers(conn, id).map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
     Ok(ExerciseRow {
         id,
         item_id: r.get(1)?,
@@ -463,8 +464,9 @@ pub fn count_practice(conn: &Connection, item_id: i64) -> Result<i64> {
 }
 
 pub fn extra_answers(conn: &Connection, exercise_id: i64) -> Result<Vec<String>> {
-    let mut stmt = conn
-        .prepare_cached("SELECT answer FROM exercise_answer WHERE exercise_id = ?1 ORDER BY rowid")?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT answer FROM exercise_answer WHERE exercise_id = ?1 ORDER BY rowid",
+    )?;
     let rows = stmt.query_map([exercise_id], |r| r.get::<_, String>(0))?;
     let mut out = Vec::new();
     for row in rows {
@@ -699,7 +701,11 @@ mod tests {
             stem: "雨＿＿、行きません。".to_string(),
             hint_vi: "Vì mưa nên không đi.".to_string(),
             correct: "ので".to_string(),
-            distractors: vec!["ように".to_string(), "ために".to_string(), "のに".to_string()],
+            distractors: vec![
+                "ように".to_string(),
+                "ために".to_string(),
+                "のに".to_string(),
+            ],
         };
         assert!(validate_payload(&Payload::Choice(ok.clone())).is_ok());
         let mut dup = ok.clone();
@@ -737,7 +743,11 @@ mod tests {
         let mut o = OrderingPayload {
             hint_vi: "Tôi ăn cơm.".to_string(),
             sentence: "私はご飯を食べます。".to_string(),
-            pieces: vec!["私は".to_string(), "ご飯を".to_string(), "食べます。".to_string()],
+            pieces: vec![
+                "私は".to_string(),
+                "ご飯を".to_string(),
+                "食べます。".to_string(),
+            ],
             alt_orders: vec![vec![1, 0, 2]],
         };
         assert!(validate_payload(&Payload::Ordering(o.clone())).is_ok());

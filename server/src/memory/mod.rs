@@ -957,7 +957,13 @@ mod tests {
 
     #[test]
     fn skill_names_round_trip() {
-        for s in [Skill::Meaning, Skill::Reading, Skill::Recall, Skill::Kanji, Skill::Usage] {
+        for s in [
+            Skill::Meaning,
+            Skill::Reading,
+            Skill::Recall,
+            Skill::Kanji,
+            Skill::Usage,
+        ] {
             assert_eq!(Skill::parse(s.as_str()), Some(s));
         }
         assert_eq!(Skill::parse("grammar"), None);

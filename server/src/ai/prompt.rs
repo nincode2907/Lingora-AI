@@ -4,14 +4,13 @@
 use super::schema::{
     ContrastInput, DocExtractInput, DocItemInput, GrammarExercisesInput, GrammarInput, KanjiInput,
     MistakeInput, ReadingInput, ReexplainInput, TopicInput, WordInput, MAX_DOC_EXERCISES,
-    MAX_DOC_SENTENCE_CHARS, MAX_DOC_WORDS, MAX_EXAMPLES, MAX_EXPLANATION_CHARS,
-    MAX_MEANINGS_KANJI, MAX_MEANINGS_WORD, MAX_SENTENCE_CHARS, MIN_DOC_EXERCISES,
-    MIN_EXERCISE_KINDS,
+    MAX_DOC_SENTENCE_CHARS, MAX_DOC_WORDS, MAX_EXAMPLES, MAX_EXPLANATION_CHARS, MAX_MEANINGS_KANJI,
+    MAX_MEANINGS_WORD, MAX_SENTENCE_CHARS, MIN_DOC_EXERCISES, MIN_EXERCISE_KINDS,
 };
-use crate::content::reading::{MAX_PASSAGE_CHARS, MIN_PASSAGE_CHARS};
 use crate::assessment::CATEGORIES;
 use crate::content::exercise::BLANK;
 use crate::content::grammar::{Candidate, MAX_PREREQUISITES};
+use crate::content::reading::{MAX_PASSAGE_CHARS, MIN_PASSAGE_CHARS};
 use crate::content::topic::TOPICS;
 
 const RULES: &str = "Chỉ trả về đúng MỘT đối tượng JSON theo khuôn dưới đây, không thêm chữ nào \
@@ -480,7 +479,8 @@ pub fn reading_passage(input: &ReadingInput) -> String {
     let mut out = String::new();
     out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
     out.push_str(RULES);
-    let question_rule = "- 2 đến 3 câu hỏi đọc hiểu, mỗi câu đúng một đáp án dựa vào nội dung đoạn văn; \
+    let question_rule =
+        "- 2 đến 3 câu hỏi đọc hiểu, mỗi câu đúng một đáp án dựa vào nội dung đoạn văn; \
          câu hỏi viết bằng tiếng Nhật dễ (stem), hint_vi là bản dịch tiếng Việt của câu hỏi.\n";
     let question_schema = "{\"type\": \"choice\", \"stem\": \"câu hỏi\", \"hint_vi\": \"câu hỏi bằng tiếng Việt\", \"correct\": \"đáp án đúng\", \"distractors\": [\"đúng 3 phương án sai, khác nhau, khác đáp án đúng\"]}";
     if let Some(excerpt) = &input.excerpt {

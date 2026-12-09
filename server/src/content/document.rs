@@ -87,7 +87,10 @@ fn is_sentence_end(c: char) -> bool {
 
 /// Ngoặc đóng đi liền sau dấu kết thúc câu vẫn thuộc câu đó.
 fn is_closing(c: char) -> bool {
-    matches!(c, '」' | '』' | '）' | ')' | '】' | '”' | '’' | '"' | '〉' | '》')
+    matches!(
+        c,
+        '」' | '』' | '）' | ')' | '】' | '”' | '’' | '"' | '〉' | '》'
+    )
 }
 
 /// Ghép các dòng bị ngắt giữa câu (PDF dàn trang): dòng không kết thúc bằng dấu câu thì nối với dòng
@@ -575,8 +578,10 @@ pub fn target_item(conn: &Connection, c: &CandidateRow) -> Result<Option<i64>> {
 pub fn is_addable(c: &CandidateRow) -> bool {
     match c.kind.as_str() {
         CANDIDATE_WORD => {
-            matches!(c.dict_status.as_str(), STATUS_MATCH | STATUS_READING_MISMATCH)
-                && c.dict_written.is_some()
+            matches!(
+                c.dict_status.as_str(),
+                STATUS_MATCH | STATUS_READING_MISMATCH
+            ) && c.dict_written.is_some()
                 && c.dict_reading.is_some()
                 && c.dict_seq.is_some()
         }
@@ -718,14 +723,20 @@ mod tests {
     #[test]
     fn sentences_split_after_end_marks_and_closing_quotes() {
         let s = sentences("彼は「行く。」と言った。本当？はい！\n次の行");
-        assert_eq!(s, ["彼は「行く。」", "と言った。", "本当？", "はい！", "次の行"]);
+        assert_eq!(
+            s,
+            ["彼は「行く。」", "と言った。", "本当？", "はい！", "次の行"]
+        );
     }
 
     #[test]
     fn chunks_never_split_a_sentence_and_respect_the_limit() {
         let text = "あいうえお。かきくけこ。さしすせそ。たちつてと。";
         let out = chunk(text, 12);
-        assert_eq!(out, ["あいうえお。かきくけこ。", "さしすせそ。たちつてと。"]);
+        assert_eq!(
+            out,
+            ["あいうえお。かきくけこ。", "さしすせそ。たちつてと。"]
+        );
         for c in &out {
             assert!(c.chars().count() <= 12);
             assert!(c.ends_with('。'), "{c}");
@@ -741,7 +752,8 @@ mod tests {
 
     #[test]
     fn pdf_lines_wrapped_mid_sentence_are_joined() {
-        let raw = "これは長い文で\n途中で折り返されている。\n\n次の段落です。\nEnglish words\nhere.";
+        let raw =
+            "これは長い文で\n途中で折り返されている。\n\n次の段落です。\nEnglish words\nhere.";
         assert_eq!(
             join_wrapped_lines(raw),
             "これは長い文で途中で折り返されている。\n\n次の段落です。\nEnglish words here."

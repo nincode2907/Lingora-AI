@@ -608,7 +608,9 @@ fn check_explanation(text: &str, what: &str) -> Result<String, String> {
     let t = text.trim().to_string();
     let n = chars(&t);
     if n < MIN_EXPLANATION_CHARS {
-        return Err(format!("{what} quá ngắn (dưới {MIN_EXPLANATION_CHARS} ký tự)"));
+        return Err(format!(
+            "{what} quá ngắn (dưới {MIN_EXPLANATION_CHARS} ký tự)"
+        ));
     }
     if n > MAX_EXPLANATION_CHARS {
         return Err(format!("{what} dài quá {MAX_EXPLANATION_CHARS} ký tự"));
@@ -616,10 +618,18 @@ fn check_explanation(text: &str, what: &str) -> Result<String, String> {
     Ok(t)
 }
 
-pub fn validate_grammar_enrich(input: &GrammarInput, value: Value) -> Result<GrammarEnrichResult, String> {
+pub fn validate_grammar_enrich(
+    input: &GrammarInput,
+    value: Value,
+) -> Result<GrammarEnrichResult, String> {
     let raw: RawGrammarEnrich =
         serde_json::from_value(value).map_err(|e| format!("sai khuôn: {e}"))?;
-    let meanings_vi = clean_list(raw.meanings_vi, "meanings_vi", MAX_GRAMMAR_MEANINGS, MAX_MEANING_CHARS)?;
+    let meanings_vi = clean_list(
+        raw.meanings_vi,
+        "meanings_vi",
+        MAX_GRAMMAR_MEANINGS,
+        MAX_MEANING_CHARS,
+    )?;
     let explanation_vi = check_explanation(&raw.explanation_vi, "giải thích")?;
     let allowed: HashSet<i64> = input.candidates.iter().map(|c| c.id).collect();
     let mut seen = HashSet::new();
@@ -695,7 +705,10 @@ pub struct MistakeResult {
 pub fn validate_mistake(input: &MistakeInput, value: Value) -> Result<MistakeResult, String> {
     let raw: RawMistake = serde_json::from_value(value).map_err(|e| format!("sai khuôn: {e}"))?;
     if !crate::assessment::is_category(&raw.category) {
-        return Err(format!("nhóm lỗi «{}» không có trong danh sách cố định", raw.category));
+        return Err(format!(
+            "nhóm lỗi «{}» không có trong danh sách cố định",
+            raw.category
+        ));
     }
     let cause = raw.cause_vi.trim().to_string();
     if cause.is_empty() {
@@ -707,7 +720,9 @@ pub fn validate_mistake(input: &MistakeInput, value: Value) -> Result<MistakeRes
     let confusable = raw.category == crate::assessment::CATEGORY_CONFUSABLE;
     match (confusable, raw.confused_pattern_id) {
         (true, None) => {
-            return Err("nhóm «nhầm hai mẫu» phải kèm mẫu bị nhầm (confused_pattern_id)".to_string())
+            return Err(
+                "nhóm «nhầm hai mẫu» phải kèm mẫu bị nhầm (confused_pattern_id)".to_string(),
+            )
         }
         (false, Some(_)) => {
             return Err("chỉ nhóm «nhầm hai mẫu» mới có confused_pattern_id".to_string())
@@ -889,7 +904,10 @@ fn is_reading_text(s: &str) -> bool {
 /// Kiểm kết quả `doc_extract` v1. Sai khuôn (thiếu hay thừa trường, cách đọc không phải kana, mẫu
 /// ngoài danh sách ứng viên...) thì bỏ cả kết quả. Từ có `surface` không nằm nguyên văn trong đoạn
 /// thì bị loại riêng (ghi vào `dropped`), các từ khác vẫn giữ.
-pub fn validate_doc_extract(input: &DocExtractInput, value: Value) -> Result<DocExtractResult, String> {
+pub fn validate_doc_extract(
+    input: &DocExtractInput,
+    value: Value,
+) -> Result<DocExtractResult, String> {
     let raw: RawDocExtract =
         serde_json::from_value(value).map_err(|e| format!("sai khuôn doc_extract v1: {e}"))?;
     if raw.words.len() > MAX_DOC_WORDS {
@@ -909,7 +927,10 @@ pub fn validate_doc_extract(input: &DocExtractInput, value: Value) -> Result<Doc
             return Err(format!("từ {}: dài quá {MAX_DOC_TERM_CHARS} ký tự", i + 1));
         }
         if !is_reading_text(&reading) {
-            return Err(format!("từ «{written}»: cách đọc «{}» phải viết bằng kana", w.reading));
+            return Err(format!(
+                "từ «{written}»: cách đọc «{}» phải viết bằng kana",
+                w.reading
+            ));
         }
         if !input.text.contains(&surface) {
             dropped.push(surface);
@@ -941,7 +962,9 @@ pub fn validate_doc_extract(input: &DocExtractInput, value: Value) -> Result<Doc
     for p in raw.grammar_unlisted {
         let p = p.trim().to_string();
         if p.is_empty() || chars(&p) > MAX_DOC_TERM_CHARS {
-            return Err(format!("mẫu ngoài danh sách rỗng hoặc dài quá {MAX_DOC_TERM_CHARS} ký tự"));
+            return Err(format!(
+                "mẫu ngoài danh sách rỗng hoặc dài quá {MAX_DOC_TERM_CHARS} ký tự"
+            ));
         }
         if !listed.contains(p.as_str()) && !grammar_unlisted.contains(&p) {
             grammar_unlisted.push(p);
@@ -1195,7 +1218,9 @@ pub fn validate_reading(input: &ReadingInput, value: Value) -> Result<ReadingRes
         serde_json::from_value(value).map_err(|e| format!("sai khuôn reading_passage v1: {e}"))?;
     let title = raw.title.trim().to_string();
     if title.is_empty() || chars(&title) > MAX_READING_TITLE_CHARS {
-        return Err(format!("tên bài rỗng hoặc dài quá {MAX_READING_TITLE_CHARS} ký tự"));
+        return Err(format!(
+            "tên bài rỗng hoặc dài quá {MAX_READING_TITLE_CHARS} ký tự"
+        ));
     }
     let translation_vi = raw.translation_vi.trim().to_string();
     if translation_vi.is_empty() || chars(&translation_vi) > MAX_READING_TRANSLATION_CHARS {
@@ -1245,7 +1270,9 @@ pub fn validate_reading(input: &ReadingInput, value: Value) -> Result<ReadingRes
     };
     let n = raw.questions.len();
     if !(MIN_QUESTIONS..=MAX_QUESTIONS).contains(&n) {
-        return Err(format!("cần {MIN_QUESTIONS}–{MAX_QUESTIONS} câu hỏi, có {n}"));
+        return Err(format!(
+            "cần {MIN_QUESTIONS}–{MAX_QUESTIONS} câu hỏi, có {n}"
+        ));
     }
     let mut stems = HashSet::new();
     let mut questions = Vec::new();
@@ -1538,12 +1565,24 @@ mod tests {
     fn reading_item_appears_only_in_the_form_sent() {
         let iku = reading_item(1, "行く", "いく");
         assert!(item_appears("明日、学校に行く。", &iku));
-        assert!(!item_appears("学校に行って、友達に会いました。", &iku), "chỉ nhận nguyên dạng đã gửi");
+        assert!(
+            !item_appears("学校に行って、友達に会いました。", &iku),
+            "chỉ nhận nguyên dạng đã gửi"
+        );
         let kaeru = reading_item(2, "帰る", "かえる");
-        assert!(!item_appears("子どもを帰さない。", &kaeru), "帰す là động từ khác");
+        assert!(
+            !item_appears("子どもを帰さない。", &kaeru),
+            "帰す là động từ khác"
+        );
         let taberu = reading_item(3, "食べる", "たべる");
-        assert!(!item_appears("食事の時間です。", &taberu), "chỉ trùng chữ Hán 食");
-        assert!(item_appears("パンをたべる。", &taberu), "viết bằng cách đọc cũng tính");
+        assert!(
+            !item_appears("食事の時間です。", &taberu),
+            "chỉ trùng chữ Hán 食"
+        );
+        assert!(
+            item_appears("パンをたべる。", &taberu),
+            "viết bằng cách đọc cũng tính"
+        );
     }
 
     #[test]
@@ -1578,7 +1617,10 @@ mod tests {
         // Chỉ dùng 3/5 mục, và 食事 / 休日 chỉ trùng chữ Hán với 食べる / 休む: bị loại.
         let partial = "学生と先生は本を読みます。食事のあとは休日です。".repeat(8);
         let err = validate_reading(&input, reply(&partial)).unwrap_err();
-        assert!(err.contains("thiếu 2 trong 5") && err.contains("食べる") && err.contains("休む"), "{err}");
+        assert!(
+            err.contains("thiếu 2 trong 5") && err.contains("食べる") && err.contains("休む"),
+            "{err}"
+        );
         // Dùng đủ cả năm mục, đúng nguyên dạng đã gửi: nhận, ghi đủ năm id.
         let full = "学生と先生は本を読む。ご飯を食べる。少し休む。".repeat(7);
         let ok = validate_reading(&input, reply(&full)).unwrap();

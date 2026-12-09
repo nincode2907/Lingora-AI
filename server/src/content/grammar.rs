@@ -78,7 +78,9 @@ pub fn count_by_level(conn: &Connection) -> Result<Vec<(i64, i64)>> {
          WHERE lang = ?1 AND kind = 'grammar' AND retired_at IS NULL AND jlpt_level IS NOT NULL
          GROUP BY jlpt_level ORDER BY jlpt_level DESC",
     )?;
-    let rows = stmt.query_map([LANG_JA], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+    let rows = stmt.query_map([LANG_JA], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+    })?;
     let mut out = Vec::new();
     for row in rows {
         out.push(row?);
@@ -434,12 +436,20 @@ pub fn candidates_in_text(conn: &Connection, text: &str, cap: usize) -> Result<V
             .then(b.1.unwrap_or(0).cmp(&a.1.unwrap_or(0)))
             .then(a.2.cand.id.cmp(&b.2.cand.id))
     });
-    Ok(found.into_iter().take(cap).map(|(_, _, r)| r.cand).collect())
+    Ok(found
+        .into_iter()
+        .take(cap)
+        .map(|(_, _, r)| r.cand)
+        .collect())
 }
 
 /// Mẫu có thể là «cần biết trước» của `item_id`: cấp dễ hơn, hoặc cùng cấp nhưng đứng trước trong
 /// thứ tự học; gần mẫu này nhất trước, tối đa `cap`.
-pub fn prerequisite_candidates(conn: &Connection, item_id: i64, cap: usize) -> Result<Vec<Candidate>> {
+pub fn prerequisite_candidates(
+    conn: &Connection,
+    item_id: i64,
+    cap: usize,
+) -> Result<Vec<Candidate>> {
     let all = all_grammar(conn)?;
     let Some(me) = all.iter().find(|r| r.cand.id == item_id) else {
         return Ok(Vec::new());
@@ -462,8 +472,17 @@ pub fn prerequisite_candidates(conn: &Connection, item_id: i64, cap: usize) -> R
         })
         .collect();
     // Cấp gần nhất trước (cấp số nhỏ hơn = khó hơn, gần mẫu này hơn); cùng cấp thì mẫu đứng sát trước.
-    found.sort_by_key(|r| (r.cand.level.unwrap_or(0), std::cmp::Reverse(r.rank.unwrap_or(0))));
-    Ok(found.into_iter().take(cap).map(|r| r.cand.clone()).collect())
+    found.sort_by_key(|r| {
+        (
+            r.cand.level.unwrap_or(0),
+            std::cmp::Reverse(r.rank.unwrap_or(0)),
+        )
+    });
+    Ok(found
+        .into_iter()
+        .take(cap)
+        .map(|r| r.cand.clone())
+        .collect())
 }
 
 /// Mẫu có thể bị nhầm với `item_id`: ưu tiên mẫu hiện trong câu sếp trả lời (`given`), rồi mẫu đã
@@ -512,7 +531,11 @@ pub fn confusion_candidates(
         ));
     }
     found.sort_by_key(|f| (f.0, f.1, f.2, f.3, f.4.cand.id));
-    Ok(found.into_iter().take(cap).map(|f| f.4.cand.clone()).collect())
+    Ok(found
+        .into_iter()
+        .take(cap)
+        .map(|f| f.4.cand.clone())
+        .collect())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -615,8 +638,14 @@ mod tests {
         let a = g(&conn, "〜a", 5, 1);
         let b = g(&conn, "〜b", 5, 2);
         let c = g(&conn, "〜c", 4, 1);
-        assert_eq!(add_manual_link(&conn, b, a, LINK_PREREQUISITE, NOW).unwrap(), Ok(()));
-        assert_eq!(add_manual_link(&conn, c, b, LINK_PREREQUISITE, NOW).unwrap(), Ok(()));
+        assert_eq!(
+            add_manual_link(&conn, b, a, LINK_PREREQUISITE, NOW).unwrap(),
+            Ok(())
+        );
+        assert_eq!(
+            add_manual_link(&conn, c, b, LINK_PREREQUISITE, NOW).unwrap(),
+            Ok(())
+        );
         assert_eq!(
             add_manual_link(&conn, a, c, LINK_PREREQUISITE, NOW).unwrap(),
             Err(LinkError::Cycle)
@@ -634,14 +663,28 @@ mod tests {
         let b = g(&conn, "〜b", 5, 2);
         let c = g(&conn, "〜c", 5, 3);
         let target = g(&conn, "〜t", 4, 1);
-        add_manual_link(&conn, target, a, LINK_PREREQUISITE, NOW).unwrap().unwrap();
-        set_ai_prerequisites(&conn, target, &[b], NOW).unwrap().unwrap();
-        let ids: Vec<i64> = linked(&conn, target, LINK_PREREQUISITE).unwrap().iter().map(|l| l.id).collect();
+        add_manual_link(&conn, target, a, LINK_PREREQUISITE, NOW)
+            .unwrap()
+            .unwrap();
+        set_ai_prerequisites(&conn, target, &[b], NOW)
+            .unwrap()
+            .unwrap();
+        let ids: Vec<i64> = linked(&conn, target, LINK_PREREQUISITE)
+            .unwrap()
+            .iter()
+            .map(|l| l.id)
+            .collect();
         assert_eq!(ids.len(), 2);
         // Sếp gỡ liên kết AI: soạn lại với [b, c] chỉ thêm c.
         assert!(remove_link(&conn, target, b, LINK_PREREQUISITE, NOW).unwrap());
-        set_ai_prerequisites(&conn, target, &[b, c], NOW).unwrap().unwrap();
-        let ids: Vec<i64> = linked(&conn, target, LINK_PREREQUISITE).unwrap().iter().map(|l| l.id).collect();
+        set_ai_prerequisites(&conn, target, &[b, c], NOW)
+            .unwrap()
+            .unwrap();
+        let ids: Vec<i64> = linked(&conn, target, LINK_PREREQUISITE)
+            .unwrap()
+            .iter()
+            .map(|l| l.id)
+            .collect();
         assert!(ids.contains(&a), "liên kết sếp thêm phải còn");
         assert!(ids.contains(&c));
         assert!(!ids.contains(&b), "liên kết sếp đã gỡ không được thêm lại");
@@ -652,7 +695,9 @@ mod tests {
         let conn = db::open_in_memory().unwrap();
         let a = g(&conn, "〜a", 5, 1);
         let b = g(&conn, "〜b", 4, 1);
-        add_manual_link(&conn, a, b, LINK_PREREQUISITE, NOW).unwrap().unwrap();
+        add_manual_link(&conn, a, b, LINK_PREREQUISITE, NOW)
+            .unwrap()
+            .unwrap();
         assert!(set_ai_prerequisites(&conn, b, &[a], NOW).unwrap().is_err());
         assert!(set_ai_prerequisites(&conn, b, &[b], NOW).unwrap().is_err());
         assert!(linked(&conn, b, LINK_PREREQUISITE).unwrap().is_empty());
@@ -668,8 +713,13 @@ mod tests {
         assert_eq!(linked(&conn, b, LINK_CONFUSABLE).unwrap().len(), 1);
         assert!(remove_link(&conn, a, b, LINK_CONFUSABLE, NOW).unwrap());
         assert!(linked(&conn, b, LINK_CONFUSABLE).unwrap().is_empty());
-        assert!(!add_ai_confusable(&conn, a, b, NOW).unwrap(), "đã gỡ thì AI không nối lại");
-        add_manual_link(&conn, a, b, LINK_CONFUSABLE, NOW).unwrap().unwrap();
+        assert!(
+            !add_ai_confusable(&conn, a, b, NOW).unwrap(),
+            "đã gỡ thì AI không nối lại"
+        );
+        add_manual_link(&conn, a, b, LINK_CONFUSABLE, NOW)
+            .unwrap()
+            .unwrap();
         assert_eq!(linked(&conn, b, LINK_CONFUSABLE).unwrap().len(), 1);
     }
 
