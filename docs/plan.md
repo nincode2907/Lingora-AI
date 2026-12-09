@@ -26,10 +26,10 @@ Xong khi: Sếp chọn một cấp độ hoặc chủ đề, app lấy từ tron
 
 Xong khi: Một bài ngữ pháp có giải thích tiếng Việt (sửa tay được), có danh sách mẫu cần biết trước và ít nhất 3 dạng bài khác nhau do AI sinh, hiển thị đúng trên điện thoại và chấm được ngay không chờ AI; câu điền chỗ trống nhận cả đáp án đúng khác đáp án mẫu, lượt bị chấm sai oan sửa lại được bằng nút «tính là đúng». Mỗi câu sai được ghi kèm nhóm lỗi và nguyên nhân; nhầm giữa hai mẫu thì hai mẫu được nối «dễ nhầm», có bài đối chiếu và một câu kiểm tra lại ở buổi sau.
 
-- [ ] Nạp danh sách mẫu ngữ pháp theo cấp JLPT, kèm liên kết «cần biết trước» do AI đề xuất và sếp sửa được
-- [ ] Bộ dạng bài cố định (chọn đáp án, điền chỗ trống, ghép cặp, sắp xếp câu) và giao diện tự dựng theo từng dạng; câu có gợi ý tiếng Việt, lưu nhiều đáp án hợp lệ, có nút «tính là đúng»
-- [ ] Mẫu ngữ pháp vào lịch ôn ngắt quãng, sửa tay được giải thích
-- [ ] Học từ lỗi sai: AI phân tích nguyên nhân ở nền, ghi nhóm lỗi vào hồ sơ, nối hai mục dễ nhầm, sinh bài đối chiếu và hẹn câu kiểm tra lại; sai cùng nhóm lỗi 3 lần thì AI giảng lại theo cách khác
+- [x] Nạp danh sách mẫu ngữ pháp theo cấp JLPT, kèm liên kết «cần biết trước» do AI đề xuất và sếp sửa được
+- [x] Bộ dạng bài cố định (chọn đáp án, điền chỗ trống, ghép cặp, sắp xếp câu) và giao diện tự dựng theo từng dạng; câu có gợi ý tiếng Việt, lưu nhiều đáp án hợp lệ, có nút «tính là đúng»
+- [x] Mẫu ngữ pháp vào lịch ôn ngắt quãng, sửa tay được giải thích
+- [x] Học từ lỗi sai: AI phân tích nguyên nhân ở nền, ghi nhóm lỗi vào hồ sơ, nối hai mục dễ nhầm, sinh bài đối chiếu và hẹn câu kiểm tra lại; sai cùng nhóm lỗi 3 lần thì AI giảng lại theo cách khác
 - [ ] Sếp làm thử các dạng bài, thử cả đáp án đúng khác đáp án mẫu và cố ý nhầm hai mẫu để xem bài đối chiếu _(sếp dùng thử)_
 
 ## Mốc 4 · Nhập tài liệu của sếp và đọc hiểu cơ bản
