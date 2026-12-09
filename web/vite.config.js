@@ -98,11 +98,12 @@ export default defineConfig({
   plugins: [svelte(), lingoraBrand()],
   server: {
     // 16201: cổng dev của giao diện (trong khối 16200–16299), gọi API ở 16200.
+    // Bản xem thử (scripts/preview.sh) đổi cổng bằng `--port` và trỏ API qua LINGORA_API_PORT.
     host: '127.0.0.1',
     port: 16201,
     strictPort: true,
     fs: { allow: [repoRoot] },
-    proxy: { '/api': 'http://127.0.0.1:16200' },
+    proxy: { '/api': `http://127.0.0.1:${process.env.LINGORA_API_PORT || 16200}` },
   },
   build: {
     outDir: 'dist',

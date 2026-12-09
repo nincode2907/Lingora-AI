@@ -77,6 +77,7 @@ Tên và logo đã chốt (ticket #35). Giao diện lấy chữ từ `assets/bra
 
 - Máy chủ (trong `server/`): `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked`. Test dùng SQLite trong bộ nhớ và dữ liệu mẫu ở `server/tests/fixtures/`, không cần mạng.
 - Giao diện (trong `web/`): `npm ci && npm test && npm run build` (`npm test` chạy `node --test`, không cần gói thêm). Chạy dev: `npm run dev` (cổng 16201, gọi API ở 16200).
+- Xem giao diện của cây mã hiện tại: `sh scripts/preview.sh` dựng bản xem thử (máy chủ trong container Rust, giao diện `vite dev`, dữ liệu là bản sao của `data/lingora.db`, cổng mặc định 16280/16281). My Lab chụp các màn trong `scripts/screens.json` ở khung điện thoại và máy tính; thêm màn mới vào đó.
 - Cả app: `docker compose up --build`. Chạy máy chủ ngoài Docker: `sh scripts/fetch-sources.sh data/sources` một lần, rồi `cd server && DATA_DIR=../data cargo run`.
 - Một việc xong khi: đạt tiêu chí «Xong khi» của mốc, có test cho phần luật và phép tính (lịch ôn, chấm bài, tính điểm lộ trình, chuỗi ngày), chạy được bằng `docker compose up`, và đã thử trên khung nhìn điện thoại.
 
