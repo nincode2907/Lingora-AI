@@ -242,6 +242,19 @@ fn knowing_a_kanji_never_asks_to_relearn_its_parts() {
     assert!(planner::practice_kanji(&conn, s.k_ki, t0(), day()).unwrap());
 }
 
+/// Sếp bỏ chữ 休: thành phần 木 của nó không còn được xem là đã biết, nên từ 木 vẫn mở thẻ kanji.
+#[test]
+fn dropped_kanji_no_longer_counts_as_known_parts() {
+    let conn = db::open_in_memory().unwrap();
+    let s = seed(&conn);
+    let ki = common::word(&conn, "木", "き", 5, 9, "tree");
+    planner::practice_kanji(&conn, s.k_yasumu, t0(), day()).unwrap();
+    profile::set_state(&conn, s.k_yasumu, profile::ItemState::Dropped, t0()).unwrap();
+    profile::start_learning(&conn, ki, t0()).unwrap();
+    let opened = planner::top_up_kanji(&conn, t0(), day()).unwrap();
+    assert!(opened.contains(&s.k_ki), "{opened:?}");
+}
+
 #[test]
 fn suggestions_rank_by_shared_components() {
     let conn = db::open_in_memory().unwrap();
@@ -422,6 +435,47 @@ fn quick_pack_takes_most_urgent_due_cards_and_at_most_one_new_item() {
     assert!(new_items.len() <= 1, "{new_items:?}");
     // Từ của bài không tính vào giới hạn ngày.
     assert_eq!(planner::picked_on(&conn, day()).unwrap(), 0);
+}
+
+/// Thẻ «nhìn nghĩa nhớ từ» vừa mở của từ đã học vẫn vào gói (không chiếm suất mục mới), và tổng kết
+/// buổi không đếm từ đó là mục mới.
+#[test]
+fn quick_pack_keeps_unlocked_recall_cards_without_using_the_new_item_slot() {
+    let mut conn = db::open_in_memory().unwrap();
+    let s = seed(&conn);
+    let mut at = t0();
+    for w in [s.gakusei, s.sensei] {
+        profile::start_learning(&conn, w, t0()).unwrap();
+        for sk in planner::WORD_SKILLS {
+            let c = memory::ensure_card(&conn, w, sk, t0()).unwrap();
+            at = grow(&mut conn, c, at, memory::SOLID_DAYS);
+        }
+    }
+    let pack = quick::build_pack(&mut conn, at, day()).unwrap();
+    let recall: Vec<i64> = [s.gakusei, s.sensei]
+        .iter()
+        .map(|w| {
+            memory::card_of(&conn, *w, Skill::Recall)
+                .unwrap()
+                .expect("thẻ recall đã mở")
+                .id
+        })
+        .collect();
+    let ids: Vec<i64> = pack.cards.iter().map(|c| c.id).collect();
+    for r in &recall {
+        assert!(ids.contains(r), "thẻ recall đến hạn phải vào gói: {ids:?}");
+    }
+    assert!(
+        pack.new_item.is_none_or(|i| i != s.gakusei && i != s.sensei),
+        "từ đã học không phải mục mới: {:?}",
+        pack.new_item
+    );
+
+    let sid = motivation::start_session(&conn, 10, &recall, at, day()).unwrap();
+    answer_in(&mut conn, recall[0], Grade::Good, at, sid);
+    let sum = motivation::summary(&conn, sid).unwrap().unwrap();
+    assert_eq!(sum.cards_reviewed, 1);
+    assert_eq!(sum.new_items, 0, "từ đã ôn từ trước không phải mục mới");
 }
 
 /// Bài vừa thêm vào lịch: thẻ mới của nhiều từ cùng đến hạn, nhưng gói chỉ có một mục mới.

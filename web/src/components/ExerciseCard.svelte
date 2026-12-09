@@ -8,6 +8,7 @@
   import FlipCard from './FlipCard.svelte';
   import ChoiceCard from './ChoiceCard.svelte';
   import KanaInput from './KanaInput.svelte';
+  import EditableField from './EditableField.svelte';
 
   let { view, session, allowItemActions = true } = $props();
 
@@ -32,7 +33,8 @@
 
   function onKey(e) {
     if (!card || view.busy || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    if (view.feedback && (e.key === 'Enter' || e.key === ' ')) {
+    // Nút đang focus (như «Sửa») tự xử lý Enter và phím cách.
+    if (view.feedback && (e.key === 'Enter' || e.key === ' ') && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
       session.next();
       return;
@@ -66,6 +68,22 @@
     {/if}
   {/key}
 
+  <!-- Sau khi trả lời, nghĩa sai thì sửa ngay tại đây (trước đó đáp án vẫn được giữ kín). -->
+  {#if type !== 'flip' && view.feedback && card.word}
+    <div class="edit-meaning">
+      <EditableField
+        itemId={card.word.id}
+        field="meanings_vi"
+        label="Nghĩa tiếng Việt"
+        list
+        value={card.word.meanings_vi?.value ?? []}
+        origin={card.word.meanings_vi?.origin ?? ''}
+        placeholder="Chưa có"
+        onsaved={(v) => session.updateMeaning(card.item_id, v)}
+      />
+    </div>
+  {/if}
+
   <div class="actions">
     {#if type === 'flip'}
       {#if view.flipped}
@@ -94,6 +112,9 @@
 {/if}
 
 <style>
+  .edit-meaning {
+    margin-top: 12px;
+  }
   .actions {
     margin-top: 14px;
     display: grid;

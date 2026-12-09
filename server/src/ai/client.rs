@@ -187,7 +187,7 @@ fn dechunk(mut body: &[u8]) -> Result<Vec<u8>> {
         let size_str = String::from_utf8_lossy(&body[..line_end]).to_string();
         let size_str = size_str.split(';').next().unwrap_or("").trim().to_string();
         let size = usize::from_str_radix(&size_str, 16)
-            .map_err(|_| anyhow!("cỡ khối chunked hỏng: {size_str}"))?;
+            .map_err(|_| anyhow!("cỡ khối chunked không phải số hex"))?;
         body = &body[line_end + 2..];
         if size == 0 {
             break;

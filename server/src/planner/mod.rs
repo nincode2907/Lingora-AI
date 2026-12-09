@@ -459,10 +459,14 @@ fn learning_words(conn: &Connection) -> Result<Vec<i64>> {
     Ok(out)
 }
 
-/// Thành phần của các chữ đã có thẻ kanji (biết 休 thì có 亻 và 木).
+/// Thành phần của các chữ đã có thẻ kanji (biết 休 thì có 亻 và 木). Chữ đã bỏ không tính: thẻ của
+/// nó không còn được ôn nên không làm thành phần của nó thành «đã biết».
 fn known_parts(conn: &Connection, carded: &HashSet<i64>) -> Result<HashSet<String>> {
     let mut out = HashSet::new();
     for k in carded {
+        if profile::state_of(conn, *k)? == Some(profile::ItemState::Dropped) {
+            continue;
+        }
         out.extend(content::component_keys(conn, *k)?);
     }
     Ok(out)
@@ -670,7 +674,8 @@ impl Exercise {
 /// - lần đầu gặp thẻ (chưa trả lời lần nào): thẻ lật, để thấy đủ nghĩa và cách đọc;
 /// - «hiểu nghĩa»: «chọn nghĩa» khi từ có nghĩa tiếng Việt đã lưu và đủ 3 phương án nhiễu (nghĩa
 ///   tiếng Việt đã lưu của từ khác); không đủ thì thẻ lật;
-/// - «đọc được»: «gõ cách đọc bằng kana» khi từ có chữ Hán; từ chỉ có kana thì thẻ lật (đọc to);
+/// - «đọc được»: «gõ cách đọc bằng kana» khi từ có chữ Hán và nghĩa hiện ra đủ phân biệt với từ cùng
+///   chữ viết khác cách đọc; từ chỉ có kana hoặc gợi ý trùng thì thẻ lật;
 /// - «nhìn nghĩa nhớ từ» và kanji: thẻ lật.
 pub fn exercise_for(conn: &Connection, card: &CardRow) -> Result<Exercise> {
     if card.reps == 0 {
@@ -704,8 +709,10 @@ pub fn exercise_for(conn: &Connection, card: &CardRow) -> Result<Exercise> {
             })
         }
         Some(Skill::Reading) => {
-            let has_kanji = content::word_view(conn, card.item_id)?.is_some_and(|w| w.has_kanji());
-            Ok(if has_kanji {
+            let Some(w) = content::word_view(conn, card.item_id)? else {
+                return Ok(Exercise::flip());
+            };
+            Ok(if w.has_kanji() && !reading_hint_ambiguous(conn, &w)? {
                 Exercise {
                     kind: assessment::EXERCISE_KANA_INPUT,
                     options: Vec::new(),
@@ -716,6 +723,34 @@ pub fn exercise_for(conn: &Connection, card: &CardRow) -> Result<Exercise> {
         }
         _ => Ok(Exercise::flip()),
     }
+}
+
+/// Số nghĩa giao diện hiện làm gợi ý cho câu «gõ cách đọc» (khớp `KanaInput.svelte`).
+const KANA_HINT_MEANINGS: usize = 2;
+
+/// Gợi ý nghĩa của câu «gõ cách đọc» có chưa đủ phân biệt từ này với từ cùng chữ viết khác cách
+/// đọc không: không có nghĩa nào để hiện, hoặc một từ cùng chữ viết hiện trùng một nghĩa.
+fn reading_hint_ambiguous(conn: &Connection, w: &content::WordView) -> Result<bool> {
+    let shown = |w: &content::WordView| -> Vec<String> {
+        w.display_meanings()
+            .iter()
+            .take(KANA_HINT_MEANINGS)
+            .cloned()
+            .collect()
+    };
+    let mine = shown(w);
+    for (id, _) in content::words_by_written(conn, LANG_JA, &w.written)? {
+        if id == w.id {
+            continue;
+        }
+        let Some(other) = content::word_view(conn, id)? else {
+            continue;
+        };
+        if mine.is_empty() || shown(&other).iter().any(|m| mine.contains(m)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Giữ thứ tự nhưng tránh hai phần tử cùng khoá đứng liền nhau khi còn phần tử khác để chen vào.

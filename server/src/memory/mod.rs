@@ -389,14 +389,28 @@ pub struct SessionLog {
     pub card_id: i64,
     pub item_id: i64,
     pub rating: i64,
-    pub state_before: String,
+    /// Đây là lượt đầu tiên của cả mục (chưa thẻ nào của mục từng được ôn), không phải của riêng thẻ.
+    pub first_of_item: bool,
     pub response_ms: i64,
+}
+
+/// Mục đã có lượt ôn nào (của bất kỳ thẻ nào) chưa. Thẻ mới mở của mục đã ôn (như «nhìn nghĩa nhớ
+/// từ») không làm mục thành «mới».
+pub fn item_reviewed(conn: &Connection, item_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM review_log l JOIN review_card c ON c.id = l.card_id
+                        WHERE c.item_id = ?1)",
+        [item_id],
+        |r| r.get(0),
+    )?)
 }
 
 /// Mọi lượt trả lời ghi trong một buổi học, theo thứ tự ghi.
 pub fn logs_of_session(conn: &Connection, session_id: i64) -> Result<Vec<SessionLog>> {
     let mut stmt = conn.prepare(
-        "SELECT l.card_id, c.item_id, l.rating, l.state_before, l.response_ms
+        "SELECT l.card_id, c.item_id, l.rating, l.response_ms,
+                NOT EXISTS (SELECT 1 FROM review_log l2 JOIN review_card c2 ON c2.id = l2.card_id
+                            WHERE c2.item_id = c.item_id AND l2.id < l.id)
          FROM review_log l JOIN review_card c ON c.id = l.card_id
          WHERE l.session_id = ?1 ORDER BY l.id",
     )?;
@@ -405,8 +419,8 @@ pub fn logs_of_session(conn: &Connection, session_id: i64) -> Result<Vec<Session
             card_id: r.get(0)?,
             item_id: r.get(1)?,
             rating: r.get(2)?,
-            state_before: r.get(3)?,
-            response_ms: r.get(4)?,
+            response_ms: r.get(3)?,
+            first_of_item: r.get(4)?,
         })
     })?;
     let mut out = Vec::new();

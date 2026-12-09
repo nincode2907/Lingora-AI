@@ -81,14 +81,17 @@ export class ReviewSession {
 
   /**
    * Sếp vừa sửa nghĩa tiếng Việt của một từ ngay trên thẻ: mọi thẻ của từ đó trong phiên hiện nghĩa
-   * mới. Không bắt đầu lại thẻ đang hiện (vẫn lật, mốc giờ giữ nguyên).
+   * mới. Không bắt đầu lại thẻ đang hiện (vẫn lật, mốc giờ giữ nguyên). Câu «chọn nghĩa» sắp tới
+   * của từ đó có phương án dựng từ nghĩa cũ, nên chuyển sang thẻ lật (máy chủ chấm theo nghĩa mới).
    */
   updateMeaning(itemId, value) {
-    this.cards = this.cards.map((c) =>
-      c.item_id === itemId && c.word
-        ? { ...c, word: { ...c.word, meanings_vi: { value, origin: 'manual' } } }
-        : c,
-    );
+    const current = this.current;
+    this.cards = this.cards.map((c) => {
+      if (c.item_id !== itemId || !c.word) return c;
+      const next = { ...c, word: { ...c.word, meanings_vi: { value, origin: 'manual' } } };
+      if (c !== current && exerciseType(c) === EXERCISE_CHOICE) delete next.exercise;
+      return next;
+    });
     this.changed();
   }
 

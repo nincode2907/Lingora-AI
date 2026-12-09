@@ -89,7 +89,7 @@ pub struct SessionSummary {
     pub answers: usize,
     /// Số lượt «Được» hoặc «Dễ» (câu chấm tự động: trả lời đúng).
     pub good_answers: usize,
-    /// Số mục lần đầu được ôn trong buổi (thẻ đang ở trạng thái «mới» lúc trả lời).
+    /// Số mục lần đầu được ôn trong buổi (chưa thẻ nào của mục từng được ôn trước lượt đó).
     pub new_items: usize,
     /// Thời gian học, mỗi câu tính tối đa 60 giây.
     pub seconds: i64,
@@ -125,7 +125,7 @@ pub fn summary(conn: &Connection, id: i64) -> Result<Option<SessionSummary>> {
     let cards: HashSet<i64> = logs.iter().map(|l| l.card_id).collect();
     let new_items: HashSet<i64> = logs
         .iter()
-        .filter(|l| l.state_before == "new")
+        .filter(|l| l.first_of_item)
         .map(|l| l.item_id)
         .collect();
     let ms: i64 = logs

@@ -1,7 +1,7 @@
 // Kiểm logic lượt ôn (chạy: `npm test` trong web/). Dùng `node:test` có sẵn, không cần gói thêm.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ReviewSession } from './review-session.js';
+import { ReviewSession, exerciseType } from './review-session.js';
 
 function card(cardId, itemId, skill = 'meaning') {
   return { card_id: cardId, item_id: itemId, skill, word: { written: `w${itemId}`, reading: `r${itemId}` } };
@@ -172,4 +172,22 @@ test('sửa nghĩa ngay trên thẻ: mọi thẻ của từ hiện nghĩa mới,
   assert.deepEqual(s.cards[0].word.meanings_vi, { value: ['hôm nay'], origin: 'manual' });
   assert.deepEqual(s.cards[2].word.meanings_vi, { value: ['hôm nay'], origin: 'manual' });
   assert.equal(s.cards[1].word.meanings_vi, undefined);
+});
+
+test('sửa nghĩa: câu «chọn nghĩa» sắp tới của từ đó chuyển sang thẻ lật, câu đang hiện giữ nguyên', async () => {
+  const c = clock();
+  const choice = (id, item) => ({
+    ...card(id, item),
+    exercise: { type: 'choice', options: ['a', 'b', 'c', 'd'] },
+  });
+  const api = fakeApi({ queues: [{ cards: [choice(1, 10), choice(2, 10), choice(3, 20)], next_due: null }] });
+  const s = new ReviewSession({ api, now: c.now, perf: c.perf });
+  await s.load();
+
+  s.updateMeaning(10, ['hôm nay']);
+
+  assert.equal(s.cards[0].exercise.type, 'choice', 'câu đang hiện (đã trả lời) giữ nguyên');
+  assert.equal(exerciseType(s.cards[1]), 'flip');
+  assert.equal(s.cards[1].exercise, undefined);
+  assert.equal(s.cards[2].exercise.type, 'choice', 'từ khác không đổi');
 });

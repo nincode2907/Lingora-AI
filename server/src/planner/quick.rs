@@ -73,7 +73,7 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     let ms_per_card = seconds_per_card_ms(&recent);
     let target = target_size(&recent);
     let hidden = excluded_items(conn)?;
-    // Cả gói có tối đa một mục mới (mục có thẻ chưa ôn lần nào), kể cả khi thẻ mới đã đến hạn sẵn
+    // Cả gói có tối đa một mục mới (mục chưa có thẻ nào từng được ôn), kể cả khi thẻ mới đã đến hạn sẵn
     // (ví dụ vừa thêm bài vào lịch). Thẻ mới của mục khác để dành cho lượt ôn thường.
     let mut new_item = None;
     let mut cards: Vec<CardRow> = Vec::new();
@@ -84,7 +84,8 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
         if hidden.contains(&c.item_id) {
             continue;
         }
-        if c.state == "new" {
+        // «Mới» tính theo cả mục: thẻ vừa mở của từ đã học (nhìn nghĩa nhớ từ) không chiếm suất.
+        if c.state == "new" && !memory::item_reviewed(conn, c.item_id)? {
             match new_item {
                 None => new_item = Some(c.item_id),
                 Some(id) if id != c.item_id => continue,
