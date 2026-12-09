@@ -242,3 +242,7 @@ Máy làm ticket không có Rust toolchain, Docker lẫn trình duyệt: mã Rus
 ### Chưa làm ở mốc này
 
 Đọc chữ trong ảnh (OCR), ảnh, đường link web, bộ tách từ hình thái học, ưu tiên mục của tài liệu trong lộ trình (để Mốc 5).
+
+### Chưa kiểm được ở ticket #33
+
+Máy làm ticket không có Rust toolchain: mã Rust và migration `0008` (dựng lại `knowledge_item`) chưa biên dịch, `cargo test` chưa chạy; chỉ `node --test` cho phần giao diện (29 test qua). Chưa đo thời gian nạp lại với `IMPORTER_REVISION` 3; `pdftotext` chưa thử với PDF thật (và chưa có trong ảnh Docker); chất lượng rút từ của AI (G1) chỉ biết khi sếp dùng thử.

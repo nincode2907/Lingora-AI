@@ -430,6 +430,104 @@ async fn accepting_creates_cards_outside_daily_limit_and_queues_document_enrichm
     assert!(examples.iter().any(|e| e.text == "学生は本を読みます。"), "{examples:?}");
 }
 
+/// Kết quả `doc_item_enrich` sai khuôn thì bỏ cả kết quả (không ghi gì); nghĩa sếp sửa tay không bị
+/// việc soạn theo tài liệu ghi đè dù kết quả đúng khuôn.
+#[tokio::test]
+async fn bad_document_enrichment_writes_nothing_and_manual_meaning_wins() {
+    let conn = imported();
+    let doc = create(&conn, &fixture("sample.txt"));
+    ai::enqueue_document(&conn, doc, t0()).unwrap();
+    let ai_fake = fake(&conn);
+    let db = Arc::new(Mutex::new(conn));
+    ai::run_once(&db, &ai_fake, t0()).await.unwrap().unwrap();
+
+    let (gakusei, kara) = {
+        let mut c = db.lock().unwrap();
+        let day = planner::local_day(t0());
+        let ids = cands_by_surface(&c, doc, &["学生", "から"]);
+        accept_document_candidates(&mut c, doc, &ids, t0(), day)
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let gakusei = word_id(&c, "学生", "がくせい").unwrap();
+        content::set_manual_field(&c, gakusei, content::FIELD_MEANINGS_VI, r#"["học sinh (sếp sửa)"]"#, &now_s())
+            .unwrap();
+        (gakusei, grammar_id(&c, "〜から"))
+    };
+
+    // Từ: câu ví dụ hợp khuôn nhưng không phải câu nguyên văn của tài liệu.
+    let not_verbatim = json!({
+        "meanings_vi": ["học sinh (theo tài liệu)"],
+        "examples": [{
+            "ja": "学生は水を飲みます。",
+            "reading": "がくせいはみずをのみます。",
+            "vi": "Học sinh uống nước.",
+            "tokens": [
+                {"surface": "学生", "base": "学生", "reading": "がくせい", "kind": "content"},
+                {"surface": "は", "base": "は", "reading": "は", "kind": "function"},
+                {"surface": "水", "base": "水", "reading": "みず", "kind": "content"},
+                {"surface": "を", "base": "を", "reading": "を", "kind": "function"},
+                {"surface": "飲みます", "base": "飲む", "reading": "のむ", "kind": "content"},
+                {"surface": "。", "base": "。", "reading": "", "kind": "function"}
+            ]
+        }]
+    })
+    .to_string();
+    // Mẫu: có câu nguyên văn nhưng chỉ một bài tập (cần 2–4).
+    let one_exercise = json!({
+        "meanings_vi": ["vì (lý do chủ quan)"],
+        "examples": [{"ja": "先生は森で休むから、学生も休みたい。", "vi": "Vì thầy nghỉ nên học sinh cũng muốn nghỉ."}],
+        "exercises": [{"type": "choice", "stem": "雨だ＿＿、出かけません。", "hint_vi": "Chọn từ chỉ lý do.",
+                       "correct": "から", "distractors": ["まで", "より", "へ"]}]
+    })
+    .to_string();
+    let bad = ScriptedAi::new(move |req| match req.kind.as_str() {
+        KIND_DOC_ITEM_ENRICH if req.prompt.contains("〜から") => Ok(one_exercise.clone()),
+        KIND_DOC_ITEM_ENRICH if req.prompt.contains("学生") => Ok(not_verbatim.clone()),
+        other => Err(anyhow::anyhow!("test không soạn việc {other}")),
+    });
+    drain(&db, &bad).await;
+    {
+        let c = db.lock().unwrap();
+        for (item, needle) in [(gakusei, "nguyên văn"), (kara, "bài tập")] {
+            let job = ai::job_by_key(&c, KIND_DOC_ITEM_ENRICH, &ai::doc_item_key(item, doc))
+                .unwrap()
+                .unwrap();
+            assert_ne!(job.status, "done", "{job:?}");
+            assert!(job.error.as_deref().unwrap_or("").contains(needle), "{job:?}");
+        }
+        assert_eq!(
+            count(&c, "SELECT COUNT(*) FROM exercise WHERE document_id IS NOT NULL"),
+            0
+        );
+        let g = sentence::examples_of(&c, kara).unwrap();
+        assert!(g.iter().all(|e| e.text != "先生は森で休むから、学生も休みたい。"), "{g:?}");
+        assert!(sentence::examples_of(&c, gakusei).unwrap().is_empty());
+    }
+
+    // Kết quả đúng khuôn (sau giờ thử lại): ví dụ được lưu, nghĩa sếp sửa vẫn nguyên.
+    let later = t0() + chrono::Duration::hours(1);
+    let good = ScriptedAi::new(move |req| match req.kind.as_str() {
+        KIND_DOC_ITEM_ENRICH if req.prompt.contains("学生") && !req.prompt.contains("〜から") => {
+            Ok(doc_word_reply())
+        }
+        other => Err(anyhow::anyhow!("test không soạn việc {other}")),
+    });
+    for _ in 0..10 {
+        if ai::run_once(&db, &good, later).await.unwrap().is_none() {
+            break;
+        }
+    }
+    let c = db.lock().unwrap();
+    let (meanings, origin) = content::field_with_origin(&c, gakusei, content::FIELD_MEANINGS_VI)
+        .unwrap()
+        .unwrap();
+    assert_eq!(meanings, r#"["học sinh (sếp sửa)"]"#);
+    assert_eq!(origin, "manual");
+    let examples = sentence::examples_of(&c, gakusei).unwrap();
+    assert!(examples.iter().any(|e| e.text == "学生は本を読みます。"), "{examples:?}");
+}
+
 #[tokio::test]
 async fn items_with_learning_state_are_only_linked() {
     let conn = imported();
