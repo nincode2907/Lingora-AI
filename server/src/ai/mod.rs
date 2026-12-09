@@ -32,11 +32,14 @@ use crate::content::{self, sentence, topic};
 use crate::db;
 use client::{AiClient, AiRequest};
 use schema::{
-    ContrastInput, ContrastSide, GrammarExercisesInput, GrammarInput, KanjiInput, MistakeInput,
-    ReexplainInput, TopicInput, TopicWord, WordInput, KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH,
-    KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS,
-    KIND_TOPIC_TAG, KIND_WORD_ENRICH,
+    ContrastInput, ContrastSide, DocExtractInput, DocItemInput, DocItemResult,
+    GrammarExercisesInput, GrammarInput, KanjiInput, MistakeInput, ReadingInput, ReexplainInput,
+    TopicInput, TopicWord, WordInput, KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH,
+    KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH, KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_REEXPLAIN,
+    KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_READING_PASSAGE, KIND_TOPIC_TAG,
+    KIND_WORD_ENRICH,
 };
+use crate::content::{dictionary, document, reading as reading_content};
 
 /// Số lần thử tối đa cho một việc trước khi dừng hẳn ở «lỗi» chờ sếp kiểm (giao diện hiện toast,
 /// sếp bấm «Thử lại» được). Codex-server tắt cả vài giờ thì việc vẫn tự chạy lại khi cổng ổn.
@@ -509,6 +512,196 @@ pub fn enqueue_reexplain(
     .map(Some)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Mốc 4: tài liệu và đọc hiểu
+
+/// Số mẫu tối đa gửi kèm khi rút từ một đoạn.
+pub const DOC_GRAMMAR_CANDIDATES: usize = 40;
+
+/// Khoá việc rút từ một đoạn tài liệu.
+pub fn doc_chunk_key(document_id: i64, chunk_id: i64) -> String {
+    format!("doc:{document_id}:chunk:{chunk_id}")
+}
+
+/// Khoá việc soạn nội dung cho một mục theo một tài liệu.
+pub fn doc_item_key(item_id: i64, document_id: i64) -> String {
+    format!("item:{item_id}:doc:{document_id}")
+}
+
+/// Xếp việc rút từ và mẫu cho mọi đoạn của một tài liệu (mỗi đoạn một việc). Trả số việc.
+pub fn enqueue_document(conn: &Connection, document_id: i64, now: DateTime<Utc>) -> Result<usize> {
+    let mut n = 0;
+    for c in document::chunks(conn, document_id)? {
+        let grammar =
+            grammar_content::candidates_in_text(conn, &c.text, DOC_GRAMMAR_CANDIDATES)?;
+        let input = DocExtractInput {
+            document_id,
+            chunk_id: c.id,
+            text: c.text,
+            grammar,
+        };
+        enqueue(
+            conn,
+            KIND_DOC_EXTRACT,
+            &doc_chunk_key(document_id, c.id),
+            &serde_json::to_value(&input)?,
+            now,
+            false,
+        )?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Đầu vào soạn nội dung cho mục `item_id` theo tài liệu: chữ của mục và tối đa vài câu nguyên văn
+/// của tài liệu có chứa mục (theo chữ viết, cách đọc, chữ AI chép từ tài liệu, lõi của mẫu).
+/// `None` khi mục không phải từ hay mẫu, hoặc tài liệu không có câu nào chứa mục.
+pub fn doc_item_input(
+    conn: &Connection,
+    item_id: i64,
+    document_id: i64,
+) -> Result<Option<DocItemInput>> {
+    let mut needles: Vec<String> = document::candidates(conn, document_id)?
+        .into_iter()
+        .filter(|c| c.accepted_item_id == Some(item_id))
+        .map(|c| c.surface)
+        .collect();
+    let (kind, written, reading, level, meanings_en, kanji) =
+        match content::item_kind(conn, item_id)?.as_deref() {
+            Some(content::KIND_WORD) => {
+                let Some(w) = content::word_view(conn, item_id)? else {
+                    return Ok(None);
+                };
+                needles.push(w.written.clone());
+                let kanji = sentence::han_viet_hints(conn, &w.written)?
+                    .into_iter()
+                    .map(|(ch, han_viet)| schema::KanjiHint { ch, han_viet })
+                    .collect();
+                (content::KIND_WORD, w.written, w.reading, w.jlpt_level, w.meanings, kanji)
+            }
+            Some(content::KIND_GRAMMAR) => {
+                let Some(g) = grammar_content::brief(conn, item_id)? else {
+                    return Ok(None);
+                };
+                let core = grammar_content::core_of(&g.pattern);
+                if !core.is_empty() {
+                    needles.push(core);
+                }
+                let meanings = g.meaning_en.into_iter().collect();
+                (content::KIND_GRAMMAR, g.pattern, String::new(), g.level, meanings, Vec::new())
+            }
+            _ => return Ok(None),
+        };
+    let sentences: Vec<String> = document::sentences_with(conn, document_id, &needles, 50)?
+        .into_iter()
+        .filter(|s| s.chars().count() <= schema::MAX_DOC_SENTENCE_CHARS)
+        .take(schema::DOC_CONTEXT_SENTENCES)
+        .collect();
+    if sentences.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(DocItemInput {
+        item_id,
+        document_id,
+        kind: kind.to_string(),
+        written,
+        reading,
+        level,
+        meanings_en,
+        kanji,
+        sentences,
+    }))
+}
+
+/// Xếp việc soạn nghĩa, ví dụ (và bài tập với mẫu) cho mục lấy từ tài liệu. Không có câu tài liệu
+/// nào chứa mục thì không xếp.
+pub fn enqueue_doc_item(
+    conn: &Connection,
+    item_id: i64,
+    document_id: i64,
+    now: DateTime<Utc>,
+) -> Result<Option<i64>> {
+    let Some(input) = doc_item_input(conn, item_id, document_id)? else {
+        return Ok(None);
+    };
+    enqueue(
+        conn,
+        KIND_DOC_ITEM_ENRICH,
+        &doc_item_key(item_id, document_id),
+        &serde_json::to_value(&input)?,
+        now,
+        false,
+    )
+    .map(Some)
+}
+
+/// Xếp việc soạn một bài đọc với khoá `key` (mỗi khoá một bài).
+pub fn enqueue_reading(
+    conn: &Connection,
+    key: &str,
+    input: &ReadingInput,
+    now: DateTime<Utc>,
+) -> Result<i64> {
+    enqueue(
+        conn,
+        KIND_READING_PASSAGE,
+        key,
+        &serde_json::to_value(input)?,
+        now,
+        false,
+    )
+}
+
+/// Khoá đầu vào của mọi việc thuộc một loại (phiên bản khuôn hiện hành).
+pub fn job_keys(conn: &Connection, kind: &str) -> Result<std::collections::HashSet<String>> {
+    let version = schema::version_of(kind).unwrap_or(0);
+    let mut stmt =
+        conn.prepare("SELECT input_key FROM ai_job WHERE kind = ?1 AND schema_version = ?2")?;
+    let rows = stmt.query_map(params![kind, version], |r| r.get::<_, String>(0))?;
+    let mut out = std::collections::HashSet::new();
+    for row in rows {
+        out.insert(row?);
+    }
+    Ok(out)
+}
+
+/// Số việc thuộc một loại còn đang chờ hoặc đang chạy.
+pub fn open_jobs(conn: &Connection, kind: &str) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM ai_job WHERE kind = ?1 AND status IN ('pending', 'running')",
+        [kind],
+        |r| r.get(0),
+    )?)
+}
+
+/// Một việc theo (loại, khoá) với phiên bản khuôn hiện hành.
+pub fn job_by_key(conn: &Connection, kind: &str, key: &str) -> Result<Option<JobBrief>> {
+    let Some(version) = schema::version_of(kind) else {
+        return Ok(None);
+    };
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {JOB_COLUMNS} FROM ai_job
+                 WHERE kind = ?1 AND schema_version = ?2 AND input_key = ?3"
+            ),
+            params![kind, version, key],
+            read_job,
+        )
+        .optional()?)
+}
+
+/// Việc rút từ của các đoạn một tài liệu, theo thứ tự đoạn.
+pub fn document_jobs(conn: &Connection, document_id: i64) -> Result<Vec<JobBrief>> {
+    let mut out = Vec::new();
+    for c in document::chunks(conn, document_id)? {
+        if let Some(j) = job_by_key(conn, KIND_DOC_EXTRACT, &doc_chunk_key(document_id, c.id))? {
+            out.push(j);
+        }
+    }
+    Ok(out)
+}
+
 /// Việc AI mới nhất (phiên bản khuôn hiện hành) của một mục theo loại việc.
 pub fn job_for_item(conn: &Connection, kind: &str, item_id: i64) -> Result<Option<JobBrief>> {
     let Some(version) = schema::version_of(kind) else {
@@ -609,6 +802,7 @@ struct Claimed {
     id: i64,
     kind: String,
     version: i64,
+    input_key: String,
     input: String,
     attempts: i64,
 }
@@ -618,7 +812,7 @@ fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> 
     let now = db::ts(now);
     let job = conn
         .query_row(
-            "SELECT id, kind, schema_version, input, attempts FROM ai_job
+            "SELECT id, kind, schema_version, input_key, input, attempts FROM ai_job
              WHERE status = 'pending' AND next_try_at <= ?1
              ORDER BY next_try_at, id LIMIT 1",
             [&now],
@@ -627,8 +821,9 @@ fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> 
                     id: r.get(0)?,
                     kind: r.get(1)?,
                     version: r.get(2)?,
-                    input: r.get(3)?,
-                    attempts: r.get(4)?,
+                    input_key: r.get(3)?,
+                    input: r.get(4)?,
+                    attempts: r.get(5)?,
                 })
             },
         )
@@ -667,6 +862,13 @@ fn build_request(job: &Claimed) -> Result<AiRequest, String> {
         }
         KIND_GRAMMAR_REEXPLAIN => {
             prompt::grammar_reexplain(&parse_input::<ReexplainInput>(&job.input)?)
+        }
+        KIND_DOC_EXTRACT => prompt::doc_extract(&parse_input::<DocExtractInput>(&job.input)?),
+        KIND_DOC_ITEM_ENRICH => {
+            prompt::doc_item_enrich(&parse_input::<DocItemInput>(&job.input)?)
+        }
+        KIND_READING_PASSAGE => {
+            prompt::reading_passage(&parse_input::<ReadingInput>(&job.input)?)
         }
         other => return Err(format!("loại việc AI lạ: {other}")),
     };
@@ -777,13 +979,16 @@ fn apply_result(
             )? {
                 return Ok(Err(e));
             }
-            content::set_ai_field(
-                conn,
-                input.item_id,
-                content::FIELD_MEANINGS_VI,
-                &serde_json::to_string(&checked.meanings_vi)?,
-                now,
-            )?;
+            // Nghĩa soạn theo ngữ cảnh tài liệu của sếp thắng nghĩa soạn chung.
+            if !sentence::is_document_field(conn, input.item_id, content::FIELD_MEANINGS_VI)? {
+                content::set_ai_field(
+                    conn,
+                    input.item_id,
+                    content::FIELD_MEANINGS_VI,
+                    &serde_json::to_string(&checked.meanings_vi)?,
+                    now,
+                )?;
+            }
             content::set_ai_field(
                 conn,
                 input.item_id,
@@ -911,8 +1116,202 @@ fn apply_result(
             )?;
             Ok(Ok(serde_json::to_value(&checked)?))
         }
+        KIND_DOC_EXTRACT => {
+            let input: DocExtractInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            if document::chunk_row(conn, input.chunk_id)?.is_none() {
+                return Ok(Err(format!("không còn đoạn tài liệu {}", input.chunk_id)));
+            }
+            let checked = match schema::validate_doc_extract(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            apply_doc_extract(conn, &input, &checked, now)?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_DOC_ITEM_ENRICH => {
+            let input: DocItemInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            if content::item_kind(conn, input.item_id)?.as_deref() != Some(input.kind.as_str()) {
+                return Ok(Err(format!("không còn mục {}", input.item_id)));
+            }
+            let checked = match schema::validate_doc_item(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            if let DocItemResult::Word { examples, .. } = &checked {
+                if let Err(e) = sentence::check_example_targets(conn, input.item_id, examples)? {
+                    return Ok(Err(e));
+                }
+            }
+            apply_doc_item(conn, &input, &checked, now)?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_READING_PASSAGE => {
+            let input: ReadingInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let checked = match schema::validate_reading(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            let id = reading_content::insert_passage(
+                conn,
+                &reading_content::NewPassage {
+                    source: &input.mode,
+                    document_id: input.document_id,
+                    title: &checked.title,
+                    body: &checked.passage,
+                    translation_vi: Some(&checked.translation_vi),
+                    item_ids: &checked.item_ids,
+                    input_key: &job.input_key,
+                    questions: &checked.questions,
+                },
+                now,
+            )?;
+            let mut out = serde_json::to_value(&checked)?;
+            out["passage_id"] = Value::from(id);
+            Ok(Ok(out))
+        }
         other => Ok(Err(format!("loại việc AI lạ: {other}"))),
     }
+}
+
+/// Ghi ứng viên của một đoạn: app tự đối chiếu từng từ với bảng tra JMdict (AI không quyết «có
+/// trong từ điển»), mẫu thì theo danh sách đã gửi.
+fn apply_doc_extract(
+    conn: &Connection,
+    input: &DocExtractInput,
+    result: &schema::DocExtractResult,
+    now: &str,
+) -> Result<()> {
+    for w in &result.words {
+        let (status, dict) = match dictionary::lookup(conn, &w.written, &w.reading)? {
+            dictionary::Lookup::Match(f) => (document::STATUS_MATCH, Some(f)),
+            dictionary::Lookup::ReadingMismatch(f) => (document::STATUS_READING_MISMATCH, Some(f)),
+            dictionary::Lookup::NotFound => (document::STATUS_NOT_FOUND, None),
+        };
+        document::insert_candidate(
+            conn,
+            &document::NewCandidate {
+                document_id: input.document_id,
+                chunk_id: input.chunk_id,
+                kind: document::CANDIDATE_WORD,
+                ai_key: format!("{}|{}", w.written, w.reading),
+                surface: w.surface.clone(),
+                ai_written: Some(w.written.clone()),
+                ai_reading: Some(w.reading.clone()),
+                dict_status: status,
+                dict,
+                grammar_id: None,
+            },
+            now,
+        )?;
+    }
+    for id in &result.grammar_ids {
+        let Some(c) = input.grammar.iter().find(|c| c.id == *id) else {
+            continue;
+        };
+        document::insert_candidate(
+            conn,
+            &document::NewCandidate {
+                document_id: input.document_id,
+                chunk_id: input.chunk_id,
+                kind: document::CANDIDATE_GRAMMAR,
+                ai_key: c.pattern.clone(),
+                surface: grammar_content::core_of(&c.pattern),
+                ai_written: None,
+                ai_reading: None,
+                dict_status: document::STATUS_LISTED,
+                dict: None,
+                grammar_id: Some(c.id),
+            },
+            now,
+        )?;
+    }
+    for p in &result.grammar_unlisted {
+        document::insert_candidate(
+            conn,
+            &document::NewCandidate {
+                document_id: input.document_id,
+                chunk_id: input.chunk_id,
+                kind: document::CANDIDATE_GRAMMAR,
+                ai_key: p.clone(),
+                surface: p.clone(),
+                ai_written: None,
+                ai_reading: None,
+                dict_status: document::STATUS_UNLISTED,
+                dict: None,
+                grammar_id: None,
+            },
+            now,
+        )?;
+    }
+    Ok(())
+}
+
+/// Ghi nội dung soạn theo tài liệu: nghĩa (nguồn `document`, không đè bản sửa tay hay dữ liệu gốc),
+/// câu ví dụ (đánh dấu nguồn `document` để việc soạn chung của mục không gỡ), bài tập của mẫu.
+fn apply_doc_item(
+    conn: &Connection,
+    input: &DocItemInput,
+    result: &DocItemResult,
+    now: &str,
+) -> Result<()> {
+    match result {
+        DocItemResult::Word {
+            meanings_vi,
+            examples,
+        } => {
+            content::set_ai_field_from(
+                conn,
+                input.item_id,
+                content::FIELD_MEANINGS_VI,
+                &serde_json::to_string(meanings_vi)?,
+                sentence::SOURCE_DOCUMENT,
+                now,
+            )?;
+            for (i, ex) in examples.iter().enumerate() {
+                let (sid, _) =
+                    sentence::save_example(conn, input.item_id, i as i64 - 10, ex, now)?;
+                sentence::mark_document_sentence(conn, sid, now)?;
+            }
+        }
+        DocItemResult::Grammar {
+            meanings_vi,
+            examples,
+            exercises,
+        } => {
+            content::set_ai_field_from(
+                conn,
+                input.item_id,
+                content::FIELD_MEANINGS_VI,
+                &serde_json::to_string(meanings_vi)?,
+                sentence::SOURCE_DOCUMENT,
+                now,
+            )?;
+            for (i, ex) in examples.iter().enumerate() {
+                sentence::save_plain_example(
+                    conn,
+                    input.item_id,
+                    i as i64,
+                    &ex.ja,
+                    ex.reading.as_deref(),
+                    &ex.vi,
+                    now,
+                )?;
+            }
+            for p in exercises {
+                exercise::insert_document_exercise(conn, input.item_id, input.document_id, p, now)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn record_failure(

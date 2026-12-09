@@ -20,8 +20,11 @@
 //! «Thêm vào lịch ôn», nên không tính vào giới hạn từ mới mỗi ngày; chưa thuộc mẫu cần biết trước
 //! chỉ hiện cảnh báo, chưa chặn (để Mốc 5).
 
+pub mod document;
 pub mod quick;
 pub mod recheck;
+
+pub use document::PICK_DOCUMENT;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 

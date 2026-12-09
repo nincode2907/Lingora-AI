@@ -126,6 +126,11 @@ struct GrammarPage {
     exercises_job: Option<ai::JobBrief>,
     errors: Vec<ErrorCount>,
     mistakes: Vec<mistake::MistakeRow>,
+    /// Câu ví dụ đã lưu (Mốc 4: câu soạn theo tài liệu sếp nhập).
+    examples: Vec<content::sentence::SentenceView>,
+    /// Tài liệu nguồn mà sếp chọn mẫu này từ đó.
+    source_documents: Vec<content::document::DocumentRef>,
+    doc_jobs: Vec<ai::JobBrief>,
     ai_enabled: bool,
 }
 
@@ -171,6 +176,7 @@ fn grammar_page(c: &Connection, id: i64, ai_enabled: bool) -> Result<GrammarPage
         .iter()
         .map(|r| exercise::public_view(r, 0))
         .collect();
+    let source_documents = content::document::documents_of_item(c, id)?;
     let errors = profile::errors_of(c, id)?
         .into_iter()
         .map(|(category, count)| ErrorCount {
@@ -190,6 +196,15 @@ fn grammar_page(c: &Connection, id: i64, ai_enabled: bool) -> Result<GrammarPage
         exercises_job: ai::job_for_item(c, ai::schema::KIND_GRAMMAR_EXERCISES, id)?,
         errors,
         mistakes: mistake::of_item(c, id, 5)?,
+        examples: content::sentence::examples_of(c, id)?,
+        doc_jobs: source_documents
+            .iter()
+            .map(|d| ai::job_by_key(c, ai::schema::KIND_DOC_ITEM_ENRICH, &ai::doc_item_key(id, d.id)))
+            .collect::<anyhow::Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect(),
+        source_documents,
         ai_enabled,
     })
 }

@@ -1,9 +1,13 @@
 // Gọi API của máy chủ. Lỗi trả về dạng { error: "...", code?: "..." } (tiếng Việt);
 // lỗi ném ra có thêm `status` (mã HTTP) và `code` để màn hình xử lý riêng từng trường hợp.
 
-async function request(method, path, body) {
+async function request(method, path, body, raw) {
   const init = { method, headers: {} };
-  if (body !== undefined) {
+  if (raw !== undefined) {
+    // Gửi nguyên tệp (PDF) trong thân yêu cầu.
+    init.headers['Content-Type'] = raw.type || 'application/octet-stream';
+    init.body = raw.body;
+  } else if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
@@ -66,6 +70,23 @@ export const api = {
   // Luôn gửi thân JSON (máy chủ đọc `{ save_answer }`).
   overrideLog: (logId, body = { save_answer: false }) => request('POST', `/logs/${logId}/override`, body),
   mistakes: () => request('GET', '/mistakes'),
+
+  // Tài liệu của sếp (Mốc 4): dán chữ, tệp chữ đã giải mã ở trình duyệt, PDF gửi nguyên tệp.
+  documents: () => request('GET', '/documents'),
+  createDocument: (body) => request('POST', '/documents', body),
+  uploadPdf: (file, title) => {
+    const q = new URLSearchParams({ name: file.name });
+    if (title) q.set('title', title);
+    return request('POST', `/documents/pdf?${q}`, undefined, { body: file, type: 'application/pdf' });
+  },
+  document: (id) => request('GET', `/documents/${id}`),
+  acceptCandidates: (id, candidateIds) =>
+    request('POST', `/documents/${id}/accept`, { candidate_ids: candidateIds }),
+
+  // Đọc hiểu và hồ sơ kỹ năng.
+  readingNext: () => request('GET', '/reading/next'),
+  readingAnswer: (id, body) => request('POST', `/reading/${id}/answer`, body),
+  profileSkills: () => request('GET', '/profile/skills'),
 
   // Buổi 5 phút (Lingora Quick).
   quickStart: () => request('POST', '/quick/start'),

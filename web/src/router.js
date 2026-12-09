@@ -9,6 +9,10 @@
 //   #/kanji/学         màn hình kanji
 //   #/component/木     bản đồ thành phần
 //   #/sources          nguồn dữ liệu và độ phủ
+//   #/documents        tài liệu của sếp: nhập (dán chữ, tệp chữ, PDF) và danh sách
+//   #/document/4       duyệt từ và mẫu rút từ một tài liệu
+//   #/reading          đọc hiểu
+//   #/profile          hồ sơ kỹ năng
 
 function decode(part) {
   try {
@@ -38,6 +42,14 @@ export function parse(hash) {
       return arg ? { name: 'component', ch: arg } : { name: 'home' };
     case 'sources':
       return { name: 'sources' };
+    case 'documents':
+      return { name: 'documents' };
+    case 'document':
+      return /^\d+$/.test(arg ?? '') ? { name: 'document', id: Number(arg) } : { name: 'documents' };
+    case 'reading':
+      return { name: 'reading' };
+    case 'profile':
+      return { name: 'profile' };
     default:
       return { name: 'home' };
   }

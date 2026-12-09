@@ -2,10 +2,13 @@
 //! phải trả; app chỉ gửi và nhận chữ.
 
 use super::schema::{
-    ContrastInput, GrammarExercisesInput, GrammarInput, KanjiInput, MistakeInput, ReexplainInput,
-    TopicInput, WordInput, MAX_EXAMPLES, MAX_EXPLANATION_CHARS, MAX_MEANINGS_KANJI,
-    MAX_MEANINGS_WORD, MAX_SENTENCE_CHARS, MIN_EXERCISE_KINDS,
+    ContrastInput, DocExtractInput, DocItemInput, GrammarExercisesInput, GrammarInput, KanjiInput,
+    MistakeInput, ReadingInput, ReexplainInput, TopicInput, WordInput, MAX_DOC_EXERCISES,
+    MAX_DOC_SENTENCE_CHARS, MAX_DOC_WORDS, MAX_EXAMPLES, MAX_EXPLANATION_CHARS,
+    MAX_MEANINGS_KANJI, MAX_MEANINGS_WORD, MAX_SENTENCE_CHARS, MIN_DOC_EXERCISES,
+    MIN_EXERCISE_KINDS, READING_MIN_ITEMS,
 };
+use crate::content::reading::{MAX_PASSAGE_CHARS, MIN_PASSAGE_CHARS};
 use crate::assessment::CATEGORIES;
 use crate::content::exercise::BLANK;
 use crate::content::grammar::{Candidate, MAX_PREREQUISITES};
@@ -377,5 +380,152 @@ pub fn grammar_reexplain(input: &ReexplainInput) -> String {
         "Khuôn JSON:\n{{\"explanation_alt_vi\": \"cách giảng khác bằng tiếng Việt, có ví dụ tiếng Nhật kèm nghĩa; tối đa {max} ký tự\"}}\n",
         max = MAX_EXPLANATION_CHARS
     ));
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mốc 4: tài liệu và đọc hiểu
+
+pub fn doc_extract(input: &DocExtractInput) -> String {
+    let mut out = String::new();
+    out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
+    out.push_str(RULES);
+    out.push_str("\n\nĐoạn tài liệu người học muốn học (giữ nguyên, không sửa):\n<<<\n");
+    out.push_str(&input.text);
+    out.push_str("\n>>>\n\n");
+    out.push_str(
+        "Mẫu ngữ pháp đã có trong danh sách của kho, có thể xuất hiện trong đoạn (chỉ chọn id trong danh sách này):\n",
+    );
+    out.push_str(&candidate_lines(&input.grammar));
+    out.push_str(&format!(
+        "\n\nKhuôn JSON:\n\
+         {{\n\
+           \"words\": [{{\"surface\": \"từ đúng như viết trong đoạn (kể cả dạng đã chia)\", \"written\": \"dạng từ điển, viết như trong từ điển\", \"reading\": \"cách đọc dạng từ điển bằng hiragana\"}}],\n\
+           \"grammar_ids\": [id các mẫu trong danh sách trên thật sự được dùng trong đoạn],\n\
+           \"grammar_unlisted\": [\"mẫu ngữ pháp đáng học có trong đoạn nhưng KHÔNG có trong danh sách trên\"]\n\
+         }}\n\n\
+         Yêu cầu:\n\
+         - Tối đa {MAX_DOC_WORDS} từ đáng học (danh từ, động từ, tính từ, trạng từ); bỏ trợ từ, tên riêng, số, ký hiệu.\n\
+         - \"surface\" phải chép đúng nguyên văn một đoạn chữ có trong tài liệu.\n\
+         - \"written\" và \"reading\" là dạng từ điển (ví dụ surface 食べました → written 食べる, reading たべる).\n\
+         - Không bịa id mẫu; mẫu không có trong danh sách thì ghi vào grammar_unlisted.\n"
+    ));
+    out
+}
+
+pub fn doc_item_enrich(input: &DocItemInput) -> String {
+    let sentences: Vec<String> = input.sentences.iter().map(|s| format!("- {s}")).collect();
+    let mut out = String::new();
+    out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
+    out.push_str(RULES);
+    let is_grammar = input.kind == crate::content::KIND_GRAMMAR;
+    if is_grammar {
+        out.push_str(&format!(
+            "\n\nMẫu ngữ pháp: {} (cấp JLPT {}). Nghĩa tiếng Anh theo dữ liệu gốc: {}.\n",
+            input.written,
+            level_text(input.level),
+            if input.meanings_en.is_empty() {
+                "(chưa có)".to_string()
+            } else {
+                input.meanings_en.join("; ")
+            }
+        ));
+    } else {
+        out.push_str(&format!(
+            "\n\nTừ: {} (đọc: {}). Nghĩa tiếng Anh theo JMdict: {}.\n",
+            input.written,
+            input.reading,
+            json_list(&input.meanings_en)
+        ));
+    }
+    out.push_str("Người học gặp mục này trong tài liệu của mình, ở các câu sau (nguyên văn):\n");
+    out.push_str(&sentences.join("\n"));
+    out.push_str("\n\nSoạn nội dung theo đúng nghĩa mà mục này mang trong các câu trên.\n\n");
+    if is_grammar {
+        out.push_str("Khuôn JSON:\n{\n  \"meanings_vi\": [\"1 đến 4 nghĩa tiếng Việt ngắn của mẫu, nghĩa trong tài liệu trước\"],\n  \"examples\": [{\"ja\": \"câu tiếng Nhật\", \"reading\": \"cách đọc cả câu bằng hiragana\", \"vi\": \"bản dịch tiếng Việt\"}],\n  \"exercises\": [bài, bài, ...]\n}\n");
+        out.push_str(&exercise_schema_text());
+        out.push_str(&format!(
+            "\nYêu cầu:\n\
+             - 1 đến {MAX_EXAMPLES} câu ví dụ; ít nhất một câu chép NGUYÊN VĂN một câu trong danh sách trên (tối đa {MAX_DOC_SENTENCE_CHARS} ký tự); mọi câu ví dụ đều dùng mẫu này.\n\
+             - {MIN_DOC_EXERCISES} đến {MAX_DOC_EXERCISES} bài tập luyện mẫu này, dựa vào ngữ cảnh của tài liệu; mọi bài đều có hint_vi bằng tiếng Việt.\n"
+        ));
+    } else {
+        out.push_str(&format!(
+            "Khuôn JSON:\n\
+             {{\n\
+               \"meanings_vi\": [\"1 đến {max_m} nghĩa tiếng Việt, nghĩa dùng trong tài liệu trước\"],\n\
+               \"examples\": [\n\
+                 {{\n\
+                   \"ja\": \"câu tiếng Nhật\",\n\
+                   \"reading\": \"cách đọc cả câu bằng hiragana\",\n\
+                   \"vi\": \"bản dịch tiếng Việt\",\n\
+                   \"tokens\": [{{\"surface\": \"đúng như trong câu\", \"base\": \"dạng từ điển\", \"reading\": \"cách đọc dạng từ điển bằng kana\", \"kind\": \"content hoặc function\"}}]\n\
+                 }}\n\
+               ]\n\
+             }}\n\n\
+             Yêu cầu:\n\
+             - 1 đến {MAX_EXAMPLES} câu ví dụ; ít nhất một câu chép NGUYÊN VĂN một câu trong danh sách trên (tối đa {MAX_DOC_SENTENCE_CHARS} ký tự).\n\
+             - tokens tách câu thành từng thành phần theo thứ tự; ghép mọi \"surface\" lại phải ra đúng nguyên câu \"ja\", kể cả dấu câu.\n\
+             - kind = \"content\" cho danh từ, động từ, tính từ, trạng từ, đại từ; \"function\" cho trợ từ, trợ động từ, đuôi です/ます, dấu câu.\n\
+             - Phải có một thành phần \"content\" có base đúng bằng \"{w}\" hoặc \"{r}\" và reading đúng bằng \"{r}\".\n",
+            max_m = MAX_MEANINGS_WORD,
+            w = input.written,
+            r = input.reading,
+        ));
+    }
+    out
+}
+
+pub fn reading_passage(input: &ReadingInput) -> String {
+    let mut out = String::new();
+    out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
+    out.push_str(RULES);
+    let question_rule = "- 2 đến 3 câu hỏi đọc hiểu, mỗi câu đúng một đáp án dựa vào nội dung đoạn văn; \
+         câu hỏi viết bằng tiếng Nhật dễ (stem), hint_vi là bản dịch tiếng Việt của câu hỏi.\n";
+    let question_schema = "{\"type\": \"choice\", \"stem\": \"câu hỏi\", \"hint_vi\": \"câu hỏi bằng tiếng Việt\", \"correct\": \"đáp án đúng\", \"distractors\": [\"đúng 3 phương án sai, khác nhau, khác đáp án đúng\"]}";
+    if let Some(excerpt) = &input.excerpt {
+        out.push_str("\n\nĐoạn văn trích từ tài liệu của người học (giữ nguyên, không sửa, không chép lại):\n<<<\n");
+        out.push_str(excerpt);
+        out.push_str("\n>>>\n\n");
+        out.push_str(&format!(
+            "Khuôn JSON:\n\
+             {{\n\
+               \"title\": \"tên bài ngắn\",\n\
+               \"translation_vi\": \"bản dịch tiếng Việt của cả đoạn\",\n\
+               \"questions\": [{question_schema}]\n\
+             }}\n\n\
+             Yêu cầu:\n{question_rule}\
+             - Không có trường passage.\n"
+        ));
+    } else {
+        let items: Vec<String> = input
+            .items
+            .iter()
+            .map(|i| {
+                if i.reading.is_empty() || i.reading == i.text {
+                    format!("- {} — {}", i.text, i.meaning)
+                } else {
+                    format!("- {}（{}）— {}", i.text, i.reading, i.meaning)
+                }
+            })
+            .collect();
+        out.push_str(&format!(
+            "\n\nViết một đoạn văn tiếng Nhật ngắn cấp JLPT {} cho người học, dùng các mục đã học sau:\n{}\n\n",
+            level_text(input.level),
+            items.join("\n")
+        ));
+        out.push_str(&format!(
+            "Khuôn JSON:\n\
+             {{\n\
+               \"title\": \"tên bài ngắn\",\n\
+               \"passage\": \"đoạn văn {MIN_PASSAGE_CHARS}–{MAX_PASSAGE_CHARS} ký tự\",\n\
+               \"translation_vi\": \"bản dịch tiếng Việt của cả đoạn\",\n\
+               \"questions\": [{question_schema}]\n\
+             }}\n\n\
+             Yêu cầu:\n\
+             - Đoạn văn tự nhiên, từ vựng dễ; dùng ít nhất {READING_MIN_ITEMS} mục trong danh sách trên, viết đúng chữ như trong danh sách (được chia động từ).\n\
+             {question_rule}"
+        ));
+    }
     out
 }

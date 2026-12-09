@@ -310,13 +310,18 @@ pub fn apply_word_content(
     now: &str,
 ) -> Result<ApplyReport> {
     let mut report = ApplyReport::default();
-    let written = set_ai_field(
-        conn,
-        word_id,
-        FIELD_MEANINGS_VI,
-        &serde_json::to_string(&content.meanings_vi)?,
-        now,
-    )?;
+    // Nghĩa soạn theo ngữ cảnh tài liệu của sếp thắng nghĩa soạn chung.
+    let written = if is_document_field(conn, word_id, FIELD_MEANINGS_VI)? {
+        false
+    } else {
+        set_ai_field(
+            conn,
+            word_id,
+            FIELD_MEANINGS_VI,
+            &serde_json::to_string(&content.meanings_vi)?,
+            now,
+        )?
+    };
     record(&mut report, FIELD_MEANINGS_VI, written);
     if let Some(hv) = &content.han_viet {
         let written = set_ai_field(conn, word_id, FIELD_HAN_VIET, hv, now)?;
@@ -329,7 +334,7 @@ pub fn apply_word_content(
 
     // Gỡ câu cũ do AI soạn (chưa sửa tay) khỏi từ này.
     for old in links_to(conn, word_id, LINK_EXAMPLE_OF)? {
-        if has_manual_field(conn, old)? {
+        if has_manual_field(conn, old)? || is_document_field(conn, old, FIELD_TEXT)? {
             continue;
         }
         conn.execute(
@@ -347,6 +352,57 @@ pub fn apply_word_content(
         report.unmatched.extend(unmatched);
     }
     Ok(report)
+}
+
+/// Nguồn của nội dung soạn theo tài liệu sếp nhập (cột `source` của `item_field`).
+pub const SOURCE_DOCUMENT: &str = "document";
+
+/// Trường đang là bản AI soạn theo tài liệu (việc soạn chung của mục không ghi đè, không gỡ).
+pub fn is_document_field(conn: &Connection, item_id: i64, field: &str) -> Result<bool> {
+    Ok(super::field_source(conn, item_id, field)?.as_deref() == Some(SOURCE_DOCUMENT))
+}
+
+/// Đánh dấu câu ví dụ là câu soạn theo tài liệu (chữ câu chưa sửa tay thì đổi nguồn sang `document`).
+pub fn mark_document_sentence(conn: &Connection, sentence_id: i64, now: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE item_field SET source = ?3, updated_at = ?4
+         WHERE item_id = ?1 AND field = ?2 AND origin = 'ai'",
+        rusqlite::params![sentence_id, FIELD_TEXT, SOURCE_DOCUMENT, now],
+    )?;
+    Ok(())
+}
+
+/// Lưu một câu ví dụ không tách thành phần (dùng cho mẫu ngữ pháp) và nối `example_of` với
+/// `item_id`. Câu đánh dấu nguồn `document`; bản dịch sếp đã sửa tay không bị ghi đè. Trả id câu.
+pub fn save_plain_example(
+    conn: &Connection,
+    item_id: i64,
+    position: i64,
+    ja: &str,
+    reading: Option<&str>,
+    vi: &str,
+    now: &str,
+) -> Result<i64> {
+    let id = upsert_item(
+        conn,
+        &ItemSpec {
+            lang: LANG_JA,
+            kind: KIND_SENTENCE,
+            key: ja,
+            jlpt_level: None,
+            is_common: false,
+            sort_rank: None,
+            source_ref: None,
+        },
+        now,
+    )?;
+    super::set_ai_field_from(conn, id, FIELD_TEXT, ja, SOURCE_DOCUMENT, now)?;
+    if let Some(r) = reading {
+        set_ai_field(conn, id, FIELD_READING, r, now)?;
+    }
+    set_ai_field(conn, id, FIELD_TRANSLATION_VI, vi, now)?;
+    add_link_with_origin(conn, id, item_id, LINK_EXAMPLE_OF, Some(position), ORIGIN_AI, now)?;
+    Ok(id)
 }
 
 /// Câu ví dụ của một từ, theo thứ tự.

@@ -22,6 +22,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::coverage::{self, FIELD_UNIHAN};
+use super::dictionary;
 use super::import_grammar::{self, GrammarStats};
 use super::import_jlpt::{self, Index, Outcome, Wanted};
 use super::import_jmdict::{self, JmWord};
@@ -46,7 +47,8 @@ pub const META_VERSION: &str = "sources_version";
 pub const META_IMPORTER: &str = "importer_revision";
 /// Bản của bộ nạp. Tăng số này khi đổi cách nạp (đối chiếu, xếp thứ tự, đánh dấu mục…) để kho
 /// tạo bằng bộ nạp cũ được nạp lại một lần, kể cả khi dữ liệu gốc không đổi.
-pub const IMPORTER_REVISION: u32 = 2;
+/// Bản 3 (Mốc 4): ghi thêm bảng tra JMdict `dict_form` (mọi mục, không chỉ từ JLPT).
+pub const IMPORTER_REVISION: u32 = 3;
 /// Năm cấp JLPT phải có trong mỗi lần nạp (N5 … N1).
 pub const JLPT_LEVELS: [i64; 5] = [5, 4, 3, 2, 1];
 /// Báo cáo của lần nạp thất bại gần nhất (xoá khi nạp thành công).
@@ -130,6 +132,8 @@ pub struct ImportReport {
     pub words: usize,
     pub words_n5_common: usize,
     pub word_kanji_links: usize,
+    /// Số dạng (chữ viết, cách đọc) ghi vào bảng tra JMdict `dict_form` (mọi mục JMdict).
+    pub dict_forms: usize,
     /// Dòng JLPT trùng một từ đã nạp ở cấp dễ hơn.
     pub duplicates: usize,
     /// Từ có trong kho nhưng không còn trong danh sách đã đối chiếu, vừa bị đánh dấu ở lần nạp này
@@ -198,6 +202,9 @@ fn missing_parts(rep: &ImportReport) -> Vec<String> {
     if rep.unihan_lines == 0 {
         out.push("Unihan: không có dòng kVietnamese nào".to_string());
     }
+    if rep.dict_forms == 0 {
+        out.push("JMdict: bảng tra từ điển rỗng".to_string());
+    }
     if rep.words_n5_common == 0 {
         out.push("JLPT/JMdict: không có từ N5 thông dụng nào".to_string());
     }
@@ -248,7 +255,13 @@ pub fn import_all(
             if let Err(e) = rank_words(&tx, &placed, &now_s) {
                 rep.errors.push(format!("Xếp thứ tự từ: {e:#}"));
             }
-            let keep: HashSet<i64> = placed.iter().map(|p| p.id).collect();
+            // Từ sếp đã chọn từ tài liệu (đã đối chiếu JMdict) không nằm trong danh sách JLPT nhưng
+            // không phải từ nạp sai: giữ lại.
+            let mut keep: HashSet<i64> = placed.iter().map(|p| p.id).collect();
+            match super::document::document_word_ids(&tx) {
+                Ok(ids) => keep.extend(ids),
+                Err(e) => rep.errors.push(format!("Từ của tài liệu: {e:#}")),
+            }
             match retire_missing(&tx, LANG_JA, KIND_WORD, &keep, &now_s) {
                 Ok(n) => rep.words_retired = n,
                 Err(e) => rep.errors.push(format!("Đánh dấu từ cũ: {e:#}")),
@@ -459,10 +472,15 @@ fn words_step(
     let mut index = Index::default();
     {
         let bytes = read(&paths.jmdict())?;
+        // Bảng tra JMdict ghi lại từ đầu trong cùng giao dịch nạp (lỗi thì huỷ cùng lần nạp).
+        dictionary::clear(conn)?;
+        let mut dict_forms = 0usize;
         let found = for_each_in_array::<JmWord, _>(&bytes, "words", |w| {
+            dict_forms += dictionary::store_entry(conn, &w)?;
             index.offer(w, &wanted);
             Ok(())
         })?;
+        rep.dict_forms = dict_forms;
         if !found {
             bail!("không thấy mảng `words` trong JMdict");
         }

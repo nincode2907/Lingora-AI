@@ -13,6 +13,10 @@
   import Kanji from './screens/Kanji.svelte';
   import ComponentMap from './screens/ComponentMap.svelte';
   import Sources from './screens/Sources.svelte';
+  import Documents from './screens/Documents.svelte';
+  import Document from './screens/Document.svelte';
+  import Reading from './screens/Reading.svelte';
+  import Profile from './screens/Profile.svelte';
 
   let route = $state(parse(location.hash));
   // Việc AI đã thử đủ lần mà vẫn lỗi (máy chủ dừng tự thử): báo một toast, chờ sếp kiểm.
@@ -50,6 +54,7 @@
     <a href="#/lessons" class:active={route.name === 'lessons' || route.name === 'lesson'}>Bài học</a>
     <a href="#/grammar" class:active={route.name === 'grammar' || route.name === 'grammar-item'}>Ngữ pháp</a>
     <a href="#/review" class:active={route.name === 'review'}>Ôn tập</a>
+    <a href="#/documents" class:active={route.name === 'documents' || route.name === 'document'}>Tài liệu</a>
     <a href="#/sources" class:active={route.name === 'sources'}>Nguồn</a>
   </nav>
 </header>
@@ -91,6 +96,16 @@
     {/key}
   {:else if route.name === 'sources'}
     <Sources />
+  {:else if route.name === 'documents'}
+    <Documents />
+  {:else if route.name === 'document'}
+    {#key route.id}
+      <Document id={route.id} />
+    {/key}
+  {:else if route.name === 'reading'}
+    <Reading />
+  {:else if route.name === 'profile'}
+    <Profile />
   {:else}
     <Home />
   {/if}

@@ -13,6 +13,7 @@
 //! Câu chấm tự động: đúng → «Được», sai → «Quên». Bài dò để các mốc sau.
 
 pub mod mistake;
+pub mod reading;
 
 use crate::content::exercise::{self, ExerciseRow, Payload};
 use crate::memory::Grade;
