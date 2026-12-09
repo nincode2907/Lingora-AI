@@ -513,3 +513,17 @@ fn importer_revision_change_triggers_reimport() {
     assert!(!needs_import(&conn, &paths).unwrap());
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Danh sách mẫu ngữ pháp (tệp tuỳ chọn `grammar/grammar.csv`) được nạp theo cấp và báo cáo số liệu.
+#[test]
+fn grammar_list_is_loaded_by_level_and_reported() {
+    let (conn, rep) = imported();
+    let g = rep.grammar.expect("bộ mẫu có tệp ngữ pháp");
+    assert_eq!(g.imported, 8);
+    assert_eq!(g.by_level.get(&5), Some(&4));
+    assert_eq!(g.by_level.get(&4), Some(&3));
+    assert_eq!(g.by_level.get(&3), Some(&1));
+    assert!(g.invalid.is_empty(), "{:?}", g.invalid);
+    assert_eq!(g.retired, 0);
+    assert_eq!(content::count_items(&conn, content::KIND_GRAMMAR).unwrap(), 8);
+}

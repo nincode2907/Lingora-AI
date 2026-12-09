@@ -36,8 +36,9 @@ Dữ liệu gốc được ghim phiên bản ngay trong `Dockerfile` (ARG), nên
 | `JMDICT_SIMPLIFIED_TAG` | `3.6.2+20261201004531` | JMdict (`jmdict-eng`), KANJIDIC2 đủ chữ (`kanjidic2-all`), KRADFILE |
 | `JLPT_REPO` / `JLPT_COMMIT` | `stephenmk/yomitan-jlpt-vocab` @ `b062d4e38c4bdd0950ae1d4ec55f04b176182e03` | danh sách từ JLPT N5–N1 |
 | `UNIHAN_URL` | `https://www.unicode.org/Public/16.0.0/ucd/Unihan.zip` | âm Hán Việt (`kVietnamese`) |
+| `GRAMMAR_CSV_URL` / `GRAMMAR_CSV_SHA256` | **để trống** (tuỳ chọn) | danh sách mẫu ngữ pháp theo cấp JLPT: CSV có hàng tiêu đề `pattern,level,meaning_en,source` |
 
-`scripts/fetch-sources.sh` không nhận tag trống hay tên nhánh. Script tải vào một thư mục tạm cạnh thư mục đích, kiểm từng tệp, ghi tag và commit vào `VERSIONS.txt`, rồi mới thay thư mục đích; mất mạng giữa chừng thì bộ nguồn cũ còn nguyên. Nội dung `VERSIONS.txt` đổi thì app nạp lại. `VERSIONS.txt` hiện ở trang «Nguồn dữ liệu» cùng báo cáo nạp. Muốn lên bản mới: sửa ARG trong `Dockerfile` rồi `docker compose up --build`.
+`scripts/fetch-sources.sh` không nhận tag trống hay tên nhánh. Script tải vào một thư mục tạm cạnh thư mục đích, kiểm từng tệp, ghi tag và commit vào `VERSIONS.txt`, rồi mới thay thư mục đích; mất mạng giữa chừng thì bộ nguồn cũ còn nguyên. Mẫu ngữ pháp: app không tự bịa danh sách hay cấp độ, nên cần một nguồn có sẵn. Chưa chọn nguồn thì để `GRAMMAR_CSV_URL` trống (app chạy bình thường, trang «Ngữ pháp» báo chưa có mẫu); chọn xong thì ghim địa chỉ có mã commit hoặc số phiên bản trong đường dẫn vào ARG cùng mã sha256 của tệp. Chạy không dùng Docker thì đặt tệp vào `data/sources/grammar/grammar.csv`. Nội dung `VERSIONS.txt` đổi thì app nạp lại. `VERSIONS.txt` hiện ở trang «Nguồn dữ liệu» cùng báo cáo nạp. Muốn lên bản mới: sửa ARG trong `Dockerfile` rồi `docker compose up --build`.
 
 ## Phát triển không dùng Docker
 

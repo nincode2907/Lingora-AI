@@ -55,6 +55,18 @@ export const api = {
   aiJobs: () => request('GET', '/ai/jobs'),
   retryJob: (id) => request('POST', `/ai/jobs/${id}/retry`),
 
+  // Ngữ pháp: danh sách theo cấp, trang mẫu, liên kết sửa tay, thử bài, «tính là đúng», câu sai.
+  grammar: (level) => request('GET', `/grammar${level ? `?level=${level}` : ''}`),
+  grammarPage: (id) => request('GET', `/grammar/${id}`),
+  scheduleGrammar: (id) => request('POST', `/grammar/${id}/schedule`),
+  regenerateGrammar: (id) => request('POST', `/grammar/${id}/regenerate`),
+  addLink: (id, kind, targetId) => request('POST', `/grammar/${id}/links`, { kind, target_id: targetId }),
+  removeLink: (id, kind, targetId) =>
+    request('POST', `/grammar/${id}/links/remove`, { kind, target_id: targetId }),
+  // Luôn gửi thân JSON (máy chủ đọc `{ save_answer }`).
+  overrideLog: (logId, body = { save_answer: false }) => request('POST', `/logs/${logId}/override`, body),
+  mistakes: () => request('GET', '/mistakes'),
+
   // Buổi 5 phút (Lingora Quick).
   quickStart: () => request('POST', '/quick/start'),
   quickSummary: (id) => request('GET', `/quick/${id}`),

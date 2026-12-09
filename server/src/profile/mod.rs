@@ -1,6 +1,7 @@
 //! `profile`: hồ sơ người học. Mốc 1 chỉ có trạng thái từng mục.
 //!
-//! Bảng của module này: `item_state`. Mục chưa có dòng nào là «chưa học».
+//! Bảng của module này: `item_state` và `item_error`. Mục chưa có dòng nào là «chưa học». `item_error`
+//! đếm số lỗi theo (mục, nhóm lỗi); nhóm lỗi do `assessment` định nghĩa, AI chỉ xếp lỗi vào nhóm.
 
 use std::collections::HashSet;
 
@@ -113,6 +114,72 @@ pub fn learning_items(conn: &Connection) -> Result<HashSet<i64>> {
 /// Mục đã có trạng thái (không còn là «chưa học»).
 pub fn touched_items(conn: &Connection) -> Result<HashSet<i64>> {
     collect_ids(conn, "SELECT item_id FROM item_state")
+}
+
+/// Sai cùng một nhóm lỗi từng này lần thì AI giảng lại theo cách khác.
+pub const REEXPLAIN_AFTER: i64 = 3;
+
+/// Ghi thêm một lỗi của mục thuộc nhóm `category`. Trả số lỗi của (mục, nhóm) sau khi ghi.
+pub fn record_error(
+    conn: &Connection,
+    item_id: i64,
+    category: &str,
+    now: DateTime<Utc>,
+) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO item_error (item_id, category, count, last_at) VALUES (?1, ?2, 1, ?3)
+         ON CONFLICT (item_id, category) DO UPDATE SET count = count + 1, last_at = excluded.last_at",
+        params![item_id, category, db::ts(now)],
+    )?;
+    error_count(conn, item_id, category)
+}
+
+/// Rút một lỗi (lượt sai được sếp bấm «tính là đúng»); không xuống dưới 0.
+pub fn retract_error(conn: &Connection, item_id: i64, category: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE item_error SET count = MAX(count - 1, 0) WHERE item_id = ?1 AND category = ?2",
+        params![item_id, category],
+    )?;
+    Ok(())
+}
+
+pub fn error_count(conn: &Connection, item_id: i64, category: &str) -> Result<i64> {
+    Ok(conn
+        .query_row(
+            "SELECT count FROM item_error WHERE item_id = ?1 AND category = ?2",
+            params![item_id, category],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
+/// Số lỗi của một mục theo nhóm (nhóm có số lỗi > 0), nhiều lỗi trước.
+pub fn errors_of(conn: &Connection, item_id: i64) -> Result<Vec<(String, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT category, count FROM item_error WHERE item_id = ?1 AND count > 0
+         ORDER BY count DESC, category",
+    )?;
+    let rows = stmt.query_map([item_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Tổng số lỗi theo nhóm trên mọi mục (nhóm có số lỗi > 0), nhiều lỗi trước.
+pub fn error_totals(conn: &Connection) -> Result<Vec<(String, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT category, SUM(count) FROM item_error WHERE count > 0
+         GROUP BY category ORDER BY SUM(count) DESC, category",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
 }
 
 fn collect_ids(conn: &Connection, sql: &str) -> Result<HashSet<i64>> {

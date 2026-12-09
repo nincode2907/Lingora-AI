@@ -7,6 +7,7 @@
 #   kradfile.json        KRADFILE (jmdict-simplified)
 #   jlpt/n5.csv … n1.csv danh sách từ JLPT của cộng đồng
 #   unihan/*.txt         Unihan (chỉ dùng trường kVietnamese)
+#   grammar/grammar.csv  danh sách mẫu ngữ pháp theo cấp JLPT (TUỲ CHỌN, chỉ khi có GRAMMAR_CSV_URL)
 #   VERSIONS.txt         phiên bản đã ghim của từng nguồn; đổi nội dung tệp này thì app nạp lại
 #
 # Tải vào một thư mục tạm cạnh $1, kiểm từng tệp, rồi mới thay $1 bằng thư mục đó. Bị ngắt (mất
@@ -17,6 +18,13 @@
 #   JLPT_REPO              repo GitHub chứa danh sách JLPT (owner/name)
 #   JLPT_COMMIT            mã commit đầy đủ của repo đó
 #   UNIHAN_URL             địa chỉ Unihan.zip có số phiên bản Unicode trong đường dẫn
+#
+# Nguồn tuỳ chọn (để trống thì bỏ qua; app chạy bình thường nhưng chưa có mẫu ngữ pháp để học):
+#   GRAMMAR_CSV_URL        địa chỉ ghim phiên bản (có mã commit hoặc số phiên bản trong đường dẫn) của
+#                          tệp CSV có hàng tiêu đề «pattern,level,meaning_en,source» (cột meaning_en và
+#                          source có thể thiếu). AI không được bịa danh sách mẫu hay cấp độ nên danh sách
+#                          phải đến từ một nguồn có sẵn.
+#   GRAMMAR_CSV_SHA256     (tuỳ chọn) mã sha256 của tệp để kiểm đúng bản đã ghim
 set -eu
 
 OUT="${1:?cần thư mục đích}"
@@ -24,6 +32,8 @@ JMDICT_SIMPLIFIED_TAG="${JMDICT_SIMPLIFIED_TAG:-3.6.2+20261201004531}"
 JLPT_REPO="${JLPT_REPO:-stephenmk/yomitan-jlpt-vocab}"
 JLPT_COMMIT="${JLPT_COMMIT:-b062d4e38c4bdd0950ae1d4ec55f04b176182e03}"
 UNIHAN_URL="${UNIHAN_URL:-https://www.unicode.org/Public/16.0.0/ucd/Unihan.zip}"
+GRAMMAR_CSV_URL="${GRAMMAR_CSV_URL:-}"
+GRAMMAR_CSV_SHA256="${GRAMMAR_CSV_SHA256:-}"
 
 [ -n "$JMDICT_SIMPLIFIED_TAG" ] || { echo "JMDICT_SIMPLIFIED_TAG không được để trống" >&2; exit 1; }
 case "$JLPT_COMMIT" in
@@ -84,6 +94,28 @@ curl -fsSL "$UNIHAN_URL" -o "$TMP/Unihan.zip"
 unzip -o -q "$TMP/Unihan.zip" '*.txt' -d "$STAGE/unihan"
 grep -q 'kVietnamese' "$STAGE"/unihan/*.txt || fail "Unihan không có dòng kVietnamese nào"
 echo "unihan: $UNIHAN_URL" >> "$VERSIONS"
+
+# --- Mẫu ngữ pháp (tuỳ chọn) ---------------------------------------------------------------------
+if [ -n "$GRAMMAR_CSV_URL" ]; then
+  case "$GRAMMAR_CSV_URL" in
+    https://*) ;;
+    *) fail "GRAMMAR_CSV_URL phải bắt đầu bằng https://: $GRAMMAR_CSV_URL" ;;
+  esac
+  mkdir -p "$STAGE/grammar"
+  g="$STAGE/grammar/grammar.csv"
+  echo "  tải $GRAMMAR_CSV_URL"
+  curl -fsSL "$GRAMMAR_CSV_URL" -o "$g"
+  if [ -n "$GRAMMAR_CSV_SHA256" ]; then
+    got="$(sha256sum "$g" | cut -d' ' -f1)"
+    [ "$got" = "$GRAMMAR_CSV_SHA256" ] || fail "grammar.csv sai mã sha256 (có $got, cần $GRAMMAR_CSV_SHA256)"
+  fi
+  head -n 1 "$g" | grep -qi 'pattern' || fail "grammar.csv thiếu cột «pattern» ở hàng tiêu đề"
+  head -n 1 "$g" | grep -qi 'level' || fail "grammar.csv thiếu cột «level» ở hàng tiêu đề"
+  [ "$(grep -c . "$g")" -ge 2 ] || fail "grammar.csv không có dòng mẫu nào"
+  echo "grammar: $GRAMMAR_CSV_URL" >> "$VERSIONS"
+else
+  echo "  bỏ qua mẫu ngữ pháp (GRAMMAR_CSV_URL để trống)"
+fi
 
 # --- Công bố: thay $OUT bằng bộ vừa tải -----------------------------------------------------------
 # Hai lần đổi tên trong cùng thư mục cha; giữa hai lần đó $OUT tạm vắng (máy chủ khởi động lúc ấy

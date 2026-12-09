@@ -8,6 +8,8 @@
   import Quick from './screens/Quick.svelte';
   import Lessons from './screens/Lessons.svelte';
   import Lesson from './screens/Lesson.svelte';
+  import Grammar from './screens/Grammar.svelte';
+  import GrammarItem from './screens/GrammarItem.svelte';
   import Kanji from './screens/Kanji.svelte';
   import ComponentMap from './screens/ComponentMap.svelte';
   import Sources from './screens/Sources.svelte';
@@ -46,6 +48,7 @@
   </a>
   <nav>
     <a href="#/lessons" class:active={route.name === 'lessons' || route.name === 'lesson'}>Bài học</a>
+    <a href="#/grammar" class:active={route.name === 'grammar' || route.name === 'grammar-item'}>Ngữ pháp</a>
     <a href="#/review" class:active={route.name === 'review'}>Ôn tập</a>
     <a href="#/sources" class:active={route.name === 'sources'}>Nguồn</a>
   </nav>
@@ -71,6 +74,12 @@
   {:else if route.name === 'lesson'}
     {#key route.id}
       <Lesson id={route.id} />
+    {/key}
+  {:else if route.name === 'grammar'}
+    <Grammar />
+  {:else if route.name === 'grammar-item'}
+    {#key route.id}
+      <GrammarItem id={route.id} />
     {/key}
   {:else if route.name === 'kanji'}
     {#key route.ch}

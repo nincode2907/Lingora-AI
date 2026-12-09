@@ -1,0 +1,344 @@
+//! Học từ lỗi sai: mỗi câu sai tự chấm có một dòng `mistake`; AI phân tích nhóm lỗi và nguyên nhân ở
+//! nền (việc `mistake_analysis`), kết quả được ghi vào hồ sơ (`profile::item_error`). Nhầm giữa hai
+//! mẫu ngữ pháp thì hai mẫu được nối «dễ nhầm», AI soạn bài đối chiếu và một câu kiểm tra lại được
+//! hẹn sang ngày sau. Sai cùng nhóm lỗi đủ [`profile::REEXPLAIN_AFTER`] lần thì AI giảng lại.
+//!
+//! Bảng của module này: `mistake`.
+
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
+
+use super::{category_label, CATEGORY_CONFUSABLE};
+use crate::content::exercise::{self, Payload};
+use crate::memory::{self, OverrideResult};
+use crate::{ai, db, planner, profile};
+
+/// Một câu sai vừa được chấm.
+pub struct WrongAnswer<'a> {
+    pub log_id: i64,
+    pub card_id: i64,
+    pub item_id: i64,
+    pub exercise_id: Option<i64>,
+    pub exercise_type: &'a str,
+    pub given: &'a str,
+    pub expected: &'a str,
+}
+
+/// Ghi một câu sai (trạng thái chờ phân tích) và xếp việc AI phân tích. Không chờ AI: ngắt
+/// codex-server thì dòng lỗi vẫn được ghi, việc phân tích chạy khi AI trở lại.
+pub fn record_wrong(conn: &Connection, w: &WrongAnswer<'_>, now: DateTime<Utc>) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO mistake (log_id, card_id, item_id, exercise_id, exercise_type, given, expected,
+                              status, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)",
+        params![
+            w.log_id,
+            w.card_id,
+            w.item_id,
+            w.exercise_id,
+            w.exercise_type,
+            w.given,
+            w.expected,
+            db::ts(now)
+        ],
+    )?;
+    let id = conn.last_insert_rowid();
+    ai::enqueue_mistake(conn, id, now)?;
+    Ok(id)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MistakeRow {
+    pub id: i64,
+    pub log_id: i64,
+    pub card_id: i64,
+    pub item_id: i64,
+    pub exercise_id: Option<i64>,
+    pub exercise_type: String,
+    pub given: String,
+    pub expected: String,
+    /// `pending` (chờ phân tích), `analyzed`, `cancelled` (sếp bấm «tính là đúng»).
+    pub status: String,
+    pub category: Option<String>,
+    pub category_label: Option<String>,
+    pub cause: Option<String>,
+    pub confused_item_id: Option<i64>,
+    pub created_at: String,
+    pub analyzed_at: Option<String>,
+}
+
+const COLUMNS: &str = "id, log_id, card_id, item_id, exercise_id, exercise_type, given, expected,
+    status, category, cause, confused_item_id, created_at, analyzed_at";
+
+fn read_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<MistakeRow> {
+    let category: Option<String> = r.get(9)?;
+    Ok(MistakeRow {
+        id: r.get(0)?,
+        log_id: r.get(1)?,
+        card_id: r.get(2)?,
+        item_id: r.get(3)?,
+        exercise_id: r.get(4)?,
+        exercise_type: r.get(5)?,
+        given: r.get(6)?,
+        expected: r.get(7)?,
+        status: r.get(8)?,
+        category_label: category.as_deref().and_then(category_label).map(str::to_string),
+        category,
+        cause: r.get(10)?,
+        confused_item_id: r.get(11)?,
+        created_at: r.get(12)?,
+        analyzed_at: r.get(13)?,
+    })
+}
+
+pub fn get(conn: &Connection, id: i64) -> Result<Option<MistakeRow>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM mistake WHERE id = ?1"),
+            [id],
+            read_row,
+        )
+        .optional()?)
+}
+
+pub fn by_log(conn: &Connection, log_id: i64) -> Result<Option<MistakeRow>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM mistake WHERE log_id = ?1"),
+            [log_id],
+            read_row,
+        )
+        .optional()?)
+}
+
+/// Các câu sai gần nhất (mới trước), không tính câu đã được sửa bằng «tính là đúng».
+pub fn recent(conn: &Connection, limit: i64) -> Result<Vec<MistakeRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM mistake WHERE status != 'cancelled' ORDER BY id DESC LIMIT ?1"
+    ))?;
+    let rows = stmt.query_map([limit], read_row)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Các câu sai gần nhất của một mục (mới trước), không tính câu đã sửa.
+pub fn of_item(conn: &Connection, item_id: i64, limit: i64) -> Result<Vec<MistakeRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM mistake WHERE item_id = ?1 AND status != 'cancelled'
+         ORDER BY id DESC LIMIT ?2"
+    ))?;
+    let rows = stmt.query_map(params![item_id, limit], read_row)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+pub fn count_by_status(conn: &Connection, status: &str) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM mistake WHERE status = ?1",
+        [status],
+        |r| r.get(0),
+    )?)
+}
+
+/// Kết quả AI phân tích (đã qua phần kiểm khuôn).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Analysis {
+    pub category: String,
+    pub cause_vi: String,
+    /// Mẫu bị nhầm; chỉ có khi nhóm lỗi là «nhầm hai mẫu».
+    pub confused_pattern_id: Option<i64>,
+}
+
+/// Điều đã xảy ra khi ghi kết quả phân tích.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Applied {
+    /// Dòng lỗi không còn chờ phân tích (đã sửa bằng «tính là đúng» hoặc đã phân tích): không ghi gì.
+    Skipped,
+    Analyzed {
+        /// Số lỗi của (mục, nhóm) sau khi ghi.
+        error_count: i64,
+        /// Hai mẫu đã được nối «dễ nhầm» (kèm bài đối chiếu và câu kiểm tra lại).
+        confusable_linked: bool,
+        /// Đã xếp việc giảng lại theo cách khác.
+        reexplain_queued: bool,
+    },
+}
+
+/// Ghi kết quả phân tích: nhóm lỗi và nguyên nhân vào dòng lỗi, đếm vào hồ sơ; đủ ngưỡng thì xếp
+/// việc giảng lại; nhầm hai mẫu thì nối «dễ nhầm», xếp việc soạn bài đối chiếu và hẹn câu kiểm tra
+/// lại sang ngày sau (theo giờ địa phương của lúc sai). Chạy trong giao dịch của người gọi.
+pub fn apply_analysis(
+    conn: &Connection,
+    mistake_id: i64,
+    analysis: &Analysis,
+    now: DateTime<Utc>,
+) -> Result<Applied> {
+    let Some(m) = get(conn, mistake_id)? else {
+        return Ok(Applied::Skipped);
+    };
+    if m.status != "pending" {
+        return Ok(Applied::Skipped);
+    }
+    conn.execute(
+        "UPDATE mistake SET status = 'analyzed', category = ?2, cause = ?3, confused_item_id = ?4,
+             analyzed_at = ?5
+         WHERE id = ?1",
+        params![
+            mistake_id,
+            analysis.category,
+            analysis.cause_vi,
+            analysis.confused_pattern_id,
+            db::ts(now)
+        ],
+    )?;
+    let error_count = profile::record_error(conn, m.item_id, &analysis.category, now)?;
+    let mut reexplain_queued = false;
+    if error_count >= profile::REEXPLAIN_AFTER {
+        reexplain_queued = ai::enqueue_reexplain(conn, m.item_id, &analysis.category, now)?.is_some();
+    }
+    let mut confusable_linked = false;
+    if analysis.category == CATEGORY_CONFUSABLE {
+        if let Some(other) = analysis.confused_pattern_id {
+            if crate::content::grammar::add_ai_confusable(conn, m.item_id, other, &db::ts(now))? {
+                confusable_linked = true;
+                ai::enqueue_contrast(conn, m.item_id, other, now)?;
+                let wrong_day = db::parse_ts(&m.created_at)
+                    .map(planner::local_day)
+                    .unwrap_or_else(|_| planner::local_day(now));
+                planner::recheck::schedule(
+                    conn,
+                    &planner::recheck::NewRecheck {
+                        item_id: m.item_id,
+                        pair_item_id: other,
+                        mistake_id,
+                        exercise_id: m.exercise_id,
+                        due_day: wrong_day + chrono::Duration::days(1),
+                    },
+                    now,
+                )?;
+            }
+        }
+    }
+    Ok(Applied::Analyzed {
+        error_count,
+        confusable_linked,
+        reexplain_queued,
+    })
+}
+
+/// Kết quả nút «tính là đúng».
+#[derive(Debug, Clone, PartialEq)]
+pub enum CountOutcome {
+    Done {
+        outcome: memory::AnswerOutcome,
+        /// Câu trả lời đã được lưu thành đáp án hợp lệ của bài (chỉ với điền chỗ trống, sắp xếp câu).
+        saved_answer: bool,
+    },
+    Rejected(OverrideResult),
+}
+
+/// Lưu câu trả lời của dòng lỗi thành đáp án hợp lệ của bài (đánh dấu `manual`). Chỉ với điền chỗ
+/// trống và sắp xếp câu; chọn đáp án và ghép cặp có đáp án cố định.
+fn savable(conn: &Connection, m: &MistakeRow) -> Result<Option<String>> {
+    let Some(ex_id) = m.exercise_id else {
+        return Ok(None);
+    };
+    let Some(row) = exercise::exercise(conn, ex_id)? else {
+        return Ok(None);
+    };
+    Ok(match &row.payload {
+        Payload::Cloze(_) => {
+            let t = m.given.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        }
+        Payload::Ordering(o) => {
+            let order: Vec<usize> = serde_json::from_str(&m.given).unwrap_or_default();
+            if exercise::is_permutation(&order, o.pieces.len()) {
+                Some(serde_json::to_string(&order)?)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    })
+}
+
+/// Thu hồi liên kết «dễ nhầm» do AI nối từ lỗi vừa bị sửa chấm oan, trừ khi sếp tự thêm liên kết
+/// (origin `manual`) hoặc còn một lỗi khác đã phân tích làm căn cứ cho đúng cặp đó.
+fn retract_confusable(conn: &Connection, m: &MistakeRow) -> Result<()> {
+    if m.category.as_deref() != Some(CATEGORY_CONFUSABLE) {
+        return Ok(());
+    }
+    let Some(other) = m.confused_item_id else {
+        return Ok(());
+    };
+    let supported: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM mistake
+             WHERE id != ?1 AND status = 'analyzed' AND category = ?4
+               AND ((item_id = ?2 AND confused_item_id = ?3) OR (item_id = ?3 AND confused_item_id = ?2)))",
+        params![m.id, m.item_id, other, CATEGORY_CONFUSABLE],
+        |r| r.get(0),
+    )?;
+    if !supported {
+        conn.execute(
+            "DELETE FROM link WHERE kind = 'confusable' AND origin = 'ai'
+               AND ((from_id = ?1 AND to_id = ?2) OR (from_id = ?2 AND to_id = ?1))",
+            params![m.item_id, other],
+        )?;
+    }
+    Ok(())
+}
+
+/// «Tính là đúng» cho một lượt bị chấm sai oan: ghi thêm bản sửa (lượt gốc giữ nguyên), xếp lại lịch
+/// như lượt trả lời «Được», rút lỗi khỏi hồ sơ, huỷ câu kiểm tra lại hẹn từ lỗi đó, thu hồi liên kết «dễ nhầm» chỉ dựa vào lỗi đó; nếu `save_answer`
+/// thì lưu câu trả lời thành đáp án hợp lệ. Chạy trong giao dịch của người gọi.
+pub fn count_as_correct(
+    conn: &Connection,
+    log_id: i64,
+    save_answer: bool,
+    now: DateTime<Utc>,
+) -> Result<CountOutcome> {
+    let mistake = by_log(conn, log_id)?;
+    let to_save = match (&mistake, save_answer) {
+        (Some(m), true) => savable(conn, m)?,
+        _ => None,
+    };
+    let result = memory::override_answer(conn, log_id, to_save.is_some(), now)?;
+    let outcome = match result {
+        OverrideResult::Done(o) => o,
+        other => return Ok(CountOutcome::Rejected(other)),
+    };
+    let mut saved_answer = false;
+    if let Some(m) = &mistake {
+        if m.status == "analyzed" {
+            if let Some(cat) = &m.category {
+                profile::retract_error(conn, m.item_id, cat)?;
+            }
+        }
+        conn.execute(
+            "UPDATE mistake SET status = 'cancelled' WHERE id = ?1",
+            [m.id],
+        )?;
+        planner::recheck::cancel_for_mistake(conn, m.id)?;
+        retract_confusable(conn, m)?;
+        if let (Some(answer), Some(ex_id)) = (&to_save, m.exercise_id) {
+            saved_answer = exercise::add_extra_answer(conn, ex_id, answer, &db::ts(now))?;
+        }
+    }
+    Ok(CountOutcome::Done {
+        outcome,
+        saved_answer,
+    })
+}

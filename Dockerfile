@@ -13,6 +13,10 @@ ARG JMDICT_SIMPLIFIED_TAG=3.6.2+20261201004531
 ARG JLPT_REPO=stephenmk/yomitan-jlpt-vocab
 ARG JLPT_COMMIT=b062d4e38c4bdd0950ae1d4ec55f04b176182e03
 ARG UNIHAN_URL=https://www.unicode.org/Public/16.0.0/ucd/Unihan.zip
+# Mẫu ngữ pháp theo cấp JLPT (tuỳ chọn; để trống thì chưa có mẫu để học). Địa chỉ phải ghim phiên bản;
+# xem scripts/fetch-sources.sh về khuôn CSV.
+ARG GRAMMAR_CSV_URL=
+ARG GRAMMAR_CSV_SHA256=
 COPY scripts/fetch-sources.sh /usr/local/bin/fetch-sources.sh
 RUN sh /usr/local/bin/fetch-sources.sh /sources
 

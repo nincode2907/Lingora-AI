@@ -4,6 +4,8 @@
 //   #/quick            buổi 5 phút (Lingora Quick)
 //   #/lessons          bài học: tạo theo cấp hoặc chủ đề
 //   #/lesson/3         xem, sửa và thêm một bài vào lịch ôn
+//   #/grammar          mẫu ngữ pháp theo cấp JLPT
+//   #/grammar/12       một mẫu: giải thích, cần biết trước, dễ nhầm, bài tập
 //   #/kanji/学         màn hình kanji
 //   #/component/木     bản đồ thành phần
 //   #/sources          nguồn dữ liệu và độ phủ
@@ -28,6 +30,8 @@ export function parse(hash) {
       return { name: 'lessons' };
     case 'lesson':
       return /^\d+$/.test(arg ?? '') ? { name: 'lesson', id: Number(arg) } : { name: 'lessons' };
+    case 'grammar':
+      return /^\d+$/.test(arg ?? '') ? { name: 'grammar-item', id: Number(arg) } : { name: 'grammar' };
     case 'kanji':
       return arg ? { name: 'kanji', ch: arg } : { name: 'home' };
     case 'component':

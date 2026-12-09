@@ -3,7 +3,10 @@
 // Mỗi thẻ có dạng bài do máy chủ chọn (`card.exercise.type`):
 //   - `flip`: lật thẻ rồi tự chấm bằng 4 nút (`grade`);
 //   - `choice`: chọn một nghĩa (`choose`), máy chủ chấm;
-//   - `kana_input`: gõ cách đọc bằng kana (`type`), máy chủ chấm.
+//   - `kana_input`: gõ cách đọc bằng kana (`type`), máy chủ chấm;
+//   - thẻ ngữ pháp («dùng trong câu»): `choice` (`choose`), `cloze` (`fill`), `ordering` (`arrange`),
+//     `matching` (`match`); gửi kèm `exercise_id` (và `recheck_id` nếu là câu kiểm tra lại), máy chủ
+//     chấm ngay, không chờ AI.
 // Câu do máy chủ chấm hiện kết quả (`feedback`) và chờ bấm «Tiếp» (`next`) mới sang thẻ kế.
 //
 // Quy tắc chính: mỗi lần danh sách thẻ đổi (trả lời xong, gỡ thẻ của một mục, tải lại hàng đợi), thẻ
@@ -14,10 +17,22 @@
 export const EXERCISE_FLIP = 'flip';
 export const EXERCISE_CHOICE = 'choice';
 export const EXERCISE_KANA = 'kana_input';
+export const EXERCISE_CLOZE = 'cloze';
+export const EXERCISE_ORDERING = 'ordering';
+export const EXERCISE_MATCHING = 'matching';
 
 /** Dạng bài của một thẻ (thẻ cũ không có `exercise` thì là thẻ lật). */
 export function exerciseType(card) {
   return card?.exercise?.type ?? EXERCISE_FLIP;
+}
+
+/** Trường gửi kèm với bài ngữ pháp: id bài đã lưu và (nếu có) id câu kiểm tra lại. */
+export function grammarExtras(card) {
+  const ex = card?.exercise;
+  const out = {};
+  if (ex?.exercise_id != null) out.exercise_id = ex.exercise_id;
+  if (ex?.recheck_id != null) out.recheck_id = ex.recheck_id;
+  return out;
 }
 
 export class ReviewSession {
@@ -173,6 +188,30 @@ export class ReviewSession {
     await this.submit(card, { typed }, EXERCISE_KANA);
   }
 
+  /** «Điền chỗ trống»: gửi chữ đã gõ (không rỗng). */
+  async fill(text) {
+    const card = this.current;
+    const typed = String(text ?? '').trim();
+    if (!card || this.feedback || !typed || exerciseType(card) !== EXERCISE_CLOZE) return;
+    await this.submit(card, { typed }, EXERCISE_CLOZE);
+  }
+
+  /** «Sắp xếp câu»: gửi dãy chỉ số các mảnh theo thứ tự đã ghép (phải đủ mảnh). */
+  async arrange(order) {
+    const card = this.current;
+    if (!card || this.feedback || !Array.isArray(order) || order.length === 0) return;
+    if (exerciseType(card) !== EXERCISE_ORDERING) return;
+    await this.submit(card, { order }, EXERCISE_ORDERING);
+  }
+
+  /** «Ghép cặp»: gửi các cặp [vế trái, vế phải] (phải ghép đủ). */
+  async match(pairs) {
+    const card = this.current;
+    if (!card || this.feedback || !Array.isArray(pairs) || pairs.length === 0) return;
+    if (exerciseType(card) !== EXERCISE_MATCHING) return;
+    await this.submit(card, { pairs }, EXERCISE_MATCHING);
+  }
+
   async submit(card, payload, exercise) {
     if (this.busy) return;
     this.busy = true;
@@ -186,6 +225,7 @@ export class ReviewSession {
         response_ms: responseMs,
         shown_at: this.shownAt,
         exercise_type: exercise,
+        ...grammarExtras(card),
         ...this.answerExtras(),
       });
       this.reviewed += 1;
@@ -196,6 +236,15 @@ export class ReviewSession {
           correct: Boolean(out?.correct),
           expected: out?.expected ?? '',
           given: payload.choice ?? payload.typed ?? '',
+          // Chấm sai thì máy chủ đã ghi «câu sai» (AI phân tích ở nền); `logId` để «tính là đúng».
+          logId: out?.log_id ?? null,
+          mistakeId: out?.mistake_id ?? null,
+          exerciseType: exercise,
+          // Trả lời đã gửi (dãy chỉ số, cặp...) để hiện lại và để lưu thành đáp án hợp lệ.
+          sent: payload,
+          overridden: false,
+          overrideError: '',
+          saved: false,
         };
       }
     } catch (e) {
@@ -224,6 +273,34 @@ export class ReviewSession {
   async advance() {
     this.setCards(this.cards.slice(1));
     await this.refillIfEmpty();
+  }
+
+  /**
+   * «Tính là đúng» cho câu vừa bị chấm sai oan (máy chủ ghi thêm bản sửa, không xoá lượt gốc, xếp
+   * lại lịch như đã trả lời «Được»). `saveAnswer`: lưu câu trả lời thành đáp án hợp lệ của bài (chỉ
+   * có ý nghĩa với «điền chỗ trống» và «sắp xếp câu»). Lỗi (đã sửa rồi, thẻ đã trả lời tiếp...) hiện
+   * ngay dưới câu và giữ nguyên kết quả cũ.
+   */
+  async countCorrect(saveAnswer = false) {
+    const fb = this.feedback;
+    if (!fb || fb.correct || fb.overridden || fb.logId == null || this.busy) return;
+    this.busy = true;
+    this.changed();
+    try {
+      const out = await this.api.overrideLog(fb.logId, { save_answer: Boolean(saveAnswer) });
+      this.feedback = {
+        ...fb,
+        correct: true,
+        overridden: true,
+        saved: Boolean(out?.saved_answer),
+        overrideError: '',
+      };
+    } catch (e) {
+      this.feedback = { ...fb, overrideError: e.message };
+    } finally {
+      this.busy = false;
+      this.changed();
+    }
   }
 
   /** «Tiếp» sau câu do máy chủ chấm. */
