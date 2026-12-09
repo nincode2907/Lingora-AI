@@ -108,12 +108,17 @@ impl Payload {
         }
     }
 
-    /// Khoá nhận ra «cùng một câu hỏi» (dạng + đề bài), để không lưu hai bản giống nhau.
+    /// Khoá nhận ra «cùng một đề» (dạng + phần người học thấy), để không lưu hai bản giống nhau.
+    /// Câu điền tính cả gợi ý; câu sắp xếp tính gợi ý và tập các mảnh, không tính thứ tự.
     pub fn prompt_key(&self) -> String {
         let text = match self {
             Payload::Choice(p) => p.stem.clone(),
-            Payload::Cloze(p) => p.stem.clone(),
-            Payload::Ordering(p) => p.sentence.clone(),
+            Payload::Cloze(p) => format!("{}|{}", p.stem, p.hint_vi),
+            Payload::Ordering(p) => {
+                let mut pieces: Vec<String> = p.pieces.iter().map(|x| norm_key(x)).collect();
+                pieces.sort();
+                format!("{}|{}", p.hint_vi, pieces.join("|"))
+            }
             Payload::Matching(p) => p
                 .pairs
                 .iter()

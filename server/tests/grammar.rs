@@ -1058,6 +1058,25 @@ async fn regenerate_keeps_exercises_the_boss_saved_an_answer_for() {
 }
 
 #[test]
+fn prompt_key_follows_what_the_learner_sees() {
+    let key = |v: Value| serde_json::from_value::<Payload>(v).unwrap().prompt_key();
+    // Câu sắp xếp: cùng gợi ý và cùng các mảnh, khác thứ tự mẫu → cùng đề.
+    let mut shuffled = ordering_json();
+    shuffled["pieces"] = json!(["すしを", "私は", "食べたい", "です。"]);
+    shuffled["alt_orders"] = json!([]);
+    assert_eq!(key(ordering_json()), key(shuffled));
+    // Khác gợi ý hoặc khác mảnh → đề khác.
+    let mut other_hint = ordering_json();
+    other_hint["hint_vi"] = json!("Sắp xếp thành câu khác.");
+    assert_ne!(key(ordering_json()), key(other_hint));
+    // Câu điền: cùng câu khung nhưng gợi ý khác → đề khác.
+    let mut other = cloze_json();
+    other["hint_vi"] = json!("Điền danh từ khác.");
+    assert_ne!(key(cloze_json()), key(other));
+    assert_eq!(key(cloze_json()), key(cloze_json()));
+}
+
+#[test]
 fn a_removed_manual_link_is_not_added_back_by_ai() {
     let conn = imported();
     let (kara, desu, node) = (gid(&conn, "〜から"), gid(&conn, "〜は〜です"), gid(&conn, "〜ので"));
