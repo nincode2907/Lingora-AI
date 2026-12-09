@@ -194,4 +194,7 @@ test('sửa nghĩa: câu «chọn nghĩa» sắp tới giữ dạng bài, đáp 
 
   s.updateMeaning(20, ['b']);
   assert.equal(exerciseType(s.cards[2]), 'flip', 'nghĩa mới trùng phương án nhiễu thì chuyển thẻ lật');
+
+  s.updateMeaning(10, ['hôm nay', 'c']);
+  assert.equal(exerciseType(s.cards[1]), 'flip', 'nghĩa phụ trùng phương án nhiễu cũng chuyển thẻ lật');
 });

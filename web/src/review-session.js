@@ -92,10 +92,12 @@ export class ReviewSession {
       const next = { ...c, word: { ...c.word, meanings_vi: { value, origin: 'manual' } } };
       if (c !== current && exerciseType(c) === EXERCISE_CHOICE) {
         const old = c.word.meanings_vi?.value?.[0];
-        const fresh = Array.isArray(value) ? value[0] : undefined;
+        const all = Array.isArray(value) ? value : [];
+        const fresh = all[0];
         const options = c.exercise.options ?? [];
         const at = options.indexOf(old);
-        if (!fresh || at < 0 || options.includes(fresh)) {
+        // Máy chủ chấm đúng với mọi nghĩa đã lưu: phương án nhiễu nào trùng một nghĩa nào cũng không dùng được.
+        if (!fresh || at < 0 || options.some((o, i) => i !== at && all.includes(o))) {
           delete next.exercise;
         } else {
           next.exercise = { ...c.exercise, options: options.map((o, i) => (i === at ? fresh : o)) };
