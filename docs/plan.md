@@ -6,10 +6,10 @@ Mỗi mốc là một ticket trong Lab cải tiến. Việc ghi «sếp dùng th
 
 Xong khi: Chạy một lệnh Docker là mở được web trên máy tính và trên điện thoại qua Tailscale, ôn được từ N5 thông dụng lấy từ dữ liệu JLPT bằng thẻ lật (nghĩa tạm bằng tiếng Anh). Mỗi từ là một đơn vị kiến thức có thẻ ôn riêng theo kỹ năng, lịch của từng thẻ thay đổi theo câu trả lời, mọi lượt trả lời đều được lưu lại, và bấm «bỏ từ này» thì từ đó không hiện lại. Từ thẻ từ vựng mở được màn hình kanji của từng chữ: âm On, Kun, số nét, cấu tạo chữ, các chữ chung thành phần, âm Hán Việt nếu dữ liệu có (nghĩa tạm bằng tiếng Anh). Từ một thành phần (ví dụ 木) mở được bản đồ các chữ chứa nó và bấm vào ô nào thì sang màn hình kanji của chữ đó. Có con số dữ liệu Unihan phủ được bao nhiêu phần trăm kanji trong kho.
 
-- [ ] Dựng máy chủ Rust, SQLite và Docker, tách sẵn 6 phần (hồ sơ người học, bộ xếp lộ trình, bộ nhớ, nội dung, đánh giá, động lực)
-- [ ] Nạp từ điển, danh sách từ JLPT và dữ liệu kanji (KANJIDIC2, thành phần từ KRADFILE hoặc KanjiVG, âm Hán Việt từ Unihan kèm đo độ phủ) thành đơn vị kiến thức; bảng liên kết chung có loại, tự nối từ với kanji và kanji với thành phần
-- [ ] Tách đơn vị kiến thức và thẻ ôn theo kỹ năng: mỗi thẻ có lịch FSRS riêng, ghi lại mọi lượt trả lời kèm thời gian trả lời, có nút «đã biết» và «bỏ từ này»
-- [ ] Màn hình ôn thẻ lật, màn hình kanji và bản đồ thành phần kanji (chỉ xem) ưu tiên điện thoại, cài được như app (PWA), kèm hướng dẫn mở qua Tailscale Serve
+- [x] Dựng máy chủ Rust, SQLite và Docker, tách sẵn 6 phần (hồ sơ người học, bộ xếp lộ trình, bộ nhớ, nội dung, đánh giá, động lực)
+- [x] Nạp từ điển, danh sách từ JLPT và dữ liệu kanji (KANJIDIC2, thành phần từ KRADFILE hoặc KanjiVG, âm Hán Việt từ Unihan kèm đo độ phủ) thành đơn vị kiến thức; bảng liên kết chung có loại, tự nối từ với kanji và kanji với thành phần
+- [x] Tách đơn vị kiến thức và thẻ ôn theo kỹ năng: mỗi thẻ có lịch FSRS riêng, ghi lại mọi lượt trả lời kèm thời gian trả lời, có nút «đã biết» và «bỏ từ này»
+- [x] Màn hình ôn thẻ lật, màn hình kanji và bản đồ thành phần kanji (chỉ xem) ưu tiên điện thoại, cài được như app (PWA), kèm hướng dẫn mở qua Tailscale Serve
 - [ ] Sếp ôn thử từ N5, mở thử màn hình kanji và bản đồ thành phần trên máy tính và điện thoại _(sếp dùng thử)_
 
 ## Mốc 2 · AI soạn bài, luyện từ vựng, thẻ ôn kanji và buổi học 5 phút
