@@ -1024,8 +1024,10 @@ pub fn change_goal(
 /// Bài kế tiếp: các mục bộ xếp sẽ chọn tới đây, tối đa [`NEXT_ITEMS`], kèm ngày dự kiến. Đứng đầu là
 /// các mục hôm nay còn chọn (`rooms`: chỗ còn lại của từ, mẫu, chữ Hán, như bộ xếp lấy mục điểm cao
 /// nhất từng loại), sau đó các mục ghép theo số mục mới mỗi ngày của từng loại (cùng cách ghép với
-/// chặng). Ngày của mục sau hôm nay tính theo suất kế hoạch của chính loại đó, nên suất trống của loại
-/// khác không làm ngày hẹn sớm hơn mức bộ xếp sẽ giao. Mẫu đang chờ mẫu cần biết trước không có ở đây.
+/// chặng). Mục sau hôm nay chọn và hẹn ngày theo suất kế hoạch của chính loại đó (không tính «học
+/// thêm» của hôm nay), nên suất trống của loại khác không làm ngày hẹn sớm hơn mức bộ xếp sẽ giao;
+/// loại có suất 0 không có mục nào sau hôm nay. Xếp theo ngày rồi mới cắt còn [`NEXT_ITEMS`] mục.
+/// Mẫu đang chờ mẫu cần biết trước không có ở đây.
 fn next_items(
     ctx: &Context,
     quota: &DailyQuota,
@@ -1035,27 +1037,24 @@ fn next_items(
     let mut by_id: HashMap<i64, (Scored, NaiveDate)> = HashMap::new();
     let mut now_lists = Vec::new();
     let mut later_lists = Vec::new();
-    for (((kind, per_day), room), planned) in [
-        (KIND_WORD, quota.words),
-        (KIND_GRAMMAR, quota.grammar),
-        (KIND_KANJI, quota.kanji),
-    ]
-    .into_iter()
-    .zip(rooms)
-    .zip(quota.planned_by_kind())
+    for ((kind, room), per) in [KIND_WORD, KIND_GRAMMAR, KIND_KANJI]
+        .into_iter()
+        .zip(rooms)
+        .zip(quota.planned_by_kind())
     {
         let (scored, _) = ctx.candidates(kind);
-        let top: Vec<Scored> = scored.into_iter().take(NEXT_ITEMS).collect();
+        let n_now = usize::try_from(room).unwrap_or(0).min(NEXT_ITEMS);
+        // Không có suất mỗi ngày thì bộ xếp không giao mục loại này sau hôm nay: không hẹn ngày.
+        let keep = if per > 0 { NEXT_ITEMS } else { n_now };
+        let top: Vec<Scored> = scored.into_iter().take(keep).collect();
         let mut ids: Vec<i64> = top.iter().map(|s| s.item.id).collect();
-        let n_now = usize::try_from(room).unwrap_or(0).min(ids.len());
-        let later = ids.split_off(n_now);
-        now_lists.push((ids, per_day));
-        later_lists.push((later, per_day));
-        let per = planned.max(1) as usize;
+        let later = ids.split_off(n_now.min(ids.len()));
+        now_lists.push((ids, per));
+        later_lists.push((later, per));
         by_id.extend(top.into_iter().enumerate().map(|(i, s)| {
             let day = match i.checked_sub(n_now) {
                 None => today,
-                Some(j) => today + Duration::days(1 + (j / per) as i64),
+                Some(j) => today + Duration::days(1 + j as i64 / per),
             };
             (s.item.id, (s, day))
         }));
@@ -1063,10 +1062,11 @@ fn next_items(
     let mut out: Vec<(Scored, NaiveDate)> = merge_order(&now_lists)
         .into_iter()
         .chain(merge_order(&later_lists))
-        .take(NEXT_ITEMS)
         .filter_map(|id| by_id.remove(&id))
         .collect();
+    // Sắp xếp ổn định: cùng ngày giữ thứ tự ghép.
     out.sort_by_key(|(_, day)| *day);
+    out.truncate(NEXT_ITEMS);
     out
 }
 

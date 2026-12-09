@@ -296,8 +296,76 @@ fn next_items_dated_today_follow_the_room_left_for_each_kind() {
         let kinds = [content::KIND_WORD, KIND_GRAMMAR, content::KIND_KANJI];
         for (i, kind) in kinds.into_iter().enumerate() {
             let n = r.next_items.iter().filter(|n| n.day == d && n.kind == kind).count() as i64;
-            assert!(n <= planned[i].max(1), "{kind} ngày {d}: {n} mục, suất {planned:?}");
+            assert!(n <= planned[i], "{kind} ngày {d}: {n} mục, suất {planned:?}");
         }
+    }
+}
+
+/// 46#1: 5 phút mỗi ngày, mỗi câu khoảng 20 giây: suất chữ Hán mỗi ngày bằng 0 nên «Bài kế tiếp»
+/// không hẹn ngày cho chữ Hán nào, dù còn chữ chưa học.
+#[test]
+fn next_items_do_not_date_a_kind_with_no_daily_quota() {
+    let mut conn = db::open_in_memory().unwrap();
+    common::seed(&conn);
+    // Nhịp thật khoảng 20 giây mỗi câu, ghi từ trước trên vài từ N4 đang học.
+    let past = noon(-3);
+    for id in kana_words(&conn, 4, 10, 500) {
+        lingora::profile::start_learning(&conn, id, past).unwrap();
+        let card = memory::ensure_card(&conn, id, Skill::Meaning, past).unwrap();
+        let ans = Answer {
+            grade: Grade::Good,
+            shown_at: past,
+            response_ms: 20_000,
+            exercise_type: "choice".into(),
+            session_id: None,
+        };
+        memory::answer(&mut conn, card, &ans, past).unwrap().unwrap();
+    }
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 5, &[]), "Khảo sát đầu tiên", now);
+    planner::top_up_new_words(&mut conn, now, day).unwrap();
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    assert_eq!(r.quota.planned_by_kind()[2], 0, "{:?}", r.quota);
+    assert!(r.eta.remaining_kanji > 0, "còn chữ Hán chưa học");
+    assert!(!r.next_items.is_empty());
+    assert!(
+        r.next_items.iter().all(|n| n.kind != content::KIND_KANJI),
+        "chữ Hán không có suất thì không hẹn ngày: {:?}",
+        r.next_items.iter().map(|n| (&n.kind, n.day)).collect::<Vec<_>>()
+    );
+}
+
+/// 46#2: suất 2 từ, 1 mẫu, 1 chữ Hán mỗi ngày; sau «Học thêm» danh sách vẫn đủ mỗi loại theo suất
+/// gốc ở từng ngày trước ngày cuối của danh sách (không bỏ mẫu, chữ Hán ngày gần để lấy từ ngày xa).
+#[test]
+fn next_items_after_learn_more_keep_each_kinds_nearest_days() {
+    let mut conn = db::open_in_memory().unwrap();
+    common::seed(&conn);
+    kana_words(&conn, 5, 80, 100);
+    for i in 0..12 {
+        pattern(&conn, &format!("〜ぱ{i}"), 5, i);
+    }
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 5, &[]), "Khảo sát đầu tiên", now);
+    planner::top_up_new_words(&mut conn, now, day).unwrap();
+    roadmap::add_extra(&mut conn, now, day).unwrap();
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    let planned = r.quota.planned_by_kind();
+    assert!(r.quota.extra > 0 && planned.iter().all(|&p| p > 0), "{:?}", r.quota);
+    assert_eq!(r.next_items.len(), roadmap::NEXT_ITEMS);
+    let days: Vec<_> = r.next_items.iter().map(|n| n.day).collect();
+    assert!(days.windows(2).all(|w| w[0] <= w[1]), "xếp theo ngày: {days:?}");
+    let last = *days.last().unwrap();
+    let kinds = [content::KIND_WORD, KIND_GRAMMAR, content::KIND_KANJI];
+    let mut d = day + Duration::days(1);
+    while d < last {
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let n = r.next_items.iter().filter(|n| n.day == d && n.kind == kind).count() as i64;
+            assert_eq!(n, planned[i], "{kind} ngày {d}: suất {:?}", r.quota);
+        }
+        d += Duration::days(1);
     }
 }
 
