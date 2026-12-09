@@ -225,6 +225,12 @@ pub fn save_example(
         },
         now,
     )?;
+    // Câu dùng chung có thể đã được tách khác ở lần soạn trước: gỡ liên kết từ-trong-câu của AI cũ,
+    // nối lại theo lần tách này (thành phần câu không sửa tay được).
+    conn.execute(
+        "DELETE FROM link WHERE from_id = ?1 AND kind = ?2 AND origin = 'ai'",
+        rusqlite::params![id, LINK_WORD_IN_SENTENCE],
+    )?;
     let mut stored = Vec::with_capacity(ex.tokens.len());
     let mut unmatched = Vec::new();
     for (i, t) in ex.tokens.iter().enumerate() {

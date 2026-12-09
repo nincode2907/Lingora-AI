@@ -979,10 +979,11 @@ pub fn kanji_view(conn: &Connection, ch: &str) -> Result<Option<KanjiView>> {
 
 /// Âm Hán Việt để hiển thị: trường `han_viet` (Unihan hoặc sếp sửa) nếu có, không thì trường
 /// AI điền. Trường AI điền là danh sách rỗng nghĩa là chữ không có âm Hán Việt: trả danh sách rỗng
-/// kèm nguồn `ai`. Rỗng và không có nguồn là «chưa có, cần bổ sung».
+/// kèm nguồn `ai`. Rỗng và không có nguồn là «chưa có, cần bổ sung». Sếp sửa tay thành rỗng thì giữ
+/// rỗng («không có âm Hán Việt»), không lấy lại âm AI điền.
 fn resolve_han_viet(fo: &HashMap<String, (String, String)>) -> (Vec<String>, Option<String>) {
     if let Some(s) = sourced_list(fo, FIELD_HAN_VIET) {
-        if !s.value.is_empty() {
+        if !s.value.is_empty() || s.origin == ORIGIN_MANUAL {
             return (s.value, Some(s.origin));
         }
     }

@@ -33,10 +33,11 @@ use schema::{
     KIND_WORD_ENRICH,
 };
 
-/// Số lần thử tối đa cho một việc trước khi đánh dấu lỗi hẳn (sếp bấm «Thử lại» được).
-pub const MAX_ATTEMPTS: i64 = 3;
-/// Thời gian chờ trước lần thử lại thứ n là n lần số giây này.
-pub const RETRY_DELAY_SECS: i64 = 120;
+/// Số lần thử tối đa cho một việc trước khi dừng hẳn ở «lỗi» chờ sếp kiểm (giao diện hiện toast,
+/// sếp bấm «Thử lại» được). Codex-server tắt cả vài giờ thì việc vẫn tự chạy lại khi cổng ổn.
+pub const MAX_ATTEMPTS: i64 = 20;
+/// Lỗi thì 15 phút sau thử lại (khoảng cách cố định).
+pub const RETRY_DELAY_SECS: i64 = 15 * 60;
 /// Số từ mỗi lần nhờ gắn chủ đề.
 pub const TOPIC_BATCH: usize = 40;
 /// Tác vụ nền tự thức dậy sau khoảng này dù không có việc mới (để chạy việc đến lượt thử lại).
@@ -517,7 +518,7 @@ fn record_failure(
 ) -> Result<RunOutcome> {
     let will_retry = job.attempts < MAX_ATTEMPTS;
     let status = if will_retry { "pending" } else { "failed" };
-    let next = now + chrono::Duration::seconds(RETRY_DELAY_SECS * job.attempts.max(1));
+    let next = now + chrono::Duration::seconds(RETRY_DELAY_SECS);
     let error: String = error.chars().take(2000).collect();
     conn.execute(
         "UPDATE ai_job SET status = ?2, error = ?3, next_try_at = ?4, updated_at = ?5

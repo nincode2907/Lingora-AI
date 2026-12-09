@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import brand from '../../assets/brand/brand.json';
+  import { api } from './api.js';
   import { parse } from './router.js';
   import Home from './screens/Home.svelte';
   import Review from './screens/Review.svelte';
@@ -12,11 +13,26 @@
   import Sources from './screens/Sources.svelte';
 
   let route = $state(parse(location.hash));
+  // Việc AI đã thử đủ lần mà vẫn lỗi (máy chủ dừng tự thử): báo một toast, chờ sếp kiểm.
+  let failedJobs = $state(0);
+  let dismissedAt = $state(0);
+
+  async function checkFailedJobs() {
+    try {
+      const jobs = await api.aiJobs();
+      failedJobs = jobs?.counts?.failed ?? 0;
+      if (failedJobs < dismissedAt) dismissedAt = failedJobs;
+    } catch {
+      // Không lấy được trạng thái thì thôi, không chặn việc học.
+    }
+  }
 
   onMount(() => {
+    checkFailedJobs();
     const onHash = () => {
       route = parse(location.hash);
       window.scrollTo(0, 0);
+      checkFailedJobs();
     };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
@@ -34,6 +50,16 @@
     <a href="#/sources" class:active={route.name === 'sources'}>Nguồn</a>
   </nav>
 </header>
+
+{#if failedJobs > dismissedAt}
+  <div class="toast" role="alert">
+    <span>
+      {brand.features.coach}: {failedJobs} việc soạn lỗi sau nhiều lần tự thử lại, đã dừng chờ sếp kiểm.
+      <a href="#/lessons">Xem bài học</a>
+    </span>
+    <button type="button" aria-label="Đóng" onclick={() => (dismissedAt = failedJobs)}>×</button>
+  </div>
+{/if}
 
 <main>
   {#if route.name === 'review'}
@@ -60,3 +86,36 @@
     <Home />
   {/if}
 </main>
+
+<style>
+  .toast {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 20;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 10px 12px;
+    border: 1px solid var(--danger);
+    border-radius: var(--radius);
+    background: var(--card);
+    color: var(--danger);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+    font-size: 0.9rem;
+  }
+  .toast span {
+    flex: 1;
+  }
+  .toast button {
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 1.2rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+</style>

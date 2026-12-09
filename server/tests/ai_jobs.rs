@@ -49,21 +49,23 @@ async fn malformed_result_is_dropped_and_error_recorded() {
         assert_eq!(job.status, "pending");
         assert!(job.error.unwrap().contains("sai khuôn"));
     }
-    // Chưa tới lượt thử lại thì không gọi.
-    assert!(ai::run_once(&db, &fake, t0()).await.unwrap().is_none());
-    // Hết số lần thử: lỗi hẳn, vẫn không lưu gì; «Thử lại» đặt về chờ.
-    let later = t0() + Duration::hours(2);
-    ai::run_once(&db, &fake, later).await.unwrap().unwrap();
-    let later = later + Duration::hours(2);
-    let last = ai::run_once(&db, &fake, later).await.unwrap().unwrap();
-    assert!(matches!(
-        last,
-        RunOutcome::Failed {
-            will_retry: false,
-            ..
-        }
-    ));
-    assert_eq!(fake.calls(), 3);
+    // Chưa đủ 15 phút thì không gọi lại.
+    let mut later = t0() + Duration::minutes(14);
+    assert!(ai::run_once(&db, &fake, later).await.unwrap().is_none());
+    // Cứ 15 phút thử lại một lần, tới lần thứ MAX_ATTEMPTS (20) thì dừng ở «lỗi», vẫn không lưu gì.
+    for attempt in 2..=ai::MAX_ATTEMPTS {
+        later = t0() + Duration::minutes(15 * (attempt - 1));
+        let out = ai::run_once(&db, &fake, later).await.unwrap().unwrap();
+        let RunOutcome::Failed { will_retry, .. } = out else {
+            panic!("phải lỗi: {out:?}");
+        };
+        assert_eq!(will_retry, attempt < ai::MAX_ATTEMPTS, "lần {attempt}");
+    }
+    assert_eq!(fake.calls(), 20);
+    // Đã dừng: không tự thử nữa.
+    let next_day = later + Duration::days(1);
+    assert!(ai::run_once(&db, &fake, next_day).await.unwrap().is_none());
+    // «Thử lại» bằng tay đặt về chờ.
     let c = db.lock().unwrap();
     let job = ai::job_for_item(&c, KIND_WORD_ENRICH, s.gakusei)
         .unwrap()
@@ -263,6 +265,13 @@ async fn kanji_ai_fills_missing_han_viet_with_mark_and_never_overrides_source() 
         .unwrap()
         .unwrap();
     let toge = content::kanji_view(&c, "峠").unwrap().unwrap();
+    assert_eq!(toge.han_viet_origin.as_deref(), Some("manual"));
+    // Sếp xoá trắng âm: giữ rỗng («không có âm»), không hiện lại âm AI điền.
+    content::edit_field(&c, missing, "han_viet", &json!(""), &db::ts(t0()))
+        .unwrap()
+        .unwrap();
+    let toge = content::kanji_view(&c, "峠").unwrap().unwrap();
+    assert!(toge.han_viet.is_empty(), "{:?}", toge.han_viet);
     assert_eq!(toge.han_viet_origin.as_deref(), Some("manual"));
 }
 
