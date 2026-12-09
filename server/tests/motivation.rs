@@ -241,6 +241,22 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     assert!(t.levels.goal, "{:?}", t.levels);
     assert_eq!(t.fill_percent, 100);
     assert!(rhythm::mark_of(&conn, day_of(d)).unwrap().goal);
+    // Mức tính từ việc trong ngày (không dựa vào mức đã ghi) cũng là «đạt mục tiêu».
+    let quick_done = motivation::quick_finished_on(&conn, day_of(d)).unwrap();
+    assert!(planner::today::day_levels(&conn, last_answer, day_of(d), quick_done).unwrap().goal);
+
+    // Đạt mục tiêu rồi bấm «Học thêm»: thanh vẫn đầy, vẫn «đạt mục tiêu»; phần thêm là việc không
+    // bắt buộc, còn chờ học.
+    let after = last_answer + Duration::minutes(1);
+    let added = planner::roadmap::add_extra(&mut conn, after, day_of(d)).unwrap();
+    assert!(!added.is_empty(), "còn từ N5 để học thêm");
+    let t = planner::today::today(&mut conn, after, day_of(d)).unwrap();
+    assert!(t.levels.goal, "{:?}", t.levels);
+    assert_eq!(t.fill_percent, 100);
+    assert!(t.quota.extra > 0);
+    let new_block = t.blocks.iter().find(|b| b.key == planner::today::BLOCK_NEW).expect("khối học mới");
+    assert!(!new_block.done && !new_block.required, "{new_block:?}");
+    assert!(t.blocks.iter().filter(|b| b.required).all(|b| b.done), "{:?}", t.blocks);
 }
 
 /// Ghi một bài đọc 2 câu làm lúc 15:00 ngày `d`, mỗi câu 12 giây. Trả số giây đã tính.

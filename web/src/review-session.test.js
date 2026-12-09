@@ -346,3 +346,47 @@ test('tổng kết lượt ôn: số phút tính từ thời gian trả lời, m
   assert.equal(s.minutesStudied, 2);
   assert.equal(s.current, null);
 });
+
+test('câu dò: tải thêm lô thẻ trong cùng lượt không chèn quá hai câu; lượt mới lại có câu dò', async () => {
+  const probe = (id) => ({ id, question: { item_id: 100 + id } });
+  const api = fakeApi({
+    queues: [
+      { cards: [card(1, 10)], next_due: null, probes: [probe(1), probe(2)] },
+      // Hai câu đầu đã trả lời: máy chủ cấp hai câu mới cho lần tải này.
+      { cards: [card(2, 20)], next_due: null, probes: [probe(3), probe(4)] },
+      { cards: [], next_due: null, probes: [] },
+      // Lượt ôn mới.
+      { cards: [card(3, 30)], next_due: null, probes: [probe(3), probe(4)] },
+    ],
+  });
+  const s = new ReviewSession({ api });
+  await s.load();
+  assert.deepEqual(s.probes.map((p) => p.id), [1, 2]);
+  s.flip();
+  await s.grade('good');
+  assert.equal(s.current.card_id, 2);
+  assert.deepEqual(s.probes.map((p) => p.id), [1, 2], 'lô thẻ thứ hai không thêm câu dò');
+  s.flip();
+  await s.grade('good');
+  assert.equal(s.current, null);
+  assert.deepEqual(s.probes.map((p) => p.id), [1, 2]);
+
+  const fresh = new ReviewSession({ api });
+  await fresh.load();
+  assert.deepEqual(fresh.probes.map((p) => p.id), [3, 4]);
+});
+
+test('câu dò: câu chưa trả lời được cấp lại khi tải lô sau thì không tính thành câu mới', async () => {
+  const probe = (id) => ({ id, question: { item_id: 100 + id } });
+  const api = fakeApi({
+    queues: [
+      { cards: [card(1, 10)], next_due: null, probes: [probe(1)] },
+      { cards: [card(2, 20)], next_due: null, probes: [probe(1), probe(5)] },
+    ],
+  });
+  const s = new ReviewSession({ api });
+  await s.load();
+  s.flip();
+  await s.grade('good');
+  assert.deepEqual(s.probes.map((p) => p.id), [1, 5]);
+});

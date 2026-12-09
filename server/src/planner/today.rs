@@ -5,7 +5,8 @@
 //! Khối việc: «Ôn thẻ đến hạn», «Lấp lỗ hổng» (thẻ của mục sai ở bài dò hoặc câu dò), «Học mới»
 //! (thẻ mới của hôm nay), «Đọc hiểu» (không bắt buộc). Thanh mục tiêu ngày đầy theo số khối bắt buộc
 //! đã xong; «đạt mục tiêu» (ghi vào lịch) dùng đúng các khối đó ([`required_blocks`]), nên thanh đầy
-//! 100% khi và chỉ khi đạt mục tiêu (đã có lượt trả lời trong ngày).
+//! 100% khi và chỉ khi đạt mục tiêu (đã có lượt trả lời trong ngày). Đạt rồi thì giữ mức đó cả ngày
+//! (như lịch): việc thêm sau đó (bấm «Học thêm») là học thêm, không kéo thanh tụt xuống.
 //!
 //! Luật «có học» (giữ chuỗi): ôn xong mọi thẻ đến hạn (bài mới bỏ qua được); ngày không có thẻ đến
 //! hạn thì xong ít nhất một khối việc có làm bài. «Đạt mục tiêu»: «có học» và mọi khối bắt buộc xong.
@@ -334,7 +335,13 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     let g = goal::current_goal(conn)?;
     let w = work(conn, now, today)?;
     let quick_done = crate::motivation::quick_finished_on(conn, today)?;
-    let levels = levels_of(&w, quick_done);
+    let mut levels = levels_of(&w, quick_done);
+    // Mức đã ghi vào lịch trong ngày không tụt (như lịch ô màu): đã đạt mục tiêu rồi mới bấm «Học
+    // thêm» hay có thêm thẻ đến hạn thì thanh vẫn đầy, phần còn lại thành việc không bắt buộc.
+    let mark = crate::motivation::rhythm::mark_of(conn, today)?;
+    levels.studied |= mark.studied;
+    levels.rhythm |= mark.rhythm;
+    levels.goal |= mark.goal;
     let spc = quick::seconds_per_card_ms(&memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?);
     let mut blocks = Vec::new();
     for (key, done) in required_blocks(&w) {
@@ -355,7 +362,8 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
             total: done_count + left,
             minutes: mins,
             done,
-            required: true,
+            // Sau khi đã đạt mục tiêu, phần mới thêm (học thêm, thẻ vừa đến hạn) là học thêm.
+            required: done || !levels.goal,
             link: "#/review".into(),
         });
     }

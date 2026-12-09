@@ -1,6 +1,7 @@
 //! Mốc 5 · Câu dò cho mục «đã biết»: sai thì mục về «đang học», có thẻ ôn đến hạn ngay (kể cả thẻ đã
 //! có lịch dài; nhật ký cũ giữ nguyên) và có lý do trong `plan_pick`; đúng thì giữ nguyên; mỗi câu
-//! trả lời một lần; mỗi buổi có câu dò khi còn mục «đã biết» chưa dò; câu dò chỉ xen khi có thẻ để ôn.
+//! trả lời một lần; mỗi buổi có câu dò khi còn mục «đã biết» chưa dò; câu dò chỉ xen khi có thẻ để ôn;
+//! số «vững» dựng từ lịch sử (Tiến bộ) tính cả mốc hạ lịch do câu dò sai.
 
 mod common;
 
@@ -10,6 +11,7 @@ use chrono::Duration;
 use common::{kana_words, noon};
 use lingora::db;
 use lingora::memory::{self, Answer, Grade};
+use lingora::motivation::progress;
 use lingora::planner::{self, probe};
 use lingora::profile::{self, goal, ItemState};
 
@@ -103,6 +105,8 @@ fn wrong_probe_brings_a_long_scheduled_card_due_now_and_keeps_old_logs() {
     }
     assert!(goal::solid_items(&conn).unwrap().contains(&item));
     profile::mark_known(&conn, item, at).unwrap();
+    let solid_before = progress::SolidIndex::load(&conn).unwrap().solid_at(at);
+    assert!(solid_before.contains(&item), "lịch sử thấy từ đã vững");
     let logs = memory::log_count(&conn).unwrap();
 
     let now = at + Duration::days(1);
@@ -126,6 +130,14 @@ fn wrong_probe_brings_a_long_scheduled_card_due_now_and_keeps_old_logs() {
     }
     assert_eq!(memory::log_count(&conn).unwrap(), logs);
     assert!(goal::gap_ids(&conn).unwrap().contains(&item));
+    // Số «vững» dựng từ lịch sử (màn Tiến bộ) khớp thẻ hiện tại ngay sau câu dò sai; trước mốc đó
+    // lịch sử giữ nguyên.
+    let idx = progress::SolidIndex::load(&conn).unwrap();
+    assert_eq!(idx.solid_at(now), goal::solid_items(&conn).unwrap());
+    assert!(!idx.solid_at(now).contains(&item));
+    assert_eq!(idx.solid_at(at), solid_before);
+    let p = progress::progress(&conn, now, day).unwrap();
+    assert_eq!(p.solid_now, goal::solid_items(&conn).unwrap().len() as i64);
     let q = planner::review_queue(&mut conn, now, day, 50).unwrap();
     assert!(q.cards.iter().any(|c| c.item_id == item), "hôm nay có thẻ để ôn lại");
 }

@@ -476,13 +476,19 @@ pub struct Eta {
     pub fits_exam: Option<bool>,
 }
 
-/// Số mục mới hôm nay còn chọn được theo số thẻ mới của ngày.
+/// Số từ, mẫu, chữ Hán mới hôm nay còn chọn được: suất từng loại trừ số đã chọn của loại đó (cùng
+/// cách bộ xếp tính chỗ trống khi chọn bài mới).
+fn today_rooms(conn: &Connection, quota: &DailyQuota, today: NaiveDate) -> Result<[i64; 3]> {
+    let mut out = [quota.words, quota.grammar, quota.kanji];
+    for (room, kind) in out.iter_mut().zip(DAILY_KINDS) {
+        *room = (*room - super::picked_kind_on(conn, today, kind)?).max(0);
+    }
+    Ok(out)
+}
+
+/// Số mục mới hôm nay còn chọn được (tổng các loại).
 fn today_room(conn: &Connection, quota: &DailyQuota, today: NaiveDate) -> Result<i64> {
-    let picked = super::picks_on(conn, today)?
-        .iter()
-        .filter(|p| DAILY_KINDS.contains(&p.kind.as_str()))
-        .count() as i64;
-    Ok((quota.new_items() - picked).max(0))
+    Ok(today_rooms(conn, quota, today)?.iter().sum())
 }
 
 fn eta(
@@ -932,7 +938,7 @@ pub fn save_version(
     let pace = pace(conn, &g, &quota, today)?;
     let eta = eta(conn, &g, &ctx, &quota, &pace, today)?;
     let stages = build_stages(&learning_order(&ctx, &quota), &ctx, &pace, today);
-    let next = next_items(&ctx, &quota);
+    let (next, _) = next_items(&ctx, &quota, today_rooms(conn, &quota, today)?);
     let snap = Snapshot {
         goal_id: g.id,
         goal_label: g.label(),
@@ -993,26 +999,39 @@ pub fn change_goal(
     Ok(Ok(save_version(conn, reason, now, today)?))
 }
 
-/// Bài kế tiếp: các mục bộ xếp sẽ chọn tới đây, ghép theo số mục mới mỗi ngày của từng loại (cùng
-/// cách ghép với chặng), tối đa [`NEXT_ITEMS`]. Mẫu đang chờ mẫu cần biết trước không có ở đây.
-fn next_items(ctx: &Context, quota: &DailyQuota) -> Vec<Scored> {
+/// Bài kế tiếp: các mục bộ xếp sẽ chọn tới đây, tối đa [`NEXT_ITEMS`]. Đứng đầu là các mục hôm nay
+/// còn chọn (`rooms`: chỗ còn lại của từ, mẫu, chữ Hán, như bộ xếp lấy mục điểm cao nhất từng loại),
+/// sau đó các mục ghép theo số mục mới mỗi ngày của từng loại (cùng cách ghép với chặng). Trả kèm số
+/// mục của hôm nay. Mẫu đang chờ mẫu cần biết trước không có ở đây.
+fn next_items(ctx: &Context, quota: &DailyQuota, rooms: [i64; 3]) -> (Vec<Scored>, usize) {
     let mut by_id: HashMap<i64, Scored> = HashMap::new();
-    let mut lists = Vec::new();
-    for (kind, per_day) in [
+    let mut now_lists = Vec::new();
+    let mut later_lists = Vec::new();
+    for ((kind, per_day), room) in [
         (KIND_WORD, quota.words),
         (KIND_GRAMMAR, quota.grammar),
         (KIND_KANJI, quota.kanji),
-    ] {
+    ]
+    .into_iter()
+    .zip(rooms)
+    {
         let (scored, _) = ctx.candidates(kind);
         let top: Vec<Scored> = scored.into_iter().take(NEXT_ITEMS).collect();
-        lists.push((top.iter().map(|s| s.item.id).collect::<Vec<i64>>(), per_day));
+        let mut ids: Vec<i64> = top.iter().map(|s| s.item.id).collect();
+        let later = ids.split_off(usize::try_from(room).unwrap_or(0).min(ids.len()));
+        now_lists.push((ids, per_day));
+        later_lists.push((later, per_day));
         by_id.extend(top.into_iter().map(|s| (s.item.id, s)));
     }
-    merge_order(&lists)
+    let today_ids = merge_order(&now_lists);
+    let n_today = today_ids.len().min(NEXT_ITEMS);
+    let out: Vec<Scored> = today_ids
         .into_iter()
+        .chain(merge_order(&later_lists))
         .take(NEXT_ITEMS)
         .filter_map(|id| by_id.remove(&id))
-        .collect()
+        .collect();
+    (out, n_today)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1100,14 +1119,13 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
         )?;
     }
     let ms = milestone(conn, &views, &rest, &pace, today)?;
-    // Ngày dự kiến học từng bài: phần còn chỗ của hôm nay, rồi mỗi ngày theo nhịp hiện tại.
-    let room = today_room(conn, &quota, today)?;
+    // Ngày dự kiến học từng bài: mục còn chỗ hôm nay của đúng loại đó, rồi mỗi ngày theo nhịp hiện tại.
     let per_day = pace.per_day.max(0.1);
-    let next = next_items(&ctx, &quota)
+    let (items, room) = next_items(&ctx, &quota, today_rooms(conn, &quota, today)?);
+    let next = items
         .into_iter()
         .enumerate()
         .map(|(i, s)| {
-            let i = i as i64;
             let day = if i < room {
                 today
             } else {

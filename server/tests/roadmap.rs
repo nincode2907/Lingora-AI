@@ -260,6 +260,38 @@ fn changing_only_minutes_after_a_week_changes_pace_eta_and_next_items() {
 }
 
 #[test]
+fn next_items_dated_today_follow_the_room_left_for_each_kind() {
+    let mut conn = db::open_in_memory().unwrap();
+    common::seed(&conn);
+    kana_words(&conn, 5, 80, 100);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    // Hôm nay đã xếp bài theo 20 phút (đủ suất chữ Hán), rồi tăng lên 60 phút: suất còn lại chủ yếu
+    // là từ, khác tỉ lệ từ/chữ Hán mỗi ngày.
+    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 20, &[]), "Khảo sát đầu tiên", now);
+    planner::top_up_new_words(&mut conn, now, day).unwrap();
+    let later = now + Duration::hours(1);
+    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 60, &[]), "Thêm thời gian", later);
+    let r = roadmap::roadmap(&conn, later, day).unwrap().unwrap();
+    // Bộ xếp chọn đúng các mục Lộ trình ghi «hôm nay», không mục nào ghi ngày sau.
+    let picked: Vec<i64> = planner::top_up_new_words(&mut conn, later, day).unwrap();
+    assert!(!picked.is_empty(), "tăng thời gian thì còn chỗ cho bài mới hôm nay");
+    let today_ids: Vec<i64> =
+        r.next_items.iter().filter(|n| n.day == day).map(|n| n.item_id).collect();
+    for n in &r.next_items {
+        assert_eq!(
+            picked.contains(&n.item_id),
+            n.day == day,
+            "{} ({}) ghi ngày {}",
+            n.text,
+            n.kind,
+            n.day
+        );
+    }
+    assert_eq!(today_ids.len(), picked.len().min(roadmap::NEXT_ITEMS));
+}
+
+#[test]
 fn jlpt_goal_skipping_listening_warns_but_documents_goal_does_not() {
     let conn = db::open_in_memory().unwrap();
     let now = noon(0);

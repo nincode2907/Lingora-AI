@@ -14,6 +14,7 @@ use serde::Serialize;
 use super::time;
 use crate::assessment::reading;
 use crate::content;
+use crate::db;
 use crate::memory::{self, CardHistory};
 use crate::planner;
 use crate::profile::goal;
@@ -39,10 +40,27 @@ impl SolidIndex {
         let kinds = content::item_kinds(conn)?;
         let mut by_item: HashMap<i64, Vec<CardHistory>> = HashMap::new();
         let mut need = HashMap::new();
-        for h in memory::card_histories(conn)? {
+        // Câu dò sai đưa các thẻ đã học của mục về đến hạn ngay (`memory::lapse_card`) mà không ghi
+        // nhật ký ôn: thêm mốc đó (khoảng 0 ngày) vào lịch sử thẻ để số «vững» khớp thẻ hiện tại; lịch
+        // sử trước mốc giữ nguyên.
+        let mut lapses: HashMap<i64, Vec<DateTime<Utc>>> = HashMap::new();
+        for (item, correct, at) in planner::probe::results(conn)? {
+            if !correct {
+                lapses.entry(item).or_default().push(db::parse_ts(&at)?);
+            }
+        }
+        for mut h in memory::card_histories(conn)? {
             let Some(kind) = kinds.get(&h.item_id) else {
                 continue;
             };
+            if let Some(times) = lapses.get(&h.item_id) {
+                for t in times {
+                    if h.points.first().is_some_and(|(at, _)| at <= t) {
+                        h.points.push((*t, 0));
+                    }
+                }
+                h.points.sort_by_key(|(at, _)| *at);
+            }
             let main = goal::main_skills(kind);
             if !main.iter().any(|s| s.as_str() == h.skill) {
                 continue;
