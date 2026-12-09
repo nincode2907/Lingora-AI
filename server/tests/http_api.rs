@@ -495,6 +495,47 @@ async fn kana_input_falls_back_to_flip_when_meaning_hint_is_ambiguous() {
     assert_eq!(rc["exercise"]["type"], "flip");
 }
 
+/// Sếp đã sửa nghĩa tiếng Việt của `きょう` thành «hôm nay» nhưng `こんにち` còn nghĩa gốc `today`:
+/// hai gợi ý hiện khác chữ mà cùng nghĩa, nên câu «gõ cách đọc» chuyển sang thẻ lật.
+#[tokio::test]
+async fn kana_input_falls_back_to_flip_when_source_meanings_overlap() {
+    let (addr, shared, _) = start_seeded().await;
+    let reading = {
+        let mut c = shared.lock().unwrap();
+        let kyou = common::word(&c, "今日", "きょう", 5, 20, "today");
+        common::word(&c, "今日", "こんにち", 5, 21, "today");
+        let t = chrono::Utc::now() - chrono::Duration::days(3);
+        lingora::content::set_manual_field(
+            &c,
+            kyou,
+            "meanings_vi",
+            r#"["hôm nay"]"#,
+            &lingora::db::ts(t),
+        )
+        .unwrap();
+        lingora::profile::start_learning(&c, kyou, t).unwrap();
+        let reading = memory::ensure_card(&c, kyou, memory::Skill::Reading, t).unwrap();
+        let ans = memory::Answer {
+            grade: memory::Grade::Good,
+            shown_at: t,
+            response_ms: 3000,
+            exercise_type: "flip".into(),
+            session_id: None,
+        };
+        memory::answer(&mut c, reading, &ans, t).unwrap().unwrap();
+        reading
+    };
+    let (_, queue) = call(addr, "GET", "/api/review/queue", None).await;
+    let rc = queue["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["card_id"] == reading)
+        .unwrap()
+        .clone();
+    assert_eq!(rc["exercise"]["type"], "flip");
+}
+
 /// Buổi 5 phút khi chưa nối codex-server (và có việc AI đang chờ): vào học ngay, trả lời trong buổi,
 /// tổng kết đếm đúng theo buổi; hai lựa chọn khi hết gói.
 #[tokio::test]

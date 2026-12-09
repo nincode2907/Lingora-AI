@@ -4,7 +4,7 @@
    * ghi đè bản này.
    *
    * Props: itemId, field, value (chuỗi, hoặc mảng chuỗi khi `list`), origin, label, placeholder,
-   * multiline, aiLabel, sourceLabel, ja, onsaved(newValue).
+   * multiline, aiLabel, sourceLabel, ja, onsaved(newValue, itemId lúc bấm lưu).
    */
   import { api } from '../api.js';
   import OriginBadge from './OriginBadge.svelte';
@@ -53,12 +53,14 @@
     e?.stopPropagation();
     busy = true;
     error = '';
+    // Gắn kết quả với từ đã sửa: sếp có thể đã sang thẻ khác khi máy chủ lưu xong.
+    const savedItemId = itemId;
     try {
-      const out = await api.editField(itemId, field, draft);
+      const out = await api.editField(savedItemId, field, draft);
       shown = list ? JSON.parse(out.value) : out.value;
       shownOrigin = 'manual';
       editing = false;
-      onsaved(shown);
+      onsaved(shown, savedItemId);
     } catch (err) {
       error = err.message;
     } finally {

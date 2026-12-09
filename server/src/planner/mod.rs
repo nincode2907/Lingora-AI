@@ -729,7 +729,9 @@ pub fn exercise_for(conn: &Connection, card: &CardRow) -> Result<Exercise> {
 const KANA_HINT_MEANINGS: usize = 2;
 
 /// Gợi ý nghĩa của câu «gõ cách đọc» có chưa đủ phân biệt từ này với từ cùng chữ viết khác cách
-/// đọc không: không có nghĩa nào để hiện, hoặc một từ cùng chữ viết hiện trùng một nghĩa.
+/// đọc không: không có nghĩa nào để hiện, một từ cùng chữ viết hiện trùng một nghĩa, hoặc hai từ
+/// có nghĩa gốc (dữ liệu nguồn) trùng nhau — khi đó nghĩa tiếng Việt đã sửa cho một từ vẫn đúng với
+/// từ kia nên gợi ý không đủ căn cứ phân biệt.
 fn reading_hint_ambiguous(conn: &Connection, w: &content::WordView) -> Result<bool> {
     let shown = |w: &content::WordView| -> Vec<String> {
         w.display_meanings()
@@ -746,7 +748,11 @@ fn reading_hint_ambiguous(conn: &Connection, w: &content::WordView) -> Result<bo
         let Some(other) = content::word_view(conn, id)? else {
             continue;
         };
-        if mine.is_empty() || shown(&other).iter().any(|m| mine.contains(m)) {
+        let same_source = other.meanings.iter().any(|m| {
+            let m = m.trim().to_lowercase();
+            w.meanings.iter().any(|x| x.trim().to_lowercase() == m)
+        });
+        if mine.is_empty() || same_source || shown(&other).iter().any(|m| mine.contains(m)) {
             return Ok(true);
         }
     }

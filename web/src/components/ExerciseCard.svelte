@@ -63,7 +63,7 @@
         {card}
         flipped={view.flipped}
         onflip={() => session.flip()}
-        onmeaningsaved={(v) => session.updateMeaning(card.item_id, v)}
+        onmeaningsaved={(v, id) => session.updateMeaning(id, v)}
       />
     {/if}
   {/key}
@@ -79,7 +79,7 @@
         value={card.word.meanings_vi?.value ?? []}
         origin={card.word.meanings_vi?.origin ?? ''}
         placeholder="Chưa có"
-        onsaved={(v) => session.updateMeaning(card.item_id, v)}
+        onsaved={(v, id) => session.updateMeaning(id, v)}
       />
     </div>
   {/if}

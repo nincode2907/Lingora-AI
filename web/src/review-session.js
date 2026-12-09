@@ -82,14 +82,25 @@ export class ReviewSession {
   /**
    * Sếp vừa sửa nghĩa tiếng Việt của một từ ngay trên thẻ: mọi thẻ của từ đó trong phiên hiện nghĩa
    * mới. Không bắt đầu lại thẻ đang hiện (vẫn lật, mốc giờ giữ nguyên). Câu «chọn nghĩa» sắp tới
-   * của từ đó có phương án dựng từ nghĩa cũ, nên chuyển sang thẻ lật (máy chủ chấm theo nghĩa mới).
+   * của từ đó giữ dạng bài: phương án đúng cũ được thay bằng nghĩa mới (máy chủ chấm theo nghĩa mới).
+   * Không thay được (nghĩa mới rỗng hoặc trùng một phương án nhiễu) thì chuyển sang thẻ lật.
    */
   updateMeaning(itemId, value) {
     const current = this.current;
     this.cards = this.cards.map((c) => {
       if (c.item_id !== itemId || !c.word) return c;
       const next = { ...c, word: { ...c.word, meanings_vi: { value, origin: 'manual' } } };
-      if (c !== current && exerciseType(c) === EXERCISE_CHOICE) delete next.exercise;
+      if (c !== current && exerciseType(c) === EXERCISE_CHOICE) {
+        const old = c.word.meanings_vi?.value?.[0];
+        const fresh = Array.isArray(value) ? value[0] : undefined;
+        const options = c.exercise.options ?? [];
+        const at = options.indexOf(old);
+        if (!fresh || at < 0 || options.includes(fresh)) {
+          delete next.exercise;
+        } else {
+          next.exercise = { ...c.exercise, options: options.map((o, i) => (i === at ? fresh : o)) };
+        }
+      }
       return next;
     });
     this.changed();
