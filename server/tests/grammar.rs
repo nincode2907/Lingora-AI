@@ -961,6 +961,21 @@ async fn count_as_correct_retracts_the_ai_confusable_link_and_skips_the_pending_
     assert!(grammar_content::contrast_note(&c, kara, node).unwrap().is_none());
     assert!(exercise::contrast_exercises(&c, kara, node).unwrap().is_empty());
     assert!(!content::has_link(&c, kara, node, LINK_CONFUSABLE).unwrap());
+    drop(c);
+
+    // Sau đó sếp thật sự nhầm cùng cặp: việc đối chiếu đã bị bỏ qua lần trước phải xếp lại và soạn.
+    {
+        let mut c = db.lock().unwrap();
+        let choice = stored(&c, kara, choice_json());
+        let (m, _, _) = wrong_answer(&mut c, kara, &choice, t0() + Duration::hours(3));
+        let applied =
+            mistake::apply_analysis(&c, m, &confusable_analysis(node), t0() + Duration::hours(3)).unwrap();
+        assert!(matches!(applied, Applied::Analyzed { confusable_linked: true, .. }), "{applied:?}");
+    }
+    drain(&db, &fake, t0() + Duration::hours(3), 10).await;
+    let c = db.lock().unwrap();
+    assert!(grammar_content::contrast_note(&c, kara, node).unwrap().is_some());
+    assert!(!exercise::contrast_exercises(&c, kara, node).unwrap().is_empty());
 }
 
 #[test]
@@ -1025,6 +1040,19 @@ async fn regenerate_keeps_exercises_the_boss_saved_an_answer_for() {
     let ids: Vec<i64> = exercise::practice_exercises(&c, kara).unwrap().iter().map(|r| r.id).collect();
     assert!(ids.contains(&cloze_id), "bài có đáp án sếp lưu phải được giữ: {ids:?}");
     assert!(!ids.contains(&choice_id), "bài AI chưa có đáp án sếp lưu được thay bằng bài mới");
+    // Lần soạn mới cũng sinh lại đúng câu điền đó: chỉ còn một bản, là bản có đáp án đã lưu.
+    let clozes = exercise::practice_exercises(&c, kara)
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.payload.kind() == "cloze")
+        .count();
+    assert_eq!(clozes, 1, "không được có hai câu điền cùng đề");
+    for r in exercise::practice_exercises(&c, kara).unwrap() {
+        if r.payload.kind() == "cloze" {
+            let g = assessment::grade_exercise(&r, &Response::Typed("まで".into())).unwrap();
+            assert!(g.correct, "đáp án sếp đã lưu phải đúng trên mọi câu đang hiển thị");
+        }
+    }
     let kept = exercise::exercise(&c, cloze_id).unwrap().unwrap();
     assert!(assessment::grade_exercise(&kept, &Response::Typed("まで".into())).unwrap().correct);
 }

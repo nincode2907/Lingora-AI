@@ -454,15 +454,18 @@ pub fn enqueue_contrast(
         a: side_a,
         b: side_b,
     })?;
-    enqueue(
-        conn,
-        KIND_GRAMMAR_CONTRAST,
-        &format!("pair:{lo}:{hi}"),
-        &value,
-        now,
-        false,
-    )
-    .map(Some)
+    let key = format!("pair:{lo}:{hi}");
+    // Lần trước kết thúc mà bỏ qua (liên kết bị thu hồi lúc đó, chưa lưu bài) thì cho chạy lại.
+    let skipped_before: bool = conn
+        .query_row(
+            "SELECT json_extract(result, '$.skipped') IS NOT NULL FROM ai_job
+             WHERE kind = ?1 AND schema_version = ?2 AND input_key = ?3 AND status = 'done'",
+            params![KIND_GRAMMAR_CONTRAST, schema::version_of(KIND_GRAMMAR_CONTRAST), key],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+    enqueue(conn, KIND_GRAMMAR_CONTRAST, &key, &value, now, skipped_before).map(Some)
 }
 
 /// Xếp việc giảng lại một mẫu theo cách khác sau khi sai cùng một nhóm lỗi nhiều lần. Mỗi
@@ -803,7 +806,13 @@ fn apply_result(
                 Err(e) => return Ok(Err(e)),
             };
             exercise::retire_ai_exercises(conn, input.item_id, PURPOSE_PRACTICE, None, now)?;
-            for p in &payloads {
+            // Câu còn lại là câu sếp đã lưu đáp án: câu mới trùng đề thì bỏ, để một đề chỉ có một
+            // bản chấm.
+            let kept: Vec<String> = exercise::practice_exercises(conn, input.item_id)?
+                .iter()
+                .map(|r| r.payload.prompt_key())
+                .collect();
+            for p in payloads.iter().filter(|p| !kept.contains(&p.prompt_key())) {
                 exercise::insert_exercise(
                     conn,
                     input.item_id,

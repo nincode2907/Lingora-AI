@@ -4,14 +4,17 @@
    * lịch ôn xếp như đã trả lời «Được». Dùng trong lượt ôn (ExerciseCard) và ở trang mẫu (GrammarItem).
    *
    * Props: fb (kết quả: { correct, overridden, saved, logId, overrideError }), busy, canSave (điền
-   * chỗ trống và sắp xếp câu mới lưu được câu trả lời thành đáp án hợp lệ), oncount(saveAnswer).
+   * chỗ trống và sắp xếp câu mới lưu được câu trả lời thành đáp án hợp lệ), oncount(saveAnswer),
+   * latest (false khi thẻ đã có lượt trả lời mới hơn: máy chủ chỉ cho sửa lượt mới nhất của thẻ).
    */
-  let { fb, busy = false, canSave = false, oncount } = $props();
+  let { fb, busy = false, canSave = false, latest = true, oncount } = $props();
 
-  const canOverride = $derived(!!fb && !fb.correct && !fb.overridden && fb.logId != null);
+  const wrong = $derived(!!fb && !fb.correct && !fb.overridden && fb.logId != null);
+  const canOverride = $derived(wrong && latest);
+  const expired = $derived(wrong && !latest);
 </script>
 
-{#if fb && (canOverride || fb.overridden || fb.overrideError)}
+{#if fb && (canOverride || expired || fb.overridden || fb.overrideError)}
   <div class="override">
     {#if fb.overridden}
       <p class="muted small">
@@ -22,6 +25,8 @@
       {#if canSave}
         <button class="btn" disabled={busy} onclick={() => oncount(true)}>Tính là đúng và nhớ câu này</button>
       {/if}
+    {:else if expired}
+      <p class="muted small">Chỉ sửa được lượt trả lời mới nhất của thẻ; câu này đã có lượt sau nên hết quyền «Tính là đúng».</p>
     {/if}
     {#if fb.overrideError}<p class="error small">{fb.overrideError}</p>{/if}
   </div>

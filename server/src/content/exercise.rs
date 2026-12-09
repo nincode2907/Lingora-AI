@@ -108,6 +108,22 @@ impl Payload {
         }
     }
 
+    /// Khoá nhận ra «cùng một câu hỏi» (dạng + đề bài), để không lưu hai bản giống nhau.
+    pub fn prompt_key(&self) -> String {
+        let text = match self {
+            Payload::Choice(p) => p.stem.clone(),
+            Payload::Cloze(p) => p.stem.clone(),
+            Payload::Ordering(p) => p.sentence.clone(),
+            Payload::Matching(p) => p
+                .pairs
+                .iter()
+                .map(|x| x.left.as_str())
+                .collect::<Vec<_>>()
+                .join("|"),
+        };
+        format!("{}:{}", self.kind(), norm_key(&text))
+    }
+
     pub fn hint_vi(&self) -> &str {
         match self {
             Payload::Choice(p) => &p.hint_vi,

@@ -25,6 +25,8 @@
   let linkTarget = $state('');
   // Kết quả làm bài theo id bài: { correct, expected, given, type, logId, overridden, saved, overrideError }.
   let tried = $state({});
+  // Id lượt trả lời mới nhất của thẻ ở trang này: chỉ lượt đó còn sửa được bằng «Tính là đúng».
+  let latestLogId = $state(null);
   // Lúc bài hiện lên (đo thời gian trả lời), theo id bài; không cần phản ứng nên là object thường.
   const shown = {};
   // Số lần «Thử lại» theo bài: đổi khoá để dựng lại bài từ đầu (xoá phần đã chọn dở).
@@ -142,6 +144,7 @@
         response_ms: Math.min(86_400_000, Math.max(0, Math.round(performance.now() - start.perf))),
         shown_at: start.at,
       });
+      if (out.log_id != null) latestLogId = out.log_id;
       tried = {
         ...tried,
         [ex.id]: {
@@ -166,7 +169,7 @@
   // «Tính là đúng» cho câu bị chấm sai oan (xem OverrideBar).
   async function countCorrect(ex, saveAnswer) {
     const fb = tried[ex.id];
-    if (!fb || fb.correct || fb.overridden || fb.logId == null) return;
+    if (!fb || fb.correct || fb.overridden || fb.logId == null || fb.logId !== latestLogId) return;
     busy = true;
     try {
       const out = await api.overrideLog(fb.logId, { save_answer: Boolean(saveAnswer) });
@@ -221,6 +224,7 @@
         fb={tried[ex.id]}
         {busy}
         canSave={ex.type === 'cloze' || ex.type === 'ordering'}
+        latest={tried[ex.id].logId === latestLogId}
         oncount={(save) => countCorrect(ex, save)}
       />
       <button class="btn link" onclick={() => again(ex)}>Thử lại</button>
