@@ -95,9 +95,12 @@ export class ReviewSession {
         const all = Array.isArray(value) ? value : [];
         const fresh = all[0];
         const options = c.exercise.options ?? [];
-        const at = options.indexOf(old);
+        // Cùng cách so với máy chủ: bỏ khoảng trắng hai đầu, không phân biệt hoa thường.
+        const norm = (s) => String(s).trim().toLowerCase();
+        const at = old == null ? -1 : options.findIndex((o) => norm(o) === norm(old));
+        const allNorm = all.map(norm);
         // Máy chủ chấm đúng với mọi nghĩa đã lưu: phương án nhiễu nào trùng một nghĩa nào cũng không dùng được.
-        if (!fresh || at < 0 || options.some((o, i) => i !== at && all.includes(o))) {
+        if (!fresh || at < 0 || options.some((o, i) => i !== at && allNorm.includes(norm(o)))) {
           delete next.exercise;
         } else {
           next.exercise = { ...c.exercise, options: options.map((o, i) => (i === at ? fresh : o)) };
