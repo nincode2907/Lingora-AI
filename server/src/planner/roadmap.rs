@@ -96,6 +96,28 @@ impl DailyQuota {
     pub fn planned_items(&self) -> i64 {
         (self.new_items() - self.extra).max(0)
     }
+
+    /// Suất từ, mẫu, chữ Hán mỗi ngày theo kế hoạch: bỏ «học thêm» khỏi đúng loại đã nhận nó (như
+    /// [`daily_quota`] cộng: từ nếu có suất từ, rồi mẫu, rồi chữ Hán, không loại nào thì từ).
+    pub fn planned_by_kind(&self) -> [i64; 3] {
+        let mut k = [self.words, self.grammar, self.kanji];
+        if self.extra > 0 {
+            let to_words = !self.has_goal
+                || self.words > self.extra
+                || (self.grammar == 0 && self.kanji == 0);
+            let i = if to_words {
+                0
+            } else if self.grammar > self.extra {
+                1
+            } else if self.kanji > self.extra {
+                2
+            } else {
+                0
+            };
+            k[i] = (k[i] - self.extra).max(0);
+        }
+        k
+    }
 }
 
 fn legacy_quota(ms_per_card: i64) -> DailyQuota {
@@ -938,7 +960,7 @@ pub fn save_version(
     let pace = pace(conn, &g, &quota, today)?;
     let eta = eta(conn, &g, &ctx, &quota, &pace, today)?;
     let stages = build_stages(&learning_order(&ctx, &quota), &ctx, &pace, today);
-    let (next, _) = next_items(&ctx, &quota, today_rooms(conn, &quota, today)?);
+    let next = next_items(&ctx, &quota, today_rooms(conn, &quota, today)?, today);
     let snap = Snapshot {
         goal_id: g.id,
         goal_label: g.label(),
@@ -949,7 +971,7 @@ pub fn save_version(
         grammar_per_day: quota.grammar,
         kanji_per_day: quota.kanji,
         stages,
-        next_items: next.iter().map(|s| s.item.id).collect(),
+        next_items: next.iter().map(|(s, _)| s.item.id).collect(),
         warnings: exam_warnings(&g),
     };
     conn.execute(
@@ -999,39 +1021,53 @@ pub fn change_goal(
     Ok(Ok(save_version(conn, reason, now, today)?))
 }
 
-/// Bài kế tiếp: các mục bộ xếp sẽ chọn tới đây, tối đa [`NEXT_ITEMS`]. Đứng đầu là các mục hôm nay
-/// còn chọn (`rooms`: chỗ còn lại của từ, mẫu, chữ Hán, như bộ xếp lấy mục điểm cao nhất từng loại),
-/// sau đó các mục ghép theo số mục mới mỗi ngày của từng loại (cùng cách ghép với chặng). Trả kèm số
-/// mục của hôm nay. Mẫu đang chờ mẫu cần biết trước không có ở đây.
-fn next_items(ctx: &Context, quota: &DailyQuota, rooms: [i64; 3]) -> (Vec<Scored>, usize) {
-    let mut by_id: HashMap<i64, Scored> = HashMap::new();
+/// Bài kế tiếp: các mục bộ xếp sẽ chọn tới đây, tối đa [`NEXT_ITEMS`], kèm ngày dự kiến. Đứng đầu là
+/// các mục hôm nay còn chọn (`rooms`: chỗ còn lại của từ, mẫu, chữ Hán, như bộ xếp lấy mục điểm cao
+/// nhất từng loại), sau đó các mục ghép theo số mục mới mỗi ngày của từng loại (cùng cách ghép với
+/// chặng). Ngày của mục sau hôm nay tính theo suất kế hoạch của chính loại đó, nên suất trống của loại
+/// khác không làm ngày hẹn sớm hơn mức bộ xếp sẽ giao. Mẫu đang chờ mẫu cần biết trước không có ở đây.
+fn next_items(
+    ctx: &Context,
+    quota: &DailyQuota,
+    rooms: [i64; 3],
+    today: NaiveDate,
+) -> Vec<(Scored, NaiveDate)> {
+    let mut by_id: HashMap<i64, (Scored, NaiveDate)> = HashMap::new();
     let mut now_lists = Vec::new();
     let mut later_lists = Vec::new();
-    for ((kind, per_day), room) in [
+    for (((kind, per_day), room), planned) in [
         (KIND_WORD, quota.words),
         (KIND_GRAMMAR, quota.grammar),
         (KIND_KANJI, quota.kanji),
     ]
     .into_iter()
     .zip(rooms)
+    .zip(quota.planned_by_kind())
     {
         let (scored, _) = ctx.candidates(kind);
         let top: Vec<Scored> = scored.into_iter().take(NEXT_ITEMS).collect();
         let mut ids: Vec<i64> = top.iter().map(|s| s.item.id).collect();
-        let later = ids.split_off(usize::try_from(room).unwrap_or(0).min(ids.len()));
+        let n_now = usize::try_from(room).unwrap_or(0).min(ids.len());
+        let later = ids.split_off(n_now);
         now_lists.push((ids, per_day));
         later_lists.push((later, per_day));
-        by_id.extend(top.into_iter().map(|s| (s.item.id, s)));
+        let per = planned.max(1) as usize;
+        by_id.extend(top.into_iter().enumerate().map(|(i, s)| {
+            let day = match i.checked_sub(n_now) {
+                None => today,
+                Some(j) => today + Duration::days(1 + (j / per) as i64),
+            };
+            (s.item.id, (s, day))
+        }));
     }
-    let today_ids = merge_order(&now_lists);
-    let n_today = today_ids.len().min(NEXT_ITEMS);
-    let out: Vec<Scored> = today_ids
+    let mut out: Vec<(Scored, NaiveDate)> = merge_order(&now_lists)
         .into_iter()
         .chain(merge_order(&later_lists))
         .take(NEXT_ITEMS)
         .filter_map(|id| by_id.remove(&id))
         .collect();
-    (out, n_today)
+    out.sort_by_key(|(_, day)| *day);
+    out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1045,7 +1081,7 @@ pub struct NextItem {
     pub level: Option<i64>,
     pub score: i64,
     pub reason: String,
-    /// Ngày dự kiến học bài này theo số mục mới mỗi ngày hiện tại.
+    /// Ngày dự kiến học bài này: hôm nay nếu còn chỗ, sau đó theo suất mỗi ngày của loại mục này.
     pub day: NaiveDate,
 }
 
@@ -1119,27 +1155,17 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
         )?;
     }
     let ms = milestone(conn, &views, &rest, &pace, today)?;
-    // Ngày dự kiến học từng bài: mục còn chỗ hôm nay của đúng loại đó, rồi mỗi ngày theo nhịp hiện tại.
-    let per_day = pace.per_day.max(0.1);
-    let (items, room) = next_items(&ctx, &quota, today_rooms(conn, &quota, today)?);
-    let next = items
+    // Ngày dự kiến học từng bài: mục còn chỗ hôm nay của đúng loại đó, rồi theo suất mỗi ngày của loại.
+    let next = next_items(&ctx, &quota, today_rooms(conn, &quota, today)?, today)
         .into_iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let day = if i < room {
-                today
-            } else {
-                today + Duration::days(1 + (((i - room) as f64) / per_day).floor() as i64)
-            };
-            NextItem {
-                item_id: s.item.id,
-                kind: s.item.kind.clone(),
-                text: s.text(),
-                level: s.item.level,
-                score: s.detail.total,
-                reason: s.detail.reason(),
-                day,
-            }
+        .map(|(s, day)| NextItem {
+            item_id: s.item.id,
+            kind: s.item.kind.clone(),
+            text: s.text(),
+            level: s.item.level,
+            score: s.detail.total,
+            reason: s.detail.reason(),
+            day,
         })
         .collect();
     let (_, blocked) = ctx.candidates(KIND_GRAMMAR);

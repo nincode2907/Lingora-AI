@@ -289,6 +289,45 @@ fn next_items_dated_today_follow_the_room_left_for_each_kind() {
         );
     }
     assert_eq!(today_ids.len(), picked.len().min(roadmap::NEXT_ITEMS));
+    // Ngày sau hôm nay: mỗi loại không hẹn nhiều hơn suất mỗi ngày của chính loại đó.
+    let planned = r.quota.planned_by_kind();
+    for k in 1..=3 {
+        let d = day + Duration::days(k);
+        let kinds = [content::KIND_WORD, KIND_GRAMMAR, content::KIND_KANJI];
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let n = r.next_items.iter().filter(|n| n.day == d && n.kind == kind).count() as i64;
+            assert!(n <= planned[i].max(1), "{kind} ngày {d}: {n} mục, suất {planned:?}");
+        }
+    }
+}
+
+/// 45#2: suất mẫu và chữ Hán còn mà không có mục để học (đã biết hết) thì không làm từ được hẹn sớm
+/// hơn: ngày mai và ngày kia mỗi ngày đúng số từ theo suất từ.
+#[test]
+fn next_items_after_today_follow_each_kinds_daily_quota() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 80, 100);
+    let p = pattern(&conn, "〜です", 5, 1);
+    let kj = common::kanji(&conn, "学", &["học"], Some(63), "study");
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 5, &[]), "Khảo sát đầu tiên", now);
+    goal::mark_known_bulk(&conn, &[p, kj], now).unwrap();
+    planner::top_up_new_words(&mut conn, now, day).unwrap();
+    planner::top_up_kanji(&conn, now, day).unwrap();
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    let planned = r.quota.planned_by_kind();
+    assert!(planned[0] > 0 && planned[1] + planned[2] > 0, "{:?}", r.quota);
+    assert!(
+        r.next_items.iter().all(|n| n.kind == content::KIND_WORD && n.day > day),
+        "chỉ còn từ, và hôm nay đã xếp đủ: {:?}",
+        r.next_items.iter().map(|n| (&n.kind, n.day)).collect::<Vec<_>>()
+    );
+    for k in 1..=2 {
+        let d = day + Duration::days(k);
+        let n = r.next_items.iter().filter(|n| n.day == d).count() as i64;
+        assert_eq!(n, planned[0], "ngày {d}: suất {:?}", r.quota);
+    }
 }
 
 #[test]

@@ -259,6 +259,83 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     assert!(t.blocks.iter().filter(|b| b.required).all(|b| b.done), "{:?}", t.blocks);
 }
 
+/// Trả lời «Dễ» một thẻ lúc `at` rồi ghi mức của ngày (như máy chủ).
+fn answer_easy(conn: &mut Connection, card: i64, at: DateTime<Utc>, day: NaiveDate) {
+    let a = Answer {
+        grade: Grade::Easy,
+        shown_at: at - Duration::milliseconds(MS),
+        response_ms: MS,
+        exercise_type: "flip".into(),
+        session_id: None,
+    };
+    memory::answer(conn, card, &a, at).unwrap().unwrap();
+    motivation::after_activity(conn, at, day).unwrap();
+}
+
+/// Đạt mục tiêu rồi bấm «Học thêm»: nhãn vẫn là «đạt mục tiêu» tới khi đã trả lời đủ lượt thêm
+/// (45#1). Thẻ đến hạn phát sinh sau khi đạt mục tiêu vẫn bắt buộc; chỉ thẻ mới của lô «Học thêm»
+/// là không bắt buộc (45#3).
+#[test]
+fn learn_more_label_waits_for_answers_and_due_cards_stay_required() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 200, 100);
+    let mut t = noon(0);
+    let day = planner::local_day(t);
+    planner::top_up_new_words(&mut conn, t, day).unwrap();
+    // Học hết thẻ mới bằng «Dễ» (sang lịch ngày sau): đạt mục tiêu ở lượt cuối, chưa có lượt thêm.
+    let first: Vec<i64> = memory::due_cards(&conn, t).unwrap().iter().map(|c| c.id).collect();
+    assert!(!first.is_empty());
+    for id in &first {
+        t += Duration::seconds(7);
+        answer_easy(&mut conn, *id, t, day);
+    }
+    assert!(memory::due_cards(&conn, t).unwrap().is_empty());
+    let mark = rhythm::mark_of(&conn, day).unwrap();
+    assert!(mark.goal && !mark.extra, "{mark:?}");
+
+    t += Duration::seconds(30);
+    let added = planner::roadmap::add_extra(&mut conn, t, day).unwrap();
+    assert!(!added.is_empty(), "còn từ N5 để học thêm");
+    let v = planner::today::today(&mut conn, t, day).unwrap();
+    assert!(v.levels.goal && v.quota.extra > 0);
+    assert!(!v.extra, "mới bấm «Học thêm», chưa trả lời thẻ nào trong lô mới");
+
+    // Một thẻ đã học đến hạn lại trong ngày (như thẻ FSRS đến hạn buổi chiều).
+    let again = first[0];
+    t += Duration::seconds(30);
+    conn.execute(
+        "UPDATE review_card SET due = ?1 WHERE id = ?2",
+        rusqlite::params![db::ts(t), again],
+    )
+    .unwrap();
+    t += Duration::seconds(1);
+    let v = planner::today::today(&mut conn, t, day).unwrap();
+    assert!(v.levels.goal, "mức đã đạt trên thanh không tụt: {:?}", v.levels);
+    assert_eq!(v.fill_percent, 100);
+    let block = |key: &str| v.blocks.iter().find(|b| b.key == key).cloned();
+    let review = block(planner::today::BLOCK_REVIEW).expect("khối ôn đến hạn");
+    assert!(!review.done && review.required, "{review:?}");
+    let new_block = block(planner::today::BLOCK_NEW).expect("khối học mới");
+    assert!(!new_block.done && !new_block.required, "{new_block:?}");
+
+    // Trả lời đủ lượt sau khi đạt mục tiêu thì mới thành «Học thêm».
+    let mut ids = vec![again];
+    ids.extend(
+        memory::due_cards(&conn, t)
+            .unwrap()
+            .iter()
+            .filter(|c| c.state == "new")
+            .map(|c| c.id),
+    );
+    assert!(ids.len() as i64 >= rhythm::EXTRA_ANSWERS);
+    for id in ids.iter().take(rhythm::EXTRA_ANSWERS as usize) {
+        t += Duration::seconds(7);
+        answer_easy(&mut conn, *id, t, day);
+    }
+    let v = planner::today::today(&mut conn, t, day).unwrap();
+    assert!(v.extra, "{:?}", rhythm::mark_of(&conn, day).unwrap());
+}
+
 /// Ghi một bài đọc 2 câu làm lúc 15:00 ngày `d`, mỗi câu 12 giây. Trả số giây đã tính.
 fn read_one_passage(conn: &Connection, d: i64) -> i64 {
     conn.execute(

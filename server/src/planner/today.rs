@@ -6,7 +6,9 @@
 //! (thẻ mới của hôm nay), «Đọc hiểu» (không bắt buộc). Thanh mục tiêu ngày đầy theo số khối bắt buộc
 //! đã xong; «đạt mục tiêu» (ghi vào lịch) dùng đúng các khối đó ([`required_blocks`]), nên thanh đầy
 //! 100% khi và chỉ khi đạt mục tiêu (đã có lượt trả lời trong ngày). Đạt rồi thì giữ mức đó cả ngày
-//! (như lịch): việc thêm sau đó (bấm «Học thêm») là học thêm, không kéo thanh tụt xuống.
+//! (như lịch): việc thêm sau đó không kéo thanh tụt xuống. Thẻ đến hạn phát sinh sau đó vẫn là việc
+//! bắt buộc; chỉ thẻ mới của lô «Học thêm» là không bắt buộc. Nhãn «Học thêm» chỉ hiện khi lịch đã
+//! ghi mức đó (đã trả lời đủ lượt sau khi đạt mục tiêu), không phải ngay khi bấm nút.
 //!
 //! Luật «có học» (giữ chuỗi): ôn xong mọi thẻ đến hạn (bài mới bỏ qua được); ngày không có thẻ đến
 //! hạn thì xong ít nhất một khối việc có làm bài. «Đạt mục tiêu»: «có học» và mọi khối bắt buộc xong.
@@ -88,6 +90,9 @@ pub struct Today {
     /// Phần thanh mục tiêu ngày đã đầy (0–100), theo khối bắt buộc đã xong.
     pub fill_percent: i64,
     pub levels: DayLevels,
+    /// Mức «Học thêm» đã ghi vào lịch hôm nay (đã trả lời đủ lượt sau khi đạt mục tiêu), không phải
+    /// chỉ đã bấm nút.
+    pub extra: bool,
     /// Tổng số phút ước tính cho phần còn lại.
     pub minutes_left: i64,
     /// Câu «vì sao hôm nay học những bài này».
@@ -337,11 +342,13 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     let quick_done = crate::motivation::quick_finished_on(conn, today)?;
     let mut levels = levels_of(&w, quick_done);
     // Mức đã ghi vào lịch trong ngày không tụt (như lịch ô màu): đã đạt mục tiêu rồi mới bấm «Học
-    // thêm» hay có thêm thẻ đến hạn thì thanh vẫn đầy, phần còn lại thành việc không bắt buộc.
+    // thêm» hay có thêm thẻ đến hạn thì thanh vẫn đầy. Thẻ đến hạn vẫn bắt buộc; chỉ phần thẻ mới cấp
+    // thêm bằng «Học thêm» là không bắt buộc.
     let mark = crate::motivation::rhythm::mark_of(conn, today)?;
     levels.studied |= mark.studied;
     levels.rhythm |= mark.rhythm;
     levels.goal |= mark.goal;
+    let quota = roadmap::daily_quota(conn, now, today)?;
     let spc = quick::seconds_per_card_ms(&memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?);
     let mut blocks = Vec::new();
     for (key, done) in required_blocks(&w) {
@@ -362,8 +369,9 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
             total: done_count + left,
             minutes: mins,
             done,
-            // Sau khi đã đạt mục tiêu, phần mới thêm (học thêm, thẻ vừa đến hạn) là học thêm.
-            required: done || !levels.goal,
+            // Ôn đến hạn và lấp lỗ hổng luôn bắt buộc. Thẻ mới còn lại sau khi đã đạt mục tiêu chỉ
+            // là không bắt buộc khi có lô «Học thêm» hôm nay.
+            required: done || key != BLOCK_NEW || !(levels.goal && quota.extra > 0),
             link: "#/review".into(),
         });
     }
@@ -396,7 +404,6 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
         });
     }
     let why = why(conn, &picks, &scored, &w)?;
-    let quota = roadmap::daily_quota(conn, now, today)?;
     Ok(Today {
         day: today,
         has_goal: g.is_some(),
@@ -406,6 +413,7 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
         blocks,
         fill_percent,
         levels,
+        extra: mark.extra,
         minutes_left,
         why,
         picks,

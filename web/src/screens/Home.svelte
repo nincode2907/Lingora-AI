@@ -52,7 +52,9 @@
     }
   }
 
-  const level = $derived(today ? dayLevel(today.levels, (today.quota?.extra ?? 0) > 0) : 'none');
+  // Nhãn «Học thêm» theo mức đã ghi ở máy chủ (đã trả lời thêm sau khi đạt mục tiêu), không theo việc
+  // đã bấm nút: bấm xong mà chưa học thẻ nào thì vẫn là «Đạt mục tiêu».
+  const level = $derived(today ? dayLevel(today.levels, today.extra === true) : 'none');
 
   function openKanji(event) {
     event.preventDefault();
