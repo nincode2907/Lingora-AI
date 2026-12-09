@@ -1,7 +1,7 @@
 // Kiểm logic lượt ôn (chạy: `npm test` trong web/). Dùng `node:test` có sẵn, không cần gói thêm.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ReviewSession } from './review-session.js';
+import { ReviewSession, exerciseType } from './review-session.js';
 
 function card(cardId, itemId, skill = 'meaning') {
   return { card_id: cardId, item_id: itemId, skill, word: { written: `w${itemId}`, reading: `r${itemId}` } };
@@ -152,4 +152,49 @@ test('tải lần đầu lỗi: không có thẻ, báo tải lỗi (không báo 
   assert.equal(s.current, null);
   assert.equal(s.loadFailed, true);
   assert.equal(s.loading, false);
+});
+
+test('sửa nghĩa ngay trên thẻ: mọi thẻ của từ hiện nghĩa mới, thẻ đang lật giữ nguyên', async () => {
+  const c = clock();
+  const api = fakeApi({
+    queues: [{ cards: [card(1, 10), card(2, 20), card(3, 10, 'reading')], next_due: null }],
+  });
+  const s = new ReviewSession({ api, now: c.now, perf: c.perf });
+  await s.load();
+  s.flip();
+  const shownAt = s.shownAt;
+  c.tick(3000);
+
+  s.updateMeaning(10, ['hôm nay']);
+
+  assert.equal(s.flipped, true);
+  assert.equal(s.shownAt, shownAt);
+  assert.deepEqual(s.cards[0].word.meanings_vi, { value: ['hôm nay'], origin: 'manual' });
+  assert.deepEqual(s.cards[2].word.meanings_vi, { value: ['hôm nay'], origin: 'manual' });
+  assert.equal(s.cards[1].word.meanings_vi, undefined);
+});
+
+test('sửa nghĩa: câu «chọn nghĩa» sắp tới giữ dạng bài, đáp án đúng cũ được thay bằng nghĩa mới', async () => {
+  const c = clock();
+  const choice = (id, item) => ({
+    ...card(id, item),
+    word: { ...card(id, item).word, meanings_vi: { value: ['a'], origin: 'ai' } },
+    exercise: { type: 'choice', options: ['b', 'a', 'c', 'd'] },
+  });
+  const api = fakeApi({ queues: [{ cards: [choice(1, 10), choice(2, 10), choice(3, 20)], next_due: null }] });
+  const s = new ReviewSession({ api, now: c.now, perf: c.perf });
+  await s.load();
+
+  s.updateMeaning(10, ['hôm nay']);
+
+  assert.deepEqual(s.cards[0].exercise.options, ['b', 'a', 'c', 'd'], 'câu đang hiện giữ nguyên');
+  assert.equal(exerciseType(s.cards[1]), 'choice');
+  assert.deepEqual(s.cards[1].exercise.options, ['b', 'hôm nay', 'c', 'd']);
+  assert.deepEqual(s.cards[2].exercise.options, ['b', 'a', 'c', 'd'], 'từ khác không đổi');
+
+  s.updateMeaning(20, ['b']);
+  assert.equal(exerciseType(s.cards[2]), 'flip', 'nghĩa mới trùng phương án nhiễu thì chuyển thẻ lật');
+
+  s.updateMeaning(10, ['hôm nay', 'c']);
+  assert.equal(exerciseType(s.cards[1]), 'flip', 'nghĩa phụ trùng phương án nhiễu cũng chuyển thẻ lật');
 });

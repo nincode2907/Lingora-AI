@@ -174,6 +174,7 @@ fn reimport_keeps_cards_logs_and_manual_edits() {
         shown_at: t0(),
         response_ms: 3000,
         exercise_type: "flip".into(),
+        session_id: None,
     };
     memory::answer(&mut conn, card, &ans, t0())
         .unwrap()
@@ -465,6 +466,7 @@ fn word_no_longer_listed_is_retired_and_keeps_history() {
         shown_at: t0(),
         response_ms: 2500,
         exercise_type: "flip".into(),
+        session_id: None,
     };
     memory::answer(&mut conn, card, &ans, t0())
         .unwrap()

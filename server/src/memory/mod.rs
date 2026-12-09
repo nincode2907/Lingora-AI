@@ -5,19 +5,30 @@
 
 mod scheduler;
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::db;
 
-/// Kỹ năng của một thẻ ôn. Mốc 1 có hai kỹ năng cho từ vựng; «nhìn nghĩa nhớ từ» để Mốc 2.
+/// Mức «vững»: lịch ôn của thẻ đã giãn tới khoảng 1 tuần (xem `docs/architecture.md`).
+pub const SOLID_DAYS: i64 = 7;
+/// Thời gian trả lời tối đa tính cho một câu khi đo thời gian học.
+pub const MAX_COUNTED_MS: i64 = 60_000;
+
+/// Kỹ năng của một thẻ ôn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skill {
     /// Hiểu nghĩa: nhìn từ (kèm cách đọc), nhớ nghĩa.
     Meaning,
     /// Đọc được: nhìn chữ viết, nhớ cách đọc.
     Reading,
+    /// Nhìn nghĩa nhớ từ: chỉ mở khi hai thẻ kia của từ đã vững.
+    Recall,
+    /// Kanji: nhìn chữ, nhớ nghĩa và âm Hán Việt.
+    Kanji,
 }
 
 impl Skill {
@@ -25,6 +36,8 @@ impl Skill {
         match self {
             Skill::Meaning => "meaning",
             Skill::Reading => "reading",
+            Skill::Recall => "recall",
+            Skill::Kanji => "kanji",
         }
     }
 
@@ -32,6 +45,8 @@ impl Skill {
         match s {
             "meaning" => Some(Skill::Meaning),
             "reading" => Some(Skill::Reading),
+            "recall" => Some(Skill::Recall),
+            "kanji" => Some(Skill::Kanji),
             _ => None,
         }
     }
@@ -93,6 +108,18 @@ fn read_card(r: &Row<'_>) -> rusqlite::Result<CardRow> {
         state: r.get(10)?,
         last_review: db::ts_col_opt(r, 11)?,
     })
+}
+
+impl CardRow {
+    /// Thẻ đã «vững»: không còn là thẻ mới và lịch ôn giãn từ [`SOLID_DAYS`] ngày trở lên.
+    pub fn is_solid(&self) -> bool {
+        self.state != "new" && self.scheduled_days >= SOLID_DAYS
+    }
+
+    /// Xác suất còn nhớ lúc `now` theo FSRS (0..1); thẻ chưa học lần nào trả `None`.
+    pub fn retrievability(&self, now: DateTime<Utc>) -> Option<f64> {
+        scheduler::retrievability(self, now)
+    }
 }
 
 /// Tạo thẻ cho một kỹ năng của mục nếu chưa có; thẻ mới đến hạn ngay. Thẻ đã có thì giữ nguyên
@@ -184,8 +211,10 @@ pub struct Answer {
     pub shown_at: DateTime<Utc>,
     /// Thời gian trả lời, tính từ lúc hiện câu tới lúc bấm mức đánh giá.
     pub response_ms: i64,
-    /// Dạng bài (Mốc 1 chỉ có `flip`).
+    /// Dạng bài: `flip`, `choice`, `kana_input`.
     pub exercise_type: String,
+    /// Buổi học chứa lượt này (buổi 5 phút), nếu có.
+    pub session_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -230,8 +259,8 @@ pub fn answer(
     tx.execute(
         "INSERT INTO review_log (card_id, rating, exercise_type, shown_at, answered_at, response_ms,
              state_before, due_before, due_after, stability_after, difficulty_after,
-             scheduled_days_after)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+             scheduled_days_after, session_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             card_id,
             ans.grade.value(),
@@ -244,7 +273,8 @@ pub fn answer(
             db::ts(next.due),
             next.stability,
             next.difficulty,
-            next.scheduled_days
+            next.scheduled_days,
+            ans.session_id
         ],
     )?;
     let log_id = tx.last_insert_rowid();
@@ -297,6 +327,109 @@ pub fn log_count(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT COUNT(*) FROM review_log", [], |r| r.get(0))?)
 }
 
+/// Thời gian trả lời của tối đa `limit` lượt gần nhất (mới trước).
+pub fn recent_response_ms(conn: &Connection, limit: i64) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT response_ms FROM review_log ORDER BY answered_at DESC, id DESC LIMIT ?1",
+    )?;
+    let rows = stmt.query_map([limit], |r| r.get::<_, i64>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Mục có thẻ của một kỹ năng.
+pub fn items_with_skill(conn: &Connection, skill: Skill) -> Result<HashSet<i64>> {
+    let mut stmt = conn.prepare("SELECT item_id FROM review_card WHERE skill = ?1")?;
+    let rows = stmt.query_map([skill.as_str()], |r| r.get::<_, i64>(0))?;
+    let mut out = HashSet::new();
+    for row in rows {
+        out.insert(row?);
+    }
+    Ok(out)
+}
+
+/// Mục mà thẻ của mọi kỹ năng trong `skills` đều đã «vững» (xem [`CardRow::is_solid`]).
+pub fn items_solid_in(conn: &Connection, skills: &[Skill]) -> Result<HashSet<i64>> {
+    let mut out: Option<HashSet<i64>> = None;
+    for skill in skills {
+        let mut stmt = conn.prepare(
+            "SELECT item_id FROM review_card
+             WHERE skill = ?1 AND state != 'new' AND scheduled_days >= ?2",
+        )?;
+        let rows = stmt.query_map(params![skill.as_str(), SOLID_DAYS], |r| r.get::<_, i64>(0))?;
+        let mut set = HashSet::new();
+        for row in rows {
+            set.insert(row?);
+        }
+        out = Some(match out {
+            None => set,
+            Some(prev) => prev.intersection(&set).copied().collect(),
+        });
+    }
+    Ok(out.unwrap_or_default())
+}
+
+/// Thẻ của một mục theo kỹ năng.
+pub fn card_of(conn: &Connection, item_id: i64, skill: Skill) -> Result<Option<CardRow>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {CARD_COLUMNS} FROM review_card WHERE item_id = ?1 AND skill = ?2"),
+            params![item_id, skill.as_str()],
+            read_card,
+        )
+        .optional()?)
+}
+
+/// Một lượt trả lời trong một buổi học, kèm mục của thẻ.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionLog {
+    pub card_id: i64,
+    pub item_id: i64,
+    pub rating: i64,
+    /// Đây là lượt đầu tiên của cả mục (chưa thẻ nào của mục từng được ôn), không phải của riêng thẻ.
+    pub first_of_item: bool,
+    pub response_ms: i64,
+}
+
+/// Mục đã có lượt ôn nào (của bất kỳ thẻ nào) chưa. Thẻ mới mở của mục đã ôn (như «nhìn nghĩa nhớ
+/// từ») không làm mục thành «mới».
+pub fn item_reviewed(conn: &Connection, item_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM review_log l JOIN review_card c ON c.id = l.card_id
+                        WHERE c.item_id = ?1)",
+        [item_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Mọi lượt trả lời ghi trong một buổi học, theo thứ tự ghi.
+pub fn logs_of_session(conn: &Connection, session_id: i64) -> Result<Vec<SessionLog>> {
+    let mut stmt = conn.prepare(
+        "SELECT l.card_id, c.item_id, l.rating, l.response_ms,
+                NOT EXISTS (SELECT 1 FROM review_log l2 JOIN review_card c2 ON c2.id = l2.card_id
+                            WHERE c2.item_id = c.item_id AND l2.id < l.id)
+         FROM review_log l JOIN review_card c ON c.id = l.card_id
+         WHERE l.session_id = ?1 ORDER BY l.id",
+    )?;
+    let rows = stmt.query_map([session_id], |r| {
+        Ok(SessionLog {
+            card_id: r.get(0)?,
+            item_id: r.get(1)?,
+            rating: r.get(2)?,
+            response_ms: r.get(3)?,
+            first_of_item: r.get(4)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +465,7 @@ mod tests {
             shown_at: at - Duration::milliseconds(4200),
             response_ms: 4200,
             exercise_type: "flip".into(),
+            session_id: None,
         }
     }
 
@@ -439,9 +573,45 @@ mod tests {
 
     #[test]
     fn skill_names_round_trip() {
-        for s in [Skill::Meaning, Skill::Reading] {
+        for s in [Skill::Meaning, Skill::Reading, Skill::Recall, Skill::Kanji] {
             assert_eq!(Skill::parse(s.as_str()), Some(s));
         }
-        assert_eq!(Skill::parse("recall"), None);
+        assert_eq!(Skill::parse("grammar"), None);
+    }
+
+    #[test]
+    fn retrievability_drops_over_time_and_new_cards_have_none() {
+        let (mut conn, item) = setup();
+        let card = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
+        assert!(get_card(&conn, card)
+            .unwrap()
+            .unwrap()
+            .retrievability(t0())
+            .is_none());
+        answer(&mut conn, card, &ans(Grade::Good, t0()), t0())
+            .unwrap()
+            .unwrap();
+        let row = get_card(&conn, card).unwrap().unwrap();
+        let soon = row.retrievability(t0() + Duration::hours(1)).unwrap();
+        let late = row.retrievability(t0() + Duration::days(30)).unwrap();
+        assert!(soon > late, "{soon} > {late}");
+        assert!((0.0..=1.0).contains(&soon) && (0.0..=1.0).contains(&late));
+    }
+
+    #[test]
+    fn solid_means_interval_of_a_week() {
+        let (mut conn, item) = setup();
+        let card = ensure_card(&conn, item, Skill::Meaning, t0()).unwrap();
+        assert!(!get_card(&conn, card).unwrap().unwrap().is_solid());
+        let mut at = t0();
+        for _ in 0..8 {
+            let out = answer(&mut conn, card, &ans(Grade::Good, at), at)
+                .unwrap()
+                .unwrap();
+            at = out.due;
+        }
+        let row = get_card(&conn, card).unwrap().unwrap();
+        assert!(row.scheduled_days >= SOLID_DAYS, "{}", row.scheduled_days);
+        assert!(row.is_solid());
     }
 }

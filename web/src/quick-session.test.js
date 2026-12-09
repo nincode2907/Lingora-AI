@@ -1,0 +1,140 @@
+// Kiểm logic buổi 5 phút (chạy: `npm test`).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { QuickSession, OUTCOME_DONE, OUTCOME_MORE } from './quick-session.js';
+
+function card(cardId, itemId, type = 'flip') {
+  return { card_id: cardId, item_id: itemId, skill: 'meaning', exercise: { type }, word: { written: `w${itemId}` } };
+}
+
+function httpError(status, message) {
+  const e = new Error(message);
+  e.status = status;
+  return e;
+}
+
+function fakeApi({ starts, answers = [] }) {
+  const calls = { start: 0, answer: [], summary: [], finish: [], queue: 0 };
+  return {
+    calls,
+    async queue() {
+      calls.queue += 1;
+      return { cards: [], next_due: null };
+    },
+    async quickStart() {
+      calls.start += 1;
+      const next = starts.shift();
+      if (next instanceof Error) throw next;
+      return next;
+    },
+    async answer(cardId, body) {
+      calls.answer.push({ cardId, body });
+      const next = answers.shift();
+      if (next instanceof Error) throw next;
+      return next ?? {};
+    },
+    async quickSummary(id) {
+      calls.summary.push(id);
+      return { session_id: id, cards_reviewed: calls.answer.length, new_items: 1, minutes: 1 };
+    },
+    async quickFinish(id, outcome) {
+      calls.finish.push({ id, outcome });
+      return { session_id: id, outcome };
+    },
+  };
+}
+
+test('mọi lượt gửi kèm session_id; hết gói thì có tổng kết, không tải hàng đợi ôn', async () => {
+  const api = fakeApi({ starts: [{ session_id: 7, target: 25, cards: [card(1, 10), card(2, 20, 'choice')] }] });
+  const s = new QuickSession({ api });
+  await s.load();
+  assert.equal(s.total, 2);
+  s.flip();
+  await s.grade('good');
+  assert.equal(api.calls.answer[0].body.session_id, 7);
+  assert.equal(api.calls.answer[0].body.exercise_type, 'flip');
+
+  api.answer = async (cardId, body) => {
+    api.calls.answer.push({ cardId, body });
+    return { correct: false, expected: 'học sinh' };
+  };
+  await s.choose('giáo viên');
+  assert.deepEqual(s.feedback, { correct: false, expected: 'học sinh', given: 'giáo viên' });
+  assert.equal(s.done, false, 'chờ bấm «Tiếp»');
+  await s.next();
+  assert.equal(s.done, true);
+  assert.equal(s.summary.cards_reviewed, 2);
+  assert.equal(api.calls.queue, 0);
+  assert.equal(api.calls.start, 1);
+});
+
+test('«học thêm 5 phút» lưu lựa chọn rồi mở buổi mới; «xong hôm nay» chỉ lưu', async () => {
+  const api = fakeApi({
+    starts: [
+      { session_id: 1, target: 8, cards: [card(1, 10)] },
+      { session_id: 2, target: 8, cards: [card(3, 30)] },
+    ],
+  });
+  const s = new QuickSession({ api });
+  await s.load();
+  s.flip();
+  await s.grade('easy');
+  assert.equal(s.done, true);
+  assert.equal(await s.finish(OUTCOME_MORE), true);
+  assert.deepEqual(api.calls.finish, [{ id: 1, outcome: 'more' }]);
+  assert.equal(s.sessionId, 2);
+  assert.equal(s.current.card_id, 3);
+  assert.equal(s.reviewed, 0);
+  s.flip();
+  await s.grade('good');
+  assert.equal(await s.finish(OUTCOME_DONE), true);
+  assert.deepEqual(api.calls.finish[1], { id: 2, outcome: 'done' });
+  assert.equal(api.calls.start, 2);
+});
+
+test('gói rỗng: có tổng kết ngay; mở buổi lỗi thì thử lại được', async () => {
+  const api = fakeApi({
+    starts: [new Error('Không kết nối được máy chủ.'), { session_id: 4, target: 8, cards: [] }],
+  });
+  const s = new QuickSession({ api });
+  await s.load();
+  assert.equal(s.loadFailed, true);
+  assert.equal(s.done, false);
+  await s.load();
+  assert.equal(s.done, true);
+  assert.equal(s.summary.session_id, 4);
+});
+
+test('thẻ bị từ chối (409) giữa buổi: gỡ thẻ của mục đó, không mở buổi mới', async () => {
+  const api = fakeApi({
+    starts: [{ session_id: 9, target: 8, cards: [card(1, 10), card(2, 10), card(3, 20)] }],
+    answers: [httpError(409, 'Mục này đã bị bỏ.')],
+  });
+  const s = new QuickSession({ api });
+  await s.load();
+  s.flip();
+  await s.grade('good');
+  assert.deepEqual(s.cards.map((c) => c.card_id), [3]);
+  assert.match(s.notice, /đã bị bỏ/);
+  assert.equal(api.calls.start, 1);
+});
+
+test('gõ kana: rỗng thì không gửi; có kết quả thì không gửi lại', async () => {
+  const api = fakeApi({ starts: [{ session_id: 5, target: 8, cards: [card(1, 10, 'kana_input')] }] });
+  api.answer = async (cardId, body) => {
+    api.calls.answer.push({ cardId, body });
+    return { correct: true, expected: 'がくせい' };
+  };
+  const s = new QuickSession({ api });
+  await s.load();
+  await s.type('   ');
+  assert.equal(api.calls.answer.length, 0);
+  s.flip();
+  assert.equal(s.flipped, false, 'thẻ gõ kana không lật');
+  await s.type('ガクセイ');
+  assert.equal(api.calls.answer[0].body.typed, 'ガクセイ');
+  assert.equal(api.calls.answer[0].body.exercise_type, 'kana_input');
+  await s.type('がくせい');
+  assert.equal(api.calls.answer.length, 1);
+  assert.equal(s.feedback.correct, true);
+});

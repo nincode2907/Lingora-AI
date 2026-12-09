@@ -1,20 +1,60 @@
 <script>
   import { onMount } from 'svelte';
+  import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
   import { href } from '../router.js';
+  import EditableField from '../components/EditableField.svelte';
 
   let { ch } = $props();
 
   let data = $state(null);
   let error = $state('');
+  let notice = $state('');
+  let busy = $state(false);
 
-  onMount(async () => {
+  async function load() {
     try {
       data = await api.kanji(ch);
     } catch (e) {
       error = e.message;
     }
-  });
+  }
+
+  async function practice() {
+    busy = true;
+    error = '';
+    try {
+      const out = await api.practiceKanji(ch);
+      notice = out.created ? 'Đã thêm chữ này vào lịch ôn.' : 'Chữ này đã ở lịch ôn.';
+      await load();
+    } catch (e) {
+      error = e.message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function regenerate() {
+    busy = true;
+    error = '';
+    try {
+      await api.regenerateItem(data.id);
+      notice = `Đã nhờ ${brand.features.coach} soạn (chạy ở nền); bản sếp đã sửa tay được giữ nguyên.`;
+      await load();
+    } catch (e) {
+      error = e.message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function formatDue(iso) {
+    const d = new Date(iso);
+    if (d <= new Date()) return 'đến hạn ôn';
+    return `ôn lại lúc ${d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })}`;
+  }
+
+  onMount(load);
 
   const joyoLabel = (k) => {
     if (!k.grade) return 'Không thuộc jōyō';
@@ -26,7 +66,11 @@
 
 <p class="back"><button class="btn link" onclick={() => history.back()}>← Quay lại</button></p>
 
-{#if error}
+{#if notice}
+  <p class="muted small">{notice}</p>
+{/if}
+
+{#if error && !data}
   <p class="error">{error}</p>
 {:else if !data}
   <p class="muted">Đang tải…</p>
@@ -35,17 +79,67 @@
     <div class="literal ja">{data.literal}</div>
     <div class="info">
       <div class="hanviet">
-        {#if data.han_viet.length}
-          {data.han_viet.join(', ')}
-        {:else}
-          <span class="muted small">Âm Hán Việt: chưa có dữ liệu</span>
-        {/if}
+        <EditableField
+          itemId={data.id}
+          field="han_viet"
+          list
+          value={data.han_viet}
+          origin={data.han_viet_origin ?? ''}
+          aiLabel="AI điền"
+          sourceLabel="Unihan"
+          placeholder={data.han_viet_origin ? 'Không có âm Hán Việt' : 'Âm Hán Việt: chưa có dữ liệu'}
+        />
       </div>
       {#if data.meanings.length}
-        <div>{data.meanings.join('; ')}</div>
-        <div class="muted small">Nghĩa tiếng Anh, tạm</div>
+        <div class="muted small">Tiếng Anh (KANJIDIC2): {data.meanings.join('; ')}</div>
       {/if}
     </div>
+  </section>
+
+  {#if error}<p class="error">{error}</p>{/if}
+
+  <section class="card practice">
+    {#if data.card}
+      <p class="small">Chữ này đang ở lịch ôn: {formatDue(data.card.due)} · đã ôn {data.card.reps} lần.</p>
+    {:else}
+      <button class="btn primary block" disabled={busy} onclick={practice}>Luyện tập chữ này</button>
+    {/if}
+  </section>
+
+  <section class="card vi">
+    <EditableField
+      itemId={data.id}
+      field="meanings_vi"
+      label="Nghĩa tiếng Việt"
+      list
+      value={data.meanings_vi?.value ?? []}
+      origin={data.meanings_vi?.origin ?? ''}
+      placeholder="Chưa có"
+    />
+    <EditableField
+      itemId={data.id}
+      field="mnemonic"
+      label={data.mnemonic?.origin === 'manual'
+        ? 'Mẹo nhớ'
+        : `Mẹo nhớ do ${brand.features.coach} nghĩ ra, không phải nguồn gốc thật của chữ`}
+      multiline
+      value={data.mnemonic?.value ?? ''}
+      origin={data.mnemonic?.origin ?? ''}
+      placeholder="Chưa có"
+    />
+    {#if data.job}
+      <p class="muted small">
+        {brand.features.coach}:
+        {data.job.status === 'done'
+          ? 'đã soạn'
+          : data.job.status === 'failed'
+            ? `soạn lỗi (${data.job.error ?? ''})`
+            : 'đang chờ soạn'}
+      </p>
+    {/if}
+    <button class="btn link" disabled={busy} onclick={regenerate}>
+      {data.job ? 'Soạn lại' : `Nhờ ${brand.features.coach} soạn`}
+    </button>
   </section>
 
   <section class="card">
@@ -140,6 +234,7 @@
   .info {
     display: grid;
     gap: 4px;
+    flex: 1;
   }
   .hanviet {
     font-size: 1.3rem;
@@ -147,8 +242,16 @@
     color: var(--theme);
     text-transform: uppercase;
   }
-  section.card + section.card {
+  section.card + section.card,
+  .error + section.card {
     margin-top: 12px;
+  }
+  .practice p {
+    margin: 0;
+  }
+  .vi {
+    display: grid;
+    gap: 10px;
   }
   th {
     width: 34%;

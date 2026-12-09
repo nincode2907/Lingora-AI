@@ -4,7 +4,7 @@
 
 Web app chạy Docker để học từ vựng, kanji và ngữ pháp tiếng Nhật: ôn ngắt quãng (FSRS), AI soạn bài và sinh bài tập qua codex-server. Một người dùng, chạy local, dùng được trên điện thoại như PWA.
 
-Trạng thái: đang làm Mốc 1 (khung app, kho kiến thức có liên kết, ôn từ N5 bằng thẻ lật, màn hình kanji và bản đồ thành phần). Xem `docs/plan.md` để biết các mốc.
+Trạng thái: Mốc 1 đã xong (khung app, kho kiến thức có liên kết, ôn từ N5 bằng thẻ lật, màn hình kanji và bản đồ thành phần); đang làm Mốc 2 (AI soạn bài, ba dạng ôn từ, thẻ ôn kanji, buổi học 5 phút). Xem `docs/plan.md` để biết các mốc.
 
 ## Tài liệu
 
@@ -95,7 +95,11 @@ Chưa kiểm trong lab: bước 3–5 cần máy có Tailscale và điện tho�
 
 ## Biến môi trường
 
-Xem `.env.example`. `CODEX_SERVER_URL` để trống cho tới mốc 2. Bên trong container còn có `DATA_DIR`, `SOURCES_DIR`, `WEB_DIR`, `BIND_ADDR` (đặt sẵn trong `Dockerfile`).
+Xem `.env.example`. Bên trong container còn có `DATA_DIR`, `SOURCES_DIR`, `WEB_DIR`, `BIND_ADDR` (đặt sẵn trong `Dockerfile`).
+
+`CODEX_SERVER_URL` (mốc 2) là địa chỉ `http://` của codex-server nhìn từ trong container. Để trống thì app vẫn chạy đủ: ôn tập, bài đã soạn, buổi 5 phút; việc AI (soạn nghĩa tiếng Việt, câu ví dụ, kanji, gắn chủ đề) chỉ xếp hàng và chạy khi có địa chỉ. Giao thức đang giả định, chưa đối chiếu với project codex-server: xem mục «Giao thức codex-server» trong `docs/architecture.md`.
+
+Trước khi chạy bản có Mốc 2 lần đầu trên kho thật, nên chép dự phòng `data/lingora.db`: migration `0003` dựng lại bảng `knowledge_item` (giữ nguyên id và dữ liệu, có test nâng cấp từ kho Mốc 1).
 
 ## Dữ liệu gốc và ghi công
 

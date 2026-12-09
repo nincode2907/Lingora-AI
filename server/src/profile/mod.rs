@@ -102,6 +102,14 @@ pub fn hidden_items(conn: &Connection) -> Result<HashSet<i64>> {
     )
 }
 
+/// Mục đang học.
+pub fn learning_items(conn: &Connection) -> Result<HashSet<i64>> {
+    collect_ids(
+        conn,
+        "SELECT item_id FROM item_state WHERE state = 'learning'",
+    )
+}
+
 /// Mục đã có trạng thái (không còn là «chưa học»).
 pub fn touched_items(conn: &Connection) -> Result<HashSet<i64>> {
     collect_ids(conn, "SELECT item_id FROM item_state")

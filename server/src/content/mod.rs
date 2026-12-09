@@ -1,6 +1,7 @@
 //! `content`: dữ liệu gốc, đơn vị kiến thức, trường kèm nguồn và bảng liên kết chung.
 //!
-//! Bảng của module này: `knowledge_item`, `item_field`, `link`, `content_meta`.
+//! Bảng của module này: `knowledge_item`, `item_field`, `link`, `content_meta`, `lesson`,
+//! `lesson_item`.
 //! Module khác chỉ đọc nội dung qua các hàm công khai ở đây.
 
 pub mod coverage;
@@ -11,11 +12,16 @@ mod import_kanjidic;
 mod import_kradfile;
 mod import_unihan;
 mod json_stream;
+pub mod lesson;
+pub mod sentence;
+pub mod topic;
 
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
+
+pub use import_jlpt::has_kanji;
 use serde::Serialize;
 
 pub use import_jlpt::is_kanji;
@@ -26,11 +32,37 @@ pub const LANG_JA: &str = "ja";
 pub const KIND_WORD: &str = "word";
 pub const KIND_KANJI: &str = "kanji";
 pub const KIND_COMPONENT: &str = "component";
+pub const KIND_SENTENCE: &str = "sentence";
+pub const KIND_TOPIC: &str = "topic";
 
 /// Liên kết từ → kanji có trong từ.
 pub const LINK_KANJI_IN_WORD: &str = "kanji_in_word";
 /// Liên kết kanji → thành phần cấu tạo.
 pub const LINK_COMPONENT: &str = "component";
+/// Liên kết câu ví dụ → từ được minh hoạ.
+pub const LINK_EXAMPLE_OF: &str = "example_of";
+/// Liên kết câu → từng từ trong kho xuất hiện trong câu (`position` là thứ tự thành phần).
+pub const LINK_WORD_IN_SENTENCE: &str = "word_in_sentence";
+/// Liên kết từ → chủ đề.
+pub const LINK_TOPIC: &str = "topic";
+
+pub const ORIGIN_SOURCE: &str = "source";
+pub const ORIGIN_AI: &str = "ai";
+pub const ORIGIN_MANUAL: &str = "manual";
+
+/// Trường do AI soạn hoặc sếp sửa (từ): nghĩa tiếng Việt (mảng JSON).
+pub const FIELD_MEANINGS_VI: &str = "meanings_vi";
+/// Âm Hán Việt: của từ là chữ thường («học sinh»); của kanji là mảng JSON (Unihan hoặc sếp sửa).
+pub const FIELD_HAN_VIET: &str = "han_viet";
+/// Từ: cảnh báo âm Hán Việt dễ hiểu sai nghĩa (chữ rỗng là sếp ghi «không cần cảnh báo»).
+pub const FIELD_HAN_VIET_WARNING: &str = "han_viet_warning";
+/// Kanji: âm Hán Việt do AI điền cho chữ Unihan không có (mảng JSON). Giữ ở trường riêng để không
+/// lẫn với dữ liệu gốc; màn hình ưu tiên `han_viet` và gắn nhãn «AI điền» cho trường này.
+pub const FIELD_HAN_VIET_AI: &str = "han_viet_ai";
+/// Kanji: mẹo nhớ do Lingora Coach nghĩ ra (không phải nguồn gốc thật của chữ).
+pub const FIELD_MNEMONIC: &str = "mnemonic";
+/// Câu: bản dịch tiếng Việt.
+pub const FIELD_TRANSLATION_VI: &str = "translation_vi";
 
 /// Hạng gán cho chữ Hán không có hạng tần suất (KANJIDIC2 chỉ xếp hạng khoảng 2.500 chữ).
 pub const NO_FREQ_RANK: i64 = 3000;
@@ -130,6 +162,132 @@ pub fn set_manual_field(
     Ok(())
 }
 
+/// Ghi trường do AI soạn. Chỉ ghi khi trường chưa có hoặc đang là bản AI: không bao giờ ghi đè
+/// bản sếp sửa tay hay dữ liệu gốc. Trả `true` khi đã ghi.
+pub fn set_ai_field(
+    conn: &Connection,
+    item_id: i64,
+    field: &str,
+    value: &str,
+    now: &str,
+) -> Result<bool> {
+    let n = conn.execute(
+        "INSERT INTO item_field (item_id, field, value, origin, source, updated_at)
+         VALUES (?1, ?2, ?3, 'ai', 'codex', ?4)
+         ON CONFLICT (item_id, field) DO UPDATE SET
+             value = excluded.value,
+             updated_at = excluded.updated_at
+         WHERE item_field.origin = 'ai'",
+        params![item_id, field, value, now],
+    )?;
+    Ok(n > 0)
+}
+
+/// Kiểu giá trị của một trường sửa tay được.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldFormat {
+    /// Mảng JSON các chuỗi (mỗi phần tử một nghĩa hoặc một âm).
+    List,
+    /// Một chuỗi.
+    Text,
+}
+
+/// Trường sếp được sửa tay, theo loại mục.
+pub const EDITABLE_FIELDS: &[(&str, &str, FieldFormat)] = &[
+    (KIND_WORD, FIELD_MEANINGS_VI, FieldFormat::List),
+    (KIND_WORD, FIELD_HAN_VIET, FieldFormat::Text),
+    (KIND_WORD, FIELD_HAN_VIET_WARNING, FieldFormat::Text),
+    (KIND_KANJI, FIELD_MEANINGS_VI, FieldFormat::List),
+    (KIND_KANJI, FIELD_HAN_VIET, FieldFormat::List),
+    (KIND_KANJI, FIELD_MNEMONIC, FieldFormat::Text),
+    (KIND_SENTENCE, FIELD_TRANSLATION_VI, FieldFormat::Text),
+];
+
+pub fn editable_format(kind: &str, field: &str) -> Option<FieldFormat> {
+    EDITABLE_FIELDS
+        .iter()
+        .find(|(k, f, _)| *k == kind && *f == field)
+        .map(|(_, _, fmt)| *fmt)
+}
+
+/// Lỗi khi sếp sửa tay một trường.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EditError {
+    NoItem,
+    NotEditable,
+    BadValue(String),
+}
+
+/// Độ dài tối đa (số ký tự) của một giá trị sửa tay.
+pub const MAX_MANUAL_CHARS: usize = 1000;
+
+/// Sếp sửa tay một trường. `value` là chuỗi (trường chữ) hoặc mảng chuỗi (trường danh sách; nhận
+/// cả một chuỗi, tách theo dấu `;` hoặc xuống dòng). Trả giá trị đã lưu.
+pub fn edit_field(
+    conn: &Connection,
+    item_id: i64,
+    field: &str,
+    value: &serde_json::Value,
+    now: &str,
+) -> Result<std::result::Result<String, EditError>> {
+    let Some(item) = item_by_id(conn, item_id)? else {
+        return Ok(Err(EditError::NoItem));
+    };
+    let Some(format) = editable_format(&item.kind, field) else {
+        return Ok(Err(EditError::NotEditable));
+    };
+    let stored = match normalize_manual(format, value) {
+        Ok(v) => v,
+        Err(e) => return Ok(Err(EditError::BadValue(e))),
+    };
+    set_manual_field(conn, item_id, field, &stored, now)?;
+    Ok(Ok(stored))
+}
+
+fn normalize_manual(
+    format: FieldFormat,
+    value: &serde_json::Value,
+) -> std::result::Result<String, String> {
+    use serde_json::Value;
+    match format {
+        FieldFormat::Text => match value {
+            Value::String(s) => {
+                let t = s.trim();
+                if t.chars().count() > MAX_MANUAL_CHARS {
+                    return Err(format!("tối đa {MAX_MANUAL_CHARS} ký tự"));
+                }
+                Ok(t.to_string())
+            }
+            _ => Err("giá trị phải là chuỗi".to_string()),
+        },
+        FieldFormat::List => {
+            let parts: Vec<String> = match value {
+                Value::String(s) => s.split([';', '\n']).map(|p| p.trim().to_string()).collect(),
+                Value::Array(items) => {
+                    let mut out = Vec::new();
+                    for v in items {
+                        match v {
+                            Value::String(s) => out.push(s.trim().to_string()),
+                            _ => return Err("mỗi phần tử phải là chuỗi".to_string()),
+                        }
+                    }
+                    out
+                }
+                _ => return Err("giá trị phải là chuỗi hoặc mảng chuỗi".to_string()),
+            };
+            let mut seen = HashSet::new();
+            let parts: Vec<String> = parts
+                .into_iter()
+                .filter(|p| !p.is_empty() && seen.insert(p.clone()))
+                .collect();
+            if parts.iter().map(|p| p.chars().count()).sum::<usize>() > MAX_MANUAL_CHARS {
+                return Err(format!("tối đa {MAX_MANUAL_CHARS} ký tự"));
+            }
+            Ok(serde_json::to_string(&parts).map_err(|e| e.to_string())?)
+        }
+    }
+}
+
 /// Giá trị và nguồn (`source`, `ai`, `manual`) của một trường.
 pub fn field_with_origin(
     conn: &Connection,
@@ -162,6 +320,52 @@ pub fn add_link(
     )?;
     stmt.execute(params![from_id, to_id, kind, position, now])?;
     Ok(())
+}
+
+/// Thêm liên kết kèm nguồn (`ai` cho liên kết do app dựng từ kết quả AI). Liên kết đã có thì
+/// giữ nguyên.
+pub fn add_link_with_origin(
+    conn: &Connection,
+    from_id: i64,
+    to_id: i64,
+    kind: &str,
+    position: Option<i64>,
+    origin: &str,
+    now: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO link (from_id, to_id, kind, position, origin, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (from_id, to_id, kind) DO NOTHING",
+        params![from_id, to_id, kind, position, origin, now],
+    )?;
+    Ok(())
+}
+
+/// Đích của các liên kết đi ra từ một mục, theo thứ tự `position`.
+pub fn links_from(conn: &Connection, from_id: i64, kind: &str) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT to_id FROM link WHERE from_id = ?1 AND kind = ?2 ORDER BY position, to_id",
+    )?;
+    let rows = stmt.query_map(params![from_id, kind], |r| r.get::<_, i64>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Nguồn của các liên kết đi tới một mục, theo thứ tự `position`.
+pub fn links_to(conn: &Connection, to_id: i64, kind: &str) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT from_id FROM link WHERE to_id = ?1 AND kind = ?2 ORDER BY position, from_id",
+    )?;
+    let rows = stmt.query_map(params![to_id, kind], |r| r.get::<_, i64>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
 }
 
 pub fn has_link(conn: &Connection, from_id: i64, to_id: i64, kind: &str) -> Result<bool> {
@@ -231,6 +435,24 @@ pub fn is_retired(conn: &Connection, id: i64) -> Result<bool> {
         [id],
         |r| r.get(0),
     )?)
+}
+
+/// Loại (`word`, `kanji`...) của một mục.
+pub fn item_kind(conn: &Connection, id: i64) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT kind FROM knowledge_item WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?)
+}
+
+/// Khoá (`key`) của một mục: chữ của kanji, `chữ viết|cách đọc` của từ.
+pub fn item_key(conn: &Connection, id: i64) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT key FROM knowledge_item WHERE id = ?1", [id], |r| {
+            r.get(0)
+        })
+        .optional()?)
 }
 
 pub fn item_exists(conn: &Connection, id: i64) -> Result<bool> {
@@ -316,6 +538,56 @@ pub fn fields(conn: &Connection, item_id: i64) -> Result<HashMap<String, String>
     Ok(out)
 }
 
+/// Mọi trường của một mục kèm nguồn: `field → (value, origin)`.
+pub fn fields_with_origin(
+    conn: &Connection,
+    item_id: i64,
+) -> Result<HashMap<String, (String, String)>> {
+    let mut stmt =
+        conn.prepare_cached("SELECT field, value, origin FROM item_field WHERE item_id = ?1")?;
+    let rows = stmt.query_map([item_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (k, v, o) = row?;
+        out.insert(k, (v, o));
+    }
+    Ok(out)
+}
+
+/// Một giá trị hiển thị kèm nguồn: `source` (dữ liệu gốc), `ai` (Lingora Coach soạn), `manual`
+/// (sếp sửa tay).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Sourced<T> {
+    pub value: T,
+    pub origin: String,
+}
+
+fn sourced_list(
+    map: &HashMap<String, (String, String)>,
+    key: &str,
+) -> Option<Sourced<Vec<String>>> {
+    let (v, o) = map.get(key)?;
+    let value = serde_json::from_str::<Vec<String>>(v).ok()?;
+    Some(Sourced {
+        value,
+        origin: o.clone(),
+    })
+}
+
+fn sourced_text(map: &HashMap<String, (String, String)>, key: &str) -> Option<Sourced<String>> {
+    let (v, o) = map.get(key)?;
+    Some(Sourced {
+        value: v.clone(),
+        origin: o.clone(),
+    })
+}
+
 /// Trường của nhiều mục một lần.
 fn fields_many(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, HashMap<String, String>>> {
     let ids_json = serde_json::to_string(ids)?;
@@ -360,6 +632,13 @@ struct ItemRow {
     is_common: bool,
 }
 
+/// Tách khoá của từ `chữ viết|cách đọc`.
+pub fn split_word_key(key: &str) -> (String, String) {
+    key.split_once('|')
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .unwrap_or_else(|| (key.to_string(), key.to_string()))
+}
+
 fn item_by_id(conn: &Connection, id: i64) -> Result<Option<ItemRow>> {
     Ok(conn
         .query_row(
@@ -393,6 +672,28 @@ pub struct WordView {
     pub is_common: bool,
     /// Kanji có trong từ, theo thứ tự xuất hiện, chỉ gồm chữ có trong kho.
     pub kanji: Vec<String>,
+    /// Nghĩa tiếng Việt (AI soạn hoặc sếp sửa).
+    pub meanings_vi: Option<Sourced<Vec<String>>>,
+    /// Âm Hán Việt của cả từ, ví dụ «học sinh».
+    pub han_viet: Option<Sourced<String>>,
+    /// Cảnh báo âm Hán Việt dễ hiểu sai nghĩa; chữ rỗng là «không cần cảnh báo».
+    pub han_viet_warning: Option<Sourced<String>>,
+    /// Câu ví dụ đã lưu.
+    pub examples: Vec<sentence::SentenceView>,
+}
+
+impl WordView {
+    /// Nghĩa để hỏi và chấm: tiếng Việt nếu có, không thì nghĩa tiếng Anh tạm.
+    pub fn display_meanings(&self) -> &[String] {
+        match &self.meanings_vi {
+            Some(m) if !m.value.is_empty() => &m.value,
+            _ => &self.meanings,
+        }
+    }
+
+    pub fn has_kanji(&self) -> bool {
+        self.written.chars().any(is_kanji)
+    }
 }
 
 pub fn word_view(conn: &Connection, item_id: i64) -> Result<Option<WordView>> {
@@ -402,12 +703,12 @@ pub fn word_view(conn: &Connection, item_id: i64) -> Result<Option<WordView>> {
     if item.kind != KIND_WORD {
         return Ok(None);
     }
-    let f = fields(conn, item.id)?;
-    let (key_written, key_reading) = item
-        .key
-        .split_once('|')
-        .map(|(a, b)| (a.to_string(), b.to_string()))
-        .unwrap_or_else(|| (item.key.clone(), item.key.clone()));
+    let fo = fields_with_origin(conn, item.id)?;
+    let f: HashMap<String, String> = fo
+        .iter()
+        .map(|(k, (v, _))| (k.clone(), v.clone()))
+        .collect();
+    let (key_written, key_reading) = split_word_key(&item.key);
     let mut stmt = conn.prepare_cached(
         "SELECT k.key FROM link l JOIN knowledge_item k ON k.id = l.to_id
          WHERE l.from_id = ?1 AND l.kind = 'kanji_in_word'
@@ -426,7 +727,79 @@ pub fn word_view(conn: &Connection, item_id: i64) -> Result<Option<WordView>> {
         jlpt_level: item.jlpt_level,
         is_common: item.is_common,
         kanji,
+        meanings_vi: sourced_list(&fo, FIELD_MEANINGS_VI),
+        han_viet: sourced_text(&fo, FIELD_HAN_VIET),
+        han_viet_warning: sourced_text(&fo, FIELD_HAN_VIET_WARNING),
+        examples: sentence::examples_of(conn, item.id)?,
     }))
+}
+
+/// Từ có chữ viết `written` (mọi cách đọc), còn trong dữ liệu gốc, cấp dễ trước.
+pub fn words_by_written(
+    conn: &Connection,
+    lang: &str,
+    written: &str,
+) -> Result<Vec<(i64, String)>> {
+    let lo = format!("{written}|");
+    let hi = format!("{written}}}");
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, key FROM knowledge_item
+         WHERE lang = ?1 AND kind = 'word' AND key >= ?2 AND key < ?3 AND retired_at IS NULL
+         ORDER BY jlpt_level IS NULL, jlpt_level DESC, is_common DESC, id",
+    )?;
+    let rows = stmt.query_map(params![lang, lo, hi], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, key) = row?;
+        out.push((id, split_word_key(&key).1));
+    }
+    Ok(out)
+}
+
+/// Nghĩa tiếng Việt (nghĩa đầu) của các từ khác để làm phương án nhiễu cho câu «chọn nghĩa»:
+/// ưu tiên từ cùng cấp JLPT, thứ tự giả ngẫu nhiên theo `seed` (cùng seed cho cùng kết quả),
+/// bỏ nghĩa trùng với `exclude`. Không gọi AI: chỉ dùng nghĩa đã lưu.
+pub fn meaning_distractors(
+    conn: &Connection,
+    word_id: i64,
+    level: Option<i64>,
+    exclude: &[String],
+    count: usize,
+    seed: i64,
+) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT f.value FROM item_field f JOIN knowledge_item k ON k.id = f.item_id
+         WHERE f.field = 'meanings_vi' AND k.kind = 'word' AND k.id != ?1 AND k.retired_at IS NULL
+         ORDER BY (k.jlpt_level IS ?2) DESC, ((k.id * 2654435761 + ?3) % 1000003), k.id
+         LIMIT 60",
+    )?;
+    let rows = stmt.query_map(params![word_id, level, seed.rem_euclid(1_000_003)], |r| {
+        r.get::<_, String>(0)
+    })?;
+    let excluded: HashSet<String> = exclude.iter().map(|e| e.trim().to_lowercase()).collect();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let list: Vec<String> = serde_json::from_str(&row?).unwrap_or_default();
+        let Some(first) = list
+            .into_iter()
+            .map(|m| m.trim().to_string())
+            .find(|m| !m.is_empty())
+        else {
+            continue;
+        };
+        let norm = first.to_lowercase();
+        if excluded.contains(&norm) || !seen.insert(norm) {
+            continue;
+        }
+        out.push(first);
+        if out.len() == count {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 /// Từ ứng viên cho bài mới, đã xếp theo `sort_rank` (nhỏ trước).
@@ -526,8 +899,15 @@ pub struct KanjiView {
     pub grade: Option<i64>,
     pub joyo: bool,
     pub freq: Option<i64>,
-    /// Âm Hán Việt từ Unihan; rỗng nghĩa là dữ liệu chưa có.
+    /// Âm Hán Việt để hiển thị: Unihan (hoặc bản sếp sửa), không có thì bản AI điền. Rỗng kèm nguồn
+    /// `ai`: chữ không có âm Hán Việt; rỗng và không có nguồn: chưa có, cần bổ sung.
     pub han_viet: Vec<String>,
+    /// Nguồn của `han_viet`: `source` (Unihan), `manual`, `ai` (AI điền); `None` khi chưa có.
+    pub han_viet_origin: Option<String>,
+    /// Nghĩa tiếng Việt (AI soạn hoặc sếp sửa).
+    pub meanings_vi: Option<Sourced<Vec<String>>>,
+    /// Mẹo nhớ do Lingora Coach nghĩ ra (hoặc sếp sửa).
+    pub mnemonic: Option<Sourced<String>>,
     pub components: Vec<ComponentRef>,
     pub shared: Vec<SharedGroup>,
     /// Số chữ có chính chữ này làm thành phần (0 nếu không phải thành phần).
@@ -539,7 +919,12 @@ pub fn kanji_view(conn: &Connection, ch: &str) -> Result<Option<KanjiView>> {
     let Some(id) = item_id(conn, LANG_JA, KIND_KANJI, ch)? else {
         return Ok(None);
     };
-    let f = fields(conn, id)?;
+    let fo = fields_with_origin(conn, id)?;
+    let f: HashMap<String, String> = fo
+        .iter()
+        .map(|(k, (v, _))| (k.clone(), v.clone()))
+        .collect();
+    let (han_viet, han_viet_origin) = resolve_han_viet(&fo);
 
     let mut components = Vec::new();
     let mut shared = Vec::new();
@@ -581,12 +966,168 @@ pub fn kanji_view(conn: &Connection, ch: &str) -> Result<Option<KanjiView>> {
         grade,
         joyo: grade.is_some_and(is_joyo_grade),
         freq: int_field(&f, "freq"),
-        han_viet: list_field(&f, "han_viet"),
+        han_viet,
+        han_viet_origin,
+        meanings_vi: sourced_list(&fo, FIELD_MEANINGS_VI),
+        mnemonic: sourced_text(&fo, FIELD_MNEMONIC),
         components,
         shared,
         as_component_count,
         words,
     }))
+}
+
+/// Âm Hán Việt để hiển thị: trường `han_viet` (Unihan hoặc sếp sửa) nếu có, không thì trường
+/// AI điền. Trường AI điền là danh sách rỗng nghĩa là chữ không có âm Hán Việt: trả danh sách rỗng
+/// kèm nguồn `ai`. Rỗng và không có nguồn là «chưa có, cần bổ sung». Sếp sửa tay thành rỗng thì giữ
+/// rỗng («không có âm Hán Việt»), không lấy lại âm AI điền.
+fn resolve_han_viet(fo: &HashMap<String, (String, String)>) -> (Vec<String>, Option<String>) {
+    if let Some(s) = sourced_list(fo, FIELD_HAN_VIET) {
+        if !s.value.is_empty() || s.origin == ORIGIN_MANUAL {
+            return (s.value, Some(s.origin));
+        }
+    }
+    match sourced_list(fo, FIELD_HAN_VIET_AI) {
+        Some(s) => (s.value, Some(s.origin)),
+        None => (Vec::new(), None),
+    }
+}
+
+/// Kanji gọn (cho thẻ ôn, bài học, gợi ý).
+#[derive(Debug, Clone, Serialize)]
+pub struct KanjiBrief {
+    pub id: i64,
+    pub literal: String,
+    pub han_viet: Vec<String>,
+    pub han_viet_origin: Option<String>,
+    pub meanings_vi: Option<Sourced<Vec<String>>>,
+    /// Nghĩa tiếng Anh tạm (KANJIDIC2).
+    pub meanings: Vec<String>,
+    pub on: Vec<String>,
+    pub kun: Vec<String>,
+    pub mnemonic: Option<Sourced<String>>,
+    pub freq: Option<i64>,
+    pub strokes: Option<i64>,
+}
+
+pub fn kanji_brief(conn: &Connection, id: i64) -> Result<Option<KanjiBrief>> {
+    let Some(item) = item_by_id(conn, id)? else {
+        return Ok(None);
+    };
+    if item.kind != KIND_KANJI {
+        return Ok(None);
+    }
+    let fo = fields_with_origin(conn, id)?;
+    let f: HashMap<String, String> = fo
+        .iter()
+        .map(|(k, (v, _))| (k.clone(), v.clone()))
+        .collect();
+    let (han_viet, han_viet_origin) = resolve_han_viet(&fo);
+    Ok(Some(KanjiBrief {
+        id,
+        literal: item.key,
+        han_viet,
+        han_viet_origin,
+        meanings_vi: sourced_list(&fo, FIELD_MEANINGS_VI),
+        meanings: list_field(&f, "meanings_en"),
+        on: list_field(&f, "on"),
+        kun: list_field(&f, "kun"),
+        mnemonic: sourced_text(&fo, FIELD_MNEMONIC),
+        freq: int_field(&f, "freq"),
+        strokes: int_field(&f, "strokes"),
+    }))
+}
+
+/// Nội dung AI soạn cho một kanji, đã qua kiểm khuôn.
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub struct KanjiAiContent {
+    pub meanings_vi: Vec<String>,
+    /// Âm Hán Việt AI điền; chỉ dùng khi chữ chưa có âm từ Unihan (hoặc sếp sửa). `None`: AI chưa
+    /// điền được; `Some([])`: chữ không có âm Hán Việt.
+    pub han_viet: Option<Vec<String>>,
+    pub mnemonic: String,
+}
+
+/// Ghi nội dung AI soạn cho một kanji. Không ghi đè trường sếp đã sửa tay; âm Hán Việt AI điền
+/// chỉ ghi vào trường riêng `han_viet_ai` và chỉ khi chữ chưa có âm đáng tin.
+pub fn apply_kanji_content(
+    conn: &Connection,
+    kanji_id: i64,
+    content: &KanjiAiContent,
+    now: &str,
+) -> Result<sentence::ApplyReport> {
+    let mut fields = vec![
+        (
+            FIELD_MEANINGS_VI,
+            serde_json::to_string(&content.meanings_vi)?,
+        ),
+        (FIELD_MNEMONIC, content.mnemonic.clone()),
+    ];
+    let mut report = sentence::ApplyReport::default();
+    if let Some(hv) = &content.han_viet {
+        if kanji_han_viet_trusted(conn, kanji_id)?.is_empty() {
+            fields.push((FIELD_HAN_VIET_AI, serde_json::to_string(hv)?));
+        } else {
+            report.kept.push(FIELD_HAN_VIET_AI.to_string());
+        }
+    }
+    for (field, value) in fields {
+        if set_ai_field(conn, kanji_id, field, &value, now)? {
+            report.written.push(field.to_string());
+        } else {
+            report.kept.push(field.to_string());
+        }
+    }
+    Ok(report)
+}
+
+/// Âm Hán Việt không do AI điền (Unihan hoặc sếp sửa) của một chữ; rỗng nếu chưa có.
+pub fn kanji_han_viet_trusted(conn: &Connection, kanji_id: i64) -> Result<Vec<String>> {
+    Ok(field_with_origin(conn, kanji_id, FIELD_HAN_VIET)?
+        .and_then(|(v, _)| serde_json::from_str::<Vec<String>>(&v).ok())
+        .unwrap_or_default())
+}
+
+/// Id các kanji (trong kho) có trong các từ, theo thứ tự từ rồi vị trí, không trùng.
+pub fn kanji_of_words(conn: &Connection, word_ids: &[i64]) -> Result<Vec<i64>> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for &w in word_ids {
+        for k in links_from(conn, w, LINK_KANJI_IN_WORD)? {
+            if seen.insert(k) {
+                out.push(k);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Id các kanji có trong từ còn trong dữ liệu gốc ở một cấp JLPT.
+pub fn kanji_in_level(conn: &Connection, lang: &str, level: i64) -> Result<HashSet<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT l.to_id FROM link l JOIN knowledge_item w ON w.id = l.from_id
+         WHERE l.kind = 'kanji_in_word' AND w.lang = ?1 AND w.jlpt_level = ?2
+           AND w.retired_at IS NULL",
+    )?;
+    let rows = stmt.query_map(params![lang, level], |r| r.get::<_, i64>(0))?;
+    let mut out = HashSet::new();
+    for row in rows {
+        out.insert(row?);
+    }
+    Ok(out)
+}
+
+/// Thành phần (dạng hiển thị) của một kanji.
+pub fn component_keys(conn: &Connection, kanji_id: i64) -> Result<Vec<String>> {
+    Ok(components_of(conn, kanji_id)?
+        .into_iter()
+        .map(|(_, k)| k)
+        .collect())
+}
+
+/// Hạng tần suất KANJIDIC2 của một kanji.
+pub fn kanji_freq(conn: &Connection, kanji_id: i64) -> Result<Option<i64>> {
+    Ok(field_with_origin(conn, kanji_id, "freq")?.and_then(|(v, _)| v.trim().parse().ok()))
 }
 
 /// Bản đồ các chữ chứa một thành phần.

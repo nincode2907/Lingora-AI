@@ -10,7 +10,7 @@ use anyhow::anyhow;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use chrono::{Local, NaiveDate, Utc};
 use rusqlite::Connection;
@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::content::{self, coverage, import};
-use crate::{assessment, db, memory, planner, profile};
+use crate::content::{self, coverage, import, lesson, topic};
+use crate::{ai, assessment, db, memory, motivation, planner, profile};
 
 /// Số thẻ tối đa mỗi lần lấy hàng đợi.
 pub const QUEUE_LIMIT: usize = 50;
@@ -29,18 +29,34 @@ pub const MAX_RESPONSE_MS: i64 = 24 * 60 * 60 * 1000;
 #[derive(Clone)]
 pub struct AppState {
     db: Arc<Mutex<Connection>>,
+    ai: ai::AiHandle,
 }
 
 impl AppState {
     pub fn new(conn: Connection) -> Self {
         Self {
             db: Arc::new(Mutex::new(conn)),
+            ai: ai::AiHandle::disabled(),
         }
     }
 
     /// Dùng chung một kết nối đã có (test cần đọc CSDL song song với máy chủ).
     pub fn shared(db: Arc<Mutex<Connection>>) -> Self {
-        Self { db }
+        Self {
+            db,
+            ai: ai::AiHandle::disabled(),
+        }
+    }
+
+    /// Gắn tay cầm của tác vụ AI nền (khi đã nối codex-server).
+    pub fn with_ai(mut self, handle: ai::AiHandle) -> Self {
+        self.ai = handle;
+        self
+    }
+
+    /// Kết nối dùng chung (để tác vụ AI nền dùng cùng kết nối).
+    pub fn db(&self) -> Arc<Mutex<Connection>> {
+        self.db.clone()
     }
 }
 
@@ -53,6 +69,21 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/cards/{id}/answer", post(answer))
         .route("/items/{id}/known", post(mark_known))
         .route("/items/{id}/drop", post(mark_dropped))
+        .route("/items/{id}/fields/{field}", put(edit_field))
+        .route("/items/{id}/regenerate", post(regenerate_item))
+        .route("/lessons", get(list_lessons).post(create_lesson))
+        .route("/lessons/{id}", get(get_lesson))
+        .route("/lessons/{id}/schedule", post(schedule_lesson))
+        .route("/lessons/{id}/regenerate", post(regenerate_lesson))
+        .route("/topics", get(list_topics))
+        .route("/topics/tag", post(tag_topics))
+        .route("/ai/jobs", get(ai_jobs))
+        .route("/ai/jobs/{id}/retry", post(retry_job))
+        .route("/kanji/suggestions", get(kanji_suggestions))
+        .route("/kanji/{ch}/practice", post(practice_kanji))
+        .route("/quick/start", post(quick_start))
+        .route("/quick/{id}", get(quick_summary))
+        .route("/quick/{id}/finish", post(quick_finish))
         .route("/kanji/{ch}", get(kanji))
         .route("/components/{ch}", get(component_map))
         .route("/stats/coverage", get(stats_coverage))
@@ -178,7 +209,42 @@ struct QueueCard {
     state: String,
     reps: i64,
     due: String,
-    word: content::WordView,
+    /// Dạng bài máy chủ chọn cho lượt này.
+    exercise: planner::Exercise,
+    /// Từ (thẻ «hiểu nghĩa», «đọc được», «nhìn nghĩa nhớ từ»).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    word: Option<content::WordView>,
+    /// Kanji (thẻ kanji).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kanji: Option<content::KanjiBrief>,
+}
+
+/// Dựng một câu từ thẻ: dạng bài và nội dung đã lưu (không gọi AI).
+fn present_card(c: &Connection, card: memory::CardRow) -> anyhow::Result<Option<QueueCard>> {
+    let is_kanji = card.skill == memory::Skill::Kanji.as_str();
+    let (word, kanji) = if is_kanji {
+        match content::kanji_brief(c, card.item_id)? {
+            Some(k) => (None, Some(k)),
+            None => return Ok(None),
+        }
+    } else {
+        match content::word_view(c, card.item_id)? {
+            Some(w) => (Some(w), None),
+            None => return Ok(None),
+        }
+    };
+    let exercise = planner::exercise_for(c, &card)?;
+    Ok(Some(QueueCard {
+        card_id: card.id,
+        item_id: card.item_id,
+        skill: card.skill,
+        state: card.state,
+        reps: card.reps,
+        due: db::ts(card.due),
+        exercise,
+        word,
+        kanji,
+    }))
 }
 
 #[derive(Serialize)]
@@ -196,18 +262,9 @@ async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, 
         let q = planner::review_queue(c, now, day, QUEUE_LIMIT)?;
         let mut cards = Vec::with_capacity(q.cards.len());
         for card in q.cards {
-            let Some(word) = content::word_view(c, card.item_id)? else {
-                continue;
-            };
-            cards.push(QueueCard {
-                card_id: card.id,
-                item_id: card.item_id,
-                skill: card.skill,
-                state: card.state,
-                reps: card.reps,
-                due: db::ts(card.due),
-                word,
-            });
+            if let Some(qc) = present_card(c, card)? {
+                cards.push(qc);
+            }
         }
         Ok(QueueResponse {
             cards,
@@ -222,13 +279,24 @@ async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, 
 
 #[derive(Deserialize)]
 struct AnswerBody {
-    /// Nút thẻ lật: again, hard, good, easy.
-    rating: String,
+    /// Thẻ lật: nút again, hard, good, easy.
+    #[serde(default)]
+    rating: Option<String>,
     response_ms: i64,
     /// Lúc câu hiện lên, RFC 3339.
     shown_at: String,
+    /// flip (mặc định), choice, kana_input.
     #[serde(default)]
     exercise_type: Option<String>,
+    /// «Chọn nghĩa»: phương án đã chọn.
+    #[serde(default)]
+    choice: Option<String>,
+    /// «Gõ cách đọc»: chữ đã gõ.
+    #[serde(default)]
+    typed: Option<String>,
+    /// Buổi 5 phút chứa lượt này.
+    #[serde(default)]
+    session_id: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -238,6 +306,84 @@ struct AnswerResponse {
     due: String,
     state: String,
     scheduled_days: i64,
+    /// Mức đã ghi: again, hard, good, easy.
+    rating: &'static str,
+    /// Câu chấm tự động: đúng hay sai.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    correct: Option<bool>,
+    /// Câu chấm tự động: đáp án đúng để hiện lại.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected: Option<String>,
+}
+
+fn rating_name(g: memory::Grade) -> &'static str {
+    match g {
+        memory::Grade::Again => "again",
+        memory::Grade::Hard => "hard",
+        memory::Grade::Good => "good",
+        memory::Grade::Easy => "easy",
+    }
+}
+
+/// Chấm ở máy chủ: thẻ lật theo nút; «chọn nghĩa» và «gõ cách đọc» theo nội dung đã lưu.
+/// Trả (mức, đúng/sai, đáp án) hoặc lỗi 400.
+fn grade_answer(
+    c: &Connection,
+    card: &memory::CardRow,
+    body: &AnswerBody,
+    exercise_type: &str,
+) -> Result<(memory::Grade, Option<bool>, Option<String>), ApiError> {
+    match exercise_type {
+        assessment::EXERCISE_FLIP => {
+            let rating = body.rating.as_deref().unwrap_or("");
+            let grade = assessment::grade_flip(rating).ok_or_else(|| {
+                ApiError::BadRequest("rating phải là again, hard, good hoặc easy".to_string())
+            })?;
+            Ok((grade, None, None))
+        }
+        assessment::EXERCISE_CHOICE => {
+            if card.skill != memory::Skill::Meaning.as_str() {
+                return Err(ApiError::BadRequest(
+                    "«chọn nghĩa» chỉ dùng cho thẻ hiểu nghĩa".to_string(),
+                ));
+            }
+            let chosen = body
+                .choice
+                .as_deref()
+                .ok_or_else(|| ApiError::BadRequest("thiếu choice".to_string()))?;
+            let word = content::word_view(c, card.item_id)?
+                .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
+            let meanings = word.display_meanings().to_vec();
+            let correct = assessment::check_choice(chosen, &meanings);
+            Ok((
+                assessment::grade_for(correct),
+                Some(correct),
+                Some(meanings.join("; ")),
+            ))
+        }
+        assessment::EXERCISE_KANA_INPUT => {
+            if card.skill != memory::Skill::Reading.as_str() {
+                return Err(ApiError::BadRequest(
+                    "«gõ cách đọc» chỉ dùng cho thẻ đọc được".to_string(),
+                ));
+            }
+            let typed = body
+                .typed
+                .as_deref()
+                .ok_or_else(|| ApiError::BadRequest("thiếu typed".to_string()))?;
+            let word = content::word_view(c, card.item_id)?
+                .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
+            let correct = assessment::check_kana(typed, &word.reading);
+            Ok((
+                assessment::grade_for(correct),
+                Some(correct),
+                Some(word.reading),
+            ))
+        }
+        other => Err(ApiError::BadRequest(format!(
+            "dạng bài chưa hỗ trợ: {other}"
+        ))),
+    }
 }
 
 async fn answer(
@@ -245,16 +391,21 @@ async fn answer(
     Path(card_id): Path<i64>,
     Json(body): Json<AnswerBody>,
 ) -> Result<Json<AnswerResponse>, ApiError> {
-    let grade = assessment::grade_flip(&body.rating).ok_or_else(|| {
-        ApiError::BadRequest("rating phải là again, hard, good hoặc easy".to_string())
-    })?;
     let exercise_type = body
         .exercise_type
+        .clone()
         .unwrap_or_else(|| assessment::EXERCISE_FLIP.to_string());
     if !assessment::is_known_exercise(&exercise_type) {
         return Err(ApiError::BadRequest(format!(
             "dạng bài chưa hỗ trợ: {exercise_type}"
         )));
+    }
+    if exercise_type == assessment::EXERCISE_FLIP
+        && assessment::grade_flip(body.rating.as_deref().unwrap_or("")).is_none()
+    {
+        return Err(ApiError::BadRequest(
+            "rating phải là again, hard, good hoặc easy".to_string(),
+        ));
     }
     if !(0..=MAX_RESPONSE_MS).contains(&body.response_ms) {
         return Err(ApiError::BadRequest(
@@ -263,12 +414,6 @@ async fn answer(
     }
     let shown_at = db::parse_ts(&body.shown_at)
         .map_err(|_| ApiError::BadRequest("shown_at phải theo RFC 3339".to_string()))?;
-    let ans = memory::Answer {
-        grade,
-        shown_at,
-        response_ms: body.response_ms,
-        exercise_type,
-    };
     let now = Utc::now();
     with_db(&s, move |c| {
         // Kiểm trạng thái của mục ngay trước khi ghi, trong cùng khoá CSDL: thẻ lấy từ danh sách
@@ -282,9 +427,9 @@ async fn answer(
                     code: CODE_ITEM_HIDDEN,
                     message: match state {
                         profile::ItemState::Dropped => {
-                            "Từ này đã bị bỏ (có thể ở thiết bị khác); lượt này không được lưu."
+                            "Mục này đã bị bỏ (có thể ở thiết bị khác); lượt này không được lưu."
                         }
-                        _ => "Từ này đã được đánh dấu «đã biết»; lượt này không được lưu.",
+                        _ => "Mục này đã được đánh dấu «đã biết»; lượt này không được lưu.",
                     }
                     .to_string(),
                 });
@@ -296,6 +441,19 @@ async fn answer(
                 message: MSG_ITEM_RETIRED.to_string(),
             });
         }
+        if let Some(sid) = body.session_id {
+            if !motivation::session_exists(c, sid)? {
+                return Err(ApiError::BadRequest(format!("Không có buổi học {sid}")));
+            }
+        }
+        let (grade, correct, expected) = grade_answer(c, &card, &body, &exercise_type)?;
+        let ans = memory::Answer {
+            grade,
+            shown_at,
+            response_ms: body.response_ms,
+            exercise_type,
+            session_id: body.session_id,
+        };
         let out = memory::answer(c, card_id, &ans, now)?
             .ok_or_else(|| ApiError::NotFound(format!("Không có thẻ {card_id}")))?;
         Ok(AnswerResponse {
@@ -304,6 +462,9 @@ async fn answer(
             due: db::ts(out.due),
             state: out.state,
             scheduled_days: out.scheduled_days,
+            rating: rating_name(grade),
+            correct,
+            expected,
         })
     })
     .await
@@ -349,14 +510,53 @@ fn single_char(s: &str) -> Result<String, ApiError> {
     }
 }
 
+#[derive(Serialize)]
+struct CardBrief {
+    card_id: i64,
+    state: String,
+    reps: i64,
+    due: String,
+}
+
+impl From<memory::CardRow> for CardBrief {
+    fn from(c: memory::CardRow) -> Self {
+        Self {
+            card_id: c.id,
+            state: c.state,
+            reps: c.reps,
+            due: db::ts(c.due),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct KanjiPage {
+    #[serde(flatten)]
+    view: content::KanjiView,
+    /// Thẻ ôn kanji của chữ này (nếu đã vào lịch).
+    card: Option<CardBrief>,
+    /// Việc AI soạn chữ này (nếu có).
+    job: Option<ai::JobBrief>,
+    ai_enabled: bool,
+}
+
 async fn kanji(
     State(s): State<AppState>,
     Path(ch): Path<String>,
-) -> Result<Json<content::KanjiView>, ApiError> {
+) -> Result<Json<KanjiPage>, ApiError> {
     let ch = single_char(&ch)?;
+    let ai_enabled = s.ai.is_enabled();
     with_db(&s, move |c| {
-        content::kanji_view(c, &ch)?
-            .ok_or_else(|| ApiError::NotFound(format!("Kho chưa có chữ {ch}")))
+        let view = content::kanji_view(c, &ch)?
+            .ok_or_else(|| ApiError::NotFound(format!("Kho chưa có chữ {ch}")))?;
+        let card = memory::card_of(c, view.id, memory::Skill::Kanji)?.map(CardBrief::from);
+        let job = ai::job_for_item(c, ai::schema::KIND_KANJI_ENRICH, view.id)?;
+        Ok(KanjiPage {
+            view,
+            card,
+            job,
+            ai_enabled,
+        })
     })
     .await
     .map(Json)
@@ -402,6 +602,345 @@ async fn stats_coverage(State(s): State<AppState>) -> Result<Json<Value>, ApiErr
             "import": report,
             "import_failure": failure,
         }))
+    })
+    .await
+    .map(Json)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sửa tay, soạn lại
+
+#[derive(Deserialize)]
+struct EditBody {
+    value: Value,
+}
+
+async fn edit_field(
+    State(s): State<AppState>,
+    Path((item_id, field)): Path<(i64, String)>,
+    Json(body): Json<EditBody>,
+) -> Result<Json<Value>, ApiError> {
+    let now = db::ts(Utc::now());
+    with_db(&s, move |c| {
+        match content::edit_field(c, item_id, &field, &body.value, &now)? {
+            Ok(stored) => Ok(json!({
+                "item_id": item_id,
+                "field": field,
+                "value": stored,
+                "origin": content::ORIGIN_MANUAL,
+            })),
+            Err(content::EditError::NoItem) => {
+                Err(ApiError::NotFound(format!("Không có mục {item_id}")))
+            }
+            Err(content::EditError::NotEditable) => Err(ApiError::BadRequest(format!(
+                "Trường «{field}» không sửa tay được ở mục này"
+            ))),
+            Err(content::EditError::BadValue(m)) => Err(ApiError::BadRequest(m)),
+        }
+    })
+    .await
+    .map(Json)
+}
+
+/// «Soạn lại» một từ hoặc một kanji: xếp lại việc AI (chạy ở nền); bản sếp sửa tay vẫn giữ.
+async fn regenerate_item(
+    State(s): State<AppState>,
+    Path(item_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    let out = with_db(&s, move |c| {
+        let job = match content::item_kind(c, item_id)?.as_deref() {
+            Some(content::KIND_WORD) => ai::enqueue_word(c, item_id, now, true)?,
+            Some(content::KIND_KANJI) => ai::enqueue_kanji(c, item_id, now, true)?,
+            Some(_) => {
+                return Err(ApiError::BadRequest(
+                    "Chỉ soạn lại được từ hoặc kanji".to_string(),
+                ))
+            }
+            None => return Err(ApiError::NotFound(format!("Không có mục {item_id}"))),
+        };
+        Ok(json!({ "item_id": item_id, "job_id": job }))
+    })
+    .await?;
+    s.ai.wake();
+    Ok(Json(out))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bài học
+
+async fn list_lessons(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let ai_enabled = s.ai.is_enabled();
+    with_db(&s, move |c| {
+        Ok(json!({
+            "lessons": lesson::list_lessons(c)?,
+            "ai_enabled": ai_enabled,
+            "words_per_lesson": planner::WORDS_PER_LESSON,
+        }))
+    })
+    .await
+    .map(Json)
+}
+
+#[derive(Serialize)]
+struct LessonPage {
+    #[serde(flatten)]
+    view: lesson::LessonView,
+    /// Việc AI theo id mục (từ và kanji của bài).
+    jobs: std::collections::HashMap<i64, ai::JobBrief>,
+    ai_enabled: bool,
+}
+
+fn lesson_page(c: &Connection, id: i64, ai_enabled: bool) -> Result<LessonPage, ApiError> {
+    let view = lesson::lesson_view(c, id)?
+        .ok_or_else(|| ApiError::NotFound(format!("Không có bài {id}")))?;
+    let mut ids: Vec<i64> = view.words.iter().map(|w| w.id).collect();
+    ids.extend(view.kanji.iter().map(|k| k.id));
+    let jobs = ai::jobs_for_items(c, &ids)?;
+    Ok(LessonPage {
+        view,
+        jobs,
+        ai_enabled,
+    })
+}
+
+#[derive(Deserialize)]
+struct NewLessonBody {
+    #[serde(default)]
+    level: Option<i64>,
+    #[serde(default)]
+    topic: Option<String>,
+}
+
+async fn create_lesson(
+    State(s): State<AppState>,
+    Json(body): Json<NewLessonBody>,
+) -> Result<Json<LessonPage>, ApiError> {
+    let basis = match (body.level, body.topic) {
+        (Some(level), None) if (1..=5).contains(&level) => planner::LessonBasis::Level(level),
+        (None, Some(t)) if topic::is_topic(&t) => planner::LessonBasis::Topic(t),
+        _ => {
+            return Err(ApiError::BadRequest(
+                "Chọn đúng một: level (1–5) hoặc topic (mã chủ đề có trong danh sách)".to_string(),
+            ))
+        }
+    };
+    let now = Utc::now();
+    let ai_enabled = s.ai.is_enabled();
+    let page = with_db(&s, move |c| {
+        let id = planner::create_lesson(c, &basis, now)?.ok_or_else(|| ApiError::Conflict {
+            code: "no_words",
+            message: "Không còn từ chưa học cho lựa chọn này.".to_string(),
+        })?;
+        lesson_page(c, id, ai_enabled)
+    })
+    .await?;
+    s.ai.wake();
+    Ok(Json(page))
+}
+
+async fn get_lesson(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<LessonPage>, ApiError> {
+    let ai_enabled = s.ai.is_enabled();
+    with_db(&s, move |c| lesson_page(c, id, ai_enabled))
+        .await
+        .map(Json)
+}
+
+async fn schedule_lesson(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<planner::ScheduleOutcome>, ApiError> {
+    let now = Utc::now();
+    let day = today();
+    let out = with_db(&s, move |c| {
+        planner::schedule_lesson(c, id, now, day)?
+            .ok_or_else(|| ApiError::NotFound(format!("Không có bài {id}")))
+    })
+    .await?;
+    s.ai.wake();
+    Ok(Json(out))
+}
+
+async fn regenerate_lesson(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    let n = with_db(&s, move |c| {
+        planner::regenerate_lesson(c, id, now)?
+            .ok_or_else(|| ApiError::NotFound(format!("Không có bài {id}")))
+    })
+    .await?;
+    s.ai.wake();
+    Ok(Json(json!({ "lesson_id": id, "queued": n })))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Chủ đề và việc AI
+
+async fn list_topics(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let ai_enabled = s.ai.is_enabled();
+    with_db(&s, move |c| {
+        Ok(json!({ "topics": topic::topics(c)?, "ai_enabled": ai_enabled }))
+    })
+    .await
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+struct TagBody {
+    level: i64,
+}
+
+async fn tag_topics(
+    State(s): State<AppState>,
+    Json(body): Json<TagBody>,
+) -> Result<Json<Value>, ApiError> {
+    if !(1..=5).contains(&body.level) {
+        return Err(ApiError::BadRequest("level phải từ 1 tới 5".to_string()));
+    }
+    let now = Utc::now();
+    let n = with_db(&s, move |c| {
+        ai::enqueue_topic_tags(c, body.level, now).map_err(ApiError::from)
+    })
+    .await?;
+    s.ai.wake();
+    Ok(Json(json!({ "level": body.level, "queued": n })))
+}
+
+async fn ai_jobs(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let enabled = s.ai.is_enabled();
+    with_db(&s, move |c| {
+        Ok(json!({
+            "enabled": enabled,
+            "counts": ai::status_counts(c)?,
+            "recent": ai::recent_jobs(c, 30)?,
+        }))
+    })
+    .await
+    .map(Json)
+}
+
+async fn retry_job(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    let ok = with_db(&s, move |c| ai::retry(c, id, now).map_err(ApiError::from)).await?;
+    if !ok {
+        return Err(ApiError::Conflict {
+            code: "job_not_retryable",
+            message: "Việc này không có, đã xong hoặc đang chạy.".to_string(),
+        });
+    }
+    s.ai.wake();
+    Ok(Json(json!({ "job_id": id, "status": "pending" })))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Kanji: luyện tập, gợi ý
+
+async fn practice_kanji(
+    State(s): State<AppState>,
+    Path(ch): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    let ch = single_char(&ch)?;
+    let now = Utc::now();
+    let day = today();
+    let out = with_db(&s, move |c| {
+        let id = content::item_id(c, content::LANG_JA, content::KIND_KANJI, &ch)?
+            .ok_or_else(|| ApiError::NotFound(format!("Kho chưa có chữ {ch}")))?;
+        let created = planner::practice_kanji(c, id, now, day)?;
+        let card = memory::card_of(c, id, memory::Skill::Kanji)?.map(CardBrief::from);
+        Ok(json!({ "kanji": ch, "created": created, "card": card }))
+    })
+    .await?;
+    s.ai.wake();
+    Ok(Json(out))
+}
+
+async fn kanji_suggestions(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    with_db(&s, |c| {
+        Ok(json!({
+            "suggestions": planner::kanji_suggestions(c, planner::KANJI_SUGGESTIONS)?,
+        }))
+    })
+    .await
+    .map(Json)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Buổi 5 phút (Lingora Quick)
+
+#[derive(Serialize)]
+struct QuickStart {
+    session_id: i64,
+    /// Cỡ gói ước cho 5 phút.
+    target: usize,
+    /// Thời gian mỗi câu dùng để ước (mili giây).
+    ms_per_card: i64,
+    new_item: Option<i64>,
+    cards: Vec<QueueCard>,
+}
+
+/// «Bắt đầu 5 phút»: dựng gói từ nội dung đã lưu (không gọi AI) và mở buổi.
+async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiError> {
+    let now = Utc::now();
+    let day = today();
+    with_db(&s, move |c| {
+        let pack = planner::quick::build_pack(c, now, day)?;
+        let mut cards = Vec::with_capacity(pack.cards.len());
+        for card in pack.cards {
+            if let Some(qc) = present_card(c, card)? {
+                cards.push(qc);
+            }
+        }
+        let plan: Vec<i64> = cards.iter().map(|q| q.card_id).collect();
+        let session_id = motivation::start_session(c, pack.target, &plan, now, day)?;
+        Ok(QuickStart {
+            session_id,
+            target: pack.target,
+            ms_per_card: pack.ms_per_card,
+            new_item: pack.new_item,
+            cards,
+        })
+    })
+    .await
+    .map(Json)
+}
+
+async fn quick_summary(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<motivation::SessionSummary>, ApiError> {
+    with_db(&s, move |c| {
+        motivation::summary(c, id)?
+            .ok_or_else(|| ApiError::NotFound(format!("Không có buổi học {id}")))
+    })
+    .await
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+struct FinishBody {
+    /// more («học thêm 5 phút») hoặc done («xong hôm nay»).
+    outcome: String,
+}
+
+async fn quick_finish(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<FinishBody>,
+) -> Result<Json<motivation::SessionSummary>, ApiError> {
+    let outcome = motivation::Outcome::parse(&body.outcome)
+        .ok_or_else(|| ApiError::BadRequest("outcome phải là more hoặc done".to_string()))?;
+    let now = Utc::now();
+    with_db(&s, move |c| {
+        motivation::finish_session(c, id, outcome, now)?
+            .ok_or_else(|| ApiError::NotFound(format!("Không có buổi học {id}")))
     })
     .await
     .map(Json)

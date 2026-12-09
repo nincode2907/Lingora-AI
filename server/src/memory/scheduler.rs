@@ -42,6 +42,25 @@ pub fn schedule(stored: &CardRow, grade: Grade, now: DateTime<Utc>) -> Result<Sc
     })
 }
 
+/// Hằng số đường cong quên của FSRS (bản 4.5 trở đi, cũng là bản `rs-fsrs` 1.x dùng):
+/// R(t) = (1 + FACTOR · t / S) ^ DECAY, với t là số ngày từ lần ôn gần nhất, S là độ ổn định.
+const DECAY: f64 = -0.5;
+const FACTOR: f64 = 19.0 / 81.0;
+
+/// Xác suất còn nhớ lúc `now`; thẻ mới (chưa ôn lần nào) trả `None`.
+pub fn retrievability(c: &CardRow, now: DateTime<Utc>) -> Option<f64> {
+    if c.state == "new" || c.stability <= 0.0 {
+        return None;
+    }
+    let last = c.last_review?;
+    let days = ((now - last).num_milliseconds().max(0) as f64) / 86_400_000.0;
+    Some(
+        (1.0 + FACTOR * days / c.stability)
+            .powf(DECAY)
+            .clamp(0.0, 1.0),
+    )
+}
+
 fn to_rating(grade: Grade) -> Rating {
     match grade {
         Grade::Again => Rating::Again,
