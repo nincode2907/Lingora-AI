@@ -7,8 +7,8 @@ FROM debian:bookworm-slim AS sources
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl unzip \
  && rm -rf /var/lib/apt/lists/*
-# Mọi nguồn đều ghim phiên bản; muốn đổi thì sửa ở đây (và ghi lại trong README). Tag, commit và SHA-256
-# của từng tệp được ghi vào VERSIONS.txt, hiện ở trang «Nguồn dữ liệu» và trong báo cáo nạp.
+# Mọi nguồn đều ghim phiên bản; muốn đổi thì sửa ở đây (và ghi lại trong README). Tag và commit được
+# ghi vào VERSIONS.txt, hiện ở trang «Nguồn dữ liệu» và trong báo cáo nạp.
 ARG JMDICT_SIMPLIFIED_TAG=3.6.2+20261201004531
 ARG JLPT_REPO=stephenmk/yomitan-jlpt-vocab
 ARG JLPT_COMMIT=b062d4e38c4bdd0950ae1d4ec55f04b176182e03

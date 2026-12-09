@@ -4,7 +4,6 @@
 //! Module khác chỉ đọc nội dung qua các hàm công khai ở đây.
 
 pub mod coverage;
-pub mod fingerprint;
 pub mod import;
 mod import_jlpt;
 mod import_jmdict;
@@ -232,15 +231,6 @@ pub fn is_retired(conn: &Connection, id: i64) -> Result<bool> {
         [id],
         |r| r.get(0),
     )?)
-}
-
-/// Loại của mục (`word`, `kanji`, `component`), `None` nếu không có mục.
-pub fn kind_of(conn: &Connection, id: i64) -> Result<Option<String>> {
-    Ok(conn
-        .query_row("SELECT kind FROM knowledge_item WHERE id = ?1", [id], |r| {
-            r.get(0)
-        })
-        .optional()?)
 }
 
 pub fn item_exists(conn: &Connection, id: i64) -> Result<bool> {

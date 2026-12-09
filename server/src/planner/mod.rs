@@ -101,32 +101,6 @@ pub fn top_up_new_words(
     Ok(out)
 }
 
-/// Bổ sung thẻ còn thiếu cho từ đang học (kho tạo bằng bộ nạp cũ: ở ticket #30 vòng 1, từ viết
-/// bằng kana chỉ có thẻ «hiểu nghĩa»). Chỉ xét từ «đang học» hoặc «đã thuộc» và còn trong dữ liệu
-/// gốc; không đổi lịch thẻ đã có, không đụng mục «đã biết» hay «bỏ». Trả về số thẻ vừa tạo.
-pub fn backfill_missing_cards(conn: &mut Connection, now: DateTime<Utc>) -> Result<usize> {
-    let tx = conn.transaction()?;
-    let retired = content::retired_items(&tx)?;
-    let mut items: Vec<i64> = profile::studying_items(&tx)?
-        .into_iter()
-        .filter(|id| !retired.contains(id))
-        .collect();
-    items.sort_unstable();
-    let mut created = 0;
-    for item in items {
-        if content::kind_of(&tx, item)?.as_deref() != Some(content::KIND_WORD) {
-            continue;
-        }
-        for skill in WORD_SKILLS {
-            if memory::create_card_if_missing(&tx, item, skill, now)? {
-                created += 1;
-            }
-        }
-    }
-    tx.commit()?;
-    Ok(created)
-}
-
 /// Mục không được vào hàng đợi ôn: «đã biết», «bỏ», và mục không còn trong dữ liệu gốc.
 fn excluded_items(conn: &Connection) -> Result<HashSet<i64>> {
     let mut out = profile::hidden_items(conn)?;
@@ -350,60 +324,6 @@ mod tests {
             .collect()
     }
 
-    /// Kho tạo ở ticket #30 vòng 1: từ kana đang học chỉ có thẻ «hiểu nghĩa» (đã ôn).
-    #[test]
-    fn backfill_adds_missing_reading_card_only_for_words_still_studied() {
-        let mut conn = db::open_in_memory().unwrap();
-        let learning = word(&conn, "ある", "ある", 5, true);
-        let known = word(&conn, "いる", "いる", 5, true);
-        let dropped = word(&conn, "ない", "ない", 5, true);
-        for id in [learning, known, dropped] {
-            profile::start_learning(&conn, id, t0()).unwrap();
-            memory::ensure_card(&conn, id, Skill::Meaning, t0()).unwrap();
-        }
-        let meaning = memory::ensure_card(&conn, learning, Skill::Meaning, t0()).unwrap();
-        memory::answer(&mut conn, meaning, &good_answer(t0()), t0())
-            .unwrap()
-            .unwrap();
-        profile::mark_known(&conn, known, t0()).unwrap();
-        profile::mark_dropped(&conn, dropped, t0()).unwrap();
-        let meaning_before = memory::get_card(&conn, meaning).unwrap().unwrap();
-
-        let later = t0() + Duration::days(3);
-        assert_eq!(backfill_missing_cards(&mut conn, later).unwrap(), 1);
-        assert_eq!(backfill_missing_cards(&mut conn, later).unwrap(), 0);
-
-        assert_eq!(skills_of(&conn, learning), ["meaning", "reading"]);
-        assert_eq!(skills_of(&conn, known), ["meaning"]);
-        assert_eq!(skills_of(&conn, dropped), ["meaning"]);
-        // Lịch thẻ «hiểu nghĩa» và nhật ký giữ nguyên; trạng thái «đã biết», «bỏ» giữ nguyên.
-        assert_eq!(
-            memory::get_card(&conn, meaning).unwrap().unwrap(),
-            meaning_before
-        );
-        assert_eq!(memory::log_count(&conn).unwrap(), 1);
-        assert_eq!(
-            profile::state_of(&conn, learning).unwrap(),
-            Some(profile::ItemState::Learning)
-        );
-        assert_eq!(
-            profile::state_of(&conn, known).unwrap(),
-            Some(profile::ItemState::KnownBefore)
-        );
-        assert_eq!(
-            profile::state_of(&conn, dropped).unwrap(),
-            Some(profile::ItemState::Dropped)
-        );
-
-        // Thẻ «đọc được» vừa thêm đến hạn ngay và vào hàng đợi.
-        let q = review_queue(&mut conn, later, day(4), 50).unwrap();
-        assert!(q
-            .cards
-            .iter()
-            .any(|c| c.item_id == learning && c.skill == "reading"));
-        assert!(q.cards.iter().all(|c| c.item_id == learning));
-    }
-
     /// Từ không còn trong dữ liệu gốc: ra khỏi hàng đợi và danh sách bài mới, thẻ và nhật ký giữ.
     #[test]
     fn retired_words_leave_queue_but_keep_cards_and_logs() {
@@ -436,9 +356,6 @@ mod tests {
             profile::state_of(&conn, wrong).unwrap(),
             Some(profile::ItemState::Learning)
         );
-        // Không bổ sung thẻ cho từ đã bị đánh dấu.
-        assert_eq!(backfill_missing_cards(&mut conn, later).unwrap(), 0);
-
         // Nạp lại mà từ xuất hiện lại thì bỏ dấu.
         word(&conn, "合う", "あう", 5, true);
         assert!(!content::is_retired(&conn, wrong).unwrap());

@@ -31,8 +31,6 @@ fn imported() -> (Connection, ImportReport) {
     let mut conn = db::open_in_memory().unwrap();
     let rep = import_all(&mut conn, &fixtures(), t0()).unwrap();
     assert!(rep.errors.is_empty(), "lỗi nạp: {:?}", rep.errors);
-    // VERSIONS.txt mẫu có dấu SHA-256 của cả 9 tệp mẫu và đều khớp.
-    assert_eq!(rep.fingerprints_checked, 9);
     (conn, rep)
 }
 
@@ -440,16 +438,13 @@ fn missing_or_empty_jlpt_level_fails_and_is_retried_with_same_version() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// Kho tạo bằng bộ nạp vòng trước (ticket #30 vòng 1): dấu phiên bản chỉ có `VERSIONS.txt`, một
-/// từ nạp sai đang học (từ dòng JLPT lệch cặp, nay không còn trong danh sách đã đối chiếu), và từ
-/// kana đang học chỉ có thẻ «hiểu nghĩa». Kho này được dựng lại bằng hàm công khai, không chạy
-/// bộ nạp cũ thật.
+/// Từ có trong kho nhưng không còn trong danh sách JLPT đã đối chiếu (ví dụ danh sách đổi bản):
+/// lần nạp sau đánh dấu nó, nó ra khỏi bài mới và hàng đợi, còn thẻ, nhật ký, trạng thái giữ nguyên.
 #[test]
-fn upgrading_store_from_previous_importer() {
+fn word_no_longer_listed_is_retired_and_keeps_history() {
     let (mut conn, _) = imported();
     let now = db::ts(t0());
-    // Bộ nạp vòng 1 nhận dòng «9100010,あう,会う» theo số mục và lưu dạng của mục 9100010.
-    let wrong = content::upsert_item(
+    let gone = content::upsert_item(
         &conn,
         &content::ItemSpec {
             lang: LANG_JA,
@@ -463,183 +458,46 @@ fn upgrading_store_from_previous_importer() {
         &now,
     )
     .unwrap();
-    content::set_source_field(&conn, wrong, "written", "合う", "jmdict", &now).unwrap();
-    content::set_source_field(&conn, wrong, "reading", "あう", "jmdict", &now).unwrap();
-    let aru = id(&conn, KIND_WORD, "ある|ある");
+    profile::start_learning(&conn, gone, t0()).unwrap();
+    let card = memory::ensure_card(&conn, gone, Skill::Meaning, t0()).unwrap();
     let ans = Answer {
         grade: Grade::Good,
         shown_at: t0(),
         response_ms: 2500,
         exercise_type: "flip".into(),
     };
-    let both: &[Skill] = &[Skill::Meaning, Skill::Reading];
-    let meaning_only: &[Skill] = &[Skill::Meaning];
-    for (item, skills) in [(wrong, both), (aru, meaning_only)] {
-        profile::start_learning(&conn, item, t0()).unwrap();
-        for &skill in skills {
-            let card = memory::ensure_card(&conn, item, skill, t0()).unwrap();
-            memory::answer(&mut conn, card, &ans, t0())
-                .unwrap()
-                .unwrap();
-        }
-    }
-    let old_stamp = fixtures().version().unwrap();
-    content::set_meta(&conn, META_VERSION, &old_stamp, &now).unwrap();
-    content::delete_meta(&conn, META_IMPORTER).unwrap();
-    assert_eq!(stored_importer_revision(&conn).unwrap(), None);
-    let wrong_cards = memory::cards_of_item(&conn, wrong).unwrap();
-    let aru_meaning = memory::cards_of_item(&conn, aru).unwrap();
-    assert_eq!(aru_meaning.len(), 1);
-    assert_eq!(memory::log_count(&conn).unwrap(), 3);
+    memory::answer(&mut conn, card, &ans, t0())
+        .unwrap()
+        .unwrap();
+    let cards_before = memory::cards_of_item(&conn, gone).unwrap();
 
-    // Cùng VERSIONS.txt nhưng dấu của bộ nạp cũ: phải nạp lại.
-    assert!(needs_import(&conn, &fixtures()).unwrap());
     let later = t0() + Duration::days(2);
     let rep = import_all(&mut conn, &fixtures(), later).unwrap();
     assert_eq!(rep.words_retired, 1);
-    assert!(content::is_retired(&conn, wrong).unwrap());
-    assert!(!content::is_retired(&conn, aru).unwrap());
-    assert!(!needs_import(&conn, &fixtures()).unwrap());
+    assert!(content::is_retired(&conn, gone).unwrap());
 
-    // Bổ sung thẻ «đọc được» cho từ kana đang học, giữ lịch thẻ «hiểu nghĩa».
-    assert_eq!(
-        planner::backfill_missing_cards(&mut conn, later).unwrap(),
-        1
-    );
-    let aru_cards = memory::cards_of_item(&conn, aru).unwrap();
-    let skills: Vec<&str> = aru_cards.iter().map(|c| c.skill.as_str()).collect();
-    assert_eq!(skills, ["meaning", "reading"]);
-    assert_eq!(aru_cards[0], aru_meaning[0]);
-
-    // Từ nạp sai: không còn là bài mới, không vào hàng đợi; thẻ, nhật ký, trạng thái giữ nguyên.
     let today = NaiveDate::from_ymd_opt(2026, 12, 3).unwrap();
     let candidates = content::word_candidates(&conn, LANG_JA, 5, true).unwrap();
-    assert!(candidates.iter().all(|w| w.item_id != wrong));
-    let at = later + Duration::days(60);
-    let q = planner::review_queue(&mut conn, at, today, 500).unwrap();
-    assert!(q.cards.iter().all(|c| c.item_id != wrong));
-    assert!(q
-        .cards
-        .iter()
-        .any(|c| c.item_id == aru && c.skill == "reading"));
-    assert_eq!(memory::cards_of_item(&conn, wrong).unwrap(), wrong_cards);
-    assert_eq!(memory::log_count(&conn).unwrap(), 3);
+    assert!(candidates.iter().all(|w| w.item_id != gone));
+    let q = planner::review_queue(&mut conn, later + Duration::days(60), today, 500).unwrap();
+    assert!(q.cards.iter().all(|c| c.item_id != gone));
+    assert_eq!(memory::cards_of_item(&conn, gone).unwrap(), cards_before);
+    assert_eq!(memory::log_count(&conn).unwrap(), 1);
     assert_eq!(
-        profile::state_of(&conn, wrong).unwrap(),
+        profile::state_of(&conn, gone).unwrap(),
         Some(profile::ItemState::Learning)
     );
 }
 
-fn word_count(conn: &Connection) -> i64 {
-    conn.query_row(
-        "SELECT COUNT(*) FROM knowledge_item WHERE kind = 'word'",
-        [],
-        |r| r.get(0),
-    )
-    .unwrap()
-}
-
-/// Bộ nguồn tải dở (ý 16#1): danh sách N5 bị cắt nhưng phần còn lại vẫn có từ thông dụng khớp
-/// JMdict và bốn cấp kia còn từ lần trước, nên nếu không đối chiếu dấu vân tay thì lần nạp sẽ qua
-/// và đánh dấu nhầm các từ đang học thuộc phần bị cắt. Đối chiếu SHA-256 phải chặn lần nạp đó.
+/// Đổi bản bộ nạp thì nạp lại một lần, kể cả khi thư mục nguồn không có `VERSIONS.txt`.
 #[test]
-fn partial_or_mixed_source_set_is_refused_and_keeps_words() {
-    let dir = fixture_copy("partial");
-    let paths = SourcePaths::new(&dir);
-    let mut conn = db::open_in_memory().unwrap();
-    import_all(&mut conn, &paths, t0()).unwrap();
-    let yasumu = id(&conn, KIND_WORD, "休む|やすむ");
-    profile::start_learning(&conn, yasumu, t0()).unwrap();
-    let card = memory::ensure_card(&conn, yasumu, Skill::Meaning, t0()).unwrap();
-    let ans = Answer {
-        grade: Grade::Good,
-        shown_at: t0(),
-        response_ms: 2000,
-        exercise_type: "flip".into(),
-    };
-    memory::answer(&mut conn, card, &ans, t0())
-        .unwrap()
-        .unwrap();
-    let old_version = content::get_meta(&conn, META_VERSION).unwrap();
-    let words_before = word_count(&conn);
-    let full_versions = std::fs::read_to_string(paths.versions_file()).unwrap();
-
-    // N5 chỉ còn hai dòng đầu (学生, 先生: vẫn là từ N5 thông dụng khớp JMdict).
-    let n5 = dir.join("jlpt").join("n5.csv");
-    let n5_text = std::fs::read_to_string(&n5).unwrap();
-    let cut: String = n5_text.lines().take(3).map(|l| format!("{l}\n")).collect();
-    std::fs::write(&n5, cut).unwrap();
-
-    let refused = |conn: &mut Connection, expect: &str| {
-        assert!(needs_import(conn, &paths).unwrap());
-        let err = import_all(conn, &paths, t0() + Duration::days(1)).unwrap_err();
-        let errors = failure_errors(&err);
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.starts_with("Dấu vân tay") && e.contains(expect)),
-            "{errors:?}"
-        );
-        assert!(!content::is_retired(conn, yasumu).unwrap());
-        assert_eq!(word_count(conn), words_before);
-        assert_eq!(content::get_meta(conn, META_VERSION).unwrap(), old_version);
-        assert_eq!(
-            profile::state_of(conn, yasumu).unwrap(),
-            Some(profile::ItemState::Learning)
-        );
-        assert_eq!(memory::log_count(conn).unwrap(), 1);
-    };
-
-    // (a) Script bị ngắt sau khi mới ghi dòng tag (cách script cũ ghi đè trực tiếp): không có dấu.
-    std::fs::write(paths.versions_file(), "jmdict-simplified: 9.9.9\n").unwrap();
-    refused(&mut conn, "không có dòng sha256:");
-
-    // (b) VERSIONS.txt mới nhưng tệp N5 không khớp dấu (lẫn bản cũ hoặc tải dở).
-    std::fs::write(
-        paths.versions_file(),
-        format!("jmdict-simplified: 9.9.9\n{full_versions}"),
-    )
-    .unwrap();
-    refused(&mut conn, "jlpt/n5.csv");
-
-    // (c) Thiếu hẳn một tệp có dấu, và có tệp lạ không có dấu.
-    std::fs::write(&n5, &n5_text).unwrap();
-    std::fs::remove_file(dir.join("jlpt").join("n3.csv")).unwrap();
-    std::fs::write(
-        dir.join("unihan").join("Unihan_Extra.txt"),
-        "U+6728\tkVietnamese\tmộc\n",
-    )
-    .unwrap();
-    refused(&mut conn, "jlpt/n3.csv");
-    let err = import_all(&mut conn, &paths, t0()).unwrap_err();
-    assert!(failure_errors(&err)
-        .iter()
-        .any(|e| e.contains("unihan/Unihan_Extra.txt")));
-
-    // Bộ nguồn đủ và khớp dấu trở lại: nạp được.
-    std::fs::copy(
-        fixtures().jlpt_dir().join("n3.csv"),
-        dir.join("jlpt").join("n3.csv"),
-    )
-    .unwrap();
-    std::fs::remove_file(dir.join("unihan").join("Unihan_Extra.txt")).unwrap();
-    let rep = import_all(&mut conn, &paths, t0() + Duration::days(1)).unwrap();
-    assert_eq!(rep.fingerprints_checked, 9);
-    assert_eq!(rep.words_retired, 0);
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-/// Kho cũ, thư mục nguồn không có `VERSIONS.txt` (ý 16#3): bản bộ nạp được xét riêng nên kho tạo
-/// bằng bộ nạp cũ vẫn được nạp lại một lần.
-#[test]
-fn importer_revision_is_checked_without_versions_file() {
+fn importer_revision_change_triggers_reimport() {
     let dir = fixture_copy("no-versions");
     let paths = SourcePaths::new(&dir);
     std::fs::remove_file(paths.versions_file()).unwrap();
     let mut conn = db::open_in_memory().unwrap();
 
-    let rep = import_all(&mut conn, &paths, t0()).unwrap();
-    assert_eq!(rep.fingerprints_checked, 0);
+    import_all(&mut conn, &paths, t0()).unwrap();
     assert_eq!(content::get_meta(&conn, META_VERSION).unwrap(), None);
     assert_eq!(
         stored_importer_revision(&conn).unwrap(),
@@ -647,41 +505,9 @@ fn importer_revision_is_checked_without_versions_file() {
     );
     assert!(!needs_import(&conn, &paths).unwrap());
 
-    // Kho của bộ nạp vòng 1–2: không có số bản bộ nạp nào.
-    content::delete_meta(&conn, META_IMPORTER).unwrap();
-    assert!(content::count_words(&conn, 5, true).unwrap() > 0);
+    content::set_meta(&conn, META_IMPORTER, "0", &db::ts(t0())).unwrap();
     assert!(needs_import(&conn, &paths).unwrap());
     import_all(&mut conn, &paths, t0()).unwrap();
-    assert!(!needs_import(&conn, &paths).unwrap());
-
-    // Số bản khác (cũ hơn hay mới hơn) cũng phải nạp lại.
-    let now = db::ts(t0());
-    content::set_meta(&conn, META_IMPORTER, "2", &now).unwrap();
-    assert!(needs_import(&conn, &paths).unwrap());
-    import_all(&mut conn, &paths, t0()).unwrap();
-    assert!(!needs_import(&conn, &paths).unwrap());
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-/// Kho của bộ nạp vòng 3 chỉ ghi số bản ở dòng đầu dấu phiên bản; kho đã nạp từ bộ có
-/// `VERSIONS.txt` mà nay tệp này mất thì nạp lại một lần rồi bỏ dấu cũ.
-#[test]
-fn revision_from_previous_stamp_and_versions_file_removed() {
-    let dir = fixture_copy("stamp-rev");
-    let paths = SourcePaths::new(&dir);
-    let mut conn = db::open_in_memory().unwrap();
-    import_all(&mut conn, &paths, t0()).unwrap();
-    content::delete_meta(&conn, META_IMPORTER).unwrap();
-    assert_eq!(
-        stored_importer_revision(&conn).unwrap(),
-        Some(IMPORTER_REVISION)
-    );
-    assert!(!needs_import(&conn, &paths).unwrap());
-
-    std::fs::remove_file(paths.versions_file()).unwrap();
-    assert!(needs_import(&conn, &paths).unwrap());
-    import_all(&mut conn, &paths, t0()).unwrap();
-    assert_eq!(content::get_meta(&conn, META_VERSION).unwrap(), None);
     assert!(!needs_import(&conn, &paths).unwrap());
     std::fs::remove_dir_all(&dir).ok();
 }

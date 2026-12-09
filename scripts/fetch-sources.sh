@@ -7,11 +7,10 @@
 #   kradfile.json        KRADFILE (jmdict-simplified)
 #   jlpt/n5.csv … n1.csv danh sách từ JLPT của cộng đồng
 #   unihan/*.txt         Unihan (chỉ dùng trường kVietnamese)
-#   VERSIONS.txt         phiên bản đã ghim và SHA-256 của từng tệp; đổi nội dung tệp này thì app nạp lại
+#   VERSIONS.txt         phiên bản đã ghim của từng nguồn; đổi nội dung tệp này thì app nạp lại
 #
-# Tải vào một thư mục tạm cạnh $1, kiểm từng tệp, ghi dấu SHA-256, rồi mới thay $1 bằng thư mục
-# đó. Bị ngắt (mất mạng, Ctrl-C) ở bất kỳ bước nào trước đó thì $1 còn nguyên bộ cũ. Máy chủ đối
-# chiếu lại SHA-256 trước khi nạp, nên bộ nguồn lẫn tệp hay tải dở cũng không vào được kho.
+# Tải vào một thư mục tạm cạnh $1, kiểm từng tệp, rồi mới thay $1 bằng thư mục đó. Bị ngắt (mất
+# mạng, Ctrl-C) trước bước thay thì $1 còn nguyên bộ cũ.
 #
 # Mọi nguồn đều ghim phiên bản (biến môi trường, đều là ARG trong Dockerfile; không cho để trống):
 #   JMDICT_SIMPLIFIED_TAG  tag bản phát hành của jmdict-simplified, ví dụ 3.6.2+20261201004531
@@ -45,13 +44,6 @@ VERSIONS="$STAGE/VERSIONS.txt"
 : > "$VERSIONS"
 
 fail() { echo "$*" >&2; exit 1; }
-
-# sha256sum (Linux) hoặc shasum -a 256 (macOS); cùng khuôn «<hex>  <tệp>».
-if command -v sha256sum >/dev/null 2>&1; then
-  sha256() { sha256sum "$@"; }
-else
-  sha256() { shasum -a 256 "$@"; }
-fi
 
 # --- jmdict-simplified: JMdict, KANJIDIC2, KRADFILE -------------------------------------------
 # Tag có dấu «+», trong đường dẫn phải mã hoá thành %2B.
@@ -92,18 +84,6 @@ curl -fsSL "$UNIHAN_URL" -o "$TMP/Unihan.zip"
 unzip -o -q "$TMP/Unihan.zip" '*.txt' -d "$STAGE/unihan"
 grep -q 'kVietnamese' "$STAGE"/unihan/*.txt || fail "Unihan không có dòng kVietnamese nào"
 echo "unihan: $UNIHAN_URL" >> "$VERSIONS"
-
-# --- Dấu vân tay nội dung ------------------------------------------------------------------------
-# Nội dung tại cùng một địa chỉ có đổi thì VERSIONS.txt cũng đổi, app sẽ nạp lại. Máy chủ tính lại
-# các dấu này trước khi nạp (server/src/content/import.rs, verify_fingerprints).
-(
-  cd "$STAGE"
-  find . -type f ! -name VERSIONS.txt | LC_ALL=C sort | while read -r f; do
-    sha256 "$f"
-  done
-) | sed 's/^/sha256: /' >> "$VERSIONS"
-count="$(grep -c '^sha256: ' "$VERSIONS")"
-[ "$count" -ge 9 ] || fail "Chỉ có $count dấu SHA-256, thiếu tệp"
 
 # --- Công bố: thay $OUT bằng bộ vừa tải -----------------------------------------------------------
 # Hai lần đổi tên trong cùng thư mục cha; giữa hai lần đó $OUT tạm vắng (máy chủ khởi động lúc ấy
