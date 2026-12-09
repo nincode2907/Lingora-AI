@@ -97,6 +97,8 @@
 
     {#if !today.has_goal}
       <a class="btn primary block" href="#/onboarding">Làm khảo sát để có lộ trình</a>
+    {:else if today.survey_pending}
+      <a class="btn primary block" href="#/onboarding">Làm tiếp khảo sát và bài dò để chốt lộ trình</a>
     {/if}
 
     {#if today.blocks.length}
@@ -134,7 +136,7 @@
       </details>
     {/if}
 
-    {#if today.has_goal}
+    {#if today.has_goal && !today.survey_pending}
       <button class="btn block" type="button" disabled={extraBusy} onclick={learnMore}>Học thêm</button>
       {#if extraNote}<p class="muted small">{extraNote}</p>{/if}
       <div class="two">

@@ -20,6 +20,7 @@
       flipped: s.flipped,
       feedback: s.feedback,
       reviewed: s.reviewed,
+      minutes: s.minutesStudied,
       probes: s.probes,
     };
   }
@@ -37,6 +38,23 @@
   }
 
   onMount(() => session.load());
+
+  // Tổng kết cuối lượt: so với hôm qua (lấy từ /progress, không bắt buộc).
+  let vsYesterday = $state(null);
+  let vsLoaded = false;
+  $effect(() => {
+    if (view.current) {
+      vsLoaded = false;
+      return;
+    }
+    if (!view.loading && view.reviewed > 0 && !vsLoaded) {
+      vsLoaded = true;
+      api
+        .progress()
+        .then((p) => (vsYesterday = p.progress?.vs_yesterday ?? null))
+        .catch(() => {});
+    }
+  });
 </script>
 
 {#if view.error}
@@ -67,7 +85,10 @@
 {:else}
   <section class="card done">
     <h1>Đã ôn hết thẻ đến hạn</h1>
-    {#if view.reviewed}<p>Lượt này đã ôn {view.reviewed} thẻ.</p>{/if}
+    {#if view.reviewed}
+      <p>Lượt này đã ôn {view.reviewed} thẻ trong khoảng {view.minutes} phút.</p>
+      {#if vsYesterday}<p class="muted" data-testid="vs-yesterday">{vsYesterday.text}</p>{/if}
+    {/if}
     {#if view.nextDue}
       <p class="muted">Thẻ kế tiếp đến hạn lúc {formatTime(view.nextDue)}.</p>
     {:else}

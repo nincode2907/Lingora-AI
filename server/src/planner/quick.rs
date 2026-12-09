@@ -64,7 +64,7 @@ pub struct Pack {
     pub new_item: Option<i64>,
     /// Thời gian mỗi câu dùng để ước cỡ gói (mili giây).
     pub ms_per_card: i64,
-    /// Một câu dò cho mục «đã biết» (nếu hôm nay còn), xen vào giữa gói.
+    /// Một câu dò cho mục «đã biết» (nếu còn mục để dò), xen vào giữa gói.
     pub probe: Option<probe::ProbeCard>,
 }
 
@@ -149,6 +149,8 @@ fn pick_new_item(
                 return Ok(None);
             }
             match profile::goal::current_goal(&tx)? {
+                // Lộ trình chưa chốt (khảo sát còn dở): chưa tự xếp mục mới.
+                Some(_) if !roadmap::finalized(&tx)? => return Ok(None),
                 Some(g) => {
                     let ctx = score::Context::load(&tx, &g)?;
                     let Some(s) = ctx.candidates(content::KIND_WORD).0.into_iter().next() else {

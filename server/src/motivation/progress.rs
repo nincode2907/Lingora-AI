@@ -266,13 +266,14 @@ pub fn progress(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resu
         });
     }
     let solid_now = idx.solid_at(now).len() as i64;
-    let total_ms = memory::total_counted_ms(conn)?;
+    // Cùng nguồn với thời gian từng ngày (gồm bài đọc, câu dò, bài dò).
+    let total_seconds = time::total_seconds(conn, today)?;
     Ok(Progress {
         tabs,
         weeks,
         timeline,
         solid_now,
-        total_minutes: time::minutes_of((total_ms + 999) / 1000),
+        total_minutes: time::minutes_of(total_seconds),
         sessions: super::sessions_started(conn)?,
         vs_yesterday: vs_yesterday(conn, today)?,
     })

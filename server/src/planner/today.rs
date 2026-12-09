@@ -4,11 +4,14 @@
 //!
 //! Khối việc: «Ôn thẻ đến hạn», «Lấp lỗ hổng» (thẻ của mục sai ở bài dò hoặc câu dò), «Học mới»
 //! (thẻ mới của hôm nay), «Đọc hiểu» (không bắt buộc). Thanh mục tiêu ngày đầy theo số khối bắt buộc
-//! đã xong.
+//! đã xong; «đạt mục tiêu» (ghi vào lịch) dùng đúng các khối đó ([`required_blocks`]), nên thanh đầy
+//! 100% khi và chỉ khi đạt mục tiêu (đã có lượt trả lời trong ngày).
 //!
 //! Luật «có học» (giữ chuỗi): ôn xong mọi thẻ đến hạn (bài mới bỏ qua được); ngày không có thẻ đến
-//! hạn thì xong ít nhất một khối việc có làm bài. «Đạt mục tiêu»: thêm khối «Học mới» xong (đã học
-//! hết thẻ mới của số thẻ mới hôm nay).
+//! hạn thì xong ít nhất một khối việc có làm bài. «Đạt mục tiêu»: «có học» và mọi khối bắt buộc xong.
+//! Khối «Học mới» có khi hôm nay còn thẻ mới, hoặc chưa chọn đủ số mục mới của ngày mà vẫn còn ứng
+//! viên; xong khi đã chọn đủ (hoặc hết ứng viên) và học hết thẻ mới. Ngày thẻ ôn dồn nên số mục mới là
+//! 0 thì không có khối này.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -17,11 +20,14 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
 
-use super::{day_start_utc, excluded_items, picks_on, quick, roadmap, PICK_DAILY, PICK_DAILY_GRAMMAR};
+use super::{
+    day_start_utc, excluded_items, picks_on, quick, roadmap, score, PICK_DAILY, PICK_DAILY_GRAMMAR,
+    START_LEVEL,
+};
 use crate::assessment::reading as reading_assessment;
-use crate::content;
+use crate::content::{self, LANG_JA};
 use crate::memory;
-use crate::profile::goal;
+use crate::profile::{self, goal};
 
 /// Mỗi thẻ mới ngày đầu tốn khoảng chừng này lượt (lật, rồi một hai lượt nhắc lại).
 pub const ANSWERS_PER_NEW_CARD_TODAY: i64 = 3;
@@ -74,6 +80,8 @@ pub struct TodayPick {
 pub struct Today {
     pub day: NaiveDate,
     pub has_goal: bool,
+    /// Có mục tiêu mà lộ trình chưa chốt (khảo sát và bài dò còn dở).
+    pub survey_pending: bool,
     pub goal_label: Option<String>,
     pub blocks: Vec<Block>,
     /// Phần thanh mục tiêu ngày đã đầy (0–100), theo khối bắt buộc đã xong.
@@ -103,7 +111,27 @@ struct Work {
     answers_today: i64,
     reading_done: bool,
     reading_ready: bool,
+    /// Đã chọn đủ số mục mới (từ, mẫu) của ngày, hoặc không còn ứng viên để chọn thêm.
     quota_filled: bool,
+}
+
+/// Còn ứng viên cho từ (`words`) hoặc mẫu (`grammar`) mới không: theo lộ trình khi có mục tiêu, theo
+/// luật cũ (từ N5 thông dụng chưa học) khi chưa có.
+fn has_candidates(conn: &Connection, words: bool, grammar: bool) -> Result<bool> {
+    match goal::current_goal(conn)? {
+        Some(g) => {
+            let ctx = score::Context::load(conn, &g)?;
+            Ok((words && !ctx.candidates(content::KIND_WORD).0.is_empty())
+                || (grammar && !ctx.candidates(content::KIND_GRAMMAR).0.is_empty()))
+        }
+        None => {
+            let touched = profile::touched_items(conn)?;
+            Ok(words
+                && content::word_candidates(conn, LANG_JA, START_LEVEL, true)?
+                    .iter()
+                    .any(|w| !touched.contains(&w.item_id)))
+        }
+    }
 }
 
 fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work> {
@@ -145,9 +173,12 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
     let picks = picks_on(conn, today)?;
     let picked_w = picks.iter().filter(|p| p.kind == PICK_DAILY).count() as i64;
     let picked_g = picks.iter().filter(|p| p.kind == PICK_DAILY_GRAMMAR).count() as i64;
-    // Đủ số mục mới của ngày, hoặc không còn ứng viên (đã chọn ít hơn mà không chọn thêm được).
-    let quota_filled = picked_w >= quota.words && picked_g >= quota.grammar
-        || (picked_w + picked_g > 0 && new_left == 0);
+    // Đủ số mục mới của ngày, hoặc không còn ứng viên để chọn thêm. Lộ trình chưa chốt (khảo sát còn
+    // dở) thì chưa có bài mới nào phải học.
+    let (short_w, short_g) = (picked_w < quota.words, picked_g < quota.grammar);
+    let quota_filled = (!short_w && !short_g)
+        || (quota.has_goal && !roadmap::finalized(conn)?)
+        || !has_candidates(conn, short_w, short_g)?;
     Ok(Work {
         review_left,
         review_done: review_cards.len() as i64,
@@ -162,6 +193,21 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
     })
 }
 
+/// Khối bắt buộc của ngày (mã khối, đã xong). Dùng chung cho thanh mục tiêu ngày và mức «đạt mục tiêu».
+fn required_blocks(w: &Work) -> Vec<(&'static str, bool)> {
+    let mut out = Vec::new();
+    if w.review_left + w.review_done > 0 {
+        out.push((BLOCK_REVIEW, w.review_left == 0));
+    }
+    if w.gap_left + w.gap_done > 0 {
+        out.push((BLOCK_GAPS, w.gap_left == 0));
+    }
+    if w.new_left + w.new_done > 0 || !w.quota_filled {
+        out.push((BLOCK_NEW, w.new_left == 0 && w.quota_filled));
+    }
+    out
+}
+
 fn levels_of(w: &Work, quick_done: bool) -> DayLevels {
     let due_work = w.review_left + w.review_done + w.gap_left + w.gap_done > 0;
     let cleared = w.review_left == 0 && w.gap_left == 0;
@@ -171,13 +217,27 @@ fn levels_of(w: &Work, quick_done: bool) -> DayLevels {
     } else {
         new_block_done || w.reading_done
     };
-    let new_ok = w.new_left == 0 && (w.quota_filled || w.new_done > 0 || !due_work);
-    let goal = studied && new_ok && w.answers_today > 0;
+    let all_done = required_blocks(w).iter().all(|(_, done)| *done);
+    let goal = studied && all_done && w.answers_today > 0;
     DayLevels {
         studied,
         rhythm: quick_done,
         goal,
     }
+}
+
+/// Phần thanh mục tiêu ngày đã đầy (0–100): số khối bắt buộc đã xong. Đầy 100% đúng khi ngày «đạt
+/// mục tiêu» (cùng [`levels_of`] mà lịch ô màu ghi), chưa đạt thì tối đa 99%.
+fn fill_percent(w: &Work, levels: &DayLevels) -> i64 {
+    if levels.goal {
+        return 100;
+    }
+    let req = required_blocks(w);
+    if req.is_empty() {
+        return 0;
+    }
+    let done = req.iter().filter(|(_, d)| *d).count();
+    ((done * 100 / req.len()) as i64).min(99)
 }
 
 /// Mức mục tiêu của ngày `today` lúc `now` (để `motivation` ghi lại).
@@ -277,38 +337,24 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     let levels = levels_of(&w, quick_done);
     let spc = quick::seconds_per_card_ms(&memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?);
     let mut blocks = Vec::new();
-    if w.review_left + w.review_done > 0 {
+    for (key, done) in required_blocks(&w) {
+        let (title, done_count, left, mins) = match key {
+            BLOCK_REVIEW => ("Ôn thẻ đến hạn", w.review_done, w.review_left, minutes(w.review_left * spc)),
+            BLOCK_GAPS => ("Lấp lỗ hổng", w.gap_done, w.gap_left, minutes(w.gap_left * spc * 2)),
+            _ => (
+                "Học mới",
+                w.new_done,
+                w.new_left,
+                minutes(w.new_left * spc * ANSWERS_PER_NEW_CARD_TODAY),
+            ),
+        };
         blocks.push(Block {
-            key: BLOCK_REVIEW.into(),
-            title: "Ôn thẻ đến hạn".into(),
-            done_count: w.review_done,
-            total: w.review_done + w.review_left,
-            minutes: minutes(w.review_left * spc),
-            done: w.review_left == 0,
-            required: true,
-            link: "#/review".into(),
-        });
-    }
-    if w.gap_left + w.gap_done > 0 {
-        blocks.push(Block {
-            key: BLOCK_GAPS.into(),
-            title: "Lấp lỗ hổng".into(),
-            done_count: w.gap_done,
-            total: w.gap_done + w.gap_left,
-            minutes: minutes(w.gap_left * spc * 2),
-            done: w.gap_left == 0,
-            required: true,
-            link: "#/review".into(),
-        });
-    }
-    if w.new_left + w.new_done > 0 {
-        blocks.push(Block {
-            key: BLOCK_NEW.into(),
-            title: "Học mới".into(),
-            done_count: w.new_done,
-            total: w.new_done + w.new_left,
-            minutes: minutes(w.new_left * spc * ANSWERS_PER_NEW_CARD_TODAY),
-            done: w.new_left == 0,
+            key: key.into(),
+            title: title.into(),
+            done_count,
+            total: done_count + left,
+            minutes: mins,
+            done,
             required: true,
             link: "#/review".into(),
         });
@@ -327,17 +373,7 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
             link: "#/reading".into(),
         });
     }
-    let required: Vec<&Block> = blocks.iter().filter(|b| b.required).collect();
-    let fill_percent = if required.is_empty() {
-        if levels.studied || levels.goal {
-            100
-        } else {
-            0
-        }
-    } else {
-        let done = required.iter().filter(|b| b.done).count();
-        (done * 100 / required.len()) as i64
-    };
+    let fill_percent = fill_percent(&w, &levels);
     let minutes_left = blocks.iter().filter(|b| !b.done).map(|b| b.minutes).sum();
     let scored = picks_on(conn, today)?;
     let mut picks = Vec::new();
@@ -356,6 +392,7 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     Ok(Today {
         day: today,
         has_goal: g.is_some(),
+        survey_pending: g.is_some() && !roadmap::finalized(conn)?,
         goal_label: g.as_ref().map(|g| g.label()),
         warnings: g.as_ref().map(roadmap::exam_warnings).unwrap_or_default(),
         blocks,

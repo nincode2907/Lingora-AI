@@ -1,12 +1,14 @@
 <script>
   /**
    * Khảo sát mục tiêu → bài dò nhanh (khoảng 20 câu chọn đáp án) → kết quả và đánh dấu hàng loạt →
-   * màn hình chờ lập lộ trình. Cũng dùng để ĐỔI mục tiêu: lúc đó đã có mục tiêu, form điền sẵn,
-   * bắt buộc ghi lý do, và không có bài dò (bài dò đầu vào làm một lần).
+   * màn hình chờ lập lộ trình (lộ trình chỉ chốt ở bước này, sau bài dò). Tải lại trang giữa chừng
+   * thì mở lại đúng bước (onboarding.js). Cũng dùng để ĐỔI mục tiêu khi lộ trình đã chốt: form điền
+   * sẵn, bắt buộc ghi lý do, và không có bài dò (bài dò đầu vào làm một lần).
    * Không gọi AI: lộ trình do app tự tính.
    */
   import { onMount } from 'svelte';
   import { api } from '../api.js';
+  import { MODE_CHANGE, startState } from '../onboarding.js';
 
   const KINDS = [
     { code: 'jlpt', label: 'Thi JLPT' },
@@ -20,7 +22,10 @@
   let busy = $state(false);
 
   let meta = $state(null); // /goal
+  // Đổi mục tiêu (lộ trình đã chốt); `false` là khảo sát lần đầu, kể cả khi làm tiếp sau tải lại.
   let hasGoal = $state(false);
+  // Mở lại sau khi đã nộp bài dò (tải lại trang trước khi lập lộ trình).
+  let resumed = $state(false);
 
   // Form khảo sát
   let selfLevel = $state(5);
@@ -46,8 +51,9 @@
     try {
       meta = await api.goal();
       const g = meta.goal;
+      const start = startState(meta);
+      hasGoal = start.mode === MODE_CHANGE;
       if (g) {
-        hasGoal = true;
         selfLevel = g.self_level ?? 5;
         kind = g.kind;
         targetLevel = g.target_level ?? 4;
@@ -55,7 +61,8 @@
         minutes = g.minutes_per_day;
         skipped = [...g.skipped_skills];
       }
-      step = 'form';
+      resumed = start.step === 'result';
+      step = start.step;
     } catch (e) {
       error = e.message;
       step = 'form';
@@ -141,7 +148,9 @@
     error = '';
     try {
       const r = await api.knownBulk(level);
-      bulkNote = `N${level}: đánh dấu «đã biết» ${r.marked} mục, giữ nguyên ${r.kept} mục đã có trạng thái.`;
+      bulkNote =
+        `N${level}: đánh dấu «đã biết» ${r.marked} mục, giữ nguyên ${r.kept} mục đã có trạng thái` +
+        (r.gaps_kept ? ` và ${r.gaps_kept} mục trả lời sai (vẫn là lỗ hổng để lấp).` : '.');
       outcome = { ...outcome, suggest_bulk_levels: outcome.suggest_bulk_levels.filter((l) => l !== level) };
     } catch (err) {
       error = err.message;
@@ -150,10 +159,11 @@
     }
   }
 
-  // Màn hình chờ: lộ trình do app tính ngay lúc này (không chờ AI).
+  // Màn hình chờ: lộ trình do app chốt và tính ngay lúc này, sau bài dò (không chờ AI).
   async function finishToRoadmap() {
     step = 'waiting';
     try {
+      await api.finalizeRoadmap();
       const r = await api.roadmap();
       warnings = r.roadmap.warnings ?? [];
     } catch (err) {
@@ -279,7 +289,7 @@
         <h2>Đánh dấu hàng loạt</h2>
         <p class="muted small">
           Các cấp này bạn gần như đúng hết. Đánh dấu «đã biết» thì các mục chưa học của cấp đó không hiện thành bài mới
-          (vẫn được hỏi lại bằng câu dò).
+          (vẫn được hỏi lại bằng câu dò). Mục vừa trả lời sai vẫn giữ là lỗ hổng.
         </p>
         {#each outcome.suggest_bulk_levels as l (l)}
           <button class="btn block" type="button" disabled={busy} onclick={() => bulk(l)}>
@@ -288,6 +298,9 @@
         {/each}
       {/if}
       {#if bulkNote}<p class="muted small">{bulkNote}</p>{/if}
+    {:else if resumed}
+      <h2>Bài dò đã nộp</h2>
+      <p class="muted">Kết quả bài dò đã ghi (mục đúng là «biết từ trước», mục sai là lỗ hổng). Bước cuối: lập lộ trình.</p>
     {:else}
       <h2>Chưa dựng được bài dò</h2>
       <p class="muted">{test?.note ?? 'Kho chưa đủ mục để dò.'} Vẫn lập lộ trình được.</p>

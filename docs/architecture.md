@@ -253,21 +253,23 @@ Máy làm ticket không có Rust toolchain: mã Rust và migration `0008` (dựn
 ### Mục tiêu, bài dò, lộ trình (migration `0009`)
 
 - `learner_goal`, `plan_version`, `achievement`, `placement_answer`: chỉ thêm, có trigger chặn sửa và xoá. Đổi mục tiêu hoặc thời gian học chỉ thêm một phiên bản mục tiêu và một `plan_version` kèm lý do; dữ liệu học và thành tựu không bị đụng.
-- Bài dò đầu vào (`assessment::placement`, `TARGET_QUESTIONS` = 20) và câu dò «đã biết» (`planner::probe`) dựng từ dữ liệu đã lưu, không gọi AI. Đúng → `known_before`; sai → lỗ hổng, và câu dò sai đưa mục về `learning` kèm lý do trong `plan_pick`.
-- Bộ chấm điểm `planner::score` lưu từng thành phần điểm làm lý do; mẫu có mẫu cần biết trước chưa vững bị chặn cứng. Khi chưa có mục tiêu, hành vi cũ giữ nguyên (10 từ N5 mỗi ngày).
-- Số thẻ mới mỗi ngày tính từ số phút, thời gian trả lời thật và số thẻ chờ ôn (`planner::roadmap::daily_quota`); «học thêm» thêm `EXTRA_BATCH` thẻ và tính lại ngày dự kiến. Chặng 14–28 ngày, cột mốc 3–7 ngày.
-- Lộ trình và hôm nay do app tự tính. AI chỉ chạy ở nền: `plan_review` (mỗi tuần đề xuất, sếp duyệt mới áp dụng) và `progress_evidence` (đoạn đọc bằng chứng tiến bộ, dùng lại khuôn và phần kiểm của `reading_passage`).
+- Lộ trình chỉ «chốt» (bản `plan_version` đầu tiên, `roadmap::finalize`, `POST /api/roadmap/finalize`) sau bước bài dò. Có mục tiêu mà chưa chốt là khảo sát còn dở (`survey_pending`): chưa xếp thẻ mới theo lộ trình, tải lại trang thì quay về khảo sát, không bỏ qua bài dò.
+- Bài dò đầu vào (`assessment::placement`, `TARGET_QUESTIONS` = 20) và câu dò «đã biết» (`planner::probe`) dựng từ dữ liệu đã lưu, không gọi AI. Đúng → `known_before`; sai → lỗ hổng, và câu dò sai đưa mục về `learning` kèm lý do trong `plan_pick`; thẻ đã có lịch dài thì đến hạn lại ngay (`memory::lapse_card`, nhật ký cũ giữ nguyên). Câu dò tối đa `PROBES_PER_SESSION` mỗi buổi. «Đánh dấu cả cấp đã biết» bỏ qua mục đang là lỗ hổng.
+- Bộ chấm điểm `planner::score` lưu từng thành phần điểm làm lý do (từ, mẫu và chữ Hán; chữ Hán lấy từ từ có cấp qua `content::kanji_scope`, điểm theo độ thông dụng KANJIDIC2 và từ đang học có chứa chữ); mẫu có mẫu cần biết trước chưa vững bị chặn cứng. Khi chưa có mục tiêu, hành vi cũ giữ nguyên (10 từ N5 mỗi ngày).
+- Số thẻ mới mỗi ngày (từ, mẫu, chữ Hán; bỏ từ vựng thì phần của từ chia cho mẫu và chữ Hán) tính từ số phút, thời gian trả lời thật và số thẻ chờ ôn (`planner::roadmap::daily_quota`); «học thêm» thêm `EXTRA_BATCH` thẻ và tính lại ngày dự kiến. Tốc độ đo từ lúc đặt mục tiêu hiện hành (7 ngày đầu sau mỗi lần đổi dùng số theo kế hoạch), nên đổi riêng số phút cũng đổi ngày dự kiến và «mục tiếp theo». Chặng 14–28 ngày, cột mốc 3–7 ngày. Ngày bắt đầu của lộ trình lấy qua `profile::goal::first_goal_at`.
+- Lộ trình và hôm nay do app tự tính. AI chỉ chạy ở nền: `plan_review` (mỗi tuần đề xuất, sếp duyệt mới áp dụng) và `progress_evidence` (đoạn đọc bằng chứng tiến bộ, dùng lại khuôn và phần kiểm của `reading_passage`). Hai việc này được xếp vào hàng việc nền khi mở luồng học (hôm nay, hàng ôn, buổi 5 phút) và màn lộ trình/tiến bộ, mỗi tuần một lần.
 
 ### Động lực (`motivation::{time,progress,rhythm,achievement,evidence}`)
 
-- Thời gian học = tổng `min(response_ms, 60 s)` trên `review_log` và `reading_answer`, nhóm theo ngày địa phương.
+- Thời gian học = tổng `min(response_ms, 60 s)` trên `review_log`, `reading_answer`, câu dò và bài dò đầu vào, nhóm theo ngày địa phương; tổng tích luỹ cộng từ cùng nguồn theo ngày.
+- Mức ngày trên lịch và thanh «hôm nay» dùng chung `planner::today` (khối bắt buộc: ôn, lỗ hổng, thẻ mới): thanh đầy 100% đúng khi ngày «đạt mục tiêu».
 - Chuỗi ngày học cho nghỉ 1 ngày mỗi tuần, ngày nghỉ không cộng dồn. Ngày chỉ học 5 phút có giữ chuỗi hay không là hằng `RHYTHM_KEEPS_STREAK` (đang `false`, câu hỏi còn mở trong `plan.md`); lịch ô màu vẫn tô riêng ngày «giữ nhịp».
 
 ### Giao diện
 
 - Màn `#/onboarding` (khảo sát → bài dò → kết quả và đánh dấu hàng loạt → chờ lập lộ trình; cũng dùng để đổi mục tiêu, bắt buộc ghi lý do), `#/roadmap`, `#/progress`; `Home` dùng `/api/today`. Câu dò xen vào `Quick` và `Review` qua `ProbeBox`.
-- Logic thuần có test `node --test`: `daily-goal.js`, `calendar.js`, `probe-session.js`.
+- Logic thuần có test `node --test`: `daily-goal.js`, `calendar.js`, `probe-session.js`, `onboarding.js`. Tổng kết buổi ôn ghi số phút và «so với hôm qua».
 
 ### Chưa kiểm được ở ticket #34
 
-Máy làm ticket không có Rust toolchain: toàn bộ mã Rust và migration `0009` chưa biên dịch, `cargo test` chưa chạy (kể cả `server/tests/{placement,roadmap,probe,motivation}.rs`). Phần giao diện chạy `npm test` (40 test qua) và `npm run build`, nhưng chưa mở trên trình duyệt thật với máy chủ thật. Ngữ pháp và thông tin phần thi JLPT (điểm sàn) viết cứng cần sếp xem lại. Mục «sếp dùng thật 7 ngày» là việc của sếp, chưa tick.
+Máy làm ticket không có Rust toolchain: toàn bộ mã Rust và migration `0009` chưa biên dịch, `cargo test` chưa chạy (kể cả `server/tests/{placement,roadmap,probe,motivation}.rs`). Phần giao diện chạy `npm test` (45 test qua) và `npm run build`, nhưng chưa mở trên trình duyệt thật với máy chủ thật. Ngữ pháp và thông tin phần thi JLPT (điểm sàn) viết cứng cần sếp xem lại. Mục «sếp dùng thật 7 ngày» là việc của sếp, chưa tick.

@@ -226,6 +226,14 @@ pub fn goal(conn: &Connection, id: i64) -> Result<Option<Goal>> {
         .optional()?)
 }
 
+/// Lúc đặt mục tiêu đầu tiên (lần khảo sát đầu); `None` khi chưa có mục tiêu.
+pub fn first_goal_at(conn: &Connection) -> Result<Option<DateTime<Utc>>> {
+    let first: Option<String> = conn.query_row("SELECT MIN(created_at) FROM learner_goal", [], |r| {
+        r.get(0)
+    })?;
+    Ok(first.as_deref().and_then(|s| db::parse_ts(s).ok()))
+}
+
 /// Mọi phiên bản mục tiêu, mới trước.
 pub fn goal_history(conn: &Connection) -> Result<Vec<Goal>> {
     let mut stmt = conn.prepare(&format!(
@@ -263,15 +271,23 @@ pub struct BulkKnown {
     pub marked: usize,
     /// Số mục giữ nguyên vì đã có trạng thái (đang học, đã thuộc, đã bỏ...): không đụng dữ liệu học.
     pub kept: usize,
+    /// Số mục giữ nguyên vì đang là lỗ hổng (trả lời sai ở bài dò hoặc câu dò gần nhất).
+    pub gaps_kept: usize,
 }
 
-/// Đánh dấu «đã biết» cho các mục chưa học trong `ids`; mục đã có trạng thái giữ nguyên.
+/// Đánh dấu «đã biết» cho các mục chưa học trong `ids`; mục đã có trạng thái giữ nguyên, và mục đang
+/// là lỗ hổng (vừa trả lời sai) cũng giữ nguyên để vẫn hiện thành lỗ hổng và bài mới.
 pub fn mark_known_bulk(conn: &Connection, ids: &[i64], now: DateTime<Utc>) -> Result<BulkKnown> {
     let touched = touched_items(conn)?;
+    let gaps = gap_ids(conn)?;
     let mut out = BulkKnown::default();
     for id in ids {
         if touched.contains(id) {
             out.kept += 1;
+            continue;
+        }
+        if gaps.contains(id) {
+            out.gaps_kept += 1;
             continue;
         }
         super::mark_known(conn, *id, now)?;

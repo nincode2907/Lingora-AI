@@ -11,14 +11,20 @@
   let reviews = $state([]);
   let error = $state('');
   let busyReview = $state(0);
+  let loaded = $state(false);
+  // Có mục tiêu mà lộ trình chưa chốt (khảo sát và bài dò còn dở).
+  let surveyPending = $state(false);
 
   async function load() {
     try {
       const r = await api.roadmap();
       data = r.roadmap;
       reviews = r.reviews ?? [];
+      surveyPending = Boolean(r.survey_pending);
     } catch (e) {
       error = e.message;
+    } finally {
+      loaded = true;
     }
   }
   onMount(load);
@@ -54,8 +60,18 @@
 
 {#if error}<p class="error">{error}</p>{/if}
 
-{#if !data && !error}
+{#if !loaded}
   <p class="muted">Đang tải…</p>
+{:else if !data && !error}
+  <section class="card">
+    {#if surveyPending}
+      <p>Khảo sát chưa xong: lộ trình được lập sau bài dò.</p>
+      <a class="btn primary block" href="#/onboarding">Làm tiếp khảo sát và bài dò</a>
+    {:else}
+      <p>Chưa có mục tiêu nên chưa có lộ trình.</p>
+      <a class="btn primary block" href="#/onboarding">Làm khảo sát</a>
+    {/if}
+  </section>
 {:else if data}
   <section class="card">
     <h2>Mục tiêu</h2>
@@ -91,7 +107,7 @@
       <p><strong>{data.milestone.title}</strong></p>
       <p class="muted small">
         {data.milestone.stage} · hạn {fmt(data.milestone.due)} (còn {data.milestone.days} ngày) ·
-        {data.milestone.words} từ, {data.milestone.grammar} mẫu
+        {data.milestone.words} từ, {data.milestone.grammar} mẫu, {data.milestone.kanji} chữ Hán
       </p>
     </section>
   {/if}
@@ -105,7 +121,8 @@
             <strong>{s.name}</strong>{#if s.current} <span class="badge">đang ở đây</span>{/if}
             <div class="muted small">{fmt(s.start)} → {fmt(s.end)}</div>
             <div class="muted small">
-              Từ {s.words_done}/{s.words_total} · Mẫu {s.grammar_done}/{s.grammar_total}
+              Từ {s.words_done}/{s.words_total} · Mẫu {s.grammar_done}/{s.grammar_total} · Chữ Hán
+              {s.kanji_done}/{s.kanji_total}
             </div>
           </li>
         {/each}
@@ -163,11 +180,14 @@
   <section class="card">
     <h2>Bài kế tiếp</h2>
     {#if data.next_items.length}
+      <p class="muted small">
+        Theo số mục mới mỗi ngày hiện tại ({data.quota.words} từ, {data.quota.grammar} mẫu, {data.quota.kanji} chữ Hán).
+      </p>
       <ul class="list">
         {#each data.next_items as n (n.item_id)}
           <li>
             <span class="ja">{n.text}</span>
-            <span class="muted small">{n.level ? `N${n.level}` : ''} · {n.reason}</span>
+            <span class="muted small">{fmt(n.day)} · {n.level ? `N${n.level}` : ''} · {n.reason}</span>
           </li>
         {/each}
       </ul>

@@ -1,9 +1,11 @@
-//! Câu dò (Mốc 5): mỗi ngày xen tối đa [`PROBES_PER_DAY`] câu chọn đáp án cho mục «đã biết» (bài
-//! dò đúng, sếp đánh dấu) vào lượt ôn và buổi 5 phút. Câu dựng từ dữ liệu đã lưu như bài dò đầu vào
+//! Câu dò (Mốc 5): mỗi buổi (một lượt «Ôn tập», một buổi 5 phút) xen 1–[`PROBES_PER_SESSION`] câu
+//! chọn đáp án cho mục «đã biết» (bài dò đúng, sếp đánh dấu). Câu đã xếp hôm nay mà chưa trả lời
+//! được hỏi trước ở buổi kế tiếp. Câu dựng từ dữ liệu đã lưu như bài dò đầu vào
 //! (`assessment::placement::question_for`), không gọi AI.
 //!
-//! Trả lời sai thì mục quay lại lịch học: trạng thái về «đang học», có thẻ ôn (thẻ đã có thì giữ
-//! lịch), ghi lý do vào `plan_pick`, và mục thành lỗ hổng cho tới khi vững lại.
+//! Trả lời sai thì mục quay lại lịch học: trạng thái về «đang học», có thẻ ôn (thẻ chưa có thì tạo;
+//! thẻ đã học thì đến hạn ngay như sau một lượt «Quên», nhật ký ôn cũ giữ nguyên), ghi lý do vào
+//! `plan_pick`, và mục thành lỗ hổng cho tới khi vững lại.
 //!
 //! Bảng: `probe`.
 
@@ -21,8 +23,8 @@ use crate::memory::{self, Skill};
 use crate::profile::{self, ItemState};
 use crate::db;
 
-/// Số câu dò tối đa mỗi ngày.
-pub const PROBES_PER_DAY: usize = 2;
+/// Số câu dò tối đa mỗi buổi «Ôn tập» (buổi 5 phút: 1 câu).
+pub const PROBES_PER_SESSION: usize = 2;
 /// Mục đã dò (hoặc đúng ở bài dò đầu vào) trong khoảng này thì chưa dò lại.
 pub const PROBE_AGAIN_AFTER_DAYS: i64 = 30;
 /// Loại lần chọn khi câu dò sai đưa mục về lịch học.
@@ -50,15 +52,6 @@ fn open_today(conn: &Connection, today: NaiveDate) -> Result<Vec<(i64, Question)
         }
     }
     Ok(out)
-}
-
-fn created_on(conn: &Connection, today: NaiveDate) -> Result<usize> {
-    let n: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM probe WHERE local_day = ?1",
-        [day_key(today)],
-        |r| r.get(0),
-    )?;
-    Ok(usize::try_from(n).unwrap_or(0))
 }
 
 fn probed_since(conn: &Connection, since: DateTime<Utc>) -> Result<HashSet<i64>> {
@@ -93,8 +86,9 @@ fn candidates(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result
     Ok(ids)
 }
 
-/// Câu dò của hôm nay, tối đa `want` câu: câu đã xếp mà chưa trả lời trước, còn suất trong ngày thì
-/// xếp thêm. Không có mục «đã biết» nào dò được thì trả rỗng.
+/// Câu dò cho một buổi, tối đa `want` câu: câu đã xếp hôm nay mà chưa trả lời trước, thiếu thì xếp
+/// thêm. Không giới hạn theo ngày: buổi sau trong ngày vẫn có câu khi còn mục «đã biết» chưa dò. Không
+/// có mục nào dò được thì trả rỗng.
 pub fn todays(
     conn: &Connection,
     now: DateTime<Utc>,
@@ -108,13 +102,12 @@ pub fn todays(
             question: q.public(),
         })
         .collect();
-    let mut room = PROBES_PER_DAY.saturating_sub(created_on(conn, today)?);
-    if out.len() >= want || room == 0 {
+    if out.len() >= want {
         out.truncate(want);
         return Ok(out);
     }
     for item in candidates(conn, now, today)? {
-        if out.len() >= want || room == 0 {
+        if out.len() >= want {
             break;
         }
         let Some(q) = placement::question_for(conn, item, item.wrapping_add(now.timestamp() / 86_400))?
@@ -125,7 +118,6 @@ pub fn todays(
             "INSERT INTO probe (item_id, local_day, question, created_at) VALUES (?1, ?2, ?3, ?4)",
             params![item, day_key(today), serde_json::to_string(&q)?, db::ts(now)],
         )?;
-        room -= 1;
         out.push(ProbeCard {
             id: conn.last_insert_rowid(),
             question: q.public(),
@@ -204,7 +196,9 @@ pub fn answer(
     }))
 }
 
-/// Đưa mục về lịch học sau câu dò sai. Mục đã bị bỏ thì giữ nguyên.
+/// Đưa mục về lịch học sau câu dò sai: thẻ chưa có thì tạo (đến hạn ngay); thẻ đã học (kể cả thẻ
+/// đang hẹn lịch dài) đến hạn ngay và không còn «vững» (`memory::lapse_card`), nhật ký cũ giữ nguyên.
+/// Mục đã bị bỏ thì giữ nguyên.
 fn reopen(
     conn: &Connection,
     item: i64,
@@ -223,7 +217,11 @@ fn reopen(
         _ => &[],
     };
     for s in skills {
-        memory::create_card_if_missing(conn, item, *s, now)?;
+        if !memory::create_card_if_missing(conn, item, *s, now)? {
+            if let Some(card) = memory::card_of(conn, item, *s)? {
+                memory::lapse_card(conn, card.id, now)?;
+            }
+        }
     }
     let reason = format!(
         "Câu dò sai: «{}» trước đó đánh dấu «đã biết», nay quay lại lịch học và là lỗ hổng cần lấp.",

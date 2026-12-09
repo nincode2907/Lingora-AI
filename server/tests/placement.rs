@@ -1,6 +1,7 @@
 //! Mốc 5 · Bài dò đầu vào: dựng từ dữ liệu đã lưu, câu đúng → «biết từ trước», câu sai hoặc «Không
 //! biết» → lỗ hổng; mục «đã biết» không bao giờ được chọn làm bài mới; kho thiếu thì bài dò rút câu và
-//! nói rõ vì sao (H4); đánh dấu hàng loạt không đụng mục đã học.
+//! nói rõ vì sao (H4); đánh dấu hàng loạt không đụng mục đã học và giữ mục vừa trả lời sai; lộ trình
+//! chỉ chốt sau bài dò (khảo sát dở thì chưa xếp bài mới, bài dò vẫn hỏi đủ mục).
 
 mod common;
 
@@ -84,6 +85,7 @@ fn right_answers_become_known_wrong_ones_become_gaps_and_known_items_are_never_n
     let tx = conn.transaction().unwrap();
     let out = placement::submit(&tx, started.test_id, &answers, now).unwrap().unwrap();
     tx.commit().unwrap();
+    roadmap::finalize(&conn, now, day).unwrap().unwrap();
     assert_eq!(out.total, 20);
     assert_eq!(out.correct, known.len() as i64);
     assert_eq!(out.known_marked, known.len());
@@ -152,4 +154,110 @@ fn self_level_centers_the_test_and_bulk_known_keeps_items_already_learning() {
     assert_eq!((out.marked, out.kept), (29, 1));
     assert_eq!(profile::state_of(&conn, n4[0]).unwrap(), Some(ItemState::Learning));
     assert_eq!(profile::state_of(&conn, n4[1]).unwrap(), Some(ItemState::KnownBefore));
+}
+
+/// Trả lời đúng mọi câu trừ câu có vị trí trong `wrong_at`; trả id các mục trả lời sai.
+fn answer_all(
+    conn: &mut Connection,
+    started: &placement::Started,
+    right: &HashMap<i64, String>,
+    wrong_at: &[usize],
+) -> HashSet<i64> {
+    let mut wrong = HashSet::new();
+    let answers: Vec<Answer> = started
+        .questions
+        .iter()
+        .enumerate()
+        .map(|(pos, q)| {
+            let choice = if wrong_at.contains(&pos) {
+                wrong.insert(q.item_id);
+                None
+            } else {
+                Some(right[&q.item_id].clone())
+            };
+            Answer {
+                position: pos,
+                choice,
+                response_ms: 4000,
+            }
+        })
+        .collect();
+    let tx = conn.transaction().unwrap();
+    placement::submit(&tx, started.test_id, &answers, noon(0)).unwrap().unwrap();
+    tx.commit().unwrap();
+    wrong
+}
+
+#[test]
+fn survey_finalizes_the_roadmap_only_after_the_placement_test() {
+    let (mut conn, ids) = setup();
+    let now = noon(0);
+    let day = planner::local_day(now);
+    // Gửi khảo sát: có mục tiêu nhưng chưa lập lộ trình.
+    let v = roadmap::change_goal(&conn, &general_goal(20), "Khảo sát đầu tiên", now, day)
+        .unwrap()
+        .unwrap();
+    assert!(v.is_none(), "khảo sát dở thì chưa lập bản lộ trình");
+    assert!(!roadmap::finalized(&conn).unwrap());
+    assert!(roadmap::roadmap(&conn, now, day).unwrap().is_none());
+    // Mở «Hôm nay» (hoặc ôn tập, 5 phút) giữa chừng: chưa tự xếp bài mới.
+    let t = planner::today::today(&mut conn, now, day).unwrap();
+    assert!(t.survey_pending);
+    assert!(planner::picks_on(&conn, day).unwrap().is_empty());
+    assert!(planner::top_up_new_words(&mut conn, now, day).unwrap().is_empty());
+    assert!(planner::quick::build_pack(&mut conn, now, day).unwrap().new_item.is_none());
+    // Tải lại giữa bài dò rồi gửi lại khảo sát: vẫn chưa chốt, bài dò vẫn hỏi các từ N5 đầu.
+    roadmap::change_goal(&conn, &general_goal(20), "Khảo sát đầu tiên", now, day)
+        .unwrap()
+        .unwrap();
+    assert!(!roadmap::finalized(&conn).unwrap());
+    let g = goal::current_goal(&conn).unwrap().unwrap();
+    let started = placement::start(&conn, Some(g.id), None, now).unwrap();
+    assert_eq!(started.questions.len(), placement::TARGET_QUESTIONS);
+    assert!(started.questions.iter().any(|q| q.item_id == ids[0]), "từ đầu tiên chưa bị app tự xếp");
+    let right = meanings(&ids, 5);
+    let wrong = answer_all(&mut conn, &started, &right, &[1]);
+    let known: HashSet<i64> = started
+        .questions
+        .iter()
+        .map(|q| q.item_id)
+        .filter(|id| !wrong.contains(id))
+        .collect();
+
+    // Chốt sau bài dò: bản đầu tiên, chặng và bài kế tiếp không gồm mục «đã biết», có lỗ hổng.
+    let v = roadmap::finalize(&conn, now, day).unwrap().unwrap();
+    assert_eq!(roadmap::finalize(&conn, now, day).unwrap(), Some(v), "chốt lại thì giữ nguyên");
+    assert_eq!(roadmap::version_count(&conn).unwrap(), 1);
+    let r = roadmap::roadmap(&conn, now, day).unwrap().expect("đã chốt thì có lộ trình");
+    let next: HashSet<i64> = r.next_items.iter().map(|n| n.item_id).collect();
+    assert!(next.is_disjoint(&known));
+    assert!(next.is_superset(&wrong), "lỗ hổng là bài kế tiếp");
+    assert!(r.stages.iter().map(|s| s.words_total).sum::<usize>() <= ids.len() - known.len());
+    let picked = planner::top_up_new_words(&mut conn, now, day).unwrap();
+    assert!(!picked.is_empty() && picked.iter().all(|id| !known.contains(id)));
+}
+
+#[test]
+fn bulk_known_after_the_placement_test_keeps_wrong_answers_as_gaps() {
+    let (mut conn, ids) = setup();
+    let now = noon(0);
+    let day = planner::local_day(now);
+    roadmap::change_goal(&conn, &general_goal(20), "Khảo sát đầu tiên", now, day)
+        .unwrap()
+        .unwrap();
+    let started = placement::start(&conn, None, None, now).unwrap();
+    let right = meanings(&ids, 5);
+    let wrong = answer_all(&mut conn, &started, &right, &[3]);
+    assert_eq!(wrong.len(), 1);
+    let wrong_item = *wrong.iter().next().unwrap();
+
+    // «Đánh dấu cả N5 là đã biết»: mục trả lời sai giữ nguyên, vẫn là lỗ hổng và vẫn là bài mới.
+    let out = goal::mark_known_bulk(&conn, &ids, now).unwrap();
+    assert_eq!(out.gaps_kept, 1);
+    assert_eq!(out.marked + out.kept + out.gaps_kept, ids.len());
+    assert_eq!(profile::state_of(&conn, wrong_item).unwrap(), None);
+    assert!(goal::gap_ids(&conn).unwrap().contains(&wrong_item));
+    roadmap::finalize(&conn, now, day).unwrap().unwrap();
+    let picked = planner::top_up_new_words(&mut conn, now, day).unwrap();
+    assert!(picked.contains(&wrong_item), "{picked:?}");
 }

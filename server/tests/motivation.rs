@@ -14,6 +14,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use common::{kana_words, noon};
 use lingora::ai::client::ScriptedAi;
 use lingora::ai::{self, schema, RunOutcome};
+use lingora::assessment::reading;
 use lingora::content::reading as reading_content;
 use lingora::memory::{self, Answer, Grade};
 use lingora::motivation::{self, achievement, evidence, progress, rhythm, time};
@@ -29,6 +30,8 @@ const MS: i64 = 6000;
 const REST_DAY: i64 = 2;
 const RHYTHM_DAY: i64 = 8;
 const LAST: i64 = 13;
+/// Ngày có thêm một bài đọc.
+const READING_DAY: i64 = 4;
 
 fn grade_for(item: i64) -> Grade {
     if item % 3 == 0 {
@@ -129,24 +132,29 @@ fn end() -> DateTime<Utc> {
 #[test]
 fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     let TwoWeeks {
-        conn,
+        mut conn,
         answers,
         last_session,
     } = two_weeks();
     let today = day_of(LAST);
+    // Một bài đọc ngày READING_DAY, 2 câu, mỗi câu 12 giây.
+    let reading_secs = read_one_passage(&conn, READING_DAY);
 
-    // Số phút từng ngày và tích luỹ (mỗi lượt 6 giây).
+    // Số phút từng ngày và tích luỹ (mỗi lượt 6 giây; bài đọc cộng vào ngày của nó).
     let secs = time::seconds_by_day(&conn, day_of(0), today).unwrap();
     for (d, n) in &answers {
-        assert_eq!(secs[&day_of(*d)], n * MS / 1000, "ngày {d}");
+        let reading = if *d == READING_DAY { reading_secs } else { 0 };
+        assert_eq!(secs[&day_of(*d)], n * MS / 1000 + reading, "ngày {d}");
     }
     let total: i64 = answers.values().sum();
+    // Tổng tích luỹ cùng nguồn với từng ngày: gồm cả bài đọc.
+    assert_eq!(time::total_seconds(&conn, today).unwrap(), secs.values().sum::<i64>());
     // H3: buổi 5 phút hôm nay khớp thời gian học của ngày.
     let summary = motivation::summary(&conn, last_session).unwrap().unwrap();
     assert_eq!(summary.seconds, time::seconds_on(&conn, today).unwrap());
 
     let p = progress::progress(&conn, end(), today).unwrap();
-    assert_eq!(p.total_minutes, time::minutes_of(total * MS / 1000));
+    assert_eq!(p.total_minutes, time::minutes_of(total * MS / 1000 + reading_secs));
     // So với hôm qua.
     assert_eq!(p.vs_yesterday.today_answers, answers[&LAST]);
     assert_eq!(p.vs_yesterday.yesterday_answers, answers[&(LAST - 1)]);
@@ -190,7 +198,12 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
             rhythm::mark_of(&conn, day_of(d)).unwrap().counts(),
             "ngày {d} ôn hết thẻ đến hạn phải được tính"
         );
-        assert!([rhythm::LEVEL_STUDIED, rhythm::LEVEL_GOAL, rhythm::LEVEL_EXTRA].contains(&level(d).as_str()));
+        // Ôn hết thẻ đến hạn và học đủ từ mới của ngày: đạt mục tiêu (thanh hôm nay đầy).
+        assert!(
+            [rhythm::LEVEL_GOAL, rhythm::LEVEL_EXTRA].contains(&level(d).as_str()),
+            "ngày {d}: {}",
+            level(d)
+        );
     }
     let levels: HashSet<&str> = r.calendar.iter().map(|c| c.level.as_str()).collect();
     assert!(levels.len() >= 3, "{levels:?}");
@@ -211,6 +224,58 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     }
     // Thành tựu chỉ thêm.
     assert!(conn.execute("DELETE FROM achievement", []).is_err());
+
+    // Thanh «hôm nay» lúc xong ngày LAST-1 đầy 100% đúng như lịch ghi «đạt mục tiêu» cho ngày đó.
+    let d = LAST - 1;
+    let last_answer = memory::answers_between(
+        &conn,
+        planner::day_start_utc(day_of(d)),
+        planner::day_start_utc(day_of(d + 1)),
+    )
+    .unwrap()
+    .iter()
+    .map(|a| a.answered_at)
+    .max()
+    .unwrap();
+    let t = planner::today::today(&mut conn, last_answer, day_of(d)).unwrap();
+    assert!(t.levels.goal, "{:?}", t.levels);
+    assert_eq!(t.fill_percent, 100);
+    assert!(rhythm::mark_of(&conn, day_of(d)).unwrap().goal);
+}
+
+/// Ghi một bài đọc 2 câu làm lúc 15:00 ngày `d`, mỗi câu 12 giây. Trả số giây đã tính.
+fn read_one_passage(conn: &Connection, d: i64) -> i64 {
+    conn.execute(
+        "INSERT INTO reading_passage (lang, source, title, body, input_key, schema_version, created_at)
+         VALUES ('ja', 'learned', 'Thử', 'ねこ', 'test:reading-time', 1, ?1)",
+        [db::ts(noon(d))],
+    )
+    .unwrap();
+    let pid = conn.last_insert_rowid();
+    for pos in 0..2 {
+        let q = json!({"type": "choice", "stem": "ねこ?", "hint_vi": "", "correct": "mèo",
+                       "distractors": ["chó", "cá", "chim"]});
+        conn.execute(
+            "INSERT INTO reading_question (passage_id, position, payload) VALUES (?1, ?2, ?3)",
+            rusqlite::params![pid, pos, q.to_string()],
+        )
+        .unwrap();
+    }
+    let qs = reading_content::questions(conn, pid).unwrap();
+    let ans: Vec<reading::Answer> = qs
+        .iter()
+        .map(|q| reading::Answer {
+            question_id: q.id,
+            choice: q.choice.correct.clone(),
+            response_ms: 12_000,
+        })
+        .collect();
+    let at = noon(d) + Duration::hours(3);
+    reading::submit(conn, pid, &ans, at - Duration::seconds(24), at, day_of(d))
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    24
 }
 
 #[test]
@@ -315,6 +380,14 @@ async fn with_ai_off_survey_roadmap_today_and_progress_still_work() {
     )
     .await;
     assert_eq!(s, 200, "{v}");
+    // Mới khảo sát, chưa làm bài dò: lộ trình chưa chốt; tải lại vẫn biết còn dở.
+    let (s, v) = call(addr, "GET", "/api/goal", None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["survey_pending"], true, "{v}");
+    let (s, v) = call(addr, "GET", "/api/roadmap", None).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["roadmap"].is_null(), "{v}");
+    assert_eq!(v["survey_pending"], true, "{v}");
     let (s, v) = call(addr, "POST", "/api/placement/start", Some("{}")).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["questions"].as_array().unwrap().len(), 20);
@@ -324,8 +397,12 @@ async fn with_ai_off_survey_roadmap_today_and_progress_still_work() {
     let (s, v) = call(addr, "POST", &format!("/api/placement/{test_id}/submit"), Some(&body)).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["gaps"], 1);
+    let (s, v) = call(addr, "POST", "/api/roadmap/finalize", None).await;
+    assert_eq!(s, 200, "{v}");
+    assert!(v["version_id"].is_i64(), "{v}");
     let (s, v) = call(addr, "GET", "/api/roadmap", None).await;
     assert_eq!(s, 200, "{v}");
+    assert_eq!(v["survey_pending"], false, "{v}");
     assert!(v["roadmap"]["eta"]["note"].is_string());
     assert_eq!(v["roadmap"]["warnings"].as_array().unwrap().len(), 1, "bỏ phần nghe khi thi JLPT");
     let (s, v) = call(addr, "GET", "/api/today", None).await;
@@ -348,4 +425,47 @@ async fn with_ai_off_survey_roadmap_today_and_progress_still_work() {
     )
     .await;
     assert_eq!(s, 400);
+}
+
+/// Lần rà lộ trình hằng tuần được xếp từ luồng học (mở hàng ôn), không cần mở màn lộ trình.
+#[tokio::test]
+async fn opening_the_review_queue_queues_the_weekly_plan_review() {
+    let conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 40, 100);
+    let at = Utc::now() - Duration::days(9);
+    let day = planner::local_day(at);
+    let g = goal::NewGoal {
+        kind: "jlpt".into(),
+        target_level: Some(5),
+        self_level: None,
+        exam_date: None,
+        minutes_per_day: 15,
+        skipped_skills: vec![],
+    };
+    planner::roadmap::change_goal(&conn, &g, "Khảo sát đầu tiên", at, day).unwrap().unwrap();
+    planner::roadmap::finalize(&conn, at, day).unwrap().unwrap();
+    let count = |c: &Connection| -> i64 {
+        c.query_row(
+            "SELECT COUNT(*) FROM ai_job WHERE kind = ?1",
+            [schema::KIND_PLAN_REVIEW],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(count(&conn), 0);
+    let shared = Arc::new(Mutex::new(conn));
+    let app = http::router(http::AppState::shared(shared.clone()), None);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let (s, v) = call(addr, "GET", "/api/review/queue", None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(count(&*shared.lock().unwrap()), 1);
+    // Mỗi tuần một lần: mở lại không xếp thêm.
+    let (s, v) = call(addr, "GET", "/api/review/queue", None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(count(&*shared.lock().unwrap()), 1);
 }

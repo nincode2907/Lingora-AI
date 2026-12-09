@@ -358,6 +358,37 @@ pub fn answer_in(
     }))
 }
 
+/// Đưa một thẻ đã học về lịch ôn ngay, như sau một lượt «Quên»: dùng FSRS với mức «Quên» rồi đặt hạn
+/// là `now`, nên thẻ đến hạn ngay và không còn «vững». Dùng khi câu dò của `planner` trả lời sai cho
+/// mục «đã biết». Không ghi dòng nhật ký (lượt dò lưu ở bảng của `planner`); nhật ký cũ giữ nguyên.
+/// Thẻ chưa học lần nào giữ nguyên (đã đến hạn sẵn). Trả `true` khi đã đổi lịch.
+pub fn lapse_card(conn: &Connection, card_id: i64, now: DateTime<Utc>) -> Result<bool> {
+    let Some(card) = get_card(conn, card_id)? else {
+        return Ok(false);
+    };
+    if card.state == "new" {
+        return Ok(false);
+    }
+    let next = scheduler::schedule(&card, Grade::Again, now)?;
+    conn.execute(
+        "UPDATE review_card SET due = ?2, stability = ?3, difficulty = ?4, elapsed_days = ?5,
+             scheduled_days = 0, reps = ?6, lapses = ?7, state = ?8, last_review = ?9
+         WHERE id = ?1",
+        params![
+            card_id,
+            db::ts(now),
+            next.stability,
+            next.difficulty,
+            next.elapsed_days,
+            next.reps,
+            next.lapses,
+            next.state,
+            db::ts(next.last_review)
+        ],
+    )?;
+    Ok(true)
+}
+
 /// Kết quả «tính là đúng».
 #[derive(Debug, Clone, PartialEq)]
 pub enum OverrideResult {
@@ -743,15 +774,6 @@ pub fn first_answer_by_item(conn: &Connection) -> Result<std::collections::HashM
         out.insert(id, at);
     }
     Ok(out)
-}
-
-/// Tổng mili giây trả lời (mỗi lượt tối đa [`MAX_COUNTED_MS`]) của mọi lượt.
-pub fn total_counted_ms(conn: &Connection) -> Result<i64> {
-    Ok(conn.query_row(
-        "SELECT COALESCE(SUM(MIN(response_ms, ?1)), 0) FROM review_log",
-        [MAX_COUNTED_MS],
-        |r| r.get(0),
-    )?)
 }
 
 /// Số lượt ôn lại (thẻ đã học trước đó) nhớ được: mức (đã sửa) «Được» hoặc «Dễ».

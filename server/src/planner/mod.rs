@@ -20,10 +20,12 @@
 //! «Thêm vào lịch ôn», nên không tính vào giới hạn từ mới mỗi ngày; chưa thuộc mẫu cần biết trước
 //! chỉ hiện cảnh báo, chưa chặn (để Mốc 5).
 //!
-//! Mốc 5 thêm: khi sếp đã đặt mục tiêu (`profile::goal`), bài mới (từ và mẫu ngữ pháp) chọn theo điểm
-//! (`score`), số thẻ mới mỗi ngày tính theo thời gian sếp có và lượng thẻ ôn (`roadmap`), «học
-//! thêm», câu dò cho mục «đã biết» (`probe`), màn hình hôm nay (`today`) và đề xuất chỉnh lộ trình
-//! hằng tuần của AI chờ sếp duyệt (`review`). Chưa có mục tiêu thì luật cũ giữ nguyên.
+//! Mốc 5 thêm: khi sếp đã đặt mục tiêu (`profile::goal`), bài mới (từ, mẫu ngữ pháp và chữ Hán) chọn
+//! theo điểm (`score`), số thẻ mới mỗi ngày tính theo thời gian sếp có và lượng thẻ ôn (`roadmap`),
+//! «học thêm», câu dò cho mục «đã biết» (`probe`), màn hình hôm nay (`today`) và đề xuất chỉnh lộ
+//! trình hằng tuần của AI chờ sếp duyệt (`review`). Chưa có mục tiêu thì luật cũ giữ nguyên. Đã có mục
+//! tiêu mà lộ trình chưa chốt (khảo sát và bài dò còn dở) thì chưa tự xếp bài mới nào, để bài dò hỏi
+//! đúng những mục sếp chưa học.
 
 pub mod document;
 pub mod probe;
@@ -196,8 +198,9 @@ fn reason_for(word: &WordCandidate, nth: i64) -> String {
 /// chọn.
 ///
 /// Chưa có mục tiêu: luật cũ, từ N5 thông dụng theo thứ tự học, [`NEW_WORDS_PER_DAY`] từ mỗi ngày
-/// (cộng các lần «học thêm»). Có mục tiêu: từ và mẫu ngữ pháp điểm cao nhất (`score`), số lượng theo
-/// `roadmap::daily_quota`; mẫu có mẫu cần biết trước chưa vững thì không được chọn.
+/// (cộng các lần «học thêm»). Có mục tiêu: từ, mẫu ngữ pháp và chữ Hán điểm cao nhất (`score`), số
+/// lượng theo `roadmap::daily_quota`; mẫu có mẫu cần biết trước chưa vững thì không được chọn. Lộ
+/// trình chưa chốt (khảo sát còn dở): không chọn gì.
 pub fn top_up_new_words(
     conn: &mut Connection,
     now: DateTime<Utc>,
@@ -206,6 +209,7 @@ pub fn top_up_new_words(
     let tx = conn.transaction()?;
     let out = match profile::goal::current_goal(&tx)? {
         None => legacy_top_up(&tx, now, today)?,
+        Some(_) if !roadmap::finalized(&tx)? => Vec::new(),
         Some(g) => goal_top_up(&tx, &g, now, today)?,
     };
     tx.commit()?;
@@ -254,9 +258,11 @@ fn goal_top_up(
     let quota = roadmap::daily_quota(tx, now, today)?;
     let picked_w = picked_on(tx, today)?;
     let picked_g = picked_kind_on(tx, today, PICK_DAILY_GRAMMAR)?;
+    let picked_k = picked_kind_on(tx, today, PICK_KANJI)?;
     let room_w = usize::try_from(quota.words - picked_w).unwrap_or(0);
     let room_g = usize::try_from(quota.grammar - picked_g).unwrap_or(0);
-    if room_w == 0 && room_g == 0 {
+    let room_k = usize::try_from(quota.kanji - picked_k).unwrap_or(0);
+    if room_w == 0 && room_g == 0 && room_k == 0 {
         return Ok(Vec::new());
     }
     let ctx = score::Context::load(tx, g)?;
@@ -298,6 +304,39 @@ fn goal_top_up(
         ai::enqueue_grammar(tx, s.item.id, now, false)?;
         out.push(s.item.id);
     }
+    out.extend(goal_pick_kanji(tx, &ctx, quota.kanji, picked_k, room_k, now, today)?);
+    Ok(out)
+}
+
+/// Chữ Hán mới theo lộ trình: chữ điểm cao nhất (`score`), tối đa `room` chữ; mở thẻ kanji, ghi lý
+/// do kèm thành phần điểm, xếp việc AI soạn chữ ở nền.
+fn goal_pick_kanji(
+    conn: &Connection,
+    ctx: &score::Context,
+    limit: i64,
+    picked: i64,
+    room: usize,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<Vec<i64>> {
+    let mut out = Vec::new();
+    if room == 0 {
+        return Ok(out);
+    }
+    let (kanji, _) = ctx.candidates(content::KIND_KANJI);
+    for (i, s) in kanji.into_iter().take(room).enumerate() {
+        profile::start_learning(conn, s.item.id, now)?;
+        memory::create_card_if_missing(conn, s.item.id, Skill::Kanji, now)?;
+        let reason = format!(
+            "{} Chữ mới thứ {}/{} trong ngày theo lộ trình.",
+            s.detail.reason(),
+            picked + i as i64 + 1,
+            limit
+        );
+        record_pick_scored(conn, s.item.id, &reason, PICK_KANJI, Some(&s.detail), now, today)?;
+        ai::enqueue_kanji(conn, s.item.id, now, false)?;
+        out.push(s.item.id);
+    }
     Ok(out)
 }
 
@@ -327,7 +366,7 @@ pub struct Queue {
     pub new_today: i64,
     /// Số từ mới của ngày (theo lộ trình, gồm «học thêm»).
     pub new_limit: i64,
-    /// Câu dò cho mục «đã biết» xen vào lượt ôn (tối đa [`probe::PROBES_PER_DAY`] mỗi ngày).
+    /// Câu dò cho mục «đã biết» xen vào lượt ôn (tối đa [`probe::PROBES_PER_SESSION`] mỗi lượt).
     pub probes: Vec<probe::ProbeCard>,
 }
 
@@ -384,7 +423,7 @@ pub fn review_queue(
     let probes = if cards.is_empty() {
         Vec::new()
     } else {
-        probe::todays(conn, now, today, probe::PROBES_PER_DAY)?
+        probe::todays(conn, now, today, probe::PROBES_PER_SESSION)?
     };
     Ok(Queue {
         cards,
@@ -732,7 +771,7 @@ pub fn unlock_recall_cards(
 // Kanji
 
 /// Từ đang học (có trạng thái «đang học»), theo id.
-fn learning_words(conn: &Connection) -> Result<Vec<i64>> {
+pub(crate) fn learning_words(conn: &Connection) -> Result<Vec<i64>> {
     let mut ids: Vec<i64> = profile::learning_items(conn)?.into_iter().collect();
     ids.sort_unstable();
     let mut out = Vec::new();
@@ -748,7 +787,7 @@ fn learning_words(conn: &Connection) -> Result<Vec<i64>> {
 
 /// Thành phần của các chữ đã có thẻ kanji (biết 休 thì có 亻 và 木). Chữ đã bỏ không tính: thẻ của
 /// nó không còn được ôn nên không làm thành phần của nó thành «đã biết».
-fn known_parts(conn: &Connection, carded: &HashSet<i64>) -> Result<HashSet<String>> {
+pub(crate) fn known_parts(conn: &Connection, carded: &HashSet<i64>) -> Result<HashSet<String>> {
     let mut out = HashSet::new();
     for k in carded {
         if profile::state_of(conn, *k)? == Some(profile::ItemState::Dropped) {
@@ -762,8 +801,24 @@ fn known_parts(conn: &Connection, carded: &HashSet<i64>) -> Result<HashSet<Strin
 /// Mở thẻ kanji cho chữ có trong từ đang học, tối đa [`NEW_KANJI_PER_DAY`] chữ mỗi ngày, chữ thông
 /// dụng trước. Thành phần không bao giờ thành thẻ, và chữ là thành phần của chữ đã có thẻ (biết 休
 /// thì 木) không tự mở; sếp vẫn thêm được bằng «Luyện tập chữ này». Trả id các kanji vừa mở.
+///
+/// Có mục tiêu (Mốc 5): chữ chọn theo điểm của lộ trình (`score`, gồm cả chữ trong phạm vi mục tiêu
+/// chưa có trong từ đang học), số chữ theo `roadmap::daily_quota` (0 khi tạm bỏ chữ Hán); lộ trình
+/// chưa chốt thì chưa chọn.
 pub fn top_up_kanji(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Vec<i64>> {
-    // Có mục tiêu: số chữ theo lộ trình (0 khi tạm bỏ chữ Hán); không có: [`NEW_KANJI_PER_DAY`].
+    if let Some(g) = profile::goal::current_goal(conn)? {
+        if !roadmap::finalized(conn)? {
+            return Ok(Vec::new());
+        }
+        let quota = roadmap::daily_quota(conn, now, today)?;
+        let picked = picked_kind_on(conn, today, PICK_KANJI)?;
+        let room = usize::try_from(quota.kanji - picked).unwrap_or(0);
+        if room == 0 {
+            return Ok(Vec::new());
+        }
+        let ctx = score::Context::load(conn, &g)?;
+        return goal_pick_kanji(conn, &ctx, quota.kanji, picked, room, now, today);
+    }
     let limit = roadmap::daily_quota(conn, now, today)?.kanji;
     let room = limit - picked_kind_on(conn, today, PICK_KANJI)?;
     if room <= 0 {

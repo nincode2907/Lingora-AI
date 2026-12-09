@@ -960,6 +960,49 @@ pub fn leveled_items(conn: &Connection, lang: &str) -> Result<Vec<LeveledItem>> 
     Ok(out)
 }
 
+/// Chữ Hán có trong từ có cấp JLPT (từ và chữ còn trong dữ liệu gốc), dạng [`LeveledItem`] để bộ xếp
+/// lộ trình chấm chung với từ và mẫu. Dữ liệu gốc không có cấp JLPT cho chữ Hán nên `level` là cấp dễ
+/// nhất của các từ chứa chữ (N5 là 5); `sort_rank` là hạng tần suất KANJIDIC2; `is_common` là chữ có
+/// hạng tần suất (2.500 chữ hay gặp nhất trên báo). Theo cấp dễ trước, chữ hay gặp trước.
+pub fn kanji_scope(conn: &Connection, lang: &str) -> Result<Vec<LeveledItem>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT k.id, k.key, MAX(w.jlpt_level),
+                (SELECT f.value FROM item_field f WHERE f.item_id = k.id AND f.field = 'freq')
+         FROM link l
+         JOIN knowledge_item w ON w.id = l.from_id
+         JOIN knowledge_item k ON k.id = l.to_id
+         WHERE l.kind = 'kanji_in_word' AND w.lang = ?1 AND w.kind = 'word'
+           AND w.jlpt_level IS NOT NULL AND w.retired_at IS NULL
+           AND k.kind = 'kanji' AND k.retired_at IS NULL
+         GROUP BY k.id, k.key",
+    )?;
+    let rows = stmt.query_map([lang], |r| {
+        let freq: Option<i64> = r
+            .get::<_, Option<String>>(3)?
+            .and_then(|v| v.trim().parse().ok());
+        Ok(LeveledItem {
+            id: r.get(0)?,
+            kind: KIND_KANJI.to_string(),
+            key: r.get(1)?,
+            level: r.get(2)?,
+            is_common: freq.is_some(),
+            sort_rank: freq,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    out.sort_by(|a, b| {
+        b.level
+            .cmp(&a.level)
+            .then(a.sort_rank.is_none().cmp(&b.sort_rank.is_none()))
+            .then(a.sort_rank.cmp(&b.sort_rank))
+            .then(a.id.cmp(&b.id))
+    });
+    Ok(out)
+}
+
 /// Mục (từ hoặc mẫu) nối với một tài liệu của sếp, còn trong kho; kèm cấp JLPT và thứ tự.
 pub fn document_items(conn: &Connection) -> Result<Vec<LeveledItem>> {
     let mut stmt = conn.prepare_cached(

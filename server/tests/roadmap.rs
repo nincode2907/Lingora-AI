@@ -1,7 +1,9 @@
 //! Mốc 5 · Bộ xếp lộ trình: chưa có mục tiêu thì giữ luật cũ (H6); có mục tiêu thì chọn theo điểm kèm
 //! lý do; mẫu thiếu «cần biết trước» bị chặn; đổi mục tiêu thì bài kế tiếp và ngày dự kiến đổi, bản cũ
 //! còn kèm lý do, thành tựu không mất; «học thêm» tăng thẻ mới và tính lại ngày dự kiến; cảnh báo bỏ
-//! phần thi; lần rà hằng tuần chỉ là đề xuất chờ duyệt, kết quả sai khuôn không ghi gì.
+//! phần thi; lần rà hằng tuần chỉ là đề xuất chờ duyệt, kết quả sai khuôn không ghi gì; chữ Hán được
+//! chấm điểm và chọn theo mục tiêu (kể cả khi tạm bỏ từ vựng); đổi riêng số phút sau một tuần học thì
+//! nhịp, ngày dự kiến và bài kế tiếp đổi theo.
 
 mod common;
 
@@ -31,10 +33,11 @@ fn new_goal(kind: &str, target: Option<i64>, minutes: i64, skipped: &[&str]) -> 
     }
 }
 
+/// Đặt hoặc đổi mục tiêu; lần đầu thì chốt lộ trình ngay (như sau khảo sát và bài dò).
 fn set_goal(conn: &Connection, g: &goal::NewGoal, reason: &str, at: chrono::DateTime<chrono::Utc>) {
-    roadmap::change_goal(conn, g, reason, at, planner::local_day(at))
-        .unwrap()
-        .unwrap();
+    let day = planner::local_day(at);
+    roadmap::change_goal(conn, g, reason, at, day).unwrap().unwrap();
+    roadmap::finalize(conn, at, day).unwrap().unwrap();
 }
 
 #[test]
@@ -135,7 +138,7 @@ fn changing_the_goal_changes_next_items_and_eta_keeps_old_versions_and_achieveme
     assert_eq!(after.versions.len(), 2);
     let reasons: Vec<&str> = after.versions.iter().map(|v| v.reason.as_str()).collect();
     assert!(reasons.contains(&"Tập trung ngữ pháp trước"), "{reasons:?}");
-    assert!(reasons.iter().any(|r| r.contains("Khảo sát") || r.contains("Lập lộ trình")));
+    assert!(reasons.iter().any(|r| r.contains("Chốt lộ trình")), "{reasons:?}");
     assert_eq!(goal::goal_history(&conn).unwrap().len(), 2);
     assert!(achievement::count(&conn).unwrap() >= badges, "thành tựu không bao giờ mất");
     // Bản lộ trình chỉ thêm.
@@ -172,6 +175,88 @@ fn learn_more_adds_new_cards_today_and_recomputes_the_eta() {
     if before.pace.per_day <= roadmap::EXTRA_BATCH as f64 {
         assert!(after.eta.date < before.eta.date, "học thêm một lô phải kéo ngày dự kiến sớm hơn");
     }
+}
+
+#[test]
+fn kanji_are_scored_into_the_roadmap_even_when_vocabulary_is_skipped() {
+    let mut conn = db::open_in_memory().unwrap();
+    let s = common::seed(&conn);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 20, &[]), "Khảo sát đầu tiên", now);
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    assert!(r.quota.kanji > 0);
+    assert!(r.eta.remaining_kanji > 0);
+    assert!(
+        r.next_items.iter().any(|n| n.kind == content::KIND_KANJI),
+        "chữ Hán có trong bài kế tiếp"
+    );
+    planner::top_up_new_words(&mut conn, now, day).unwrap();
+    let kanji_picks: Vec<_> = planner::picks_on(&conn, day)
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.kind == planner::PICK_KANJI)
+        .collect();
+    assert!(!kanji_picks.is_empty());
+    for p in &kanji_picks {
+        let d = p.score.as_ref().expect("chữ chọn theo lộ trình có thành phần điểm");
+        assert!(d.has("scope") && d.has("common"), "{}", p.reason);
+        assert!(p.reason.contains("Chữ mới thứ"), "{}", p.reason);
+    }
+    assert_eq!(kanji_picks[0].item_id, s.k_hon, "chữ hay gặp nhất trước");
+
+    // Tạm bỏ từ vựng để tập trung chữ Hán: vẫn có chữ mới, chọn theo điểm.
+    let later = noon(1);
+    let day1 = planner::local_day(later);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 20, &[goal::SKILL_VOCABULARY]),
+        "Tập trung chữ Hán",
+        later,
+    );
+    let q = roadmap::daily_quota(&conn, later, day1).unwrap();
+    assert_eq!(q.words, 0);
+    assert!(q.kanji > 0);
+    let r = roadmap::roadmap(&conn, later, day1).unwrap().unwrap();
+    assert!(!r.next_items.is_empty());
+    assert!(r.next_items.iter().all(|n| n.kind == content::KIND_KANJI));
+    planner::top_up_new_words(&mut conn, later, day1).unwrap();
+    let picks: Vec<_> = planner::picks_on(&conn, day1)
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.kind == planner::PICK_KANJI)
+        .collect();
+    assert!(!picks.is_empty(), "tạm bỏ từ vựng vẫn có chữ Hán mới");
+    assert!(picks.iter().all(|p| p.score.is_some()));
+}
+
+#[test]
+fn changing_only_minutes_after_a_week_changes_pace_eta_and_next_items() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 300, 100);
+    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 30, &[]), "Khảo sát đầu tiên", noon(0));
+    for d in 0..=8 {
+        let at = noon(d);
+        planner::top_up_new_words(&mut conn, at, planner::local_day(at)).unwrap();
+    }
+    let now = noon(8);
+    let day = planner::local_day(now);
+    let before = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    assert_eq!(before.pace.basis, "observed");
+
+    // Chỉ giảm số phút (không đổi kỹ năng): nhịp theo ngân sách mới ngay.
+    let later = now + Duration::hours(1);
+    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 10, &[]), "Bớt thời gian", later);
+    let after = roadmap::roadmap(&conn, later, day).unwrap().unwrap();
+    assert_eq!(after.pace.basis, "planned");
+    assert!(after.quota.new_items() < before.quota.new_items());
+    assert!(after.pace.per_day < before.pace.per_day, "{:?} {:?}", before.pace, after.pace);
+    assert!(after.eta.date > before.eta.date, "{:?} {:?}", before.eta, after.eta);
+    let days = |r: &roadmap::Roadmap| -> Vec<_> {
+        r.next_items.iter().map(|n| (n.item_id, n.day)).collect()
+    };
+    assert_ne!(days(&before), days(&after), "ngày học dự kiến của bài kế tiếp đổi theo");
+    assert_eq!(after.versions[0].reason, "Bớt thời gian");
 }
 
 #[test]

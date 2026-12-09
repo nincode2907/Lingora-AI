@@ -1,6 +1,10 @@
 //! Route Mốc 5 phần mục tiêu và lộ trình: khảo sát mục tiêu, bài dò đầu vào, đánh dấu hàng loạt «đã
-//! biết», lộ trình, màn hình hôm nay, «học thêm», câu dò, đề xuất rà lộ trình hằng tuần.
+//! biết», chốt lộ trình, lộ trình, màn hình hôm nay, «học thêm», câu dò, đề xuất rà lộ trình hằng tuần.
 //! Không route nào gọi AI trực tiếp: việc AI chỉ được xếp để chạy ở nền.
+//!
+//! Luồng khảo sát: `POST /goal` (mục tiêu, chưa lập lộ trình) → bài dò → `POST /roadmap/finalize`
+//! (chốt lộ trình từ mục tiêu và kết quả bài dò). Chưa chốt thì `GET /goal` trả `survey_pending` để
+//! giao diện mở lại đúng bước khi tải lại trang.
 
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
@@ -9,7 +13,7 @@ use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{note_activity, today, with_db, ApiError, AppState, MAX_RESPONSE_MS};
+use super::{note_activity, queue_weekly_ai, today, with_db, ApiError, AppState, MAX_RESPONSE_MS};
 use crate::assessment::placement;
 use crate::content;
 use crate::planner::{self, probe, review, roadmap};
@@ -22,6 +26,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/placement/{id}/submit", post(placement_submit))
         .route("/profile/known-bulk", post(known_bulk))
         .route("/roadmap", get(get_roadmap))
+        .route("/roadmap/finalize", post(finalize_roadmap))
         .route("/today", get(get_today))
         .route("/plan/extra", post(plan_extra))
         .route("/probes/{id}/answer", post(probe_answer))
@@ -36,10 +41,13 @@ async fn get_goal(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
             .iter()
             .map(|(code, label)| json!({ "code": code, "label": label }))
             .collect();
+        let current = goal::current_goal(c)?;
+        let survey_pending = current.is_some() && !roadmap::finalized(c)?;
         Ok(json!({
-            "goal": goal::current_goal(c)?,
+            "goal": current,
             "history": goal::goal_history(c)?,
             "skills": skills,
+            "survey_pending": survey_pending,
             "placement_done": placement::any_finished(c)?,
             "min_minutes": goal::MIN_MINUTES,
             "max_minutes": goal::MAX_MINUTES,
@@ -58,8 +66,9 @@ struct GoalBody {
     reason: Option<String>,
 }
 
-/// Đặt hoặc đổi mục tiêu: thêm phiên bản mục tiêu, tính lại số thẻ mới của hôm nay, lưu bản lộ
-/// trình mới kèm lý do. Dữ liệu học và thành tựu giữ nguyên.
+/// Đặt hoặc đổi mục tiêu: thêm phiên bản mục tiêu, tính lại số thẻ mới của hôm nay. Lộ trình đã chốt
+/// thì lưu bản lộ trình mới kèm lý do (bắt buộc); khảo sát còn dở thì chưa lập lộ trình (chốt sau bài
+/// dò). Dữ liệu học và thành tựu giữ nguyên.
 async fn set_goal(
     State(s): State<AppState>,
     Json(body): Json<GoalBody>,
@@ -67,7 +76,8 @@ async fn set_goal(
     let now = Utc::now();
     let day = today();
     with_db(&s, move |c| {
-        let first = goal::current_goal(c)?.is_none();
+        // Khảo sát lần đầu (kể cả làm lại khi khảo sát còn dở): lý do không bắt buộc.
+        let first = goal::current_goal(c)?.is_none() || !roadmap::finalized(c)?;
         let reason = match body.reason.as_deref().map(str::trim) {
             Some(r) if !r.is_empty() => r.to_string(),
             _ if first => "Khảo sát đầu tiên".to_string(),
@@ -196,17 +206,41 @@ async fn known_bulk(
     .map(Json)
 }
 
+/// Chốt lộ trình sau khảo sát và bài dò (bài dò có thể bỏ trống khi kho chưa đủ câu). Gọi lại khi đã
+/// chốt thì giữ nguyên.
+async fn finalize_roadmap(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    let day = today();
+    with_db(&s, move |c| {
+        let tx = c.transaction()?;
+        let Some(version) = roadmap::finalize(&tx, now, day)? else {
+            return Err(ApiError::Conflict {
+                code: "no_goal",
+                message: "Chưa có mục tiêu: làm khảo sát trước.".into(),
+            });
+        };
+        tx.commit()?;
+        Ok(json!({ "version_id": version }))
+    })
+    .await
+    .map(Json)
+}
+
 async fn get_roadmap(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
     let now = Utc::now();
     let day = today();
     let (out, queued) = with_db(&s, move |c| {
         let tx = c.transaction()?;
         let r = roadmap::roadmap(&tx, now, day)?;
-        // Lần rà hằng tuần: chỉ xếp việc để chạy ở nền, kết quả chờ sếp duyệt.
-        let queued = review::maybe_enqueue(&tx, now, day)?;
+        let survey_pending = goal::current_goal(&tx)?.is_some() && !roadmap::finalized(&tx)?;
         let reviews = review::list(&tx)?;
         tx.commit()?;
-        Ok((json!({ "roadmap": r, "reviews": reviews }), queued))
+        // Lần rà hằng tuần: chỉ xếp việc để chạy ở nền, kết quả chờ sếp duyệt.
+        let queued = queue_weekly_ai(c, now, day);
+        Ok((
+            json!({ "roadmap": r, "reviews": reviews, "survey_pending": survey_pending }),
+            queued,
+        ))
     })
     .await?;
     if queued {
@@ -218,9 +252,15 @@ async fn get_roadmap(State(s): State<AppState>) -> Result<Json<Value>, ApiError>
 async fn get_today(State(s): State<AppState>) -> Result<Json<planner::today::Today>, ApiError> {
     let now = Utc::now();
     let day = today();
-    with_db(&s, move |c| Ok(planner::today::today(c, now, day)?))
-        .await
-        .map(Json)
+    let (out, queued) = with_db(&s, move |c| {
+        let t = planner::today::today(c, now, day)?;
+        Ok((t, queue_weekly_ai(c, now, day)))
+    })
+    .await?;
+    if queued {
+        s.ai.wake();
+    }
+    Ok(Json(out))
 }
 
 /// «Học thêm»: thêm một lô thẻ mới cho hôm nay (sau khi đã đạt mục tiêu ngày, hoặc bất cứ lúc nào).

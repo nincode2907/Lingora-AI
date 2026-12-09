@@ -329,3 +329,20 @@ test('«tính là đúng» không áp dụng cho câu đúng', async () => {
   await s.countCorrect(false);
   assert.equal(called, 0);
 });
+
+test('tổng kết lượt ôn: số phút tính từ thời gian trả lời, mỗi câu tối đa 60 giây', async () => {
+  const c = clock();
+  const api = fakeApi({ queues: [{ cards: [card(1, 10), card(2, 20)], next_due: null }, { cards: [], next_due: null }] });
+  const s = new ReviewSession({ api, now: c.now, perf: c.perf });
+  await s.load();
+  assert.equal(s.minutesStudied, 0);
+  c.tick(3000);
+  s.flip();
+  await s.grade('good');
+  c.tick(10 * 60000);
+  s.flip();
+  await s.grade('good');
+  assert.equal(s.countedMs, 63000);
+  assert.equal(s.minutesStudied, 2);
+  assert.equal(s.current, null);
+});

@@ -7,7 +7,7 @@ use axum::{Json, Router};
 use chrono::Utc;
 use serde_json::{json, Value};
 
-use super::{today, with_db, ApiError, AppState};
+use super::{queue_weekly_ai, today, with_db, ApiError, AppState};
 use crate::motivation::{achievement, evidence, progress, rhythm};
 
 pub(super) fn routes() -> Router<AppState> {
@@ -35,7 +35,7 @@ async fn get_evidence(State(s): State<AppState>) -> Result<Json<evidence::Eviden
     let now = Utc::now();
     let day = today();
     let (out, queued) = with_db(&s, move |c| {
-        let queued = evidence::maybe_enqueue(c, now, day)?;
+        let queued = queue_weekly_ai(c, now, day);
         Ok((evidence::latest(c, day)?, queued))
     })
     .await?;

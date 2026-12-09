@@ -100,6 +100,7 @@ export const api = {
   placementSubmit: (id, answers) => request('POST', `/placement/${id}/submit`, { answers }),
   knownBulk: (level, kinds = []) => request('POST', '/profile/known-bulk', { level, kinds }),
   roadmap: () => request('GET', '/roadmap'),
+  finalizeRoadmap: () => request('POST', '/roadmap/finalize'),
   today: () => request('GET', '/today'),
   planExtra: () => request('POST', '/plan/extra'),
   probeAnswer: (id, body) => request('POST', `/probes/${id}/answer`, body),

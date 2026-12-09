@@ -210,6 +210,23 @@ fn note_activity(c: &Connection, now: chrono::DateTime<Utc>, day: NaiveDate) {
     }
 }
 
+/// Việc AI hằng tuần (rà lộ trình, bằng chứng tiến bộ của tuần vừa xong): xếp vào hàng đợi nền từ
+/// luồng học (Hôm nay, Ôn tập, 5 phút) và từ màn Lộ trình, Tiến bộ; mỗi tuần một lần. Không gọi AI ở
+/// đây. Lỗi chỉ ghi log để không chặn việc học. Trả `true` khi vừa xếp việc (người gọi đánh thức
+/// hàng đợi AI).
+fn queue_weekly_ai(c: &Connection, now: chrono::DateTime<Utc>, day: NaiveDate) -> bool {
+    let mut queued = false;
+    match planner::review::maybe_enqueue(c, now, day) {
+        Ok(q) => queued |= q,
+        Err(e) => tracing::warn!("không xếp được việc rà lộ trình: {e:#}"),
+    }
+    match motivation::evidence::maybe_enqueue(c, now, day) {
+        Ok(q) => queued |= q,
+        Err(e) => tracing::warn!("không xếp được việc bằng chứng tiến bộ: {e:#}"),
+    }
+    queued
+}
+
 // ---------------------------------------------------------------------------------------------
 // Handler
 
@@ -307,7 +324,7 @@ struct QueueResponse {
 async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, ApiError> {
     let now = Utc::now();
     let day = today();
-    with_db(&s, move |c| {
+    let (out, queued) = with_db(&s, move |c| {
         let q = planner::review_queue(c, now, day, QUEUE_LIMIT)?;
         let mut cards = Vec::with_capacity(q.cards.len());
         for card in q.cards {
@@ -315,16 +332,23 @@ async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, 
                 cards.push(qc);
             }
         }
-        Ok(QueueResponse {
-            cards,
-            next_due: q.next_due.map(db::ts),
-            new_today: q.new_today,
-            new_limit: q.new_limit,
-            probes: q.probes,
-        })
+        let queued = queue_weekly_ai(c, now, day);
+        Ok((
+            QueueResponse {
+                cards,
+                next_due: q.next_due.map(db::ts),
+                new_today: q.new_today,
+                new_limit: q.new_limit,
+                probes: q.probes,
+            },
+            queued,
+        ))
     })
-    .await
-    .map(Json)
+    .await?;
+    if queued {
+        s.ai.wake();
+    }
+    Ok(Json(out))
 }
 
 #[derive(Deserialize)]
@@ -1102,7 +1126,7 @@ struct QuickStart {
 async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiError> {
     let now = Utc::now();
     let day = today();
-    with_db(&s, move |c| {
+    let (out, queued) = with_db(&s, move |c| {
         let pack = planner::quick::build_pack(c, now, day)?;
         let mut cards = Vec::with_capacity(pack.cards.len());
         for card in pack.cards {
@@ -1112,17 +1136,24 @@ async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiE
         }
         let plan: Vec<i64> = cards.iter().map(|q| q.card_id).collect();
         let session_id = motivation::start_session(c, pack.target, &plan, now, day)?;
-        Ok(QuickStart {
-            session_id,
-            target: pack.target,
-            ms_per_card: pack.ms_per_card,
-            new_item: pack.new_item,
-            cards,
-            probe: pack.probe,
-        })
+        let queued = queue_weekly_ai(c, now, day);
+        Ok((
+            QuickStart {
+                session_id,
+                target: pack.target,
+                ms_per_card: pack.ms_per_card,
+                new_item: pack.new_item,
+                cards,
+                probe: pack.probe,
+            },
+            queued,
+        ))
     })
-    .await
-    .map(Json)
+    .await?;
+    if queued {
+        s.ai.wake();
+    }
+    Ok(Json(out))
 }
 
 async fn quick_summary(

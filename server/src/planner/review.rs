@@ -23,19 +23,17 @@ pub fn week_start(day: NaiveDate) -> NaiveDate {
 }
 
 /// Xếp việc rà cho tuần vừa qua (tuần trước của tuần chứa `today`) nếu: đã có mục tiêu từ ít nhất
-/// [`REVIEW_AFTER_DAYS`] ngày, và tuần đó chưa có việc rà. Chỉ xếp việc, không gọi AI. Trả `true`
-/// khi vừa xếp.
+/// [`REVIEW_AFTER_DAYS`] ngày, lộ trình đã chốt, và tuần đó chưa có việc rà. Chỉ xếp việc, không gọi
+/// AI. Gọi từ luồng học (Hôm nay, Ôn tập, 5 phút) và màn Lộ trình, nên tuần nào sếp có học ở tuần kế
+/// tiếp đều được rà. Trả `true` khi vừa xếp.
 pub fn maybe_enqueue(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<bool> {
     let Some(g) = goal::current_goal(conn)? else {
         return Ok(false);
     };
-    let history = goal::goal_history(conn)?;
-    let first = history
-        .last()
-        .and_then(|f| db::parse_ts(&f.created_at).ok())
+    let first = goal::first_goal_at(conn)?
         .map(super::local_day)
         .unwrap_or(today);
-    if (today - first).num_days() < REVIEW_AFTER_DAYS {
+    if (today - first).num_days() < REVIEW_AFTER_DAYS || !roadmap::finalized(conn)? {
         return Ok(false);
     }
     let week = week_start(today) - Duration::days(7);
@@ -218,7 +216,7 @@ pub fn decide(
     );
     let reason: String = reason.chars().take(goal::MAX_REASON_CHARS).collect();
     match roadmap::change_goal(conn, &next, &reason, now, today)? {
-        Ok(v) => Ok(Ok(Some(v))),
+        Ok(v) => Ok(Ok(v)),
         Err(_) => Ok(Err(DecideError::NoGoal)),
     }
 }

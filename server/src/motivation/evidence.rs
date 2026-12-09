@@ -48,7 +48,9 @@ fn week_items(conn: &Connection, week: NaiveDate) -> Result<Vec<schema::ReadingI
     Ok(out)
 }
 
-/// Xếp việc soạn bằng chứng cho tuần vừa xong (nếu chưa xếp và đủ mục). Trả `true` khi vừa xếp.
+/// Xếp việc soạn bằng chứng cho tuần vừa xong (nếu chưa xếp và đủ mục). Gọi từ luồng học (Hôm nay,
+/// Ôn tập, 5 phút) và màn Tiến bộ, nên tuần nào sếp có học ở tuần kế tiếp đều được xếp. Trả `true`
+/// khi vừa xếp.
 pub fn maybe_enqueue(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<bool> {
     let week = progress::monday(today) - Duration::days(7);
     let key = evidence_key(week);

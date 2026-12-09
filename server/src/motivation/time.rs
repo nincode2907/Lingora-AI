@@ -1,11 +1,11 @@
 //! Thời gian học theo ngày (Mốc 5): cộng `response_ms` của mọi lượt trả lời (thẻ ôn, câu dò, câu bài
 //! đọc, câu bài dò đầu vào), mỗi câu tính tối đa 60 giây như tổng kết buổi 5 phút. Ngày theo giờ địa
-//! phương.
+//! phương. Thời gian từng ngày và tổng tích luỹ dùng chung một nguồn ([`ms_by_day`]).
 
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use chrono::{Duration, NaiveDate};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rusqlite::Connection;
 
 use crate::assessment::{placement, reading};
@@ -16,27 +16,17 @@ fn counted(ms: i64) -> i64 {
     ms.clamp(0, MAX_COUNTED_MS)
 }
 
-/// Số giây học của từng ngày trong khoảng [from, to] (ngày không học thì 0).
-pub fn seconds_by_day(
+/// Mili giây học (đã giới hạn mỗi câu) theo ngày địa phương, của mọi lượt trả lời có
+/// `start <= lúc trả lời < end`. Ngày không học thì không có trong bảng.
+fn ms_by_day(
     conn: &Connection,
-    from: NaiveDate,
-    to: NaiveDate,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
 ) -> Result<BTreeMap<NaiveDate, i64>> {
     let mut ms: BTreeMap<NaiveDate, i64> = BTreeMap::new();
-    let mut d = from;
-    while d <= to {
-        ms.insert(d, 0);
-        d += Duration::days(1);
-    }
-    if from > to {
-        return Ok(ms);
-    }
-    let start = planner::day_start_utc(from);
-    let end = planner::day_start_utc(to + Duration::days(1));
-    let mut add = |at, v: i64| {
-        let day = planner::local_day(at);
-        if let Some(slot) = ms.get_mut(&day) {
-            *slot += counted(v);
+    let mut add = |at: DateTime<Utc>, v: i64| {
+        if at >= start && at < end {
+            *ms.entry(planner::local_day(at)).or_default() += counted(v);
         }
     };
     for a in memory::answers_between(conn, start, end)? {
@@ -46,16 +36,52 @@ pub fn seconds_by_day(
         add(at, v);
     }
     for (at, v, _) in probe::answer_times(conn, start)? {
-        if at < end {
-            add(at, v);
-        }
+        add(at, v);
     }
     for (at, v) in placement::answer_times(conn, start)? {
-        if at < end {
-            add(at, v);
+        add(at, v);
+    }
+    Ok(ms)
+}
+
+fn seconds_of_ms(ms: i64) -> i64 {
+    (ms + 999) / 1000
+}
+
+/// Số giây học của từng ngày trong khoảng [from, to] (ngày không học thì 0).
+pub fn seconds_by_day(
+    conn: &Connection,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<BTreeMap<NaiveDate, i64>> {
+    let mut out: BTreeMap<NaiveDate, i64> = BTreeMap::new();
+    let mut d = from;
+    while d <= to {
+        out.insert(d, 0);
+        d += Duration::days(1);
+    }
+    if from > to {
+        return Ok(out);
+    }
+    let start = planner::day_start_utc(from);
+    let end = planner::day_start_utc(to + Duration::days(1));
+    for (day, ms) in ms_by_day(conn, start, end)? {
+        if let Some(slot) = out.get_mut(&day) {
+            *slot = seconds_of_ms(ms);
         }
     }
-    Ok(ms.into_iter().map(|(d, v)| (d, (v + 999) / 1000)).collect())
+    Ok(out)
+}
+
+/// Tổng số giây học tích luỹ tới hết ngày `today`: tổng số giây của từng ngày (cùng cách tính với
+/// [`seconds_by_day`], gồm cả bài đọc, câu dò và bài dò).
+pub fn total_seconds(conn: &Connection, today: NaiveDate) -> Result<i64> {
+    let end = planner::day_start_utc(today + Duration::days(1));
+    // `DateTime::<Utc>::default()` là 01/01/1970: lấy mọi lượt.
+    Ok(ms_by_day(conn, DateTime::<Utc>::default(), end)?
+        .values()
+        .map(|ms| seconds_of_ms(*ms))
+        .sum())
 }
 
 /// Số giây học trong một ngày.
