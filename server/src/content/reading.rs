@@ -130,15 +130,6 @@ pub fn passage_ids(conn: &Connection) -> Result<Vec<i64>> {
     Ok(out)
 }
 
-/// Số bài theo nguồn.
-pub fn count_by_source(conn: &Connection, source: &str) -> Result<i64> {
-    Ok(conn.query_row(
-        "SELECT COUNT(*) FROM reading_passage WHERE source = ?1",
-        [source],
-        |r| r.get(0),
-    )?)
-}
-
 /// Nguồn của bài mới nhất.
 pub fn last_source(conn: &Connection) -> Result<Option<String>> {
     Ok(conn

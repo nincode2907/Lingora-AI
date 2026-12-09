@@ -43,10 +43,6 @@ pub const STATUS_NOT_FOUND: &str = "not_found";
 pub const STATUS_LISTED: &str = "listed";
 pub const STATUS_UNLISTED: &str = "unlisted";
 
-pub fn is_source_kind(s: &str) -> bool {
-    matches!(s, SOURCE_PASTE | SOURCE_TEXT | SOURCE_PDF)
-}
-
 // ---------------------------------------------------------------------------------------------
 // Chuẩn hoá và cắt đoạn
 

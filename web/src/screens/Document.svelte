@@ -4,13 +4,14 @@
    *   - Khớp từ điển: thêm được.
    *   - Cách đọc khác từ điển: thêm theo dạng từ điển (sếp xem lại cách đọc trước khi chọn).
    *   - Không có trong từ điển: chỉ hiện, không thêm được.
-   *   - Đã có trong kho (đang học, đã biết, đã bỏ): chọn thì chỉ nối với tài liệu, không đổi lịch ôn.
+   *   - Đã có trong kho (kể cả từ chưa học): chọn thì chỉ nối với tài liệu, không đổi lịch ôn.
    * Mẫu ngữ pháp chỉ thêm được khi có trong danh sách mẫu của kho.
    */
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
   import { href } from '../router.js';
+  import SourceDocs from '../components/SourceDocs.svelte';
 
   let { id } = $props();
 
@@ -20,7 +21,10 @@
   let busy = $state(false);
   let selected = $state(new Set());
   let showBody = $state(false);
-  let initialized = false;
+  let opened = $state(new Set());
+  // Ứng viên đã hiện ít nhất một lần: chỉ ứng viên mới xuất hiện mới được chọn theo mặc định,
+  // lựa chọn sếp đã thao tác giữ nguyên khi danh sách cập nhật.
+  const seen = new Set();
 
   const GROUPS = [
     { key: 'match', title: 'Khớp từ điển', note: 'Từ có trong JMdict đúng chữ viết và cách đọc.', defaultOn: true },
@@ -30,7 +34,7 @@
       note: 'Chữ viết có trong JMdict nhưng cách đọc AI đưa ra khác; nếu chọn, app thêm theo cách đọc của từ điển.',
       defaultOn: false,
     },
-    { key: 'in_store', title: 'Đã có trong kho', note: 'Sếp đã học, đã biết hoặc đã bỏ; chọn thì chỉ ghi nguồn tài liệu, lịch ôn giữ nguyên.', defaultOn: true },
+    { key: 'in_store', title: 'Đã có trong kho', note: 'Từ đã có trong kho (kể cả từ chưa học); chọn thì chỉ ghi nguồn tài liệu, lịch ôn giữ nguyên.', defaultOn: true },
     { key: 'grammar', title: 'Mẫu ngữ pháp', note: 'Mẫu có trong danh sách mẫu của kho.', defaultOn: true },
     { key: 'not_found', title: 'Không có trong từ điển', note: 'Không thêm được vào kho (chưa đối chiếu được với JMdict).', defaultOn: false },
     { key: 'grammar_unlisted', title: 'Mẫu ngoài danh sách', note: 'Chỉ để sếp biết; chưa thêm được vào kho.', defaultOn: false },
@@ -50,11 +54,11 @@
   async function load() {
     try {
       page = await api.document(id);
-      if (!initialized && page.progress.pending === 0) {
-        initialized = true;
-        const on = new Set(GROUPS.filter((g) => g.defaultOn).map((g) => g.key));
-        selected = new Set(page.candidates.filter((c) => selectable(c) && on.has(c.group)).map((c) => c.id));
-      }
+      const on = new Set(GROUPS.filter((g) => g.defaultOn).map((g) => g.key));
+      const fresh = page.candidates.filter((c) => !seen.has(c.id));
+      for (const c of fresh) seen.add(c.id);
+      const add = fresh.filter((c) => selectable(c) && on.has(c.group)).map((c) => c.id);
+      if (add.length) selected = new Set([...selected, ...add]);
     } catch (e) {
       error = e.message;
     }
@@ -114,6 +118,18 @@
     } catch (e) {
       error = e.message;
     }
+  }
+
+  function toggleOpen(cid) {
+    const next = new Set(opened);
+    if (next.has(cid)) next.delete(cid);
+    else next.add(cid);
+    opened = next;
+  }
+
+  /** Từ đã có trong kho và đã có ví dụ hoặc nguồn để xem (chưa có trang riêng cho từ). */
+  function hasDetails(c) {
+    return c.kind !== 'grammar' && (c.accepted_item_id ?? c.item_id) && (c.examples?.length || c.documents?.length);
   }
 
   function link(c) {
@@ -216,6 +232,25 @@
                 {#if link(c)}<a class="small" href={link(c)}>Mở trang mẫu</a>{/if}
               </span>
             </label>
+            {#if hasDetails(c)}
+              <button class="linkish small" type="button" onclick={() => toggleOpen(c.id)}>
+                {opened.has(c.id) ? 'Ẩn ví dụ và nguồn' : 'Xem ví dụ và nguồn'}
+              </button>
+              {#if opened.has(c.id)}
+                <div class="details">
+                  <SourceDocs documents={c.documents ?? []} />
+                  {#each c.examples ?? [] as ex (ex.id)}
+                    <div class="example">
+                      <div class="ja">{ex.text}</div>
+                      {#if ex.reading}<div class="ja muted small">{ex.reading}</div>{/if}
+                      {#if ex.translation_vi}<div class="small">{ex.translation_vi}</div>{/if}
+                    </div>
+                  {:else}
+                    <p class="muted small">Chưa có câu ví dụ; {brand.features.coach} soạn ở nền.</p>
+                  {/each}
+                </div>
+              {/if}
+            {/if}
           </li>
         {/each}
       </ul>
@@ -315,5 +350,11 @@
   }
   .ai.off {
     color: var(--muted);
+  }
+  .details {
+    margin: 6px 0 0 32px;
+  }
+  .example {
+    margin-top: 6px;
   }
 </style>

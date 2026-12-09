@@ -824,7 +824,8 @@ pub const MIN_DOC_EXERCISES: usize = 2;
 pub const MAX_DOC_EXERCISES: usize = 4;
 pub const MAX_READING_TITLE_CHARS: usize = 60;
 pub const MAX_READING_TRANSLATION_CHARS: usize = 1500;
-/// Đoạn văn viết từ mục đã học phải chứa ít nhất chừng này mục (hoặc mọi mục nếu gửi ít hơn).
+/// Cần ít nhất chừng này mục đang học mới soạn bài «từ mục đã học»; đoạn văn phải dùng đủ mọi mục
+/// đã gửi.
 pub const READING_MIN_ITEMS: usize = 3;
 
 /// Đầu vào rút từ một đoạn tài liệu.
@@ -1162,8 +1163,9 @@ pub struct ReadingResult {
     pub item_ids: Vec<i64>,
 }
 
-/// Mục có mặt trong đoạn văn: chữ viết, cách đọc (từ 2 ký tự), hoặc phần gốc của từ có đuôi kana
-/// (休む → 休, chỉ khi phần gốc có chữ Hán), mẫu thì phần lõi bỏ «〜».
+/// Mục có mặt trong đoạn văn: chữ viết, cách đọc (từ 2 ký tự), hoặc dạng chia của từ có đuôi kana:
+/// phần gốc bỏ kana cuối (bỏ «する» với động từ する; 食べる → 食べ, 休む → 休, 勉強する → 勉強) có chữ
+/// Hán và đứng ngay trước một chữ hiragana (休みます; không tính 休日, 食事). Mẫu thì phần lõi bỏ «〜».
 pub fn item_appears(passage: &str, item: &ReadingItem) -> bool {
     if item.kind == crate::content::KIND_GRAMMAR {
         let core = crate::content::grammar::core_of(&item.text);
@@ -1175,15 +1177,23 @@ pub fn item_appears(passage: &str, item: &ReadingItem) -> bool {
     if chars(&item.reading) >= 2 && passage.contains(&item.reading) {
         return true;
     }
-    let stem: String = item
-        .text
-        .trim_end_matches(|c: char| ('\u{3041}'..='\u{3096}').contains(&c))
-        .to_string();
-    stem != item.text && stem.chars().any(is_kanji) && passage.contains(&stem)
+    let is_hiragana = |c: char| ('\u{3041}'..='\u{3096}').contains(&c);
+    let stem = match item.text.strip_suffix("する") {
+        Some(stem) => stem,
+        None => match item.text.chars().last() {
+            Some(last) if is_hiragana(last) => &item.text[..item.text.len() - last.len_utf8()],
+            _ => return false,
+        },
+    };
+    !stem.is_empty()
+        && stem.chars().any(is_kanji)
+        && passage
+            .match_indices(stem)
+            .any(|(i, _)| passage[i + stem.len()..].chars().next().is_some_and(is_hiragana))
 }
 
 /// Kiểm kết quả `reading_passage` v1: 2–3 câu dạng `choice` đúng khuôn, câu hỏi không trùng; bài
-/// `learned` có đoạn văn 150–400 ký tự chứa đủ số mục đã gửi; bài `document` không được trả đoạn văn
+/// `learned` có đoạn văn 150–400 ký tự chứa đủ mọi mục đã gửi; bài `document` không được trả đoạn văn
 /// (app giữ nguyên đoạn trích).
 pub fn validate_reading(input: &ReadingInput, value: Value) -> Result<ReadingResult, String> {
     use crate::content::reading::{
@@ -1214,21 +1224,21 @@ pub fn validate_reading(input: &ReadingInput, value: Value) -> Result<ReadingRes
                     "đoạn văn cần {MIN_PASSAGE_CHARS}–{MAX_PASSAGE_CHARS} ký tự, có {n}"
                 ));
             }
-            let present: Vec<i64> = input
+            let missing: Vec<&str> = input
                 .items
                 .iter()
-                .filter(|it| item_appears(&passage, it))
-                .map(|it| it.id)
+                .filter(|it| !item_appears(&passage, it))
+                .map(|it| it.text.as_str())
                 .collect();
-            let need = READING_MIN_ITEMS.min(input.items.len());
-            if present.len() < need {
+            if !missing.is_empty() {
                 return Err(format!(
-                    "đoạn văn chỉ có {} trong {} mục đã gửi, cần ít nhất {need}",
-                    present.len(),
-                    input.items.len()
+                    "đoạn văn thiếu {} trong {} mục đã gửi: {}",
+                    missing.len(),
+                    input.items.len(),
+                    missing.join("、")
                 ));
             }
-            (passage, present)
+            (passage, input.items.iter().map(|it| it.id).collect())
         }
         SOURCE_DOCUMENT => {
             if raw.passage.is_some() {
@@ -1438,5 +1448,66 @@ mod tests {
         assert!(parse_json_object("```json\n{\"a\":1}\n```").is_ok());
         assert!(parse_json_object("Đây là kết quả: {\"a\":1}").is_err());
         assert!(parse_json_object("[1,2]").is_err());
+    }
+
+    fn reading_item(id: i64, text: &str, reading: &str) -> ReadingItem {
+        ReadingItem {
+            id,
+            kind: crate::content::KIND_WORD.into(),
+            text: text.into(),
+            reading: reading.into(),
+            meaning: String::new(),
+        }
+    }
+
+    #[test]
+    fn reading_item_appears_by_conjugation_not_by_shared_kanji() {
+        let taberu = reading_item(1, "食べる", "たべる");
+        assert!(item_appears("毎日ご飯を食べます。", &taberu));
+        assert!(!item_appears("食事の時間です。", &taberu), "chỉ trùng chữ Hán 食");
+        let yasumu = reading_item(2, "休む", "やすむ");
+        assert!(item_appears("今日は休みます。", &yasumu));
+        assert!(!item_appears("休日です。", &yasumu));
+        let benkyou = reading_item(3, "勉強する", "べんきょうする");
+        assert!(item_appears("図書館で勉強しました。", &benkyou));
+    }
+
+    #[test]
+    fn learned_reading_must_use_every_item_sent() {
+        let items = vec![
+            reading_item(1, "学生", "がくせい"),
+            reading_item(2, "先生", "せんせい"),
+            reading_item(3, "本", "ほん"),
+            reading_item(4, "食べる", "たべる"),
+            reading_item(5, "休む", "やすむ"),
+        ];
+        let input = ReadingInput {
+            mode: crate::content::reading::SOURCE_LEARNED.into(),
+            level: Some(5),
+            items,
+            document_id: None,
+            excerpt: None,
+        };
+        let reply = |passage: &str| {
+            json!({
+                "title": "学生と先生",
+                "passage": passage,
+                "translation_vi": "Học sinh và thầy giáo.",
+                "questions": [
+                    {"type": "choice", "stem": "学生は何をしますか。", "hint_vi": "Học sinh làm gì?",
+                     "correct": "本を読みます", "distractors": ["寝ます", "走ります", "泳ぎます"]},
+                    {"type": "choice", "stem": "先生はどこにいますか。", "hint_vi": "Thầy ở đâu?",
+                     "correct": "学校", "distractors": ["家", "駅", "店"]}
+                ]
+            })
+        };
+        // Chỉ dùng 3/5 mục, và 食事 / 休日 chỉ trùng chữ Hán với 食べる / 休む: bị loại.
+        let partial = "学生と先生は本を読みます。食事のあとは休日です。".repeat(8);
+        let err = validate_reading(&input, reply(&partial)).unwrap_err();
+        assert!(err.contains("thiếu 2 trong 5") && err.contains("食べる") && err.contains("休む"), "{err}");
+        // Dùng đủ cả năm mục (có chia động từ): nhận, ghi đủ năm id.
+        let full = "学生と先生は本を読みます。ご飯を食べて、休みます。".repeat(7);
+        let ok = validate_reading(&input, reply(&full)).unwrap();
+        assert_eq!(ok.item_ids, vec![1, 2, 3, 4, 5]);
     }
 }

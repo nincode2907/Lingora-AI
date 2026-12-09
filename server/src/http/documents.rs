@@ -102,7 +102,8 @@ struct CreatedView {
     queued: usize,
 }
 
-/// Lưu tài liệu và xếp việc rút từ cho từng đoạn (đã có việc thì không xếp lại).
+/// Lưu tài liệu, xếp việc rút từ cho từng đoạn (đã có việc thì không xếp lại) và xếp sẵn việc soạn
+/// bài đọc nếu chưa có bài chờ (để lần đầu mở «Đọc hiểu» đã có bài).
 fn save_document(
     c: &mut Connection,
     doc: &document::NewDocument<'_>,
@@ -111,6 +112,7 @@ fn save_document(
     let tx = c.transaction()?;
     let created = document::create(&tx, doc, &db::ts(now))?.map_err(new_doc_error)?;
     let queued = ai::enqueue_document(&tx, created.id, now)?;
+    plan_doc::ensure_reading_ready(&tx, now)?;
     tx.commit()?;
     Ok(CreatedView {
         id: created.id,
@@ -289,6 +291,18 @@ struct CandidateView {
     accepted_item_id: Option<i64>,
     /// Một câu của tài liệu có chứa chữ này.
     context: Option<String>,
+    /// Từ đã có trong kho: câu ví dụ đã lưu và tài liệu nguồn, để xem ngay trên trang tài liệu
+    /// (chưa có trang riêng cho từ).
+    examples: Vec<ExampleBrief>,
+    documents: Vec<DocumentRef>,
+}
+
+#[derive(Serialize)]
+struct ExampleBrief {
+    id: i64,
+    text: String,
+    reading: Option<String>,
+    translation_vi: Option<String>,
 }
 
 fn candidate_view(
@@ -297,15 +311,15 @@ fn candidate_view(
     contexts: &mut HashMap<i64, Vec<String>>,
 ) -> anyhow::Result<CandidateView> {
     let item_id = document::target_item(c, &row)?;
-    let mut item_state = None;
-    let mut retired = false;
-    if let Some(id) = item_id {
-        item_state = profile::state_of(c, id)?.map(|s| s.as_str());
-        retired = content::is_retired(c, id)?;
-    }
+    let item_state = match item_id {
+        Some(id) => profile::state_of(c, id)?.map(|s| s.as_str()),
+        None => None,
+    };
     let mut meanings = Vec::new();
     let mut pattern = None;
     let mut level = None;
+    let mut examples = Vec::new();
+    let mut documents = Vec::new();
     if row.kind == document::CANDIDATE_GRAMMAR {
         if let Some(g) = row.grammar_id.map(|id| content::grammar::brief(c, id)).transpose()?.flatten() {
             meanings = g
@@ -319,6 +333,17 @@ fn candidate_view(
     } else if let Some(w) = item_id.map(|id| content::word_view(c, id)).transpose()?.flatten() {
         meanings = w.display_meanings().to_vec();
         level = w.jlpt_level;
+        examples = w
+            .examples
+            .into_iter()
+            .map(|e| ExampleBrief {
+                id: e.id,
+                text: e.text,
+                reading: e.reading,
+                translation_vi: e.translation_vi.map(|t| t.value),
+            })
+            .collect();
+        documents = w.documents;
     } else if let (Some(w), Some(r), Some(seq)) = (&row.dict_written, &row.dict_reading, &row.dict_seq) {
         if let Some(f) = dictionary::form(c, w, r, seq)? {
             meanings = f.meanings_en;
@@ -331,7 +356,7 @@ fn candidate_view(
         } else {
             GROUP_GRAMMAR_UNLISTED
         }
-    } else if addable && (item_state.is_some() || retired) {
+    } else if addable && item_id.is_some() {
         GROUP_IN_STORE
     } else {
         match row.dict_status.as_str() {
@@ -367,6 +392,8 @@ fn candidate_view(
         addable,
         accepted_item_id: row.accepted_item_id,
         context,
+        examples,
+        documents,
     })
 }
 

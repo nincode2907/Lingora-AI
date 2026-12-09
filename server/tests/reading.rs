@@ -48,9 +48,9 @@ fn add_document(conn: &Connection, text: &str) -> i64 {
 fn questions() -> Value {
     json!([
         {"type": "choice", "stem": "学生は毎日何をしますか。", "hint_vi": "Học sinh làm gì mỗi ngày?",
-         "correct": "本を読みます", "distractors": ["寝ます", "走ります"]},
+         "correct": "本を読みます", "distractors": ["寝ます", "走ります", "食べます"]},
         {"type": "choice", "stem": "この文はいくつありますか。", "hint_vi": "Có bao nhiêu câu?",
-         "correct": "たくさん", "distractors": ["ひとつ", "ない"]}
+         "correct": "たくさん", "distractors": ["ひとつ", "ない", "ふたつ"]}
     ])
 }
 
@@ -124,11 +124,11 @@ async fn document_passage_is_a_verbatim_excerpt_and_answers_are_append_only() {
     assert!((reading_content::MIN_PASSAGE_CHARS..=reading_content::MAX_PASSAGE_CHARS).contains(&n), "{n}");
     assert_eq!(ensure_reading_ready(&c, later).unwrap().ready, Some(p.id));
 
-    // Phương án hiện ra không lộ đáp án nằm ở vị trí cố định nào đó: đủ 3 phương án, có đáp án.
+    // Phương án hiện ra không lộ đáp án nằm ở vị trí cố định nào đó: đủ 4 phương án, có đáp án.
     let qs = reading_content::questions(&c, p.id).unwrap();
     let public = reading_content::public_questions(&qs);
     assert_eq!(public.len(), 2);
-    assert!(public.iter().all(|q| q.options.len() == 3));
+    assert!(public.iter().all(|q| q.options.len() == 4));
     assert!(public[0].options.contains(&"本を読みます".to_string()));
 
     let cards_before = count(&c, "SELECT COUNT(*) FROM review_card");
@@ -322,10 +322,17 @@ async fn http_documents_and_reading_work_with_ai_off() {
     assert!(page["progress"]["pending"].as_u64().unwrap() >= 2);
     assert!(page["candidates"].as_array().unwrap().is_empty());
 
-    // AI tắt: tài liệu đã lưu, bài đọc xếp việc và báo «đang chờ».
+    // Việc soạn bài đọc được xếp ngay khi lưu tài liệu, chưa cần mở «Đọc hiểu».
+    fn reading_jobs(c: &Connection) -> i64 {
+        count(c, "SELECT COUNT(*) FROM ai_job WHERE kind = 'reading_passage' AND status = 'pending'")
+    }
+    assert_eq!(reading_jobs(&shared.lock().unwrap()), 1);
+
+    // AI tắt: tài liệu đã lưu; mở «Đọc hiểu» lần đầu báo «đang chờ», không xếp thêm việc.
     let (status, body) = call(addr, "GET", "/api/reading/next", None).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["status"], "pending");
+    assert_eq!(reading_jobs(&shared.lock().unwrap()), 1);
 
     // Bài đã soạn trước vẫn làm được khi AI tắt.
     let passage_id = {

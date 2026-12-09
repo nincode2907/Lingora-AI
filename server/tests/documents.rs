@@ -305,7 +305,7 @@ fn cands_by_surface(conn: &Connection, doc: i64, surfaces: &[&str]) -> Vec<i64> 
 }
 
 #[tokio::test]
-async fn accepting_creates_cards_outside_daily_limit_and_queues_document_enrichment() {
+async fn accepting_creates_new_words_links_existing_ones_and_queues_document_enrichment() {
     let conn = imported();
     let doc = create(&conn, &fixture("sample.txt"));
     ai::enqueue_document(&conn, doc, t0()).unwrap();
@@ -327,10 +327,13 @@ async fn accepting_creates_cards_outside_daily_limit_and_queues_document_enrichm
             let id = cands_by_surface(&c, doc, &[surface])[0];
             out.accepted.iter().find(|a| a.candidate_id == id).unwrap().action
         };
-        assert_eq!(action("学生"), "scheduled");
+        // 学生, 先生 là từ JLPT đã có trong kho (chưa học): chỉ nối nguồn, lịch ôn giữ nguyên.
+        assert_eq!(action("学生"), "linked");
         assert_eq!(action("在る"), "created");
-        assert_eq!(action("先生"), "scheduled");
+        assert_eq!(action("先生"), "linked");
         assert_eq!(action("から"), "scheduled");
+        // Thẻ mới chỉ của 在る (meaning, reading) và から (usage); thẻ kanji tính riêng.
+        assert_eq!(out.new_cards, 3);
 
         // Từ ngoài danh sách JLPT tạo theo JMdict: không có cấp, nguồn jmdict:seq.
         let aru = word_id(&c, "在る", "ある").unwrap();
@@ -339,15 +342,19 @@ async fn accepting_creates_cards_outside_daily_limit_and_queues_document_enrichm
             .query_row("SELECT source_ref FROM knowledge_item WHERE id = ?1", [aru], |r| r.get(0))
             .unwrap();
         assert_eq!(src, "jmdict:9100006");
-        // Cách đọc sai của AI không vào kho: nhận theo dạng từ điển.
+        for skill in [Skill::Meaning, Skill::Reading] {
+            assert!(memory::card_of(&c, aru, skill).unwrap().is_some());
+        }
+        // Cách đọc sai của AI không tạo mục mới: nối với dạng từ điển đã có trong kho.
         let sensei = word_id(&c, "先生", "せんせい").unwrap();
         assert!(word_id(&c, "先生", "せんせえ").is_none());
-        assert!(memory::card_of(&c, sensei, Skill::Meaning).unwrap().is_some());
+        assert_eq!(document::documents_of_item(&c, sensei).unwrap().len(), 1);
 
         let gakusei = word_id(&c, "学生", "がくせい").unwrap();
-        for skill in [Skill::Meaning, Skill::Reading] {
-            assert!(memory::card_of(&c, gakusei, skill).unwrap().is_some());
+        for (item, skill) in [(gakusei, Skill::Meaning), (gakusei, Skill::Reading), (sensei, Skill::Meaning)] {
+            assert!(memory::card_of(&c, item, skill).unwrap().is_none());
         }
+        assert_eq!(profile::state_of(&c, gakusei).unwrap(), None);
         let kara = grammar_id(&c, "〜から");
         assert!(memory::card_of(&c, kara, Skill::Usage).unwrap().is_some());
         assert_eq!(profile::state_of(&c, kara).unwrap(), Some(profile::ItemState::Learning));
@@ -360,7 +367,7 @@ async fn accepting_creates_cards_outside_daily_limit_and_queues_document_enrichm
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(picks, 4);
+        assert_eq!(picks, 2);
         assert_eq!(planner::picked_on(&c, day).unwrap(), 0);
 
         // Mục nối với tài liệu; trang từ thấy tài liệu nguồn.
@@ -385,7 +392,7 @@ async fn accepting_creates_cards_outside_daily_limit_and_queues_document_enrichm
         (gakusei, aru, kara)
     };
 
-    // Chạy các việc nền: soạn chung (word_enrich) chạy trước, rồi soạn theo tài liệu.
+    // Chạy các việc nền (soạn chung cho mục mới, soạn theo tài liệu cho mọi mục đã chọn).
     drain(&db, &ai_fake).await;
     {
         let c = db.lock().unwrap();

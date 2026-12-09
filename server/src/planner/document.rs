@@ -1,9 +1,10 @@
 //! Mốc 4: đưa từ và mẫu sếp chọn từ tài liệu vào lịch ôn, và giữ sẵn một bài đọc hiểu.
 //!
-//! - Chọn từ tài liệu: mục chưa đụng tới (hoặc vừa tạo từ JMdict) được tạo thẻ như bài học (từ:
-//!   «hiểu nghĩa», «đọc được»; mẫu: «dùng trong câu») và ghi `plan_pick` loại `document`, không tính
-//!   vào giới hạn từ mới mỗi ngày. Mục đã có trạng thái học («đang học», «đã biết», «bỏ») hay không
-//!   còn trong dữ liệu gốc chỉ được nối với tài liệu, không đổi lịch ôn hay dữ liệu học.
+//! - Chọn từ tài liệu: từ chưa có trong kho được tạo từ JMdict, tạo thẻ «hiểu nghĩa», «đọc được» và
+//!   ghi `plan_pick` loại `document`, không tính vào giới hạn từ mới mỗi ngày. Từ đã có trong kho
+//!   (kể cả từ JLPT chưa học) chỉ được nối với tài liệu, không đổi lịch ôn hay dữ liệu học. Mẫu ngữ
+//!   pháp luôn có sẵn trong kho (danh sách gốc), nên mẫu chưa đụng tới thì được tạo thẻ «dùng trong
+//!   câu»; mẫu đã có trạng thái học hay không còn trong dữ liệu gốc chỉ được nối với tài liệu.
 //! - Bài đọc: luôn giữ sẵn một bài chưa làm. Nguồn xoay vòng giữa «từ mục đã học» (AI viết đoạn văn
 //!   dùng các mục sếp đang học) và «trích tài liệu» (app trích nguyên văn, AI chỉ ra câu hỏi). AI tắt
 //!   thì việc nằm chờ; bài đã có vẫn làm được.
@@ -32,8 +33,9 @@ pub const READING_ITEMS: usize = 5;
 pub struct Accepted {
     pub candidate_id: i64,
     pub item_id: i64,
-    /// `created` (vừa tạo mục từ JMdict và đưa vào lịch), `scheduled` (mục có sẵn, vừa đưa vào
-    /// lịch), `linked` (mục đã có trạng thái học hoặc không còn trong dữ liệu gốc: chỉ nối nguồn).
+    /// `created` (vừa tạo từ theo JMdict và đưa vào lịch), `scheduled` (mẫu có sẵn chưa đụng tới,
+    /// vừa đưa vào lịch), `linked` (từ đã có trong kho, hoặc mẫu đã có trạng thái học hay không còn
+    /// trong dữ liệu gốc: chỉ nối nguồn).
     pub action: &'static str,
     pub new_cards: usize,
 }
@@ -105,7 +107,12 @@ pub fn accept_document_candidates(
         }
         document::link_item(&tx, item, document_id, &now_s)?;
         let is_grammar = c.kind == document::CANDIDATE_GRAMMAR;
-        let untouched = profile::state_of(&tx, item)?.is_none() && !hidden.contains(&item);
+        // Từ đã có trong kho: chỉ nối nguồn. Mẫu (luôn có sẵn) chưa đụng tới thì vào lịch.
+        let untouched = if is_grammar {
+            profile::state_of(&tx, item)?.is_none() && !hidden.contains(&item)
+        } else {
+            created
+        };
         let mut new_cards = 0;
         if untouched {
             profile::start_learning(&tx, item, now)?;

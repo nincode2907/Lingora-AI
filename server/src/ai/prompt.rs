@@ -6,7 +6,7 @@ use super::schema::{
     MistakeInput, ReadingInput, ReexplainInput, TopicInput, WordInput, MAX_DOC_EXERCISES,
     MAX_DOC_SENTENCE_CHARS, MAX_DOC_WORDS, MAX_EXAMPLES, MAX_EXPLANATION_CHARS,
     MAX_MEANINGS_KANJI, MAX_MEANINGS_WORD, MAX_SENTENCE_CHARS, MIN_DOC_EXERCISES,
-    MIN_EXERCISE_KINDS, READING_MIN_ITEMS,
+    MIN_EXERCISE_KINDS,
 };
 use crate::content::reading::{MAX_PASSAGE_CHARS, MIN_PASSAGE_CHARS};
 use crate::assessment::CATEGORIES;
@@ -523,7 +523,7 @@ pub fn reading_passage(input: &ReadingInput) -> String {
                \"questions\": [{question_schema}]\n\
              }}\n\n\
              Yêu cầu:\n\
-             - Đoạn văn tự nhiên, từ vựng dễ; dùng ít nhất {READING_MIN_ITEMS} mục trong danh sách trên, viết đúng chữ như trong danh sách (được chia động từ).\n\
+             - Đoạn văn tự nhiên, từ vựng dễ; dùng ĐỦ MỌI mục trong danh sách trên, viết đúng chữ như trong danh sách (được chia động từ).\n\
              {question_rule}"
         ));
     }

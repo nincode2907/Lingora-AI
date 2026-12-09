@@ -223,15 +223,16 @@ Máy làm ticket không có Rust toolchain, Docker lẫn trình duyệt: mã Rus
 ### Nhận vào kho (`planner::document::accept_document_candidates`)
 
 - Từ chưa có trong kho thì tạo theo JMdict: `jlpt_level` để trống, `source_ref = jmdict:{seq}`, trường gốc `written`, `reading`, `meanings_en`, nối kanji có trong kho. Nạp lại dữ liệu gốc **không** đánh dấu `retired_at` các từ đã nối với tài liệu.
-- Mục chưa đụng tới: bắt đầu học, tạo thẻ như bài học (từ: «hiểu nghĩa», «đọc được»; mẫu: «dùng trong câu»), ghi `plan_pick` loại `document` — **không tính** vào giới hạn từ mới mỗi ngày; xếp `word_enrich` / `grammar_enrich` như bài học và `doc_item_enrich`.
-- Mục đã có trạng thái học (đang học, đã biết, đã bỏ) hay không còn trong dữ liệu gốc: **chỉ nối** `source_document` (origin `manual`), không tạo thẻ, không đổi lịch ôn hay dữ liệu học.
+- Từ vừa tạo theo JMdict và mẫu chưa đụng tới (mẫu luôn có sẵn trong danh sách): bắt đầu học, tạo thẻ như bài học (từ: «hiểu nghĩa», «đọc được»; mẫu: «dùng trong câu»), ghi `plan_pick` loại `document` — **không tính** vào giới hạn từ mới mỗi ngày; xếp `word_enrich` / `grammar_enrich` như bài học và `doc_item_enrich`.
+- Từ đã có trong kho (kể cả từ JLPT chưa học), mẫu đã có trạng thái học, mục không còn trong dữ liệu gốc: **chỉ nối** `source_document` (origin `manual`), không tạo thẻ, không đổi lịch ôn hay dữ liệu học; vẫn xếp `doc_item_enrich` (trừ mục không còn trong dữ liệu gốc).
+- Trang tài liệu cho xem câu ví dụ và tài liệu nguồn của từ đã có trong kho («Xem ví dụ và nguồn»), vì chưa có trang riêng cho từ.
 - Nội dung soạn theo tài liệu ghi với `item_field.source = 'document'`: việc soạn chung (`word_enrich`, `grammar_enrich`) không ghi đè nghĩa đó và không gỡ câu ví dụ của tài liệu; bản sếp sửa tay vẫn thắng tất cả. Bài tập soạn theo tài liệu gắn `exercise.document_id` và không bị việc `grammar_exercises` cho nghỉ.
 - Trang từ (trong bài học) và trang mẫu hiện «Từ tài liệu: …»; trang mẫu hiện thêm câu ví dụ.
 
 ### Đọc hiểu (`content::reading`, `assessment::reading`)
 
-- Hai nguồn, xoay vòng: **từ mục đã học** — gửi 5 mục đang học (ưu tiên mục chưa dùng ở bài nào), AI viết đoạn 150–400 ký tự, app kiểm độ dài và có ít nhất 3 mục (hoặc đủ số mục nếu ít hơn); **trích tài liệu** — app trích nguyên văn các câu liền nhau của tài liệu (150–400 ký tự, đoạn cuối ≥ 40), AI chỉ ra câu hỏi và bản dịch, trả cả đoạn văn thì bỏ kết quả.
-- Luôn giữ sẵn một bài chưa làm (`planner::document::ensure_reading_ready`, gọi khi mở màn và sau khi nộp); chỉ xếp việc, không gọi AI. AI tắt thì việc nằm chờ; bài đã có vẫn làm được.
+- Hai nguồn, xoay vòng: **từ mục đã học** — gửi 5 mục đang học (ưu tiên mục chưa dùng ở bài nào), AI viết đoạn 150–400 ký tự, cần ít nhất 3 mục đang học mới soạn; app kiểm độ dài và đoạn văn dùng **đủ mọi mục** đã gửi (từ có đuôi kana tính theo dạng chia: phần gốc phải đứng ngay trước hiragana, nên 食事 không tính là đã dùng 食べる); **trích tài liệu** — app trích nguyên văn các câu liền nhau của tài liệu (150–400 ký tự, đoạn cuối ≥ 40), AI chỉ ra câu hỏi và bản dịch, trả cả đoạn văn thì bỏ kết quả.
+- Luôn giữ sẵn một bài chưa làm (`planner::document::ensure_reading_ready`, gọi khi lưu tài liệu, khi mở màn và sau khi nộp); chỉ xếp việc, không gọi AI. AI tắt thì việc nằm chờ; bài đã có vẫn làm được.
 - 2–3 câu hỏi dạng `choice`, chấm ngay theo đáp án đã lưu; bản gửi giao diện không có đáp án. Mỗi lượt làm ghi `reading_attempt` và `reading_answer` (**chỉ thêm**, trigger chặn sửa và xoá). Đọc hiểu **không tạo thẻ ôn**.
 - Hồ sơ `GET /api/profile/skills`: «Đọc hiểu» = số lượt, câu đúng / tổng câu và phần trăm trong 7 và 30 ngày, lần làm gần nhất (`#/profile`).
 
