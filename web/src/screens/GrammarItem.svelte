@@ -2,7 +2,8 @@
   /**
    * Một mẫu ngữ pháp: giải thích tiếng Việt (sửa tay được, bản sửa tay luôn thắng khi AI soạn lại),
    * các mẫu «cần biết trước» (AI đề xuất, sếp thêm hoặc gỡ), các mẫu «dễ nhầm» kèm bài đối chiếu,
-   * bài tập thử ngay (chấm không cần AI, không ghi lịch), nhóm lỗi hay mắc và các câu sai gần đây.
+   * bài tập làm ngay (mẫu đã trong lịch ôn; chấm không cần AI, lượt làm được ghi như lượt ôn nên có
+   * phân tích lỗi và «tính là đúng»), nhóm lỗi hay mắc và các câu sai gần đây.
    */
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
@@ -11,6 +12,7 @@
   import EditableField from '../components/EditableField.svelte';
   import ExerciseBody from '../components/ExerciseBody.svelte';
   import OriginBadge from '../components/OriginBadge.svelte';
+  import OverrideBar from '../components/OverrideBar.svelte';
 
   let { id } = $props();
 
@@ -21,8 +23,10 @@
   let all = $state([]);
   let linkKind = $state('prerequisite');
   let linkTarget = $state('');
-  // Kết quả thử bài theo id bài: { correct, expected, given }.
+  // Kết quả làm bài theo id bài: { correct, expected, given, type, logId, overridden, saved, overrideError }.
   let tried = $state({});
+  // Lúc bài hiện lên (đo thời gian trả lời), theo id bài; không cần phản ứng nên là object thường.
+  const shown = {};
   // Số lần «Thử lại» theo bài: đổi khoá để dựng lại bài từ đầu (xoá phần đã chọn dở).
   let attempts = $state({});
 
@@ -51,6 +55,7 @@
   async function load() {
     try {
       data = await api.grammarPage(id);
+      ensureTimers();
     } catch (e) {
       error = e.message;
     }
@@ -112,23 +117,75 @@
     }
   }
 
-  // Thử bài ở trang mẫu: máy chủ chấm, không ghi lượt trả lời.
+  // Mốc giờ hiện bài (lần đầu thấy hoặc sau «Thử lại»).
+  function startTimer(ex) {
+    shown[ex.id] = { at: new Date().toISOString(), perf: performance.now() };
+  }
+  function ensureTimers() {
+    for (const ex of [...(data?.exercises ?? []), ...(data?.confusables ?? []).flatMap((c) => c.exercises)]) {
+      if (!shown[ex.id]) startTimer(ex);
+    }
+  }
+
+  // Làm bài ở trang mẫu đi cùng luồng với lượt ôn: máy chủ chấm, ghi lượt trả lời, ghi câu sai và
+  // xếp việc phân tích lỗi (AI chạy ở nền).
   async function tryExercise(ex, response) {
+    if (!data?.card) return;
     busy = true;
     error = '';
     try {
-      const out = await api.checkExercise(ex.id, response);
-      const given = response.choice ?? response.typed ?? '';
-      tried = { ...tried, [ex.id]: { correct: out.correct, expected: out.expected, given } };
+      const start = shown[ex.id] ?? { at: new Date().toISOString(), perf: performance.now() };
+      const out = await api.answer(data.card.card_id, {
+        ...response,
+        exercise_type: ex.type,
+        exercise_id: ex.id,
+        response_ms: Math.min(86_400_000, Math.max(0, Math.round(performance.now() - start.perf))),
+        shown_at: start.at,
+      });
+      tried = {
+        ...tried,
+        [ex.id]: {
+          correct: Boolean(out.correct),
+          expected: out.expected ?? '',
+          given: response.choice ?? response.typed ?? '',
+          type: ex.type,
+          logId: out.log_id ?? null,
+          overridden: false,
+          saved: false,
+          overrideError: '',
+        },
+      };
+      await load();
     } catch (e) {
       error = e.message;
     } finally {
       busy = false;
     }
   }
+
+  // «Tính là đúng» cho câu bị chấm sai oan (xem OverrideBar).
+  async function countCorrect(ex, saveAnswer) {
+    const fb = tried[ex.id];
+    if (!fb || fb.correct || fb.overridden || fb.logId == null) return;
+    busy = true;
+    try {
+      const out = await api.overrideLog(fb.logId, { save_answer: Boolean(saveAnswer) });
+      tried = {
+        ...tried,
+        [ex.id]: { ...fb, correct: true, overridden: true, saved: Boolean(out?.saved_answer), overrideError: '' },
+      };
+      await load();
+    } catch (e) {
+      tried = { ...tried, [ex.id]: { ...fb, overrideError: e.message } };
+    } finally {
+      busy = false;
+    }
+  }
+
   const again = (ex) => {
     const { [ex.id]: _dropped, ...rest } = tried;
     tried = rest;
+    startTimer(ex);
     attempts = { ...attempts, [ex.id]: (attempts[ex.id] ?? 0) + 1 };
   };
 
@@ -153,6 +210,23 @@
     };
   });
 </script>
+
+{#snippet practice(ex)}
+  <div class="exercise">
+    {#key `${ex.id}:${attempts[ex.id] ?? 0}`}
+      <ExerciseBody data={ex} feedback={tried[ex.id] ?? null} {busy} onanswer={(r) => tryExercise(ex, r)} />
+    {/key}
+    {#if tried[ex.id]}
+      <OverrideBar
+        fb={tried[ex.id]}
+        {busy}
+        canSave={ex.type === 'cloze' || ex.type === 'ordering'}
+        oncount={(save) => countCorrect(ex, save)}
+      />
+      <button class="btn link" onclick={() => again(ex)}>Thử lại</button>
+    {/if}
+  </div>
+{/snippet}
 
 <p class="back"><a class="btn link" href="#/grammar">← Ngữ pháp</a></p>
 
@@ -259,14 +333,13 @@
           {:else}
             <p class="muted small">Bài so sánh hai mẫu đang chờ soạn.</p>
           {/if}
-          {#each c.exercises as ex (ex.id)}
-            <div class="exercise">
-              {#key `${ex.id}:${attempts[ex.id] ?? 0}`}
-                <ExerciseBody data={ex} feedback={tried[ex.id] ?? null} {busy} onanswer={(r) => tryExercise(ex, r)} />
-              {/key}
-              {#if tried[ex.id]}<button class="btn link" onclick={() => again(ex)}>Thử lại</button>{/if}
-            </div>
-          {/each}
+          {#if data.card}
+            {#each c.exercises as ex (ex.id)}
+              {@render practice(ex)}
+            {/each}
+          {:else if c.exercises.length}
+            <p class="muted small">Thêm mẫu vào lịch ôn để làm bài đối chiếu và được ghi lỗi.</p>
+          {/if}
         </div>
       {/each}
     {:else}
@@ -303,15 +376,19 @@
   <section class="card">
     <h2>Bài tập</h2>
     {#if data.exercises.length}
-      <p class="muted small">Thử ở đây không ghi vào lịch ôn. Bài hiện trong lượt ôn khi mẫu đã trong lịch.</p>
-      {#each data.exercises as ex (ex.id)}
-        <div class="exercise">
-          {#key `${ex.id}:${attempts[ex.id] ?? 0}`}
-            <ExerciseBody data={ex} feedback={tried[ex.id] ?? null} {busy} onanswer={(r) => tryExercise(ex, r)} />
-          {/key}
-          {#if tried[ex.id]}<button class="btn link" onclick={() => again(ex)}>Thử lại</button>{/if}
-        </div>
-      {/each}
+      {#if data.card}
+        <p class="muted small">
+          Làm ở đây được ghi như một lượt ôn: tính vào lịch ôn, lỗi sai được phân tích và ghi vào «Lỗi hay mắc».
+        </p>
+        {#each data.exercises as ex (ex.id)}
+          {@render practice(ex)}
+        {/each}
+      {:else}
+        <p class="muted small">
+          Có {data.exercises.length} bài. Bấm «Thêm vào lịch ôn» để làm bài tại đây: lượt làm được ghi lại để tính lịch
+          ôn, tìm lỗi hay mắc và sửa khi bị chấm sai oan.
+        </p>
+      {/if}
     {:else}
       <p class="muted small">Chưa có bài tập (AI soạn ở nền, ít nhất ba dạng khác nhau).</p>
     {/if}

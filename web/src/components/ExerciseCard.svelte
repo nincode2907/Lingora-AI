@@ -11,6 +11,7 @@
   import KanaInput from './KanaInput.svelte';
   import GrammarCard from './GrammarCard.svelte';
   import EditableField from './EditableField.svelte';
+  import OverrideBar from './OverrideBar.svelte';
 
   let { view, session, allowItemActions = true } = $props();
 
@@ -28,7 +29,6 @@
   // Chỉ «điền chỗ trống» và «sắp xếp câu» lưu được câu trả lời thành đáp án hợp lệ.
   const canSave = $derived(type === 'cloze' || type === 'ordering');
   const fb = $derived(view.feedback);
-  const canOverride = $derived(!!fb && !fb.correct && !fb.overridden && fb.logId != null);
 
   // Câu trả lời của bài ngữ pháp → hàm tương ứng của phiên ôn.
   function answerGrammar(r) {
@@ -102,23 +102,7 @@
   {/if}
 
   <!-- Chấm sai oan thì sửa ngay: ghi thêm bản sửa (lượt gốc giữ nguyên), lịch ôn xếp như đã trả lời «Được». -->
-  {#if fb && (canOverride || fb.overridden || fb.overrideError)}
-    <div class="override">
-      {#if fb.overridden}
-        <p class="muted small">
-          Đã tính là đúng: lịch ôn xếp như khi trả lời «Được».{#if fb.saved} Câu trả lời này sẽ được nhận là đúng từ lần sau.{/if}
-        </p>
-      {:else if canOverride}
-        <button class="btn" disabled={view.busy} onclick={() => session.countCorrect(false)}>Tính là đúng</button>
-        {#if canSave}
-          <button class="btn" disabled={view.busy} onclick={() => session.countCorrect(true)}>
-            Tính là đúng và nhớ câu này
-          </button>
-        {/if}
-      {/if}
-      {#if fb.overrideError}<p class="error small">{fb.overrideError}</p>{/if}
-    </div>
-  {/if}
+  <OverrideBar {fb} busy={view.busy} {canSave} oncount={(save) => session.countCorrect(save)} />
 
   <div class="actions">
     {#if type === 'flip'}
@@ -150,16 +134,6 @@
 <style>
   .edit-meaning {
     margin-top: 12px;
-  }
-  .override {
-    margin-top: 12px;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
-  }
-  .override p {
-    margin: 0;
   }
   .actions {
     margin-top: 14px;

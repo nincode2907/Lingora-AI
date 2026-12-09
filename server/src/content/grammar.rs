@@ -265,8 +265,8 @@ pub fn add_manual_link(
     Ok(Ok(()))
 }
 
-/// Sếp gỡ một liên kết (liên kết «dễ nhầm» gỡ cả hai chiều). Liên kết do AI đề xuất được ghi nhận
-/// «đã gỡ» để AI soạn lại không thêm lại. Trả `true` nếu có liên kết bị gỡ.
+/// Sếp gỡ một liên kết (liên kết «dễ nhầm» gỡ cả hai chiều). Thao tác gỡ được ghi nhận «đã gỡ»
+/// (cả liên kết AI đề xuất lẫn liên kết sếp tự thêm) để AI soạn lại không thêm lại. Trả `true` nếu có liên kết bị gỡ.
 pub fn remove_link(
     conn: &Connection,
     from_id: i64,
@@ -281,27 +281,19 @@ pub fn remove_link(
     };
     let mut removed = false;
     for (a, b) in pairs {
-        let origin: Option<String> = conn
-            .query_row(
-                "SELECT origin FROM link WHERE from_id = ?1 AND to_id = ?2 AND kind = ?3",
-                params![a, b, kind],
-                |r| r.get(0),
-            )
-            .ok();
-        let Some(origin) = origin else {
-            continue;
-        };
-        conn.execute(
+        let n = conn.execute(
             "DELETE FROM link WHERE from_id = ?1 AND to_id = ?2 AND kind = ?3",
             params![a, b, kind],
         )?;
-        if origin == ORIGIN_AI {
-            conn.execute(
-                "INSERT INTO link_dismissed (from_id, to_id, kind, created_at)
-                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-                params![a, b, kind, now],
-            )?;
+        if n == 0 {
+            continue;
         }
+        // Gỡ liên kết nào (AI đề xuất hay sếp tự thêm) cũng được nhớ để AI không thêm lại.
+        conn.execute(
+            "INSERT INTO link_dismissed (from_id, to_id, kind, created_at)
+             VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+            params![a, b, kind, now],
+        )?;
         removed = true;
     }
     Ok(removed)

@@ -1,7 +1,8 @@
 //! Route của Mốc 3: mẫu ngữ pháp, bài tập, nút «tính là đúng» và các câu sai.
 //!
 //! Chấm bài và trả lời thẻ «dùng trong câu» đi qua `POST /api/cards/{id}/answer` (xem `mod.rs`);
-//! ở đây là phần xem, sửa liên kết, thêm vào lịch ôn, thử bài không ghi lịch và sửa lượt chấm oan.
+//! ở đây là phần xem, sửa liên kết, thêm vào lịch ôn và sửa lượt chấm oan. Bài làm ngay ở trang mẫu
+//! cũng đi qua `answer` (mẫu đã trong lịch ôn), nên lượt làm, phân tích lỗi và «tính là đúng» chung một luồng.
 //! Không route nào gọi AI: chỉ xếp việc (chạy ở nền).
 
 use axum::extract::{Path, Query, State};
@@ -14,8 +15,8 @@ use serde_json::{json, Value};
 
 use super::{today, with_db, ApiError, AppState, CardBrief};
 use crate::assessment::mistake::{self, CountOutcome};
-use crate::assessment::{self, Response};
-use crate::content::exercise::{self, Payload, PublicExercise};
+use crate::assessment;
+use crate::content::exercise::{self, PublicExercise};
 use crate::content::grammar::{self, GrammarBrief, GrammarRow, LinkError};
 use crate::content::{self, ORIGIN_MANUAL};
 use crate::memory::{self, OverrideResult, Skill};
@@ -29,7 +30,6 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/grammar/{id}/regenerate", post(regenerate_grammar))
         .route("/grammar/{id}/links", post(add_link))
         .route("/grammar/{id}/links/remove", post(remove_link))
-        .route("/exercises/{id}/check", post(check_exercise))
         .route("/logs/{id}/override", post(override_log))
         .route("/mistakes", get(list_mistakes))
 }
@@ -336,43 +336,7 @@ async fn remove_link(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Thử bài (không ghi lịch) và «tính là đúng»
-
-#[derive(Deserialize)]
-struct CheckBody {
-    #[serde(default)]
-    choice: Option<String>,
-    #[serde(default)]
-    typed: Option<String>,
-    #[serde(default)]
-    order: Option<Vec<usize>>,
-    #[serde(default)]
-    pairs: Option<Vec<(String, String)>>,
-}
-
-/// Thử một bài và chấm ngay (không gọi AI). Không ghi lượt trả lời, không đổi lịch, không ghi lỗi:
-/// dùng ở trang mẫu để xem bài trước khi thêm vào lịch ôn.
-async fn check_exercise(
-    State(s): State<AppState>,
-    Path(id): Path<i64>,
-    Json(body): Json<CheckBody>,
-) -> Result<Json<Value>, ApiError> {
-    with_db(&s, move |c| {
-        let row = exercise::exercise(c, id)?
-            .ok_or_else(|| ApiError::NotFound(format!("Không có bài {id}")))?;
-        let missing = |what: &str| ApiError::BadRequest(format!("thiếu {what}"));
-        let response = match &row.payload {
-            Payload::Choice(_) => Response::Choice(body.choice.clone().ok_or_else(|| missing("choice"))?),
-            Payload::Cloze(_) => Response::Typed(body.typed.clone().ok_or_else(|| missing("typed"))?),
-            Payload::Ordering(_) => Response::Order(body.order.clone().ok_or_else(|| missing("order"))?),
-            Payload::Matching(_) => Response::Pairs(body.pairs.clone().ok_or_else(|| missing("pairs"))?),
-        };
-        let verdict = assessment::grade_exercise(&row, &response).map_err(ApiError::BadRequest)?;
-        Ok(json!({ "correct": verdict.correct, "expected": verdict.expected }))
-    })
-    .await
-    .map(Json)
-}
+// «Tính là đúng»
 
 #[derive(Deserialize)]
 struct OverrideBody {

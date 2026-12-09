@@ -5,7 +5,7 @@
 //!   chưa có dữ liệu thì 12 giây một câu), giới hạn [`MIN_CARDS`]–[`MAX_CARDS`] câu.
 //! - Thẻ đến hạn gấp nhất (hạn sớm nhất) vào trước; cả gói có tối đa 1 mục mới (thẻ mới đã đến hạn
 //!   tính vào đó; chưa có thì còn chỗ mới thêm). Không lấy thẻ chưa đến hạn để lấp chỗ (không làm
-//!   tỉ lệ đúng đẹp giả tạo).
+//!   tỉ lệ đúng đẹp giả tạo); ngoại lệ duy nhất là câu kiểm tra lại đã tới ngày (vào gói trước, như ở Ôn tập).
 //! - Thứ tự «buổi học có đà» theo độ nhớ FSRS: dễ trước, khó giữa, nhẹ cuối.
 
 use std::cmp::Ordering;
@@ -15,8 +15,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::Connection;
 
 use super::{
-    excluded_items, picked_on, record_pick, spread_by, unlock_recall_cards, NEW_WORDS_PER_DAY,
-    PICK_DAILY, PICK_QUICK, START_LEVEL, WORD_SKILLS,
+    excluded_items, picked_on, recheck_cards, record_pick, spread_by, unlock_recall_cards,
+    NEW_WORDS_PER_DAY, PICK_DAILY, PICK_QUICK, START_LEVEL, WORD_SKILLS,
 };
 use crate::content::{self, lesson, LANG_JA};
 use crate::memory::{self, CardRow, MAX_COUNTED_MS};
@@ -76,12 +76,14 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     // Cả gói có tối đa một mục mới (mục chưa có thẻ nào từng được ôn), kể cả khi thẻ mới đã đến hạn sẵn
     // (ví dụ vừa thêm bài vào lịch). Thẻ mới của mục khác để dành cho lượt ôn thường.
     let mut new_item = None;
-    let mut cards: Vec<CardRow> = Vec::new();
+    // Câu kiểm tra lại đã tới ngày vào gói trước (kể cả thẻ chưa đến hạn FSRS), cùng quy tắc với Ôn tập.
+    let mut cards: Vec<CardRow> = recheck_cards(conn, today, &hidden)?;
+    cards.truncate(target);
     for c in memory::due_cards(conn, now)? {
         if cards.len() >= target {
             break;
         }
-        if hidden.contains(&c.item_id) {
+        if hidden.contains(&c.item_id) || cards.iter().any(|x| x.id == c.id) {
             continue;
         }
         // «Mới» tính theo cả mục: thẻ vừa mở của từ đã học (nhìn nghĩa nhớ từ) không chiếm suất.

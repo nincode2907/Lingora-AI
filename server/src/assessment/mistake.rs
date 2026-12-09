@@ -275,8 +275,34 @@ fn savable(conn: &Connection, m: &MistakeRow) -> Result<Option<String>> {
     })
 }
 
+/// Thu hồi liên kết «dễ nhầm» do AI nối từ lỗi vừa bị sửa chấm oan, trừ khi sếp tự thêm liên kết
+/// (origin `manual`) hoặc còn một lỗi khác đã phân tích làm căn cứ cho đúng cặp đó.
+fn retract_confusable(conn: &Connection, m: &MistakeRow) -> Result<()> {
+    if m.category.as_deref() != Some(CATEGORY_CONFUSABLE) {
+        return Ok(());
+    }
+    let Some(other) = m.confused_item_id else {
+        return Ok(());
+    };
+    let supported: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM mistake
+             WHERE id != ?1 AND status = 'analyzed' AND category = ?4
+               AND ((item_id = ?2 AND confused_item_id = ?3) OR (item_id = ?3 AND confused_item_id = ?2)))",
+        params![m.id, m.item_id, other, CATEGORY_CONFUSABLE],
+        |r| r.get(0),
+    )?;
+    if !supported {
+        conn.execute(
+            "DELETE FROM link WHERE kind = 'confusable' AND origin = 'ai'
+               AND ((from_id = ?1 AND to_id = ?2) OR (from_id = ?2 AND to_id = ?1))",
+            params![m.item_id, other],
+        )?;
+    }
+    Ok(())
+}
+
 /// «Tính là đúng» cho một lượt bị chấm sai oan: ghi thêm bản sửa (lượt gốc giữ nguyên), xếp lại lịch
-/// như lượt trả lời «Được», rút lỗi khỏi hồ sơ, huỷ câu kiểm tra lại hẹn từ lỗi đó; nếu `save_answer`
+/// như lượt trả lời «Được», rút lỗi khỏi hồ sơ, huỷ câu kiểm tra lại hẹn từ lỗi đó, thu hồi liên kết «dễ nhầm» chỉ dựa vào lỗi đó; nếu `save_answer`
 /// thì lưu câu trả lời thành đáp án hợp lệ. Chạy trong giao dịch của người gọi.
 pub fn count_as_correct(
     conn: &Connection,
@@ -306,6 +332,7 @@ pub fn count_as_correct(
             [m.id],
         )?;
         planner::recheck::cancel_for_mistake(conn, m.id)?;
+        retract_confusable(conn, m)?;
         if let (Some(answer), Some(ex_id)) = (&to_save, m.exercise_id) {
             saved_answer = exercise::add_extra_answer(conn, ex_id, answer, &db::ts(now))?;
         }

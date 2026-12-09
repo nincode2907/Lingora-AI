@@ -697,18 +697,6 @@ async fn grammar_answer_is_graded_immediately_and_can_be_counted_as_correct() {
     // Trang mẫu không lộ đáp án của bài.
     assert!(!page.to_string().contains("雑誌"), "{page}");
 
-    // Thử bài ở trang mẫu: chấm ngay, không ghi lượt trả lời.
-    let (status, out) = call(
-        addr,
-        "POST",
-        &format!("/api/exercises/{ex_id}/check"),
-        Some(r#"{"typed":"ざっし"}"#),
-    )
-    .await;
-    assert_eq!(status, 200, "{out}");
-    assert_eq!(out["correct"], true);
-    assert_eq!(memory::log_count(&shared.lock().unwrap()).unwrap(), 0);
-
     // Trả lời sai trên thẻ: chấm ngay (không chờ AI), ghi thành câu sai.
     let shown_at = db::ts(chrono::Utc::now() - chrono::Duration::seconds(3));
     let body = format!(
@@ -752,15 +740,19 @@ async fn grammar_answer_is_graded_immediately_and_can_be_counted_as_correct() {
     assert_eq!(status, 409, "{again}");
     assert_eq!(again["code"], "already_overridden");
 
-    // Câu trả lời đã lưu giờ được chấm đúng; nhật ký gốc vẫn còn một dòng.
+    // Câu trả lời đã lưu giờ được chấm đúng; lượt gốc vẫn còn trong nhật ký (thêm lượt mới).
+    let shown_at = db::ts(chrono::Utc::now() - chrono::Duration::seconds(2));
+    let body = format!(
+        r#"{{"exercise_type":"cloze","exercise_id":{ex_id},"typed":"冊子","response_ms":2000,"shown_at":"{shown_at}"}}"#
+    );
     let (status, out) = call(
         addr,
         "POST",
-        &format!("/api/exercises/{ex_id}/check"),
-        Some(r#"{"typed":"冊子"}"#),
+        &format!("/api/cards/{card_id}/answer"),
+        Some(&body),
     )
     .await;
     assert_eq!(status, 200, "{out}");
     assert_eq!(out["correct"], true);
-    assert_eq!(memory::log_count(&shared.lock().unwrap()).unwrap(), 1);
+    assert_eq!(memory::log_count(&shared.lock().unwrap()).unwrap(), 2);
 }

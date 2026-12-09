@@ -183,6 +183,25 @@ pub struct Queue {
     pub new_today: i64,
 }
 
+/// Thẻ «dùng trong câu» của các mẫu có câu kiểm tra lại đã tới ngày `today`, kể cả khi lịch FSRS của
+/// thẻ chưa đến hạn. Mỗi mẫu một thẻ. Dùng chung cho hàng đợi ôn và gói Lingora Quick.
+pub fn recheck_cards(
+    conn: &Connection,
+    today: NaiveDate,
+    hidden: &HashSet<i64>,
+) -> Result<Vec<CardRow>> {
+    let mut out: Vec<CardRow> = Vec::new();
+    for r in recheck::due(conn, today)? {
+        if hidden.contains(&r.item_id) || out.iter().any(|c| c.item_id == r.item_id) {
+            continue;
+        }
+        if let Some(card) = memory::card_of(conn, r.item_id, Skill::Usage)? {
+            out.push(card);
+        }
+    }
+    Ok(out)
+}
+
 /// Hàng đợi ôn: chọn thêm từ mới nếu còn chỗ, rồi lấy thẻ đến hạn, bỏ mục «đã biết», «bỏ» và mục
 /// không còn trong dữ liệu gốc.
 pub fn review_queue(
@@ -201,21 +220,8 @@ pub fn review_queue(
         .collect();
     let mut cards = spread_by(due, |c| c.item_id);
     // Câu kiểm tra lại đã tới ngày đứng đầu hàng; thẻ chưa đến hạn của mẫu đó cũng được đưa vào.
-    let mut front: Vec<CardRow> = Vec::new();
-    for r in recheck::due(conn, today)? {
-        if hidden.contains(&r.item_id) {
-            continue;
-        }
-        let in_queue = cards
-            .iter()
-            .any(|c| c.item_id == r.item_id && c.skill == Skill::Usage.as_str());
-        if in_queue || front.iter().any(|c| c.item_id == r.item_id) {
-            continue;
-        }
-        if let Some(card) = memory::card_of(conn, r.item_id, Skill::Usage)? {
-            front.push(card);
-        }
-    }
+    let mut front = recheck_cards(conn, today, &hidden)?;
+    front.retain(|f| !cards.iter().any(|c| c.id == f.id));
     if !front.is_empty() {
         front.append(&mut cards);
         cards = front;

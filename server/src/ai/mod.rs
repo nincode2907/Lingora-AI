@@ -847,6 +847,12 @@ fn apply_result(
                 Ok(c) => c,
                 Err(e) => return Ok(Err(e)),
             };
+            // Căn cứ của việc này là liên kết «dễ nhầm»; đã bị thu hồi (lỗi gốc được tính là đúng,
+            // hoặc sếp gỡ) thì không lưu bài đối chiếu.
+            if !crate::content::has_link(conn, input.a.id, input.b.id, content::LINK_CONFUSABLE)? {
+                let skipped = "hai mẫu không còn được nối «dễ nhầm»";
+                return Ok(Ok(serde_json::json!({ "skipped": skipped })));
+            }
             grammar_content::set_contrast_note(
                 conn,
                 input.a.id,

@@ -63,7 +63,6 @@ export const api = {
   addLink: (id, kind, targetId) => request('POST', `/grammar/${id}/links`, { kind, target_id: targetId }),
   removeLink: (id, kind, targetId) =>
     request('POST', `/grammar/${id}/links/remove`, { kind, target_id: targetId }),
-  checkExercise: (id, body) => request('POST', `/exercises/${id}/check`, body),
   // Luôn gửi thân JSON (máy chủ đọc `{ save_answer }`).
   overrideLog: (logId, body = { save_answer: false }) => request('POST', `/logs/${logId}/override`, body),
   mistakes: () => request('GET', '/mistakes'),

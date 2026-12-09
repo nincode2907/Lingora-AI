@@ -22,7 +22,7 @@ use lingora::content::grammar::{self as grammar_content, LinkError};
 use lingora::content::import::{import_all, SourcePaths};
 use lingora::content::{self, KIND_GRAMMAR, LANG_JA, LINK_CONFUSABLE, LINK_PREREQUISITE};
 use lingora::memory::{self, Answer, Grade, OverrideResult, Skill};
-use lingora::planner::{self, recheck};
+use lingora::planner::{self, quick, recheck};
 use lingora::{db, profile};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -879,4 +879,169 @@ async fn app_keeps_working_with_ai_off() {
     let card = memory::card_of(&c, kara, Skill::Usage).unwrap().unwrap();
     let ex = planner::exercise_for_on(&c, &card, planner::local_day(t0())).unwrap();
     assert!(ex.kind == "flip" || ex.exercise_id.is_some());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Vòng 2: sửa theo review
+
+fn confusable_analysis(node: i64) -> Analysis {
+    Analysis {
+        category: "confusable".into(),
+        cause_vi: "Nhầm hai mẫu.".into(),
+        confused_pattern_id: Some(node),
+    }
+}
+
+#[test]
+fn quick_pack_includes_a_due_recheck_even_when_the_fsrs_card_is_not_due() {
+    let mut conn = imported();
+    let (kara, node) = (gid(&conn, "〜から"), gid(&conn, "〜ので"));
+    let choice = stored(&conn, kara, choice_json());
+    let (m, _, card) = wrong_answer(&mut conn, kara, &choice, t0());
+    mistake::apply_analysis(&conn, m, &confusable_analysis(node), t0()).unwrap();
+    // Sau đó ôn đúng và thẻ được hẹn xa: lịch FSRS không đến hạn vào ngày mai.
+    grade_usage_card(&mut conn, card, Grade::Easy, t0() + Duration::hours(1));
+
+    let later = t0() + Duration::days(1);
+    let tomorrow = planner::local_day(later);
+    assert!(
+        !memory::due_cards(&conn, later).unwrap().iter().any(|c| c.id == card),
+        "điều kiện của test: thẻ chưa đến hạn FSRS"
+    );
+    assert_eq!(recheck::due(&conn, tomorrow).unwrap().len(), 1);
+
+    let pack = quick::build_pack(&mut conn, later, tomorrow).unwrap();
+    assert!(pack.cards.iter().any(|c| c.id == card), "gói 5 phút phải có câu kiểm tra lại");
+    let q = planner::review_queue(&mut conn, later, tomorrow, 50).unwrap();
+    assert!(q.cards.iter().any(|c| c.id == card), "Ôn tập cũng có (cùng quy tắc)");
+}
+
+#[tokio::test]
+async fn count_as_correct_retracts_the_ai_confusable_link_and_skips_the_pending_contrast() {
+    let db = shared();
+    let (kara, node) = {
+        let c = db.lock().unwrap();
+        (gid(&c, "〜から"), gid(&c, "〜ので"))
+    };
+    let log_id = {
+        let mut c = db.lock().unwrap();
+        let choice = stored(&c, kara, choice_json());
+        let (m, log, _) = wrong_answer(&mut c, kara, &choice, t0());
+        let applied = mistake::apply_analysis(&c, m, &confusable_analysis(node), t0()).unwrap();
+        assert!(matches!(applied, Applied::Analyzed { confusable_linked: true, .. }), "{applied:?}");
+        assert!(content::has_link(&c, kara, node, LINK_CONFUSABLE).unwrap());
+        log
+    };
+    {
+        let c = db.lock().unwrap();
+        mistake::count_as_correct(&c, log_id, false, t0()).unwrap();
+        assert!(!content::has_link(&c, kara, node, LINK_CONFUSABLE).unwrap());
+        assert!(!content::has_link(&c, node, kara, LINK_CONFUSABLE).unwrap());
+    }
+    // Việc soạn bài đối chiếu đã xếp trước đó chạy sau: không lưu gì vì căn cứ đã bị thu hồi.
+    let contrast_reply = json!({
+        "explanation_vi": "«〜から» là lý do chủ quan, «〜ので» là lý do khách quan.",
+        "exercises": [
+            {"about_id": kara, "exercise": choice_json()},
+            {"about_id": node, "exercise": cloze_json()}
+        ]
+    })
+    .to_string();
+    let fake = ScriptedAi::new(move |req| match req.kind.as_str() {
+        KIND_GRAMMAR_CONTRAST => Ok(contrast_reply.clone()),
+        _ => Ok(json!({
+            "category": "confusable",
+            "cause_vi": "x",
+            "confused_pattern_id": node
+        })
+        .to_string()),
+    });
+    drain(&db, &fake, t0(), 10).await;
+    let c = db.lock().unwrap();
+    assert!(grammar_content::contrast_note(&c, kara, node).unwrap().is_none());
+    assert!(exercise::contrast_exercises(&c, kara, node).unwrap().is_empty());
+    assert!(!content::has_link(&c, kara, node, LINK_CONFUSABLE).unwrap());
+}
+
+#[test]
+fn count_as_correct_keeps_a_manual_confusable_link_or_one_backed_by_another_mistake() {
+    let mut conn = imported();
+    let (kara, node) = (gid(&conn, "〜から"), gid(&conn, "〜ので"));
+    let choice = stored(&conn, kara, choice_json());
+
+    // Sếp tự nối trước: lỗi bị sửa chấm oan không làm mất liên kết của sếp.
+    grammar_content::add_manual_link(&conn, kara, node, LINK_CONFUSABLE, &now_s()).unwrap().unwrap();
+    let (m, log, _) = wrong_answer(&mut conn, kara, &choice, t0());
+    mistake::apply_analysis(&conn, m, &confusable_analysis(node), t0()).unwrap();
+    mistake::count_as_correct(&conn, log, false, t0()).unwrap();
+    assert!(content::has_link(&conn, kara, node, LINK_CONFUSABLE).unwrap());
+    assert!(content::has_link(&conn, node, kara, LINK_CONFUSABLE).unwrap());
+}
+
+#[test]
+fn count_as_correct_keeps_the_ai_link_when_another_mistake_backs_it() {
+    let mut conn = imported();
+    let (kara, node) = (gid(&conn, "〜から"), gid(&conn, "〜ので"));
+    let choice = stored(&conn, kara, choice_json());
+    let (m1, log1, _) = wrong_answer(&mut conn, kara, &choice, t0());
+    let (m2, _, _) = wrong_answer(&mut conn, kara, &choice, t0() + Duration::hours(1));
+    mistake::apply_analysis(&conn, m1, &confusable_analysis(node), t0()).unwrap();
+    mistake::apply_analysis(&conn, m2, &confusable_analysis(node), t0() + Duration::hours(1)).unwrap();
+    // Lượt đầu không còn là lượt mới nhất của thẻ nên không sửa được; kiểm trực tiếp phần thu hồi
+    // bằng cách sửa lượt mới nhất (m2): m1 vẫn làm căn cứ.
+    let log2: i64 = mistake::get(&conn, m2).unwrap().unwrap().log_id;
+    assert_ne!(log1, log2);
+    mistake::count_as_correct(&conn, log2, false, t0() + Duration::hours(2)).unwrap();
+    assert!(content::has_link(&conn, kara, node, LINK_CONFUSABLE).unwrap());
+}
+
+#[tokio::test]
+async fn regenerate_keeps_exercises_the_boss_saved_an_answer_for() {
+    let db = shared();
+    let kara = {
+        let c = db.lock().unwrap();
+        gid(&c, "〜から")
+    };
+    let (cloze_id, choice_id) = {
+        let mut c = db.lock().unwrap();
+        let cloze = stored(&c, kara, cloze_json());
+        let choice = stored(&c, kara, choice_json());
+        let (_, log, _) = wrong_answer(&mut c, kara, &cloze, t0());
+        let res = mistake::count_as_correct(&c, log, true, t0()).unwrap();
+        assert!(matches!(res, CountOutcome::Done { saved_answer: true, .. }), "{res:?}");
+        (cloze.id, choice.id)
+    };
+    let fake = ScriptedAi::new(move |req| match req.kind.as_str() {
+        KIND_GRAMMAR_ENRICH => Ok(enrich_reply(&[])),
+        KIND_GRAMMAR_EXERCISES => Ok(exercises_reply()),
+        _ => Ok(json!({"category": "other", "cause_vi": "x", "confused_pattern_id": null}).to_string()),
+    });
+    {
+        let c = db.lock().unwrap();
+        ai::enqueue_grammar(&c, kara, t0() + Duration::hours(1), true).unwrap();
+    }
+    drain(&db, &fake, t0() + Duration::hours(1), 6).await;
+    let c = db.lock().unwrap();
+    let ids: Vec<i64> = exercise::practice_exercises(&c, kara).unwrap().iter().map(|r| r.id).collect();
+    assert!(ids.contains(&cloze_id), "bài có đáp án sếp lưu phải được giữ: {ids:?}");
+    assert!(!ids.contains(&choice_id), "bài AI chưa có đáp án sếp lưu được thay bằng bài mới");
+    let kept = exercise::exercise(&c, cloze_id).unwrap().unwrap();
+    assert!(assessment::grade_exercise(&kept, &Response::Typed("まで".into())).unwrap().correct);
+}
+
+#[test]
+fn a_removed_manual_link_is_not_added_back_by_ai() {
+    let conn = imported();
+    let (kara, desu, node) = (gid(&conn, "〜から"), gid(&conn, "〜は〜です"), gid(&conn, "〜ので"));
+    grammar_content::add_manual_link(&conn, kara, desu, LINK_PREREQUISITE, &now_s()).unwrap().unwrap();
+    assert!(grammar_content::remove_link(&conn, kara, desu, LINK_PREREQUISITE, &now_s()).unwrap());
+    grammar_content::set_ai_prerequisites(&conn, kara, &[desu], &now_s()).unwrap().unwrap();
+    assert!(grammar_content::linked(&conn, kara, LINK_PREREQUISITE).unwrap().is_empty());
+
+    grammar_content::add_manual_link(&conn, kara, node, LINK_CONFUSABLE, &now_s()).unwrap().unwrap();
+    assert!(grammar_content::remove_link(&conn, kara, node, LINK_CONFUSABLE, &now_s()).unwrap());
+    assert!(!grammar_content::add_ai_confusable(&conn, kara, node, &now_s()).unwrap());
+    // Sếp thêm lại thì được (bỏ dấu «đã gỡ»).
+    grammar_content::add_manual_link(&conn, kara, desu, LINK_PREREQUISITE, &now_s()).unwrap().unwrap();
+    assert_eq!(grammar_content::linked(&conn, kara, LINK_PREREQUISITE).unwrap().len(), 1);
 }

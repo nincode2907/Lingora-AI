@@ -339,7 +339,8 @@ pub fn insert_exercise(
 }
 
 /// Đặt `retired_at` cho bài do AI soạn trước đó của cùng (mục, mục đích, mục đối chiếu) để bài mới
-/// thay vào. Bài do sếp tạo và lượt sai cũ trỏ tới bài cũ vẫn giữ nguyên.
+/// thay vào. Bài do sếp tạo, bài sếp đã lưu thêm đáp án («tính là đúng và nhớ câu này») và lượt sai
+/// cũ trỏ tới bài cũ vẫn giữ nguyên.
 pub fn retire_ai_exercises(
     conn: &Connection,
     item_id: i64,
@@ -350,7 +351,8 @@ pub fn retire_ai_exercises(
     Ok(conn.execute(
         "UPDATE exercise SET retired_at = ?4
          WHERE item_id = ?1 AND purpose = ?2 AND contrast_with IS ?3
-           AND origin = 'ai' AND retired_at IS NULL",
+           AND origin = 'ai' AND retired_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM exercise_answer a WHERE a.exercise_id = exercise.id)",
         params![item_id, purpose, contrast_with, now],
     )?)
 }
