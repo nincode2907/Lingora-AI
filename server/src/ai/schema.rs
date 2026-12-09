@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::content::exercise::{self, Payload};
+use crate::content::grammar::{Candidate, MAX_PREREQUISITES};
 use crate::content::sentence::{self, ExampleSentence, SentenceToken, WordAiContent};
 use crate::content::topic::is_topic;
 use crate::content::{is_kanji, KanjiAiContent};
@@ -16,10 +18,25 @@ use crate::content::{is_kanji, KanjiAiContent};
 pub const KIND_WORD_ENRICH: &str = "word_enrich";
 pub const KIND_KANJI_ENRICH: &str = "kanji_enrich";
 pub const KIND_TOPIC_TAG: &str = "topic_tag";
+/// Mốc 3: giải thích tiếng Việt và mẫu cần biết trước của một mẫu ngữ pháp.
+pub const KIND_GRAMMAR_ENRICH: &str = "grammar_enrich";
+/// Mốc 3: bài tập (≥ 3 dạng khác nhau) cho một mẫu ngữ pháp.
+pub const KIND_GRAMMAR_EXERCISES: &str = "grammar_exercises";
+/// Mốc 3: phân tích nhóm lỗi và nguyên nhân của một câu sai.
+pub const KIND_MISTAKE_ANALYSIS: &str = "mistake_analysis";
+/// Mốc 3: bài đối chiếu giữa hai mẫu dễ nhầm.
+pub const KIND_GRAMMAR_CONTRAST: &str = "grammar_contrast";
+/// Mốc 3: giảng lại một mẫu theo cách khác sau khi sai cùng nhóm lỗi nhiều lần.
+pub const KIND_GRAMMAR_REEXPLAIN: &str = "grammar_reexplain";
 
 pub const WORD_ENRICH_VERSION: i64 = 1;
 pub const KANJI_ENRICH_VERSION: i64 = 1;
 pub const TOPIC_TAG_VERSION: i64 = 1;
+pub const GRAMMAR_ENRICH_VERSION: i64 = 1;
+pub const GRAMMAR_EXERCISES_VERSION: i64 = 1;
+pub const MISTAKE_ANALYSIS_VERSION: i64 = 1;
+pub const GRAMMAR_CONTRAST_VERSION: i64 = 1;
+pub const GRAMMAR_REEXPLAIN_VERSION: i64 = 1;
 
 /// Phiên bản khuôn hiện hành của một loại việc.
 pub fn version_of(kind: &str) -> Option<i64> {
@@ -27,6 +44,11 @@ pub fn version_of(kind: &str) -> Option<i64> {
         KIND_WORD_ENRICH => Some(WORD_ENRICH_VERSION),
         KIND_KANJI_ENRICH => Some(KANJI_ENRICH_VERSION),
         KIND_TOPIC_TAG => Some(TOPIC_TAG_VERSION),
+        KIND_GRAMMAR_ENRICH => Some(GRAMMAR_ENRICH_VERSION),
+        KIND_GRAMMAR_EXERCISES => Some(GRAMMAR_EXERCISES_VERSION),
+        KIND_MISTAKE_ANALYSIS => Some(MISTAKE_ANALYSIS_VERSION),
+        KIND_GRAMMAR_CONTRAST => Some(GRAMMAR_CONTRAST_VERSION),
+        KIND_GRAMMAR_REEXPLAIN => Some(GRAMMAR_REEXPLAIN_VERSION),
         _ => None,
     }
 }
@@ -453,6 +475,319 @@ pub fn validate_topics(input: &TopicInput, value: Value) -> Result<Vec<TopicTag>
         return Err("tags rỗng".to_string());
     }
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mốc 3: ngữ pháp, bài tập, phân tích lỗi
+
+/// Giới hạn của chữ giải thích: bằng giới hạn sửa tay để sếp sửa lại không bị cắt.
+pub const MAX_EXPLANATION_CHARS: usize = 1000;
+pub const MIN_EXPLANATION_CHARS: usize = 20;
+pub const MAX_CAUSE_CHARS: usize = 300;
+pub const MAX_GRAMMAR_MEANINGS: usize = 4;
+pub const MIN_EXERCISES: usize = 3;
+pub const MAX_EXERCISES: usize = 8;
+/// Số dạng bài khác nhau tối thiểu trong kết quả của một mẫu.
+pub const MIN_EXERCISE_KINDS: usize = 3;
+pub const MIN_CONTRAST_EXERCISES: usize = 2;
+pub const MAX_CONTRAST_EXERCISES: usize = 4;
+
+/// Đầu vào soạn giải thích và mẫu cần biết trước.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrammarInput {
+    pub item_id: i64,
+    pub pattern: String,
+    pub level: Option<i64>,
+    pub meaning_en: String,
+    /// Mẫu đã có trong kho mà AI được chọn làm «cần biết trước» (chỉ chọn trong danh sách này).
+    pub candidates: Vec<Candidate>,
+}
+
+/// Đầu vào soạn bài tập cho một mẫu.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrammarExercisesInput {
+    pub item_id: i64,
+    pub pattern: String,
+    pub level: Option<i64>,
+    pub meaning_en: String,
+    /// Vài mẫu cùng cấp (gợi ý phương án nhiễu).
+    pub similar: Vec<String>,
+}
+
+/// Đầu vào phân tích một câu sai.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MistakeInput {
+    pub mistake_id: i64,
+    pub item_id: i64,
+    /// `grammar`, `word`...
+    pub item_kind: String,
+    /// Mẫu hoặc từ (chữ viết 【cách đọc】).
+    pub subject: String,
+    pub level: Option<i64>,
+    pub meaning: String,
+    pub exercise_type: String,
+    /// Câu hỏi (chữ), để AI hiểu sếp đã trả lời gì cho câu nào.
+    pub question: String,
+    pub expected: String,
+    pub given: String,
+    /// Mẫu có thể bị nhầm (chỉ chọn trong danh sách này); rỗng với mục không phải mẫu ngữ pháp.
+    pub candidates: Vec<Candidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContrastSide {
+    pub id: i64,
+    pub pattern: String,
+    pub meaning_en: String,
+    pub explanation_vi: Option<String>,
+}
+
+/// Đầu vào soạn bài đối chiếu (`a.id` < `b.id`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContrastInput {
+    pub a: ContrastSide,
+    pub b: ContrastSide,
+}
+
+/// Đầu vào giảng lại theo cách khác.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReexplainInput {
+    pub item_id: i64,
+    pub pattern: String,
+    pub level: Option<i64>,
+    pub meaning_en: String,
+    pub explanation_vi: String,
+    pub category: String,
+    pub category_label: String,
+    /// Nguyên nhân của vài lần sai gần nhất.
+    pub causes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGrammarEnrich {
+    meanings_vi: Vec<String>,
+    explanation_vi: String,
+    prerequisite_ids: Vec<i64>,
+}
+
+/// Kết quả đã kiểm của việc soạn giải thích.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrammarEnrichResult {
+    pub meanings_vi: Vec<String>,
+    pub explanation_vi: String,
+    pub prerequisite_ids: Vec<i64>,
+}
+
+fn check_explanation(text: &str, what: &str) -> Result<String, String> {
+    let t = text.trim().to_string();
+    let n = chars(&t);
+    if n < MIN_EXPLANATION_CHARS {
+        return Err(format!("{what} quá ngắn (dưới {MIN_EXPLANATION_CHARS} ký tự)"));
+    }
+    if n > MAX_EXPLANATION_CHARS {
+        return Err(format!("{what} dài quá {MAX_EXPLANATION_CHARS} ký tự"));
+    }
+    Ok(t)
+}
+
+pub fn validate_grammar_enrich(input: &GrammarInput, value: Value) -> Result<GrammarEnrichResult, String> {
+    let raw: RawGrammarEnrich =
+        serde_json::from_value(value).map_err(|e| format!("sai khuôn: {e}"))?;
+    let meanings_vi = clean_list(raw.meanings_vi, "meanings_vi", MAX_GRAMMAR_MEANINGS, MAX_MEANING_CHARS)?;
+    let explanation_vi = check_explanation(&raw.explanation_vi, "giải thích")?;
+    let allowed: HashSet<i64> = input.candidates.iter().map(|c| c.id).collect();
+    let mut seen = HashSet::new();
+    for id in &raw.prerequisite_ids {
+        if *id == input.item_id {
+            return Err("mẫu không thể tự là điều kiện của chính nó".to_string());
+        }
+        if !allowed.contains(id) {
+            return Err(format!(
+                "mẫu cần biết trước {id} không nằm trong danh sách mẫu đã có trong kho"
+            ));
+        }
+        if !seen.insert(*id) {
+            return Err(format!("mẫu cần biết trước {id} bị lặp"));
+        }
+    }
+    if raw.prerequisite_ids.len() > MAX_PREREQUISITES {
+        return Err(format!("quá {MAX_PREREQUISITES} mẫu cần biết trước"));
+    }
+    Ok(GrammarEnrichResult {
+        meanings_vi,
+        explanation_vi,
+        prerequisite_ids: raw.prerequisite_ids,
+    })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawExercises {
+    exercises: Vec<Payload>,
+}
+
+/// Kiểm danh sách bài tập của một mẫu: từng bài đúng khuôn, tối thiểu [`MIN_EXERCISE_KINDS`] dạng
+/// khác nhau. Một bài sai khuôn thì bỏ cả kết quả (không lưu nửa vời).
+pub fn validate_grammar_exercises(value: Value) -> Result<Vec<Payload>, String> {
+    let raw: RawExercises = serde_json::from_value(value).map_err(|e| format!("sai khuôn: {e}"))?;
+    if raw.exercises.len() < MIN_EXERCISES || raw.exercises.len() > MAX_EXERCISES {
+        return Err(format!(
+            "cần {MIN_EXERCISES}–{MAX_EXERCISES} bài, có {}",
+            raw.exercises.len()
+        ));
+    }
+    let mut kinds = HashSet::new();
+    for (i, p) in raw.exercises.iter().enumerate() {
+        exercise::validate_payload(p).map_err(|e| format!("bài {}: {e}", i + 1))?;
+        kinds.insert(p.kind());
+    }
+    if kinds.len() < MIN_EXERCISE_KINDS {
+        return Err(format!(
+            "cần ít nhất {MIN_EXERCISE_KINDS} dạng bài khác nhau, có {}",
+            kinds.len()
+        ));
+    }
+    Ok(raw.exercises)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMistake {
+    category: String,
+    cause_vi: String,
+    confused_pattern_id: Option<i64>,
+}
+
+/// Phân tích lỗi đã kiểm.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MistakeResult {
+    pub category: String,
+    pub cause_vi: String,
+    pub confused_pattern_id: Option<i64>,
+}
+
+pub fn validate_mistake(input: &MistakeInput, value: Value) -> Result<MistakeResult, String> {
+    let raw: RawMistake = serde_json::from_value(value).map_err(|e| format!("sai khuôn: {e}"))?;
+    if !crate::assessment::is_category(&raw.category) {
+        return Err(format!("nhóm lỗi «{}» không có trong danh sách cố định", raw.category));
+    }
+    let cause = raw.cause_vi.trim().to_string();
+    if cause.is_empty() {
+        return Err("nguyên nhân rỗng".to_string());
+    }
+    if chars(&cause) > MAX_CAUSE_CHARS {
+        return Err(format!("nguyên nhân dài quá {MAX_CAUSE_CHARS} ký tự"));
+    }
+    let confusable = raw.category == crate::assessment::CATEGORY_CONFUSABLE;
+    match (confusable, raw.confused_pattern_id) {
+        (true, None) => {
+            return Err("nhóm «nhầm hai mẫu» phải kèm mẫu bị nhầm (confused_pattern_id)".to_string())
+        }
+        (false, Some(_)) => {
+            return Err("chỉ nhóm «nhầm hai mẫu» mới có confused_pattern_id".to_string())
+        }
+        (true, Some(id)) => {
+            if id == input.item_id {
+                return Err("mẫu bị nhầm không thể là chính mẫu đang hỏi".to_string());
+            }
+            if !input.candidates.iter().any(|c| c.id == id) {
+                return Err(format!(
+                    "mẫu bị nhầm {id} không nằm trong danh sách ứng viên"
+                ));
+            }
+        }
+        (false, None) => {}
+    }
+    Ok(MistakeResult {
+        category: raw.category,
+        cause_vi: cause,
+        confused_pattern_id: raw.confused_pattern_id,
+    })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawContrastExercise {
+    about_id: i64,
+    exercise: Payload,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawContrast {
+    explanation_vi: String,
+    exercises: Vec<RawContrastExercise>,
+}
+
+/// Một bài đối chiếu đã kiểm: bài luyện mẫu `about_id` trong thế đối chiếu với mẫu còn lại.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContrastExercise {
+    pub about_id: i64,
+    pub exercise: Payload,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContrastResult {
+    pub explanation_vi: String,
+    pub exercises: Vec<ContrastExercise>,
+}
+
+pub fn validate_contrast(input: &ContrastInput, value: Value) -> Result<ContrastResult, String> {
+    let raw: RawContrast = serde_json::from_value(value).map_err(|e| format!("sai khuôn: {e}"))?;
+    let explanation_vi = check_explanation(&raw.explanation_vi, "giải thích đối chiếu")?;
+    let n = raw.exercises.len();
+    if !(MIN_CONTRAST_EXERCISES..=MAX_CONTRAST_EXERCISES).contains(&n) {
+        return Err(format!(
+            "cần {MIN_CONTRAST_EXERCISES}–{MAX_CONTRAST_EXERCISES} bài đối chiếu, có {n}"
+        ));
+    }
+    let mut about = HashSet::new();
+    let mut out = Vec::new();
+    for (i, e) in raw.exercises.into_iter().enumerate() {
+        if e.about_id != input.a.id && e.about_id != input.b.id {
+            return Err(format!(
+                "bài {}: about_id {} không phải một trong hai mẫu",
+                i + 1,
+                e.about_id
+            ));
+        }
+        exercise::validate_payload(&e.exercise).map_err(|m| format!("bài {}: {m}", i + 1))?;
+        about.insert(e.about_id);
+        out.push(ContrastExercise {
+            about_id: e.about_id,
+            exercise: e.exercise,
+        });
+    }
+    if about.len() < 2 {
+        return Err("bài đối chiếu phải có bài cho cả hai mẫu".to_string());
+    }
+    Ok(ContrastResult {
+        explanation_vi,
+        exercises: out,
+    })
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawReexplain {
+    explanation_alt_vi: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReexplainResult {
+    pub explanation_alt_vi: String,
+}
+
+pub fn validate_reexplain(input: &ReexplainInput, value: Value) -> Result<ReexplainResult, String> {
+    let raw: RawReexplain = serde_json::from_value(value).map_err(|e| format!("sai khuôn: {e}"))?;
+    let alt = check_explanation(&raw.explanation_alt_vi, "cách giảng khác")?;
+    if alt == input.explanation_vi.trim() {
+        return Err("cách giảng khác trùng giải thích cũ".to_string());
+    }
+    Ok(ReexplainResult {
+        explanation_alt_vi: alt,
+    })
 }
 
 #[cfg(test)]

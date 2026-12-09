@@ -5,7 +5,10 @@
 //! Module khác chỉ đọc nội dung qua các hàm công khai ở đây.
 
 pub mod coverage;
+pub mod exercise;
+pub mod grammar;
 pub mod import;
+mod import_grammar;
 mod import_jlpt;
 mod import_jmdict;
 mod import_kanjidic;
@@ -34,6 +37,7 @@ pub const KIND_KANJI: &str = "kanji";
 pub const KIND_COMPONENT: &str = "component";
 pub const KIND_SENTENCE: &str = "sentence";
 pub const KIND_TOPIC: &str = "topic";
+pub const KIND_GRAMMAR: &str = "grammar";
 
 /// Liên kết từ → kanji có trong từ.
 pub const LINK_KANJI_IN_WORD: &str = "kanji_in_word";
@@ -45,6 +49,10 @@ pub const LINK_EXAMPLE_OF: &str = "example_of";
 pub const LINK_WORD_IN_SENTENCE: &str = "word_in_sentence";
 /// Liên kết từ → chủ đề.
 pub const LINK_TOPIC: &str = "topic";
+/// Mẫu ngữ pháp → mẫu cần biết trước (AI đề xuất, sếp sửa được).
+pub const LINK_PREREQUISITE: &str = "prerequisite";
+/// Hai mẫu dễ nhầm; luôn có cả hai chiều.
+pub const LINK_CONFUSABLE: &str = "confusable";
 
 pub const ORIGIN_SOURCE: &str = "source";
 pub const ORIGIN_AI: &str = "ai";
@@ -63,6 +71,12 @@ pub const FIELD_HAN_VIET_AI: &str = "han_viet_ai";
 pub const FIELD_MNEMONIC: &str = "mnemonic";
 /// Câu: bản dịch tiếng Việt.
 pub const FIELD_TRANSLATION_VI: &str = "translation_vi";
+/// Mẫu ngữ pháp: chính mẫu (ví dụ `〜ので`) và nghĩa tiếng Anh từ dữ liệu gốc.
+pub const FIELD_PATTERN: &str = "pattern";
+pub const FIELD_MEANING_EN: &str = "meaning_en";
+/// Mẫu ngữ pháp: giải thích tiếng Việt (AI soạn, sếp sửa tay được) và cách giảng khác khi sai lặp.
+pub const FIELD_EXPLANATION_VI: &str = "explanation_vi";
+pub const FIELD_EXPLANATION_ALT: &str = "explanation_alt";
 
 /// Hạng gán cho chữ Hán không có hạng tần suất (KANJIDIC2 chỉ xếp hạng khoảng 2.500 chữ).
 pub const NO_FREQ_RANK: i64 = 3000;
@@ -201,6 +215,8 @@ pub const EDITABLE_FIELDS: &[(&str, &str, FieldFormat)] = &[
     (KIND_KANJI, FIELD_HAN_VIET, FieldFormat::List),
     (KIND_KANJI, FIELD_MNEMONIC, FieldFormat::Text),
     (KIND_SENTENCE, FIELD_TRANSLATION_VI, FieldFormat::Text),
+    (KIND_GRAMMAR, FIELD_MEANINGS_VI, FieldFormat::List),
+    (KIND_GRAMMAR, FIELD_EXPLANATION_VI, FieldFormat::Text),
 ];
 
 pub fn editable_format(kind: &str, field: &str) -> Option<FieldFormat> {

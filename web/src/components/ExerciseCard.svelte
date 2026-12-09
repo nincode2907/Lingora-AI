@@ -1,13 +1,15 @@
 <script>
   /**
    * Câu đang hiện của một lượt ôn hoặc buổi 5 phút: dựng đúng component theo dạng bài máy chủ chọn
-   * (thẻ lật, chọn nghĩa, gõ cách đọc) kèm các nút trả lời. `view` là bản chụp trạng thái của
+   * (thẻ lật, chọn nghĩa, gõ cách đọc; thẻ ngữ pháp: chọn đáp án, điền chỗ trống, sắp xếp câu,
+   * ghép cặp) kèm các nút trả lời. `view` là bản chụp trạng thái của
    * ReviewSession, `session` là chính phiên đó.
    */
   import { exerciseType } from '../review-session.js';
   import FlipCard from './FlipCard.svelte';
   import ChoiceCard from './ChoiceCard.svelte';
   import KanaInput from './KanaInput.svelte';
+  import GrammarCard from './GrammarCard.svelte';
   import EditableField from './EditableField.svelte';
 
   let { view, session, allowItemActions = true } = $props();
@@ -22,11 +24,24 @@
   const card = $derived(view.current);
   const type = $derived(exerciseType(card));
   const isKanji = $derived(card?.skill === 'kanji');
+  const isGrammar = $derived(!!card?.grammar);
+  // Chỉ «điền chỗ trống» và «sắp xếp câu» lưu được câu trả lời thành đáp án hợp lệ.
+  const canSave = $derived(type === 'cloze' || type === 'ordering');
+  const fb = $derived(view.feedback);
+  const canOverride = $derived(!!fb && !fb.correct && !fb.overridden && fb.logId != null);
+
+  // Câu trả lời của bài ngữ pháp → hàm tương ứng của phiên ôn.
+  function answerGrammar(r) {
+    if ('choice' in r) session.choose(r.choice);
+    else if ('typed' in r) session.fill(r.typed);
+    else if ('order' in r) session.arrange(r.order);
+    else if ('pairs' in r) session.match(r.pairs);
+  }
 
   function setItem(kind) {
     if (!card || view.busy) return;
-    const name = card.word?.written ?? card.kanji?.literal ?? '';
-    const what = isKanji ? 'chữ' : 'từ';
+    const name = card.word?.written ?? card.kanji?.literal ?? card.grammar?.pattern ?? '';
+    const what = isKanji ? 'chữ' : isGrammar ? 'mẫu' : 'từ';
     if (kind === 'drop' && !confirm(`Bỏ ${what} «${name}»? Mục này sẽ không hiện lại.`)) return;
     session.setItem(kind);
   }
@@ -54,7 +69,9 @@
 
 {#if card}
   {#key card.card_id}
-    {#if type === 'choice'}
+    {#if isGrammar && type !== 'flip'}
+      <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} />
+    {:else if type === 'choice'}
       <ChoiceCard {card} feedback={view.feedback} busy={view.busy} onchoose={(o) => session.choose(o)} />
     {:else if type === 'kana_input'}
       <KanaInput {card} feedback={view.feedback} busy={view.busy} onsubmit={(t) => session.type(t)} />
@@ -84,6 +101,25 @@
     </div>
   {/if}
 
+  <!-- Chấm sai oan thì sửa ngay: ghi thêm bản sửa (lượt gốc giữ nguyên), lịch ôn xếp như đã trả lời «Được». -->
+  {#if fb && (canOverride || fb.overridden || fb.overrideError)}
+    <div class="override">
+      {#if fb.overridden}
+        <p class="muted small">
+          Đã tính là đúng: lịch ôn xếp như khi trả lời «Được».{#if fb.saved} Câu trả lời này sẽ được nhận là đúng từ lần sau.{/if}
+        </p>
+      {:else if canOverride}
+        <button class="btn" disabled={view.busy} onclick={() => session.countCorrect(false)}>Tính là đúng</button>
+        {#if canSave}
+          <button class="btn" disabled={view.busy} onclick={() => session.countCorrect(true)}>
+            Tính là đúng và nhớ câu này
+          </button>
+        {/if}
+      {/if}
+      {#if fb.overrideError}<p class="error small">{fb.overrideError}</p>{/if}
+    </div>
+  {/if}
+
   <div class="actions">
     {#if type === 'flip'}
       {#if view.flipped}
@@ -104,7 +140,7 @@
       <div class="secondary">
         <button class="btn link" disabled={view.busy} onclick={() => setItem('known')}>Đã biết</button>
         <button class="btn link" disabled={view.busy} onclick={() => setItem('drop')}>
-          {isKanji ? 'Bỏ chữ này' : 'Bỏ từ này'}
+          {isKanji ? 'Bỏ chữ này' : isGrammar ? 'Bỏ mẫu này' : 'Bỏ từ này'}
         </button>
       </div>
     {/if}
@@ -114,6 +150,16 @@
 <style>
   .edit-meaning {
     margin-top: 12px;
+  }
+  .override {
+    margin-top: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .override p {
+    margin: 0;
   }
   .actions {
     margin-top: 14px;

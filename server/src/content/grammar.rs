@@ -1,0 +1,676 @@
+//! Mẫu ngữ pháp: danh sách theo cấp, nội dung bài (giải thích tiếng Việt sửa tay được), liên kết
+//! «cần biết trước» và «dễ nhầm», bài đối chiếu giữa hai mẫu.
+//!
+//! Mẫu là `knowledge_item` loại `grammar` (khoá là chính mẫu). Danh sách mẫu và cấp lấy từ dữ liệu
+//! gốc (`import_grammar`); AI không tự soạn danh sách hay gán cấp, chỉ đề xuất liên kết trong số các
+//! mẫu đã có trong kho. Liên kết do sếp thêm hoặc gỡ thắng liên kết của AI.
+
+use std::collections::HashSet;
+
+use anyhow::Result;
+use rusqlite::{params, Connection};
+use serde::Serialize;
+
+use super::{
+    fields_with_origin, item_by_id, sourced_list, sourced_text, Sourced, FIELD_EXPLANATION_ALT,
+    FIELD_EXPLANATION_VI, FIELD_MEANINGS_VI, FIELD_MEANING_EN, KIND_GRAMMAR, LANG_JA,
+    LINK_CONFUSABLE, LINK_PREREQUISITE, ORIGIN_AI, ORIGIN_MANUAL,
+};
+
+/// Số mẫu tối đa đưa cho AI chọn làm «cần biết trước».
+pub const PREREQUISITE_CANDIDATES: usize = 60;
+/// Số mẫu tối đa đưa cho AI chọn làm mẫu bị nhầm.
+pub const CONFUSION_CANDIDATES: usize = 20;
+/// Số mẫu «cần biết trước» tối đa của một mẫu.
+pub const MAX_PREREQUISITES: usize = 5;
+
+/// Bỏ dấu «〜» đầu mẫu: `〜ので` → `ので`.
+pub fn core_of(pattern: &str) -> String {
+    pattern
+        .trim()
+        .trim_start_matches(['〜', '～', '~'])
+        .trim()
+        .to_string()
+}
+
+/// Một dòng trong danh sách mẫu.
+#[derive(Debug, Clone, Serialize)]
+pub struct GrammarRow {
+    pub id: i64,
+    pub pattern: String,
+    pub level: Option<i64>,
+    pub meaning_en: Option<String>,
+    /// Đã có giải thích tiếng Việt (AI soạn hoặc sếp sửa).
+    pub has_explanation: bool,
+}
+
+/// Mẫu của một cấp (hoặc mọi cấp), N5 trước, theo thứ tự học.
+pub fn list(conn: &Connection, level: Option<i64>) -> Result<Vec<GrammarRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT k.id, k.key, k.jlpt_level,
+                (SELECT value FROM item_field WHERE item_id = k.id AND field = 'meaning_en'),
+                EXISTS (SELECT 1 FROM item_field WHERE item_id = k.id AND field = 'explanation_vi')
+         FROM knowledge_item k
+         WHERE k.lang = ?1 AND k.kind = 'grammar' AND k.retired_at IS NULL
+           AND (?2 IS NULL OR k.jlpt_level = ?2)
+         ORDER BY k.jlpt_level IS NULL, k.jlpt_level DESC, k.sort_rank IS NULL, k.sort_rank, k.id",
+    )?;
+    let rows = stmt.query_map(params![LANG_JA, level], |r| {
+        Ok(GrammarRow {
+            id: r.get(0)?,
+            pattern: r.get(1)?,
+            level: r.get(2)?,
+            meaning_en: r.get(3)?,
+            has_explanation: r.get(4)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Số mẫu của từng cấp (cấp 5 → 1).
+pub fn count_by_level(conn: &Connection) -> Result<Vec<(i64, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT jlpt_level, COUNT(*) FROM knowledge_item
+         WHERE lang = ?1 AND kind = 'grammar' AND retired_at IS NULL AND jlpt_level IS NOT NULL
+         GROUP BY jlpt_level ORDER BY jlpt_level DESC",
+    )?;
+    let rows = stmt.query_map([LANG_JA], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Một mẫu như giao diện cần để dựng thẻ và đầu bài.
+#[derive(Debug, Clone, Serialize)]
+pub struct GrammarBrief {
+    pub id: i64,
+    pub pattern: String,
+    pub level: Option<i64>,
+    /// Nghĩa tiếng Anh tạm (dữ liệu gốc).
+    pub meaning_en: Option<String>,
+    pub meanings_vi: Option<Sourced<Vec<String>>>,
+    /// Giải thích tiếng Việt (AI soạn, sếp sửa tay được; bản sửa tay luôn thắng).
+    pub explanation_vi: Option<Sourced<String>>,
+    /// Cách giảng khác, AI soạn khi sếp sai cùng một nhóm lỗi nhiều lần (không ghi đè giải thích gốc).
+    pub explanation_alt: Option<Sourced<String>>,
+}
+
+pub fn brief(conn: &Connection, id: i64) -> Result<Option<GrammarBrief>> {
+    let Some(item) = item_by_id(conn, id)? else {
+        return Ok(None);
+    };
+    if item.kind != KIND_GRAMMAR {
+        return Ok(None);
+    }
+    let fo = fields_with_origin(conn, id)?;
+    Ok(Some(GrammarBrief {
+        id,
+        pattern: item.key,
+        level: item.jlpt_level,
+        meaning_en: fo.get(FIELD_MEANING_EN).map(|(v, _)| v.clone()),
+        meanings_vi: sourced_list(&fo, FIELD_MEANINGS_VI),
+        explanation_vi: sourced_text(&fo, FIELD_EXPLANATION_VI),
+        explanation_alt: sourced_text(&fo, FIELD_EXPLANATION_ALT),
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Liên kết «cần biết trước» và «dễ nhầm»
+
+/// Một mẫu ở đầu kia của liên kết.
+#[derive(Debug, Clone, Serialize)]
+pub struct LinkedPattern {
+    pub id: i64,
+    pub pattern: String,
+    pub level: Option<i64>,
+    /// `ai` (AI đề xuất) hoặc `manual` (sếp thêm).
+    pub origin: String,
+}
+
+/// Mẫu mà `from_id` có liên kết loại `kind` tới, còn trong dữ liệu gốc.
+pub fn linked(conn: &Connection, from_id: i64, kind: &str) -> Result<Vec<LinkedPattern>> {
+    let mut stmt = conn.prepare(
+        "SELECT k.id, k.key, k.jlpt_level, l.origin
+         FROM link l JOIN knowledge_item k ON k.id = l.to_id
+         WHERE l.from_id = ?1 AND l.kind = ?2 AND k.kind = 'grammar' AND k.retired_at IS NULL
+         ORDER BY k.jlpt_level DESC, k.sort_rank, k.id",
+    )?;
+    let rows = stmt.query_map(params![from_id, kind], |r| {
+        Ok(LinkedPattern {
+            id: r.get(0)?,
+            pattern: r.get(1)?,
+            level: r.get(2)?,
+            origin: r.get(3)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Có đường «cần biết trước» từ `start` tới `target` (đi theo các liên kết `prerequisite`).
+pub fn prerequisite_reaches(conn: &Connection, start: i64, target: i64) -> Result<bool> {
+    let mut stack = vec![start];
+    let mut seen: HashSet<i64> = HashSet::new();
+    while let Some(cur) = stack.pop() {
+        if cur == target {
+            return Ok(true);
+        }
+        if !seen.insert(cur) {
+            continue;
+        }
+        for next in super::links_from(conn, cur, LINK_PREREQUISITE)? {
+            stack.push(next);
+        }
+    }
+    Ok(false)
+}
+
+/// Lỗi khi thêm liên kết.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkError {
+    /// Mục không có hoặc không phải mẫu ngữ pháp.
+    NotGrammar,
+    /// Mẫu tự nối với chính nó.
+    SelfLink,
+    /// Thêm liên kết này tạo vòng «cần biết trước».
+    Cycle,
+    /// Loại liên kết lạ.
+    BadKind,
+    /// Mẫu đã có đủ [`MAX_PREREQUISITES`] mẫu cần biết trước.
+    TooMany,
+}
+
+fn is_grammar(conn: &Connection, id: i64) -> Result<bool> {
+    Ok(super::item_kind(conn, id)?.as_deref() == Some(KIND_GRAMMAR))
+}
+
+fn clear_dismissed(conn: &Connection, from_id: i64, to_id: i64, kind: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM link_dismissed WHERE from_id = ?1 AND to_id = ?2 AND kind = ?3",
+        params![from_id, to_id, kind],
+    )?;
+    Ok(())
+}
+
+fn is_dismissed(conn: &Connection, from_id: i64, to_id: i64, kind: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM link_dismissed WHERE from_id = ?1 AND to_id = ?2 AND kind = ?3)",
+        params![from_id, to_id, kind],
+        |r| r.get(0),
+    )?)
+}
+
+fn put_link(
+    conn: &Connection,
+    from_id: i64,
+    to_id: i64,
+    kind: &str,
+    origin: &str,
+    now: &str,
+) -> Result<()> {
+    // Liên kết đã có thì chỉ nâng lên `manual` khi sếp thêm; không hạ bản của sếp xuống `ai`.
+    conn.execute(
+        "INSERT INTO link (from_id, to_id, kind, position, origin, created_at)
+         VALUES (?1, ?2, ?3, NULL, ?4, ?5)
+         ON CONFLICT (from_id, to_id, kind) DO UPDATE SET origin = 'manual'
+         WHERE excluded.origin = 'manual'",
+        params![from_id, to_id, kind, origin, now],
+    )?;
+    Ok(())
+}
+
+/// Sếp thêm liên kết `kind` (`prerequisite` hoặc `confusable`) từ `from_id` tới `to_id`. Liên kết
+/// «dễ nhầm» luôn thêm cả hai chiều. Thêm lại liên kết đã gỡ thì bỏ dấu «đã gỡ».
+pub fn add_manual_link(
+    conn: &Connection,
+    from_id: i64,
+    to_id: i64,
+    kind: &str,
+    now: &str,
+) -> Result<std::result::Result<(), LinkError>> {
+    if kind != LINK_PREREQUISITE && kind != LINK_CONFUSABLE {
+        return Ok(Err(LinkError::BadKind));
+    }
+    if !is_grammar(conn, from_id)? || !is_grammar(conn, to_id)? {
+        return Ok(Err(LinkError::NotGrammar));
+    }
+    if from_id == to_id {
+        return Ok(Err(LinkError::SelfLink));
+    }
+    if kind == LINK_PREREQUISITE {
+        if prerequisite_reaches(conn, to_id, from_id)? {
+            return Ok(Err(LinkError::Cycle));
+        }
+        let have = super::links_from(conn, from_id, LINK_PREREQUISITE)?;
+        if !have.contains(&to_id) && have.len() >= MAX_PREREQUISITES {
+            return Ok(Err(LinkError::TooMany));
+        }
+        put_link(conn, from_id, to_id, kind, ORIGIN_MANUAL, now)?;
+        clear_dismissed(conn, from_id, to_id, kind)?;
+    } else {
+        for (a, b) in [(from_id, to_id), (to_id, from_id)] {
+            put_link(conn, a, b, kind, ORIGIN_MANUAL, now)?;
+            clear_dismissed(conn, a, b, kind)?;
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// Sếp gỡ một liên kết (liên kết «dễ nhầm» gỡ cả hai chiều). Liên kết do AI đề xuất được ghi nhận
+/// «đã gỡ» để AI soạn lại không thêm lại. Trả `true` nếu có liên kết bị gỡ.
+pub fn remove_link(
+    conn: &Connection,
+    from_id: i64,
+    to_id: i64,
+    kind: &str,
+    now: &str,
+) -> Result<bool> {
+    let pairs: Vec<(i64, i64)> = if kind == LINK_CONFUSABLE {
+        vec![(from_id, to_id), (to_id, from_id)]
+    } else {
+        vec![(from_id, to_id)]
+    };
+    let mut removed = false;
+    for (a, b) in pairs {
+        let origin: Option<String> = conn
+            .query_row(
+                "SELECT origin FROM link WHERE from_id = ?1 AND to_id = ?2 AND kind = ?3",
+                params![a, b, kind],
+                |r| r.get(0),
+            )
+            .ok();
+        let Some(origin) = origin else {
+            continue;
+        };
+        conn.execute(
+            "DELETE FROM link WHERE from_id = ?1 AND to_id = ?2 AND kind = ?3",
+            params![a, b, kind],
+        )?;
+        if origin == ORIGIN_AI {
+            conn.execute(
+                "INSERT INTO link_dismissed (from_id, to_id, kind, created_at)
+                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
+                params![a, b, kind, now],
+            )?;
+        }
+        removed = true;
+    }
+    Ok(removed)
+}
+
+/// Ghi các mẫu «cần biết trước» do AI đề xuất: thay các liên kết `ai` cũ của mẫu (liên kết sếp thêm
+/// giữ nguyên, liên kết sếp đã gỡ không thêm lại). `Err(chữ)` khi một đề xuất tạo vòng; khi đó chưa
+/// ghi gì (kiểm hết rồi mới ghi).
+pub fn set_ai_prerequisites(
+    conn: &Connection,
+    item_id: i64,
+    ids: &[i64],
+    now: &str,
+) -> Result<std::result::Result<(), String>> {
+    for &to in ids {
+        if to == item_id {
+            return Ok(Err("mẫu không thể tự là điều kiện của chính nó".to_string()));
+        }
+        if !is_grammar(conn, to)? {
+            return Ok(Err(format!("mục {to} không phải mẫu ngữ pháp trong kho")));
+        }
+        if prerequisite_reaches(conn, to, item_id)? {
+            return Ok(Err(format!(
+                "mẫu cần biết trước {to} tạo vòng với mẫu {item_id}"
+            )));
+        }
+    }
+    conn.execute(
+        "DELETE FROM link WHERE from_id = ?1 AND kind = ?2 AND origin = 'ai'",
+        params![item_id, LINK_PREREQUISITE],
+    )?;
+    let have = super::links_from(conn, item_id, LINK_PREREQUISITE)?.len();
+    let mut room = MAX_PREREQUISITES.saturating_sub(have);
+    for &to in ids {
+        if room == 0 {
+            break;
+        }
+        if is_dismissed(conn, item_id, to, LINK_PREREQUISITE)?
+            || super::has_link(conn, item_id, to, LINK_PREREQUISITE)?
+        {
+            continue;
+        }
+        put_link(conn, item_id, to, LINK_PREREQUISITE, ORIGIN_AI, now)?;
+        room -= 1;
+    }
+    Ok(Ok(()))
+}
+
+/// Nối hai mẫu «dễ nhầm» (cả hai chiều, origin `ai`) trừ khi sếp đã gỡ cặp này. Trả `true` khi hai
+/// mẫu đang được nối sau lời gọi.
+pub fn add_ai_confusable(conn: &Connection, a: i64, b: i64, now: &str) -> Result<bool> {
+    if a == b || !is_grammar(conn, a)? || !is_grammar(conn, b)? {
+        return Ok(false);
+    }
+    if is_dismissed(conn, a, b, LINK_CONFUSABLE)? || is_dismissed(conn, b, a, LINK_CONFUSABLE)? {
+        return Ok(false);
+    }
+    put_link(conn, a, b, LINK_CONFUSABLE, ORIGIN_AI, now)?;
+    put_link(conn, b, a, LINK_CONFUSABLE, ORIGIN_AI, now)?;
+    Ok(true)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Danh sách ứng viên đưa cho AI
+
+/// Một mẫu để AI chọn.
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub struct Candidate {
+    pub id: i64,
+    pub pattern: String,
+    pub level: Option<i64>,
+    pub meaning_en: String,
+}
+
+struct Raw {
+    cand: Candidate,
+    rank: Option<i64>,
+}
+
+fn all_grammar(conn: &Connection) -> Result<Vec<Raw>> {
+    let mut stmt = conn.prepare(
+        "SELECT k.id, k.key, k.jlpt_level, k.sort_rank,
+                COALESCE((SELECT value FROM item_field WHERE item_id = k.id AND field = 'meaning_en'), '')
+         FROM knowledge_item k
+         WHERE k.lang = ?1 AND k.kind = 'grammar' AND k.retired_at IS NULL
+         ORDER BY k.id",
+    )?;
+    let rows = stmt.query_map([LANG_JA], |r| {
+        Ok(Raw {
+            cand: Candidate {
+                id: r.get(0)?,
+                pattern: r.get(1)?,
+                level: r.get(2)?,
+                meaning_en: r.get(4)?,
+            },
+            rank: r.get(3)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Mẫu có thể là «cần biết trước» của `item_id`: cấp dễ hơn, hoặc cùng cấp nhưng đứng trước trong
+/// thứ tự học; gần mẫu này nhất trước, tối đa `cap`.
+pub fn prerequisite_candidates(conn: &Connection, item_id: i64, cap: usize) -> Result<Vec<Candidate>> {
+    let all = all_grammar(conn)?;
+    let Some(me) = all.iter().find(|r| r.cand.id == item_id) else {
+        return Ok(Vec::new());
+    };
+    let (my_level, my_rank) = (me.cand.level, me.rank);
+    let mut found: Vec<&Raw> = all
+        .iter()
+        .filter(|r| {
+            if r.cand.id == item_id {
+                return false;
+            }
+            match (r.cand.level, my_level) {
+                (Some(l), Some(m)) if l > m => true,
+                (Some(l), Some(m)) if l == m => match (r.rank, my_rank) {
+                    (Some(a), Some(b)) => a < b,
+                    _ => false,
+                },
+                _ => false,
+            }
+        })
+        .collect();
+    // Cấp gần nhất trước (cấp số nhỏ hơn = khó hơn, gần mẫu này hơn); cùng cấp thì mẫu đứng sát trước.
+    found.sort_by_key(|r| (r.cand.level.unwrap_or(0), std::cmp::Reverse(r.rank.unwrap_or(0))));
+    Ok(found.into_iter().take(cap).map(|r| r.cand.clone()).collect())
+}
+
+/// Mẫu có thể bị nhầm với `item_id`: ưu tiên mẫu hiện trong câu sếp trả lời (`given`), rồi mẫu đã
+/// nối «dễ nhầm», rồi mẫu cùng cấp gần nhau theo thứ tự học, cuối cùng mẫu cấp kề. Tối đa `cap`.
+pub fn confusion_candidates(
+    conn: &Connection,
+    item_id: i64,
+    given: &str,
+    cap: usize,
+) -> Result<Vec<Candidate>> {
+    let all = all_grammar(conn)?;
+    let Some(me) = all.iter().find(|r| r.cand.id == item_id) else {
+        return Ok(Vec::new());
+    };
+    let (my_level, my_rank) = (me.cand.level, me.rank);
+    let linked_ids: HashSet<i64> = super::links_from(conn, item_id, LINK_CONFUSABLE)?
+        .into_iter()
+        .collect();
+    let given = given.trim();
+    let mut found: Vec<(u8, u8, i64, i64, &Raw)> = Vec::new();
+    for r in &all {
+        if r.cand.id == item_id {
+            continue;
+        }
+        let level_gap = match (r.cand.level, my_level) {
+            (Some(a), Some(b)) => (a - b).abs(),
+            _ => 2,
+        };
+        let core = core_of(&r.cand.pattern);
+        let mentioned = !core.is_empty()
+            && !given.is_empty()
+            && (given == core || (core.chars().count() >= 2 && given.contains(&core)));
+        if level_gap > 1 && !mentioned && !linked_ids.contains(&r.cand.id) {
+            continue;
+        }
+        let rank_gap = match (r.rank, my_rank) {
+            (Some(a), Some(b)) => (a - b).abs(),
+            _ => i64::MAX / 2,
+        };
+        found.push((
+            u8::from(!mentioned),
+            u8::from(!linked_ids.contains(&r.cand.id)),
+            level_gap,
+            rank_gap,
+            r,
+        ));
+    }
+    found.sort_by_key(|f| (f.0, f.1, f.2, f.3, f.4.cand.id));
+    Ok(found.into_iter().take(cap).map(|f| f.4.cand.clone()).collect())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bài đối chiếu
+
+/// Giải thích so sánh hai mẫu (AI soạn).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ContrastNote {
+    pub other_id: i64,
+    pub other_pattern: String,
+    pub explanation_vi: String,
+}
+
+fn ordered(a: i64, b: i64) -> (i64, i64) {
+    if a <= b {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+pub fn set_contrast_note(
+    conn: &Connection,
+    a: i64,
+    b: i64,
+    explanation_vi: &str,
+    now: &str,
+) -> Result<()> {
+    let (lo, hi) = ordered(a, b);
+    conn.execute(
+        "INSERT INTO contrast_note (item_a, item_b, explanation_vi, created_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (item_a, item_b) DO UPDATE SET explanation_vi = excluded.explanation_vi",
+        params![lo, hi, explanation_vi, now],
+    )?;
+    Ok(())
+}
+
+pub fn contrast_note(conn: &Connection, a: i64, b: i64) -> Result<Option<String>> {
+    let (lo, hi) = ordered(a, b);
+    Ok(conn
+        .query_row(
+            "SELECT explanation_vi FROM contrast_note WHERE item_a = ?1 AND item_b = ?2",
+            params![lo, hi],
+            |r| r.get(0),
+        )
+        .ok())
+}
+
+/// Các cặp dễ nhầm của một mẫu kèm giải thích đối chiếu (nếu đã có).
+pub fn contrasts_of(conn: &Connection, item_id: i64) -> Result<Vec<ContrastNote>> {
+    let mut out = Vec::new();
+    for other in linked(conn, item_id, LINK_CONFUSABLE)? {
+        if let Some(text) = contrast_note(conn, item_id, other.id)? {
+            out.push(ContrastNote {
+                other_id: other.id,
+                other_pattern: other.pattern,
+                explanation_vi: text,
+            });
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::{upsert_item, ItemSpec};
+    use crate::db;
+
+    const NOW: &str = "2026-12-01T02:00:00.000Z";
+
+    fn g(conn: &Connection, key: &str, level: i64, rank: i64) -> i64 {
+        upsert_item(
+            conn,
+            &ItemSpec {
+                lang: LANG_JA,
+                kind: KIND_GRAMMAR,
+                key,
+                jlpt_level: Some(level),
+                is_common: false,
+                sort_rank: Some(rank),
+                source_ref: None,
+            },
+            NOW,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn core_drops_the_leading_tilde() {
+        assert_eq!(core_of("〜ので"), "ので");
+        assert_eq!(core_of("～ために"), "ために");
+        assert_eq!(core_of("ので"), "ので");
+    }
+
+    #[test]
+    fn prerequisite_cycles_are_refused() {
+        let conn = db::open_in_memory().unwrap();
+        let a = g(&conn, "〜a", 5, 1);
+        let b = g(&conn, "〜b", 5, 2);
+        let c = g(&conn, "〜c", 4, 1);
+        assert_eq!(add_manual_link(&conn, b, a, LINK_PREREQUISITE, NOW).unwrap(), Ok(()));
+        assert_eq!(add_manual_link(&conn, c, b, LINK_PREREQUISITE, NOW).unwrap(), Ok(()));
+        assert_eq!(
+            add_manual_link(&conn, a, c, LINK_PREREQUISITE, NOW).unwrap(),
+            Err(LinkError::Cycle)
+        );
+        assert_eq!(
+            add_manual_link(&conn, a, a, LINK_PREREQUISITE, NOW).unwrap(),
+            Err(LinkError::SelfLink)
+        );
+    }
+
+    #[test]
+    fn ai_prerequisites_replace_ai_links_but_keep_manual_and_dismissed() {
+        let conn = db::open_in_memory().unwrap();
+        let a = g(&conn, "〜a", 5, 1);
+        let b = g(&conn, "〜b", 5, 2);
+        let c = g(&conn, "〜c", 5, 3);
+        let target = g(&conn, "〜t", 4, 1);
+        add_manual_link(&conn, target, a, LINK_PREREQUISITE, NOW).unwrap().unwrap();
+        set_ai_prerequisites(&conn, target, &[b], NOW).unwrap().unwrap();
+        let ids: Vec<i64> = linked(&conn, target, LINK_PREREQUISITE).unwrap().iter().map(|l| l.id).collect();
+        assert_eq!(ids.len(), 2);
+        // Sếp gỡ liên kết AI: soạn lại với [b, c] chỉ thêm c.
+        assert!(remove_link(&conn, target, b, LINK_PREREQUISITE, NOW).unwrap());
+        set_ai_prerequisites(&conn, target, &[b, c], NOW).unwrap().unwrap();
+        let ids: Vec<i64> = linked(&conn, target, LINK_PREREQUISITE).unwrap().iter().map(|l| l.id).collect();
+        assert!(ids.contains(&a), "liên kết sếp thêm phải còn");
+        assert!(ids.contains(&c));
+        assert!(!ids.contains(&b), "liên kết sếp đã gỡ không được thêm lại");
+    }
+
+    #[test]
+    fn ai_prerequisite_that_loops_or_points_at_self_is_rejected_without_writing() {
+        let conn = db::open_in_memory().unwrap();
+        let a = g(&conn, "〜a", 5, 1);
+        let b = g(&conn, "〜b", 4, 1);
+        add_manual_link(&conn, a, b, LINK_PREREQUISITE, NOW).unwrap().unwrap();
+        assert!(set_ai_prerequisites(&conn, b, &[a], NOW).unwrap().is_err());
+        assert!(set_ai_prerequisites(&conn, b, &[b], NOW).unwrap().is_err());
+        assert!(linked(&conn, b, LINK_PREREQUISITE).unwrap().is_empty());
+    }
+
+    #[test]
+    fn confusable_is_symmetric_and_respects_dismissal() {
+        let conn = db::open_in_memory().unwrap();
+        let a = g(&conn, "〜から", 5, 1);
+        let b = g(&conn, "〜ので", 4, 1);
+        assert!(add_ai_confusable(&conn, a, b, NOW).unwrap());
+        assert_eq!(linked(&conn, a, LINK_CONFUSABLE).unwrap().len(), 1);
+        assert_eq!(linked(&conn, b, LINK_CONFUSABLE).unwrap().len(), 1);
+        assert!(remove_link(&conn, a, b, LINK_CONFUSABLE, NOW).unwrap());
+        assert!(linked(&conn, b, LINK_CONFUSABLE).unwrap().is_empty());
+        assert!(!add_ai_confusable(&conn, a, b, NOW).unwrap(), "đã gỡ thì AI không nối lại");
+        add_manual_link(&conn, a, b, LINK_CONFUSABLE, NOW).unwrap().unwrap();
+        assert_eq!(linked(&conn, b, LINK_CONFUSABLE).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn candidates_prefer_mentioned_then_linked_then_near() {
+        let conn = db::open_in_memory().unwrap();
+        let me = g(&conn, "〜ので", 4, 3);
+        let kara = g(&conn, "〜から", 5, 4);
+        let tame = g(&conn, "〜ために", 4, 4);
+        let far = g(&conn, "〜ば", 2, 1);
+        let c = confusion_candidates(&conn, me, "から", 10).unwrap();
+        let ids: Vec<i64> = c.iter().map(|x| x.id).collect();
+        assert_eq!(ids[0], kara, "mẫu hiện trong câu trả lời đứng đầu");
+        assert!(ids.contains(&tame));
+        assert!(!ids.contains(&far), "cấp xa không là ứng viên");
+        assert!(!ids.contains(&me));
+    }
+
+    #[test]
+    fn prerequisite_candidates_only_easier_or_earlier() {
+        let conn = db::open_in_memory().unwrap();
+        let n5a = g(&conn, "〜a", 5, 1);
+        let n4a = g(&conn, "〜b", 4, 1);
+        let n4b = g(&conn, "〜c", 4, 2);
+        let n3 = g(&conn, "〜d", 3, 1);
+        let ids: Vec<i64> = prerequisite_candidates(&conn, n4b, 10)
+            .unwrap()
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        assert!(ids.contains(&n5a) && ids.contains(&n4a));
+        assert!(!ids.contains(&n3) && !ids.contains(&n4b));
+    }
+}

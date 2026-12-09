@@ -1,0 +1,9 @@
+pattern,level,meaning_en,source
+〜は〜です,5,A is B,fixture
+〜たい,5,want to do,fixture
+〜から,5,because; since (subjective reason),fixture
+〜てください,5,please do,fixture
+〜ので,4,because (objective reason),fixture
+〜ために,4,in order to; because of,fixture
+〜ように,4,so that; in order to,fixture
+〜ばかり,3,only; nothing but,fixture

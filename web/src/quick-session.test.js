@@ -59,7 +59,19 @@ test('mọi lượt gửi kèm session_id; hết gói thì có tổng kết, kh�
     return { correct: false, expected: 'học sinh' };
   };
   await s.choose('giáo viên');
-  assert.deepEqual(s.feedback, { correct: false, expected: 'học sinh', given: 'giáo viên' });
+  // Kết quả có thêm id lượt trả lời và dòng «câu sai» (null khi máy chủ không trả) để «tính là đúng».
+  assert.deepEqual(s.feedback, {
+    correct: false,
+    expected: 'học sinh',
+    given: 'giáo viên',
+    logId: null,
+    mistakeId: null,
+    exerciseType: 'choice',
+    sent: { choice: 'giáo viên' },
+    overridden: false,
+    overrideError: '',
+    saved: false,
+  });
   assert.equal(s.done, false, 'chờ bấm «Tiếp»');
   await s.next();
   assert.equal(s.done, true);

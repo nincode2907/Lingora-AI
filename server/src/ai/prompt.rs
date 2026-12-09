@@ -2,9 +2,13 @@
 //! phải trả; app chỉ gửi và nhận chữ.
 
 use super::schema::{
-    KanjiInput, TopicInput, WordInput, MAX_EXAMPLES, MAX_MEANINGS_KANJI, MAX_MEANINGS_WORD,
-    MAX_SENTENCE_CHARS,
+    ContrastInput, GrammarExercisesInput, GrammarInput, KanjiInput, MistakeInput, ReexplainInput,
+    TopicInput, WordInput, MAX_EXAMPLES, MAX_EXPLANATION_CHARS, MAX_MEANINGS_KANJI,
+    MAX_MEANINGS_WORD, MAX_SENTENCE_CHARS, MIN_EXERCISE_KINDS,
 };
+use crate::assessment::CATEGORIES;
+use crate::content::exercise::BLANK;
+use crate::content::grammar::{Candidate, MAX_PREREQUISITES};
 use crate::content::topic::TOPICS;
 
 const RULES: &str = "Chỉ trả về đúng MỘT đối tượng JSON theo khuôn dưới đây, không thêm chữ nào \
@@ -147,4 +151,231 @@ pub fn topic_tag(input: &TopicInput) -> String {
         topics = topics.join("\n"),
         words = words.join("\n"),
     )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mốc 3: ngữ pháp
+
+fn level_text(level: Option<i64>) -> String {
+    level
+        .map(|l| format!("N{l}"))
+        .unwrap_or_else(|| "không rõ".to_string())
+}
+
+fn candidate_lines(list: &[Candidate]) -> String {
+    if list.is_empty() {
+        return "(không có)".to_string();
+    }
+    list.iter()
+        .map(|c| {
+            format!(
+                "- id {}: {} ({}) — {}",
+                c.id,
+                c.pattern,
+                level_text(c.level),
+                if c.meaning_en.is_empty() {
+                    "(chưa có nghĩa)"
+                } else {
+                    c.meaning_en.as_str()
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn grammar_enrich(input: &GrammarInput) -> String {
+    let mut out = String::new();
+    out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
+    out.push_str(RULES);
+    out.push_str(&format!(
+        "\n\nMẫu ngữ pháp: {} (cấp JLPT {}). Nghĩa tiếng Anh theo dữ liệu gốc: {}.\n\n",
+        input.pattern,
+        level_text(input.level),
+        if input.meaning_en.is_empty() {
+            "(chưa có)"
+        } else {
+            input.meaning_en.as_str()
+        }
+    ));
+    out.push_str("Các mẫu đã có trong kho mà bạn được chọn làm «cần biết trước» (chỉ chọn id trong danh sách này):\n");
+    out.push_str(&candidate_lines(&input.candidates));
+    out.push_str(&format!(
+        "\n\nKhuôn JSON:\n\
+         {{\n\
+           \"meanings_vi\": [\"1 đến 4 nghĩa tiếng Việt ngắn của mẫu\"],\n\
+           \"explanation_vi\": \"giải thích tiếng Việt: dùng khi nào, ghép với loại từ nào và chia thế nào, sắc thái; tối đa {max} ký tự\",\n\
+           \"prerequisite_ids\": [id các mẫu trong danh sách trên mà người học nên biết trước, tối đa {pre}; [] nếu không cần]\n\
+         }}\n\n\
+         Yêu cầu:\n\
+         - Không tự thêm mẫu ngoài danh sách; không chọn chính mẫu này.\n\
+         - Giải thích ngắn gọn, có ít nhất một ví dụ tiếng Nhật kèm nghĩa tiếng Việt.\n",
+        max = MAX_EXPLANATION_CHARS,
+        pre = MAX_PREREQUISITES,
+    ));
+    out
+}
+
+/// Mô tả khuôn bài tập (dùng chung cho bài luyện và bài đối chiếu).
+fn exercise_schema_text() -> String {
+    let mut t = String::new();
+    t.push_str("Mỗi bài là một đối tượng có trường \"type\" và các trường của dạng đó:\n");
+    t.push_str("- {\"type\": \"choice\", \"stem\": \"câu hỏi, thường là câu tiếng Nhật có chỗ trống\", \"hint_vi\": \"gợi ý tiếng Việt (bản dịch hoặc tình huống)\", \"correct\": \"đáp án đúng\", \"distractors\": [\"đúng 3 phương án sai, khác nhau, khác đáp án đúng\"]}\n");
+    t.push_str(&format!(
+        "- {{\"type\": \"cloze\", \"stem\": \"câu tiếng Nhật có ĐÚNG MỘT chỗ trống viết là {BLANK}\", \"hint_vi\": \"bản dịch tiếng Việt của câu\", \"answers\": [\"các đáp án đúng; đáp án đầu là đáp án mẫu; liệt kê mọi đáp án đúng khác (ví dụ cách nói tương đương) nếu có\"], \"readings\": [\"cách đọc của các đáp án chỉ bằng kana, hoặc []\"]}}\n"
+    ));
+    t.push_str("- {\"type\": \"matching\", \"hint_vi\": \"yêu cầu ghép bằng tiếng Việt\", \"pairs\": [{\"left\": \"...\", \"right\": \"...\"}]}  (3 đến 5 cặp; các vế trái khác nhau, các vế phải khác nhau)\n");
+    t.push_str("- {\"type\": \"ordering\", \"hint_vi\": \"bản dịch tiếng Việt của câu\", \"sentence\": \"câu tiếng Nhật đầy đủ\", \"pieces\": [\"3 đến 8 mảnh khác nhau, đúng thứ tự của câu; ghép lại phải ra đúng sentence\"], \"alt_orders\": [[chỉ số mảnh theo một thứ tự đúng khác, nếu câu có cách sắp xếp đúng khác; [] nếu không]]}\n");
+    t
+}
+
+pub fn grammar_exercises(input: &GrammarExercisesInput) -> String {
+    let mut out = String::new();
+    out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
+    out.push_str(RULES);
+    out.push_str(&format!(
+        "\n\nMẫu ngữ pháp: {} (cấp JLPT {}). Nghĩa tiếng Anh theo dữ liệu gốc: {}.\nMột vài mẫu cùng cấp (dùng làm phương án nhiễu khi hợp lý): {}.\n\n",
+        input.pattern,
+        level_text(input.level),
+        if input.meaning_en.is_empty() {
+            "(chưa có)"
+        } else {
+            input.meaning_en.as_str()
+        },
+        if input.similar.is_empty() {
+            "(không có)".to_string()
+        } else {
+            input.similar.join("、")
+        }
+    ));
+    out.push_str("Soạn bài tập luyện đúng mẫu này, từ vựng dễ ở cấp của mẫu.\n\n");
+    out.push_str("Khuôn JSON: {\"exercises\": [bài, bài, ...]}\n");
+    out.push_str(&exercise_schema_text());
+    out.push_str(&format!(
+        "\nYêu cầu:\n\
+         - 3 đến 8 bài, có ít nhất {MIN_EXERCISE_KINDS} dạng bài khác nhau trong 4 dạng trên.\n\
+         - Mọi bài đều có hint_vi bằng tiếng Việt.\n\
+         - Câu điền chỗ trống: liệt kê trong answers mọi đáp án đúng, không chỉ đáp án mẫu.\n\
+         - Không dùng chỗ trống {BLANK} ở dạng bài khác ngoài choice và cloze.\n"
+    ));
+    out
+}
+
+pub fn mistake_analysis(input: &MistakeInput) -> String {
+    let categories: Vec<String> = CATEGORIES
+        .iter()
+        .map(|(code, label)| format!("- {code}: {label}"))
+        .collect();
+    let mut out = String::new();
+    out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
+    out.push_str(RULES);
+    out.push_str(&format!(
+        "\n\nNgười học vừa trả lời sai một câu về {kind} «{subject}» (cấp JLPT {level}; nghĩa: {meaning}).\n\
+         Dạng bài: {ty}\nCâu hỏi: {question}\nĐáp án đúng: {expected}\nNgười học đã trả lời: {given}\n\n\
+         Nhóm lỗi (chọn đúng MỘT mã):\n{cats}\n\n\
+         Mẫu ngữ pháp có thể bị nhầm (chỉ dùng khi nhóm lỗi là confusable; chỉ chọn id trong danh sách này):\n{cands}\n\n",
+        kind = input.item_kind,
+        subject = input.subject,
+        level = level_text(input.level),
+        meaning = if input.meaning.is_empty() {
+            "(chưa có)"
+        } else {
+            input.meaning.as_str()
+        },
+        ty = input.exercise_type,
+        question = input.question,
+        expected = input.expected,
+        given = input.given,
+        cats = categories.join("\n"),
+        cands = candidate_lines(&input.candidates),
+    ));
+    out.push_str(
+        "Khuôn JSON:\n\
+         {\n\
+           \"category\": \"mã nhóm lỗi\",\n\
+           \"cause_vi\": \"nguyên nhân người học sai, một đến hai câu tiếng Việt\",\n\
+           \"confused_pattern_id\": id của mẫu bị nhầm nếu category là confusable, ngược lại null\n\
+         }\n\n\
+         Yêu cầu:\n\
+         - Chỉ chọn confusable khi người học dùng (hoặc chọn) một mẫu khác thay cho mẫu cần dùng và mẫu đó có trong danh sách ứng viên.\n\
+         - Không có ứng viên phù hợp thì chọn nhóm lỗi khác và để confused_pattern_id là null.\n",
+    );
+    out
+}
+
+pub fn grammar_contrast(input: &ContrastInput) -> String {
+    let side = |s: &super::schema::ContrastSide| {
+        format!(
+            "- id {}: {} — nghĩa tiếng Anh: {}; giải thích hiện có: {}",
+            s.id,
+            s.pattern,
+            if s.meaning_en.is_empty() {
+                "(chưa có)"
+            } else {
+                s.meaning_en.as_str()
+            },
+            s.explanation_vi.as_deref().unwrap_or("(chưa có)")
+        )
+    };
+    let mut out = String::new();
+    out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
+    out.push_str(RULES);
+    out.push_str(&format!(
+        "\n\nNgười học hay nhầm hai mẫu ngữ pháp sau:\n{}\n{}\n\n\
+         Soạn bài đối chiếu: giải thích sự khác nhau và các bài tập buộc người học phân biệt hai mẫu.\n\n",
+        side(&input.a),
+        side(&input.b)
+    ));
+    out.push_str(&format!(
+        "Khuôn JSON:\n\
+         {{\n\
+           \"explanation_vi\": \"so sánh hai mẫu bằng tiếng Việt: khác nhau ở đâu, khi nào dùng mẫu nào; tối đa {max} ký tự\",\n\
+           \"exercises\": [{{\"about_id\": id của mẫu mà bài này luyện (một trong hai id trên), \"exercise\": bài}}]\n\
+         }}\n\n",
+        max = MAX_EXPLANATION_CHARS
+    ));
+    out.push_str(&exercise_schema_text());
+    out.push_str(&format!(
+        "\nYêu cầu:\n\
+         - 2 đến 4 bài; có bài cho cả hai mẫu; mỗi bài chỉ có một đáp án đúng theo mẫu được hỏi (about_id) và mẫu còn lại phải là đáp án sai.\n\
+         - Mọi bài đều có hint_vi bằng tiếng Việt. Chỗ trống viết là {BLANK}.\n"
+    ));
+    out
+}
+
+pub fn grammar_reexplain(input: &ReexplainInput) -> String {
+    let causes = if input.causes.is_empty() {
+        "(chưa có)".to_string()
+    } else {
+        input
+            .causes
+            .iter()
+            .map(|c| format!("- {c}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut out = String::new();
+    out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
+    out.push_str(RULES);
+    out.push_str(&format!(
+        "\n\nMẫu ngữ pháp: {} (cấp JLPT {}). Nghĩa tiếng Anh: {}.\n\
+         Giải thích hiện có (người học vẫn sai): {}\n\n\
+         Người học đã sai nhiều lần ở nhóm lỗi «{}». Nguyên nhân của vài lần gần nhất:\n{}\n\n\
+         Hãy giảng lại mẫu này theo một cách KHÁC giải thích hiện có (ví dụ khác, so sánh khác, mẹo nhớ khác), tập trung vào đúng nhóm lỗi đó.\n\n",
+        input.pattern,
+        level_text(input.level),
+        if input.meaning_en.is_empty() {
+            "(chưa có)"
+        } else {
+            input.meaning_en.as_str()
+        },
+        input.explanation_vi,
+        input.category_label,
+        causes
+    ));
+    out.push_str(&format!(
+        "Khuôn JSON:\n{{\"explanation_alt_vi\": \"cách giảng khác bằng tiếng Việt, có ví dụ tiếng Nhật kèm nghĩa; tối đa {max} ký tự\"}}\n",
+        max = MAX_EXPLANATION_CHARS
+    ));
+    out
 }

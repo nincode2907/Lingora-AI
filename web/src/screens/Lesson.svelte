@@ -66,7 +66,9 @@
     act(
       () => api.scheduleLesson(id),
       (o) =>
-        `Đã thêm ${o.words} từ vào lịch ôn (${o.new_cards} thẻ mới${o.kanji_cards ? `, ${o.kanji_cards} thẻ kanji` : ''}).`,
+        data?.item_kind === 'grammar'
+          ? `Đã thêm ${o.words} mẫu vào lịch ôn (${o.new_cards} thẻ mới).`
+          : `Đã thêm ${o.words} từ vào lịch ôn (${o.new_cards} thẻ mới${o.kanji_cards ? `, ${o.kanji_cards} thẻ kanji` : ''}).`,
     );
   const regenerate = () =>
     act(
@@ -113,6 +115,48 @@
     </button>
     <button class="btn" disabled={busy} onclick={regenerate}>Soạn lại cả bài</button>
   </div>
+
+  {#each data.grammar ?? [] as g (g.id)}
+    {@const j = job(g.id)}
+    <section class="card word">
+      <div class="word-head">
+        <div>
+          <a class="ja written" href={href('grammar', String(g.id))}>{g.pattern}</a>
+          {#if g.level}<span class="badge">N{g.level}</span>{/if}
+        </div>
+        {#if j}
+          <span class="job {j.status}">{JOB_LABEL[j.status] ?? j.status}</span>
+        {/if}
+      </div>
+      {#if j?.status === 'failed'}
+        <p class="error small">
+          {j.error}
+          <button class="btn link" disabled={busy} onclick={() => retry(j.id)}>Thử lại</button>
+        </p>
+      {/if}
+      <p>
+        {#if g.meanings_vi?.value?.length}
+          {g.meanings_vi.value.join('; ')} <OriginBadge origin={g.meanings_vi.origin} />
+        {:else if g.meaning_en}
+          {g.meaning_en} <span class="muted small">(tiếng Anh, tạm)</span>
+        {/if}
+      </p>
+      <EditableField
+        itemId={g.id}
+        field="explanation_vi"
+        label="Giải thích"
+        multiline
+        value={g.explanation_vi?.value ?? ''}
+        origin={g.explanation_vi?.origin ?? ''}
+        aiLabel="AI soạn"
+        placeholder="Chưa có giải thích (AI soạn ở nền, hoặc tự viết)"
+      />
+      <p class="small">
+        <a href={href('grammar', String(g.id))}>Xem mẫu: cần biết trước, dễ nhầm, bài tập</a>
+        <button class="btn link" disabled={busy} onclick={() => regenerateItem(g.id)}>Soạn lại</button>
+      </p>
+    </section>
+  {/each}
 
   {#each data.words as w (w.id)}
     {@const j = job(w.id)}

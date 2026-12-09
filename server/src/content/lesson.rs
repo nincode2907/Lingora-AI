@@ -1,5 +1,5 @@
-//! Bài học: một nhóm từ lấy từ dữ liệu JLPT (theo cấp hoặc theo chủ đề), lưu lại để xem, sửa và
-//! đưa vào lịch ôn. Chọn từ nào là việc của `planner`; module này chỉ lưu và dựng nội dung bài.
+//! Bài học: một nhóm từ lấy từ dữ liệu JLPT (theo cấp hoặc theo chủ đề), hoặc một nhóm mẫu ngữ pháp
+//! (`item_kind = 'grammar'`, theo cấp), lưu lại để xem, sửa và đưa vào lịch ôn. Chọn từ nào là việc của `planner`; module này chỉ lưu và dựng nội dung bài.
 //!
 //! Bảng: `lesson`, `lesson_item`.
 
@@ -9,11 +9,15 @@ use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
+use super::grammar::{self, GrammarBrief};
 use super::{kanji_brief, kanji_of_words, word_view, KanjiBrief, WordView, LANG_JA};
 use crate::db;
 
 pub const BASIS_LEVEL: &str = "level";
 pub const BASIS_TOPIC: &str = "topic";
+/// Loại mục của bài (cột `lesson.item_kind`).
+pub const ITEMS_WORD: &str = "word";
+pub const ITEMS_GRAMMAR: &str = "grammar";
 
 /// Bài mới cần lưu.
 pub struct NewLesson<'a> {
@@ -21,20 +25,23 @@ pub struct NewLesson<'a> {
     pub basis: &'a str,
     pub jlpt_level: Option<i64>,
     pub topic_id: Option<i64>,
+    /// [`ITEMS_WORD`] hoặc [`ITEMS_GRAMMAR`].
+    pub item_kind: &'a str,
     pub items: &'a [i64],
 }
 
 pub fn insert_lesson(conn: &Connection, lesson: &NewLesson<'_>, now: &str) -> Result<i64> {
     conn.execute(
-        "INSERT INTO lesson (lang, title, basis, jlpt_level, topic_id, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO lesson (lang, title, basis, jlpt_level, topic_id, created_at, item_kind)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             LANG_JA,
             lesson.title,
             lesson.basis,
             lesson.jlpt_level,
             lesson.topic_id,
-            now
+            now,
+            lesson.item_kind
         ],
     )?;
     let id = conn.last_insert_rowid();
@@ -53,10 +60,12 @@ pub fn count_like(
     basis: &str,
     level: Option<i64>,
     topic_id: Option<i64>,
+    item_kind: &str,
 ) -> Result<i64> {
     Ok(conn.query_row(
-        "SELECT COUNT(*) FROM lesson WHERE basis = ?1 AND jlpt_level IS ?2 AND topic_id IS ?3",
-        params![basis, level, topic_id],
+        "SELECT COUNT(*) FROM lesson
+         WHERE basis = ?1 AND jlpt_level IS ?2 AND topic_id IS ?3 AND item_kind = ?4",
+        params![basis, level, topic_id, item_kind],
         |r| r.get(0),
     )?)
 }
@@ -85,11 +94,11 @@ pub fn items_in_lessons(conn: &Connection) -> Result<HashSet<i64>> {
     Ok(out)
 }
 
-/// Từ của các bài chưa đưa vào lịch ôn: bài cũ trước, theo thứ tự trong bài.
+/// Từ của các bài từ vựng chưa đưa vào lịch ôn: bài cũ trước, theo thứ tự trong bài.
 pub fn unscheduled_lesson_items(conn: &Connection) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare(
         "SELECT li.item_id FROM lesson_item li JOIN lesson l ON l.id = li.lesson_id
-         WHERE l.scheduled_at IS NULL
+         WHERE l.scheduled_at IS NULL AND l.item_kind = 'word'
          ORDER BY l.id, li.position",
     )?;
     let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
@@ -118,12 +127,15 @@ pub struct LessonRow {
     pub topic: Option<String>,
     pub created_at: String,
     pub scheduled_at: Option<String>,
+    /// Số mục của bài (từ hoặc mẫu ngữ pháp, theo `item_kind`).
     pub word_count: i64,
+    /// `word` hoặc `grammar`.
+    pub item_kind: String,
 }
 
 const LESSON_COLUMNS: &str = "l.id, l.title, l.basis, l.jlpt_level,
      (SELECT key FROM knowledge_item WHERE id = l.topic_id), l.created_at, l.scheduled_at,
-     (SELECT COUNT(*) FROM lesson_item WHERE lesson_id = l.id)";
+     (SELECT COUNT(*) FROM lesson_item WHERE lesson_id = l.id), l.item_kind";
 
 fn read_lesson(r: &rusqlite::Row<'_>) -> rusqlite::Result<LessonRow> {
     Ok(LessonRow {
@@ -135,6 +147,7 @@ fn read_lesson(r: &rusqlite::Row<'_>) -> rusqlite::Result<LessonRow> {
         created_at: r.get(5)?,
         scheduled_at: r.get(6)?,
         word_count: r.get(7)?,
+        item_kind: r.get(8)?,
     })
 }
 
@@ -168,6 +181,8 @@ pub struct LessonView {
     pub lesson: LessonRow,
     pub words: Vec<WordView>,
     pub kanji: Vec<KanjiBrief>,
+    /// Bài ngữ pháp: các mẫu của bài.
+    pub grammar: Vec<GrammarBrief>,
 }
 
 pub fn lesson_view(conn: &Connection, id: i64) -> Result<Option<LessonView>> {
@@ -175,22 +190,32 @@ pub fn lesson_view(conn: &Connection, id: i64) -> Result<Option<LessonView>> {
         return Ok(None);
     };
     let items = lesson_items(conn, id)?;
-    let mut words = Vec::with_capacity(items.len());
-    for item in &items {
-        if let Some(w) = word_view(conn, *item)? {
-            words.push(w);
-        }
-    }
+    let mut words = Vec::new();
     let mut kanji = Vec::new();
-    for k in kanji_of_words(conn, &items)? {
-        if let Some(b) = kanji_brief(conn, k)? {
-            kanji.push(b);
+    let mut patterns = Vec::new();
+    if lesson.item_kind == ITEMS_GRAMMAR {
+        for item in &items {
+            if let Some(g) = grammar::brief(conn, *item)? {
+                patterns.push(g);
+            }
+        }
+    } else {
+        for item in &items {
+            if let Some(w) = word_view(conn, *item)? {
+                words.push(w);
+            }
+        }
+        for k in kanji_of_words(conn, &items)? {
+            if let Some(b) = kanji_brief(conn, k)? {
+                kanji.push(b);
+            }
         }
     }
     Ok(Some(LessonView {
         lesson,
         words,
         kanji,
+        grammar: patterns,
     }))
 }
 

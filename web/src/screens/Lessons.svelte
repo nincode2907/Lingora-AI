@@ -105,6 +105,17 @@
   {/each}
 </div>
 
+<h2>Ngữ pháp</h2>
+<p class="muted small">
+  Mỗi bài vài mẫu ngữ pháp chưa học của cấp đã chọn, theo thứ tự học của danh sách.
+  <a href="#/grammar">Xem tất cả mẫu</a>
+</p>
+<div class="levels">
+  {#each [5, 4, 3, 2, 1] as level (level)}
+    <button class="btn" disabled={busy} onclick={() => create({ grammar_level: level })}>N{level}</button>
+  {/each}
+</div>
+
 <h2>Theo chủ đề</h2>
 {#if topics.some((t) => t.words > 0)}
   <div class="topics">
@@ -133,7 +144,7 @@
       <li>
         <a href={`#/lesson/${l.id}`}>
           <strong>{l.title}</strong>
-          <span class="muted small">{l.word_count} từ · {l.scheduled_at ? 'đã thêm vào lịch ôn' : 'chưa thêm vào lịch ôn'}</span>
+          <span class="muted small">{l.word_count} {l.item_kind === 'grammar' ? 'mẫu' : 'từ'} · {l.scheduled_at ? 'đã thêm vào lịch ôn' : 'chưa thêm vào lịch ôn'}</span>
         </a>
       </li>
     {/each}

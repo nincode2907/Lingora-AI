@@ -18,8 +18,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tower_http::services::{ServeDir, ServeFile};
 
-use crate::content::{self, coverage, import, lesson, topic};
+use crate::assessment::mistake::{self, WrongAnswer};
+use crate::content::{self, coverage, exercise, import, lesson, topic};
 use crate::{ai, assessment, db, memory, motivation, planner, profile};
+
+mod grammar;
 
 /// Số thẻ tối đa mỗi lần lấy hàng đợi.
 pub const QUEUE_LIMIT: usize = 50;
@@ -87,6 +90,7 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/kanji/{ch}", get(kanji))
         .route("/components/{ch}", get(component_map))
         .route("/stats/coverage", get(stats_coverage))
+        .merge(grammar::routes())
         .fallback(api_not_found)
         .with_state(state);
     let app = Router::new().nest("/api", api);
@@ -124,6 +128,12 @@ const MSG_ITEM_RETIRED: &str =
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
         ApiError::Internal(e)
+    }
+}
+
+impl From<rusqlite::Error> for ApiError {
+    fn from(e: rusqlite::Error) -> Self {
+        ApiError::Internal(e.into())
     }
 }
 
@@ -185,6 +195,7 @@ async fn health(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
             "words": content::count_items(c, content::KIND_WORD)?,
             "kanji": content::count_items(c, content::KIND_KANJI)?,
             "components": content::count_items(c, content::KIND_COMPONENT)?,
+            "grammar": content::count_items(c, content::KIND_GRAMMAR)?,
         }))
     })
     .await
@@ -217,23 +228,33 @@ struct QueueCard {
     /// Kanji (thẻ kanji).
     #[serde(skip_serializing_if = "Option::is_none")]
     kanji: Option<content::KanjiBrief>,
+    /// Mẫu ngữ pháp (thẻ «dùng trong câu»).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grammar: Option<content::grammar::GrammarBrief>,
 }
 
 /// Dựng một câu từ thẻ: dạng bài và nội dung đã lưu (không gọi AI).
 fn present_card(c: &Connection, card: memory::CardRow) -> anyhow::Result<Option<QueueCard>> {
     let is_kanji = card.skill == memory::Skill::Kanji.as_str();
-    let (word, kanji) = if is_kanji {
+    let is_usage = card.skill == memory::Skill::Usage.as_str();
+    let (mut word, mut kanji, mut grammar) = (None, None, None);
+    if is_usage {
+        match content::grammar::brief(c, card.item_id)? {
+            Some(g) => grammar = Some(g),
+            None => return Ok(None),
+        }
+    } else if is_kanji {
         match content::kanji_brief(c, card.item_id)? {
-            Some(k) => (None, Some(k)),
+            Some(k) => kanji = Some(k),
             None => return Ok(None),
         }
     } else {
         match content::word_view(c, card.item_id)? {
-            Some(w) => (Some(w), None),
+            Some(w) => word = Some(w),
             None => return Ok(None),
         }
-    };
-    let exercise = planner::exercise_for(c, &card)?;
+    }
+    let exercise = planner::exercise_for_on(c, &card, today())?;
     Ok(Some(QueueCard {
         card_id: card.id,
         item_id: card.item_id,
@@ -244,6 +265,7 @@ fn present_card(c: &Connection, card: memory::CardRow) -> anyhow::Result<Option<
         exercise,
         word,
         kanji,
+        grammar,
     }))
 }
 
@@ -285,7 +307,7 @@ struct AnswerBody {
     response_ms: i64,
     /// Lúc câu hiện lên, RFC 3339.
     shown_at: String,
-    /// flip (mặc định), choice, kana_input.
+    /// flip (mặc định), choice, kana_input, cloze, matching, ordering.
     #[serde(default)]
     exercise_type: Option<String>,
     /// «Chọn nghĩa»: phương án đã chọn.
@@ -297,6 +319,18 @@ struct AnswerBody {
     /// Buổi 5 phút chứa lượt này.
     #[serde(default)]
     session_id: Option<i64>,
+    /// Bài ngữ pháp đã lưu mà sếp đang trả lời (thẻ «dùng trong câu»).
+    #[serde(default)]
+    exercise_id: Option<i64>,
+    /// Câu kiểm tra lại hẹn từ lần nhầm hai mẫu (giao diện lấy từ hàng ôn).
+    #[serde(default)]
+    recheck_id: Option<i64>,
+    /// «Sắp xếp câu»: chỉ số các mảnh theo thứ tự sếp xếp.
+    #[serde(default)]
+    order: Option<Vec<usize>>,
+    /// «Ghép cặp»: các cặp [vế trái, vế phải] sếp ghép.
+    #[serde(default)]
+    pairs: Option<Vec<(String, String)>>,
 }
 
 #[derive(Serialize)]
@@ -314,6 +348,9 @@ struct AnswerResponse {
     /// Câu chấm tự động: đáp án đúng để hiện lại.
     #[serde(skip_serializing_if = "Option::is_none")]
     expected: Option<String>,
+    /// Câu sai đã ghi (AI phân tích nhóm lỗi ở nền). Có thể sửa bằng «tính là đúng» qua `log_id`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mistake_id: Option<i64>,
 }
 
 fn rating_name(g: memory::Grade) -> &'static str {
@@ -325,23 +362,54 @@ fn rating_name(g: memory::Grade) -> &'static str {
     }
 }
 
-/// Chấm ở máy chủ: thẻ lật theo nút; «chọn nghĩa» và «gõ cách đọc» theo nội dung đã lưu.
-/// Trả (mức, đúng/sai, đáp án) hoặc lỗi 400.
+/// Kết quả chấm một lượt.
+struct Graded {
+    grade: memory::Grade,
+    /// Câu chấm tự động: đúng hay sai (`None` với thẻ lật).
+    correct: Option<bool>,
+    expected: Option<String>,
+    /// Câu sếp trả lời (để ghi kèm dòng lỗi).
+    given: Option<String>,
+    /// Bài ngữ pháp đã chấm.
+    exercise_id: Option<i64>,
+}
+
+impl Graded {
+    fn auto(correct: bool, expected: String, given: String) -> Self {
+        Self {
+            grade: assessment::grade_for(correct),
+            correct: Some(correct),
+            expected: Some(expected),
+            given: Some(given),
+            exercise_id: None,
+        }
+    }
+}
+
+/// Chấm ở máy chủ: thẻ lật theo nút; «chọn nghĩa», «gõ cách đọc» và bài ngữ pháp theo nội dung đã
+/// lưu (không gọi AI). Trả kết quả chấm hoặc lỗi 400.
 fn grade_answer(
     c: &Connection,
     card: &memory::CardRow,
     body: &AnswerBody,
     exercise_type: &str,
-) -> Result<(memory::Grade, Option<bool>, Option<String>), ApiError> {
+) -> Result<Graded, ApiError> {
+    let is_usage = card.skill == memory::Skill::Usage.as_str();
     match exercise_type {
         assessment::EXERCISE_FLIP => {
             let rating = body.rating.as_deref().unwrap_or("");
             let grade = assessment::grade_flip(rating).ok_or_else(|| {
                 ApiError::BadRequest("rating phải là again, hard, good hoặc easy".to_string())
             })?;
-            Ok((grade, None, None))
+            Ok(Graded {
+                grade,
+                correct: None,
+                expected: None,
+                given: None,
+                exercise_id: None,
+            })
         }
-        assessment::EXERCISE_CHOICE => {
+        assessment::EXERCISE_CHOICE if !is_usage => {
             if card.skill != memory::Skill::Meaning.as_str() {
                 return Err(ApiError::BadRequest(
                     "«chọn nghĩa» chỉ dùng cho thẻ hiểu nghĩa".to_string(),
@@ -355,11 +423,7 @@ fn grade_answer(
                 .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
             let meanings = word.display_meanings().to_vec();
             let correct = assessment::check_choice(chosen, &meanings);
-            Ok((
-                assessment::grade_for(correct),
-                Some(correct),
-                Some(meanings.join("; ")),
-            ))
+            Ok(Graded::auto(correct, meanings.join("; "), chosen.to_string()))
         }
         assessment::EXERCISE_KANA_INPUT => {
             if card.skill != memory::Skill::Reading.as_str() {
@@ -374,16 +438,75 @@ fn grade_answer(
             let word = content::word_view(c, card.item_id)?
                 .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
             let correct = assessment::check_kana(typed, &word.reading);
-            Ok((
-                assessment::grade_for(correct),
-                Some(correct),
-                Some(word.reading),
-            ))
+            Ok(Graded::auto(correct, word.reading, typed.to_string()))
         }
+        assessment::EXERCISE_CHOICE
+        | assessment::EXERCISE_CLOZE
+        | assessment::EXERCISE_MATCHING
+        | assessment::EXERCISE_ORDERING => grade_grammar(c, card, body, exercise_type),
         other => Err(ApiError::BadRequest(format!(
             "dạng bài chưa hỗ trợ: {other}"
         ))),
     }
+}
+
+/// Câu trả lời của body cho một bài ngữ pháp, theo dạng bài.
+fn grammar_response(
+    body: &AnswerBody,
+    exercise_type: &str,
+) -> Result<assessment::Response, ApiError> {
+    let missing = |what: &str| ApiError::BadRequest(format!("thiếu {what}"));
+    Ok(match exercise_type {
+        assessment::EXERCISE_CHOICE => {
+            assessment::Response::Choice(body.choice.clone().ok_or_else(|| missing("choice"))?)
+        }
+        assessment::EXERCISE_CLOZE => {
+            assessment::Response::Typed(body.typed.clone().ok_or_else(|| missing("typed"))?)
+        }
+        assessment::EXERCISE_ORDERING => {
+            assessment::Response::Order(body.order.clone().ok_or_else(|| missing("order"))?)
+        }
+        _ => assessment::Response::Pairs(body.pairs.clone().ok_or_else(|| missing("pairs"))?),
+    })
+}
+
+/// Chấm bài ngữ pháp của thẻ «dùng trong câu»: đáp án lấy từ bài đã lưu.
+fn grade_grammar(
+    c: &Connection,
+    card: &memory::CardRow,
+    body: &AnswerBody,
+    exercise_type: &str,
+) -> Result<Graded, ApiError> {
+    if card.skill != memory::Skill::Usage.as_str() {
+        return Err(ApiError::BadRequest(format!(
+            "dạng bài «{exercise_type}» chỉ dùng cho thẻ mẫu ngữ pháp"
+        )));
+    }
+    let ex_id = body
+        .exercise_id
+        .ok_or_else(|| ApiError::BadRequest("thiếu exercise_id".to_string()))?;
+    let row = exercise::exercise(c, ex_id)?
+        .ok_or_else(|| ApiError::NotFound(format!("Không có bài {ex_id}")))?;
+    if row.item_id != card.item_id {
+        return Err(ApiError::BadRequest(
+            "bài này không thuộc mẫu của thẻ".to_string(),
+        ));
+    }
+    if row.payload.kind() != exercise_type {
+        return Err(ApiError::BadRequest(format!(
+            "bài {ex_id} là dạng «{}», không phải «{exercise_type}»",
+            row.payload.kind()
+        )));
+    }
+    let response = grammar_response(body, exercise_type)?;
+    let verdict = assessment::grade_exercise(&row, &response).map_err(ApiError::BadRequest)?;
+    Ok(Graded {
+        grade: assessment::grade_for(verdict.correct),
+        correct: Some(verdict.correct),
+        expected: Some(verdict.expected),
+        given: Some(verdict.given),
+        exercise_id: Some(ex_id),
+    })
 }
 
 async fn answer(
@@ -415,7 +538,7 @@ async fn answer(
     let shown_at = db::parse_ts(&body.shown_at)
         .map_err(|_| ApiError::BadRequest("shown_at phải theo RFC 3339".to_string()))?;
     let now = Utc::now();
-    with_db(&s, move |c| {
+    let resp = with_db(&s, move |c| {
         // Kiểm trạng thái của mục ngay trước khi ghi, trong cùng khoá CSDL: thẻ lấy từ danh sách
         // cũ (ví dụ máy tính còn giữ thẻ của từ vừa bị bỏ trên điện thoại) không được đổi lịch
         // và không được ghi nhật ký.
@@ -446,29 +569,55 @@ async fn answer(
                 return Err(ApiError::BadRequest(format!("Không có buổi học {sid}")));
             }
         }
-        let (grade, correct, expected) = grade_answer(c, &card, &body, &exercise_type)?;
+        let graded = grade_answer(c, &card, &body, &exercise_type)?;
         let ans = memory::Answer {
-            grade,
+            grade: graded.grade,
             shown_at,
             response_ms: body.response_ms,
-            exercise_type,
+            exercise_type: exercise_type.clone(),
             session_id: body.session_id,
         };
-        let out = memory::answer(c, card_id, &ans, now)?
+        // Lượt trả lời, dòng «câu sai» và việc phân tích lỗi cùng một giao dịch.
+        let tx = c.transaction()?;
+        let out = memory::answer_in(&tx, card_id, &ans, now)?
             .ok_or_else(|| ApiError::NotFound(format!("Không có thẻ {card_id}")))?;
+        let mut mistake_id = None;
+        if graded.correct == Some(false) {
+            mistake_id = Some(mistake::record_wrong(
+                &tx,
+                &WrongAnswer {
+                    log_id: out.log_id,
+                    card_id,
+                    item_id: card.item_id,
+                    exercise_id: graded.exercise_id,
+                    exercise_type: &exercise_type,
+                    given: graded.given.as_deref().unwrap_or(""),
+                    expected: graded.expected.as_deref().unwrap_or(""),
+                },
+                now,
+            )?);
+        }
+        if let Some(rid) = body.recheck_id {
+            planner::recheck::mark_done(&tx, rid, card.item_id, now)?;
+        }
+        tx.commit()?;
         Ok(AnswerResponse {
             card_id: out.card_id,
             log_id: out.log_id,
             due: db::ts(out.due),
             state: out.state,
             scheduled_days: out.scheduled_days,
-            rating: rating_name(grade),
-            correct,
-            expected,
+            rating: rating_name(graded.grade),
+            correct: graded.correct,
+            expected: graded.expected,
+            mistake_id,
         })
     })
-    .await
-    .map(Json)
+    .await?;
+    if resp.mistake_id.is_some() {
+        s.ai.wake();
+    }
+    Ok(Json(resp))
 }
 
 async fn mark_known(
@@ -652,9 +801,13 @@ async fn regenerate_item(
         let job = match content::item_kind(c, item_id)?.as_deref() {
             Some(content::KIND_WORD) => ai::enqueue_word(c, item_id, now, true)?,
             Some(content::KIND_KANJI) => ai::enqueue_kanji(c, item_id, now, true)?,
+            Some(content::KIND_GRAMMAR) => {
+                ai::enqueue_grammar(c, item_id, now, true)?;
+                ai::job_for_item(c, ai::schema::KIND_GRAMMAR_ENRICH, item_id)?.map(|j| j.id)
+            }
             Some(_) => {
                 return Err(ApiError::BadRequest(
-                    "Chỉ soạn lại được từ hoặc kanji".to_string(),
+                    "Chỉ soạn lại được từ, kanji hoặc mẫu ngữ pháp".to_string(),
                 ))
             }
             None => return Err(ApiError::NotFound(format!("Không có mục {item_id}"))),
@@ -696,6 +849,7 @@ fn lesson_page(c: &Connection, id: i64, ai_enabled: bool) -> Result<LessonPage, 
         .ok_or_else(|| ApiError::NotFound(format!("Không có bài {id}")))?;
     let mut ids: Vec<i64> = view.words.iter().map(|w| w.id).collect();
     ids.extend(view.kanji.iter().map(|k| k.id));
+    ids.extend(view.grammar.iter().map(|g| g.id));
     let jobs = ai::jobs_for_items(c, &ids)?;
     Ok(LessonPage {
         view,
@@ -710,18 +864,44 @@ struct NewLessonBody {
     level: Option<i64>,
     #[serde(default)]
     topic: Option<String>,
+    /// Bài ngữ pháp theo cấp JLPT (1–5), không kèm `level` hay `topic`.
+    #[serde(default)]
+    grammar_level: Option<i64>,
 }
 
 async fn create_lesson(
     State(s): State<AppState>,
     Json(body): Json<NewLessonBody>,
 ) -> Result<Json<LessonPage>, ApiError> {
+    if let Some(level) = body.grammar_level {
+        if body.level.is_some() || body.topic.is_some() || !(1..=5).contains(&level) {
+            return Err(ApiError::BadRequest(
+                "grammar_level (1–5) không đi kèm level hoặc topic".to_string(),
+            ));
+        }
+        let now = Utc::now();
+        let ai_enabled = s.ai.is_enabled();
+        let page = with_db(&s, move |c| {
+            let id = planner::create_grammar_lesson(c, level, now)?.ok_or_else(|| {
+                ApiError::Conflict {
+                    code: "no_grammar",
+                    message: "Không còn mẫu ngữ pháp chưa học cho cấp này (hoặc chưa nạp danh sách mẫu)."
+                        .to_string(),
+                }
+            })?;
+            lesson_page(c, id, ai_enabled)
+        })
+        .await?;
+        s.ai.wake();
+        return Ok(Json(page));
+    }
     let basis = match (body.level, body.topic) {
         (Some(level), None) if (1..=5).contains(&level) => planner::LessonBasis::Level(level),
         (None, Some(t)) if topic::is_topic(&t) => planner::LessonBasis::Topic(t),
         _ => {
             return Err(ApiError::BadRequest(
-                "Chọn đúng một: level (1–5) hoặc topic (mã chủ đề có trong danh sách)".to_string(),
+                "Chọn đúng một: level (1–5), topic (mã chủ đề có trong danh sách) hoặc grammar_level"
+                    .to_string(),
             ))
         }
     };

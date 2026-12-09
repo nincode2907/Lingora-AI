@@ -633,3 +633,134 @@ async fn practice_kanji_button_adds_card() {
     assert_eq!(kanji_card["kanji"]["literal"], "休");
     assert_eq!(kanji_card["exercise"]["type"], "flip");
 }
+
+/// Mẫu ngữ pháp qua API: bài chấm ngay không cần AI, câu sai ghi thành «câu sai» chờ phân tích,
+/// «tính là đúng» sửa được một lần và lưu đáp án mới.
+#[tokio::test]
+async fn grammar_answer_is_graded_immediately_and_can_be_counted_as_correct() {
+    use lingora::content::exercise::{self, Payload};
+    use lingora::content::KIND_GRAMMAR;
+    use lingora::planner;
+
+    let (addr, shared, _word) = start().await;
+    let now_ts = chrono::Utc::now();
+    let now = db::ts(now_ts);
+    let (item, ex_id, card_id) = {
+        let conn = shared.lock().unwrap();
+        let item = content::upsert_item(
+            &conn,
+            &ItemSpec {
+                lang: LANG_JA,
+                kind: KIND_GRAMMAR,
+                key: "〜から",
+                jlpt_level: Some(5),
+                is_common: false,
+                sort_rank: Some(1),
+                source_ref: None,
+            },
+            &now,
+        )
+        .unwrap();
+        content::set_source_field(&conn, item, "pattern", "〜から", "test", &now).unwrap();
+        let payload: Payload = serde_json::from_value(serde_json::json!({
+            "type": "cloze",
+            "stem": "私は毎日＿＿を読みます。",
+            "hint_vi": "Điền danh từ: «sách» hoặc «tạp chí».",
+            "answers": ["本", "雑誌"],
+            "readings": ["ほん", "ざっし"]
+        }))
+        .unwrap();
+        exercise::validate_payload(&payload).unwrap();
+        let ex_id = exercise::insert_exercise(
+            &conn,
+            item,
+            exercise::PURPOSE_PRACTICE,
+            None,
+            &payload,
+            "ai",
+            &now,
+        )
+        .unwrap();
+        planner::schedule_grammar_item(&conn, item, "test", now_ts, planner::local_day(now_ts))
+            .unwrap();
+        let card = memory::card_of(&conn, item, memory::Skill::Usage)
+            .unwrap()
+            .unwrap();
+        (item, ex_id, card.id)
+    };
+
+    let (status, list) = call(addr, "GET", "/api/grammar", None).await;
+    assert_eq!(status, 200, "{list}");
+    assert!(list.to_string().contains("〜から"), "{list}");
+    let (status, page) = call(addr, "GET", &format!("/api/grammar/{item}"), None).await;
+    assert_eq!(status, 200, "{page}");
+    // Trang mẫu không lộ đáp án của bài.
+    assert!(!page.to_string().contains("雑誌"), "{page}");
+
+    // Thử bài ở trang mẫu: chấm ngay, không ghi lượt trả lời.
+    let (status, out) = call(
+        addr,
+        "POST",
+        &format!("/api/exercises/{ex_id}/check"),
+        Some(r#"{"typed":"ざっし"}"#),
+    )
+    .await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["correct"], true);
+    assert_eq!(memory::log_count(&shared.lock().unwrap()).unwrap(), 0);
+
+    // Trả lời sai trên thẻ: chấm ngay (không chờ AI), ghi thành câu sai.
+    let shown_at = db::ts(chrono::Utc::now() - chrono::Duration::seconds(3));
+    let body = format!(
+        r#"{{"exercise_type":"cloze","exercise_id":{ex_id},"typed":"冊子","response_ms":3000,"shown_at":"{shown_at}"}}"#
+    );
+    let (status, out) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{card_id}/answer"),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["correct"], false);
+    assert_eq!(out["rating"], "again");
+    assert!(out["mistake_id"].as_i64().is_some(), "{out}");
+    let log_id = out["log_id"].as_i64().unwrap();
+
+    let (status, mistakes) = call(addr, "GET", "/api/mistakes", None).await;
+    assert_eq!(status, 200, "{mistakes}");
+    assert!(mistakes.to_string().contains("冊子"), "{mistakes}");
+
+    // «Tính là đúng» kèm lưu câu trả lời: sửa được một lần.
+    let (status, fixed) = call(
+        addr,
+        "POST",
+        &format!("/api/logs/{log_id}/override"),
+        Some(r#"{"save_answer":true}"#),
+    )
+    .await;
+    assert_eq!(status, 200, "{fixed}");
+    assert_eq!(fixed["saved_answer"], true);
+    assert_eq!(fixed["rating"], "good");
+    let (status, again) = call(
+        addr,
+        "POST",
+        &format!("/api/logs/{log_id}/override"),
+        Some(r#"{"save_answer":false}"#),
+    )
+    .await;
+    assert_eq!(status, 409, "{again}");
+    assert_eq!(again["code"], "already_overridden");
+
+    // Câu trả lời đã lưu giờ được chấm đúng; nhật ký gốc vẫn còn một dòng.
+    let (status, out) = call(
+        addr,
+        "POST",
+        &format!("/api/exercises/{ex_id}/check"),
+        Some(r#"{"typed":"冊子"}"#),
+    )
+    .await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["correct"], true);
+    assert_eq!(memory::log_count(&shared.lock().unwrap()).unwrap(), 1);
+}

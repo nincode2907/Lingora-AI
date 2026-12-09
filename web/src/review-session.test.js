@@ -198,3 +198,134 @@ test('sửa nghĩa: câu «chọn nghĩa» sắp tới giữ dạng bài, đáp 
   s.updateMeaning(10, ['hôm nay', 'c']);
   assert.equal(exerciseType(s.cards[1]), 'flip', 'nghĩa phụ trùng phương án nhiễu cũng chuyển thẻ lật');
 });
+
+// ---- Thẻ ngữ pháp: bài tập dựng sẵn, chấm ngay, «tính là đúng» ----
+
+function grammarCard(cardId, itemId, type, extra = {}) {
+  return {
+    card_id: cardId,
+    item_id: itemId,
+    skill: 'usage',
+    grammar: { id: itemId, pattern: '〜から' },
+    exercise: { type, exercise_id: 70 + cardId, data: { id: 70 + cardId, type, hint_vi: 'Gợi ý' }, ...extra },
+  };
+}
+
+test('thẻ ngữ pháp: mỗi dạng gửi đúng trường kèm exercise_id và recheck_id', async () => {
+  const api = fakeApi({
+    queues: [
+      {
+        cards: [
+          grammarCard(1, 10, 'choice'),
+          grammarCard(2, 10, 'cloze'),
+          grammarCard(3, 11, 'ordering', { recheck_id: 5 }),
+          grammarCard(4, 12, 'matching'),
+        ],
+        next_due: null,
+      },
+    ],
+    answers: [
+      { correct: true, expected: 'から', log_id: 1 },
+      { correct: true, expected: '本 / 雑誌', log_id: 2 },
+      { correct: true, expected: '私はすしを食べたいです。', log_id: 3 },
+      { correct: true, expected: '〜から → vì', log_id: 4 },
+    ],
+  });
+  const s = new ReviewSession({ api });
+  await s.load();
+
+  // Gọi sai dạng thì không gửi gì.
+  await s.fill('x');
+  await s.arrange([0, 1]);
+  await s.match([['a', 'b']]);
+  assert.equal(api.calls.answer.length, 0);
+
+  await s.choose('から');
+  await s.next();
+  await s.fill('  ざっし ');
+  await s.next();
+  await s.arrange([0, 1, 2, 3]);
+  await s.next();
+  await s.match([['〜から', 'vì']]);
+
+  const [a, b, c, d] = api.calls.answer;
+  assert.equal(a.body.exercise_type, 'choice');
+  assert.equal(a.body.choice, 'から');
+  assert.equal(a.body.exercise_id, 71);
+  assert.equal('recheck_id' in a.body, false);
+  assert.equal(b.body.exercise_type, 'cloze');
+  assert.equal(b.body.typed, 'ざっし', 'bỏ khoảng trắng hai đầu');
+  assert.equal(b.body.exercise_id, 72);
+  assert.equal(c.body.exercise_type, 'ordering');
+  assert.deepEqual(c.body.order, [0, 1, 2, 3]);
+  assert.equal(c.body.recheck_id, 5);
+  assert.equal(d.body.exercise_type, 'matching');
+  assert.deepEqual(d.body.pairs, [['〜から', 'vì']]);
+  assert.equal(s.feedback.correct, true);
+});
+
+test('thẻ ngữ pháp: cloze rỗng và sắp xếp rỗng không gửi', async () => {
+  const api = fakeApi({ queues: [{ cards: [grammarCard(1, 10, 'cloze')], next_due: null }] });
+  const s = new ReviewSession({ api });
+  await s.load();
+  await s.fill('   ');
+  assert.equal(api.calls.answer.length, 0);
+});
+
+test('«tính là đúng»: sửa câu bị chấm sai, giữ kết quả cũ khi máy chủ từ chối', async () => {
+  const api = fakeApi({
+    queues: [{ cards: [grammarCard(1, 10, 'cloze')], next_due: null }],
+    answers: [{ correct: false, expected: '本 / 雑誌', log_id: 9, mistake_id: 4 }],
+  });
+  const overrides = [];
+  const replies = [httpError(409, 'Thẻ này đã được trả lời tiếp.'), { saved_answer: true, rating: 'good' }];
+  api.overrideLog = async (logId, body) => {
+    overrides.push({ logId, body });
+    const r = replies.shift();
+    if (r instanceof Error) throw r;
+    return r;
+  };
+  const s = new ReviewSession({ api });
+  await s.load();
+  await s.fill('冊子');
+  assert.equal(s.feedback.correct, false);
+  assert.equal(s.feedback.logId, 9);
+  assert.equal(s.feedback.mistakeId, 4);
+
+  // Lần đầu bị từ chối: vẫn là câu sai, có báo lỗi.
+  await s.countCorrect(true);
+  assert.equal(s.feedback.correct, false);
+  assert.equal(s.feedback.overridden, false);
+  assert.match(s.feedback.overrideError, /trả lời tiếp/);
+
+  await s.countCorrect(true);
+  assert.deepEqual(overrides, [
+    { logId: 9, body: { save_answer: true } },
+    { logId: 9, body: { save_answer: true } },
+  ]);
+  assert.equal(s.feedback.correct, true);
+  assert.equal(s.feedback.overridden, true);
+  assert.equal(s.feedback.saved, true);
+  assert.equal(s.feedback.overrideError, '');
+
+  // Đã sửa rồi thì không gọi lại.
+  await s.countCorrect(false);
+  assert.equal(overrides.length, 2);
+});
+
+test('«tính là đúng» không áp dụng cho câu đúng', async () => {
+  const api = fakeApi({
+    queues: [{ cards: [grammarCard(1, 10, 'choice')], next_due: null }],
+    answers: [{ correct: true, expected: 'から', log_id: 3 }],
+  });
+  let called = 0;
+  api.overrideLog = async () => {
+    called += 1;
+    return {};
+  };
+  const s = new ReviewSession({ api });
+  await s.load();
+  await s.choose('から');
+  await s.countCorrect(false);
+  assert.equal(called, 0);
+});

@@ -13,8 +13,15 @@
 //! từ mới mỗi ngày), mở thẻ «nhìn nghĩa nhớ từ» khi hai thẻ kia đã vững, thẻ kanji cho chữ trong từ
 //! đang học (tối đa [`NEW_KANJI_PER_DAY`] chữ tự mở mỗi ngày) và gợi ý chữ mới theo nhóm chung thành
 //! phần, chọn dạng bài cho từng thẻ, và gói câu cho buổi 5 phút (`quick`).
+//!
+//! Mốc 3 thêm: bài ngữ pháp (nhóm [`GRAMMAR_PER_LESSON`] mẫu theo cấp), thẻ «dùng trong câu»
+//! (`usage`) cho mẫu ngữ pháp với dạng bài xoay vòng giữa các bài AI đã sinh, và câu kiểm tra lại
+//! hẹn sang ngày sau cho hai mẫu bị nhầm (`recheck`). Thẻ mẫu ngữ pháp chỉ vào lịch khi sếp bấm
+//! «Thêm vào lịch ôn», nên không tính vào giới hạn từ mới mỗi ngày; chưa thuộc mẫu cần biết trước
+//! chỉ hiện cảnh báo, chưa chặn (để Mốc 5).
 
 pub mod quick;
+pub mod recheck;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -23,6 +30,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 
+use crate::content::exercise::{self, ExerciseRow};
 use crate::content::{self, lesson, topic, WordCandidate, LANG_JA, NO_FREQ_RANK};
 use crate::memory::{self, CardRow, Skill};
 use crate::{ai, assessment, profile};
@@ -33,6 +41,8 @@ pub const NEW_WORDS_PER_DAY: i64 = 10;
 pub const START_LEVEL: i64 = 5;
 /// Số từ mỗi bài học.
 pub const WORDS_PER_LESSON: usize = 10;
+/// Số mẫu mỗi bài ngữ pháp.
+pub const GRAMMAR_PER_LESSON: usize = 5;
 /// Số kanji tự mở thẻ mỗi ngày (chữ trong từ đang học). «Luyện tập chữ này» không tính vào đây.
 pub const NEW_KANJI_PER_DAY: i64 = 5;
 /// Số chữ gợi ý tối đa.
@@ -45,6 +55,11 @@ pub const PICK_KANJI: &str = "kanji";
 pub const PICK_KANJI_MANUAL: &str = "kanji_manual";
 pub const PICK_QUICK: &str = "quick";
 pub const PICK_RECALL: &str = "recall";
+
+/// Ngày theo giờ địa phương (múi giờ `TZ` của máy) của một thời điểm UTC.
+pub fn local_day(t: DateTime<Utc>) -> NaiveDate {
+    t.with_timezone(&chrono::Local).date_naive()
+}
 
 pub(crate) fn day_key(day: NaiveDate) -> String {
     day.format("%Y-%m-%d").to_string()
@@ -185,6 +200,26 @@ pub fn review_queue(
         .filter(|c| !hidden.contains(&c.item_id))
         .collect();
     let mut cards = spread_by(due, |c| c.item_id);
+    // Câu kiểm tra lại đã tới ngày đứng đầu hàng; thẻ chưa đến hạn của mẫu đó cũng được đưa vào.
+    let mut front: Vec<CardRow> = Vec::new();
+    for r in recheck::due(conn, today)? {
+        if hidden.contains(&r.item_id) {
+            continue;
+        }
+        let in_queue = cards
+            .iter()
+            .any(|c| c.item_id == r.item_id && c.skill == Skill::Usage.as_str());
+        if in_queue || front.iter().any(|c| c.item_id == r.item_id) {
+            continue;
+        }
+        if let Some(card) = memory::card_of(conn, r.item_id, Skill::Usage)? {
+            front.push(card);
+        }
+    }
+    if !front.is_empty() {
+        front.append(&mut cards);
+        cards = front;
+    }
     cards.truncate(limit);
     let next_due = memory::upcoming_cards(conn, now, 500)?
         .into_iter()
@@ -271,7 +306,7 @@ pub fn create_lesson(
                     .collect();
                 ids.extend(more);
             }
-            let n = lesson::count_like(&tx, lesson::BASIS_LEVEL, Some(*level), None)? + 1;
+            let n = lesson::count_like(&tx, lesson::BASIS_LEVEL, Some(*level), None, lesson::ITEMS_WORD)? + 1;
             (
                 ids,
                 format!("N{level} · Bài {n}"),
@@ -290,7 +325,7 @@ pub fn create_lesson(
                 .filter(|id| fresh(id))
                 .take(WORDS_PER_LESSON)
                 .collect();
-            let n = lesson::count_like(&tx, lesson::BASIS_TOPIC, None, Some(topic_id))? + 1;
+            let n = lesson::count_like(&tx, lesson::BASIS_TOPIC, None, Some(topic_id), lesson::ITEMS_WORD)? + 1;
             (
                 ids,
                 format!("{name} · Bài {n}"),
@@ -310,6 +345,7 @@ pub fn create_lesson(
             basis: basis_str,
             jlpt_level: level,
             topic_id,
+            item_kind: lesson::ITEMS_WORD,
             items: &ids,
         },
         &now_s,
@@ -331,11 +367,17 @@ pub fn regenerate_lesson(
     lesson_id: i64,
     now: DateTime<Utc>,
 ) -> Result<Option<usize>> {
-    if lesson::lesson_row(conn, lesson_id)?.is_none() {
+    let Some(row) = lesson::lesson_row(conn, lesson_id)? else {
         return Ok(None);
-    }
+    };
     let ids = lesson::lesson_items(conn, lesson_id)?;
     let mut n = 0;
+    if row.item_kind == lesson::ITEMS_GRAMMAR {
+        for g in &ids {
+            n += ai::enqueue_grammar(conn, *g, now, true)?;
+        }
+        return Ok(Some(n));
+    }
     for w in &ids {
         if ai::enqueue_word(conn, *w, now, true)?.is_some() {
             n += 1;
@@ -373,6 +415,24 @@ pub fn schedule_lesson(
     };
     let hidden = excluded_items(&tx)?;
     let mut out = ScheduleOutcome::default();
+    if row.item_kind == lesson::ITEMS_GRAMMAR {
+        for item in lesson::lesson_items(&tx, lesson_id)? {
+            if hidden.contains(&item) {
+                continue;
+            }
+            let reason = format!(
+                "Mẫu ngữ pháp trong bài «{}», sếp thêm vào lịch ôn; không tính vào giới hạn {NEW_WORDS_PER_DAY} từ mới mỗi ngày.",
+                row.title
+            );
+            out.words += 1;
+            if schedule_grammar_item(&tx, item, &reason, now, today)? {
+                out.new_cards += 1;
+            }
+        }
+        lesson::mark_scheduled(&tx, lesson_id, &crate::db::ts(now))?;
+        tx.commit()?;
+        return Ok(Some(out));
+    }
     for item in lesson::lesson_items(&tx, lesson_id)? {
         if hidden.contains(&item) {
             continue;
@@ -398,6 +458,67 @@ pub fn schedule_lesson(
     tx.commit()?;
     out.kanji_cards = top_up_kanji(conn, now, today)?.len();
     Ok(Some(out))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bài ngữ pháp
+
+/// Tạo bài ngữ pháp: lấy tối đa [`GRAMMAR_PER_LESSON`] mẫu của cấp `level` chưa học, chưa nằm trong
+/// bài nào (theo thứ tự học của danh sách), rồi xếp việc AI soạn giải thích, mẫu cần biết trước và
+/// bài tập cho từng mẫu (chạy ở nền). Trả `None` khi không còn mẫu hợp lệ.
+pub fn create_grammar_lesson(
+    conn: &mut Connection,
+    level: i64,
+    now: DateTime<Utc>,
+) -> Result<Option<i64>> {
+    let tx = conn.transaction()?;
+    let now_s = crate::db::ts(now);
+    let touched = profile::touched_items(&tx)?;
+    let in_lessons = lesson::items_in_lessons(&tx)?;
+    let ids: Vec<i64> = content::grammar::list(&tx, Some(level))?
+        .into_iter()
+        .map(|g| g.id)
+        .filter(|id| !touched.contains(id) && !in_lessons.contains(id))
+        .take(GRAMMAR_PER_LESSON)
+        .collect();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let n = lesson::count_like(&tx, lesson::BASIS_LEVEL, Some(level), None, lesson::ITEMS_GRAMMAR)? + 1;
+    let id = lesson::insert_lesson(
+        &tx,
+        &lesson::NewLesson {
+            title: &format!("Ngữ pháp N{level} · Bài {n}"),
+            basis: lesson::BASIS_LEVEL,
+            jlpt_level: Some(level),
+            topic_id: None,
+            item_kind: lesson::ITEMS_GRAMMAR,
+            items: &ids,
+        },
+        &now_s,
+    )?;
+    for g in &ids {
+        ai::enqueue_grammar(&tx, *g, now, false)?;
+    }
+    tx.commit()?;
+    Ok(Some(id))
+}
+
+/// Đưa một mẫu ngữ pháp vào lịch ôn: tạo thẻ «dùng trong câu» (thẻ đã có thì giữ lịch) và ghi lý do.
+/// Không tính vào giới hạn từ mới mỗi ngày. Trả `true` khi vừa tạo thẻ.
+pub fn schedule_grammar_item(
+    conn: &Connection,
+    item_id: i64,
+    reason: &str,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<bool> {
+    profile::start_learning(conn, item_id, now)?;
+    let created = memory::create_card_if_missing(conn, item_id, Skill::Usage, now)?;
+    if created {
+        record_pick(conn, item_id, reason, PICK_LESSON, now, today)?;
+    }
+    Ok(created)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -659,13 +780,39 @@ pub struct Exercise {
     /// Phương án của câu «chọn nghĩa» (có đúng một nghĩa đúng).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
+    /// Bài ngữ pháp: id bài đã lưu (giao diện gửi lại khi trả lời).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exercise_id: Option<i64>,
+    /// Bài ngữ pháp: dữ liệu để dựng (không chứa đáp án).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<exercise::PublicExercise>,
+    /// Câu này là câu kiểm tra lại hẹn từ một lần nhầm hai mẫu (giao diện gửi lại khi trả lời).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recheck_id: Option<i64>,
 }
 
 impl Exercise {
-    fn flip() -> Self {
+    fn new(kind: &'static str, options: Vec<String>) -> Self {
         Self {
-            kind: assessment::EXERCISE_FLIP,
+            kind,
+            options,
+            exercise_id: None,
+            data: None,
+            recheck_id: None,
+        }
+    }
+
+    fn flip() -> Self {
+        Self::new(assessment::EXERCISE_FLIP, Vec::new())
+    }
+
+    fn grammar(row: &ExerciseRow, seed: u64, recheck_id: Option<i64>) -> Self {
+        Self {
+            kind: row.payload.kind(),
             options: Vec::new(),
+            exercise_id: Some(row.id),
+            data: Some(exercise::public_view(row, seed)),
+            recheck_id,
         }
     }
 }
@@ -676,8 +823,22 @@ impl Exercise {
 ///   tiếng Việt đã lưu của từ khác); không đủ thì thẻ lật;
 /// - «đọc được»: «gõ cách đọc bằng kana» khi từ có chữ Hán và nghĩa hiện ra đủ phân biệt với từ cùng
 ///   chữ viết khác cách đọc; từ chỉ có kana hoặc gợi ý trùng thì thẻ lật;
+/// - «dùng trong câu» (mẫu ngữ pháp): xem [`exercise_for_on`];
 /// - «nhìn nghĩa nhớ từ» và kanji: thẻ lật.
 pub fn exercise_for(conn: &Connection, card: &CardRow) -> Result<Exercise> {
+    exercise_for_on(conn, card, local_day(Utc::now()))
+}
+
+/// Như [`exercise_for`] với ngày hôm nay cho trước (câu kiểm tra lại chỉ hiện từ ngày hẹn).
+///
+/// Thẻ «dùng trong câu»: câu kiểm tra lại đã tới ngày thì hỏi trước; không thì xoay vòng giữa các dạng
+/// bài đã lưu của mẫu (chọn đáp án, điền chỗ trống, sắp xếp câu, ghép cặp) theo số lượt đã ôn, trong
+/// một dạng thì xoay giữa các bài. Mẫu chưa có bài nào (AI chưa soạn xong, hoặc ngắt codex-server)
+/// thì thẻ lật với phần giải thích.
+pub fn exercise_for_on(conn: &Connection, card: &CardRow, today: NaiveDate) -> Result<Exercise> {
+    if Skill::parse(&card.skill) == Some(Skill::Usage) {
+        return usage_exercise(conn, card, today);
+    }
     if card.reps == 0 {
         return Ok(Exercise::flip());
     }
@@ -703,26 +864,45 @@ pub fn exercise_for(conn: &Connection, card: &CardRow) -> Result<Exercise> {
             }
             let pos = usize::try_from(seed.rem_euclid(CHOICE_OPTIONS as i64)).unwrap_or(0);
             options.insert(pos, m.value[0].clone());
-            Ok(Exercise {
-                kind: assessment::EXERCISE_CHOICE,
-                options,
-            })
+            Ok(Exercise::new(assessment::EXERCISE_CHOICE, options))
         }
         Some(Skill::Reading) => {
             let Some(w) = content::word_view(conn, card.item_id)? else {
                 return Ok(Exercise::flip());
             };
             Ok(if w.has_kanji() && !reading_hint_ambiguous(conn, &w)? {
-                Exercise {
-                    kind: assessment::EXERCISE_KANA_INPUT,
-                    options: Vec::new(),
-                }
+                Exercise::new(assessment::EXERCISE_KANA_INPUT, Vec::new())
             } else {
                 Exercise::flip()
             })
         }
         _ => Ok(Exercise::flip()),
     }
+}
+
+fn usage_exercise(conn: &Connection, card: &CardRow, today: NaiveDate) -> Result<Exercise> {
+    let seed = (card.id as u64)
+        .wrapping_mul(31)
+        .wrapping_add(card.reps as u64);
+    if let Some(r) = recheck::due_for_item(conn, card.item_id, today)? {
+        if let Some(row) = recheck::question_for(conn, &r)? {
+            return Ok(Exercise::grammar(&row, seed, Some(r.id)));
+        }
+    }
+    let rows = exercise::practice_exercises(conn, card.item_id)?;
+    let kinds: Vec<&str> = exercise::KINDS
+        .iter()
+        .copied()
+        .filter(|k| rows.iter().any(|r| r.payload.kind() == *k))
+        .collect();
+    if kinds.is_empty() {
+        return Ok(Exercise::flip());
+    }
+    let reps = usize::try_from(card.reps.max(0)).unwrap_or(0);
+    let kind = kinds[reps % kinds.len()];
+    let of_kind: Vec<&ExerciseRow> = rows.iter().filter(|r| r.payload.kind() == kind).collect();
+    let row = of_kind[(reps / kinds.len()) % of_kind.len()];
+    Ok(Exercise::grammar(row, seed, None))
 }
 
 /// Số nghĩa giao diện hiện làm gợi ý cho câu «gõ cách đọc» (khớp `KanaInput.svelte`).

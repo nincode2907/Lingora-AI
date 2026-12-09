@@ -10,7 +10,8 @@
    * ở mặt sau.
    *
    * Kỹ năng: meaning (nhìn từ nhớ nghĩa), reading (nhìn chữ nhớ cách đọc), recall (nhìn nghĩa nhớ
-   * từ), kanji (nhìn chữ nhớ nghĩa và âm Hán Việt).
+   * từ), kanji (nhìn chữ nhớ nghĩa và âm Hán Việt), usage (mẫu ngữ pháp: nhớ nghĩa và cách dùng;
+   * dùng khi mẫu chưa có bài tập dựng sẵn).
    */
   let { card, flipped, onflip, onmeaningsaved = () => {} } = $props();
 
@@ -19,10 +20,13 @@
     reading: 'Đọc được',
     recall: 'Nhìn nghĩa nhớ từ',
     kanji: 'Kanji',
+    usage: 'Dùng trong câu',
   };
 
   const word = $derived(card.word ?? null);
   const kanji = $derived(card.kanji ?? null);
+  const grammar = $derived(card.grammar ?? null);
+  const grammarVi = $derived(grammar?.meanings_vi?.value?.length ? grammar.meanings_vi : null);
   const kanaOnly = $derived(word ? word.written === word.reading : false);
   const vi = $derived(word?.meanings_vi?.value?.length ? word.meanings_vi : null);
   const meanings = $derived(vi ? vi.value : (word?.meanings ?? []));
@@ -30,15 +34,17 @@
   const warning = $derived(word?.han_viet_warning?.value ? word.han_viet_warning : null);
   const example = $derived(word?.examples?.[0] ?? null);
   const prompt = $derived(
-    card.skill === 'kanji'
-      ? 'Chữ này nghĩa là gì, âm Hán Việt là gì?'
-      : card.skill === 'recall'
-        ? 'Từ tiếng Nhật nào mang nghĩa này?'
-        : card.skill !== 'reading'
-          ? 'Từ này nghĩa là gì?'
-          : kanaOnly
-            ? 'Đọc to từ này (viết bằng kana), rồi lật để kiểm tra.'
-            : 'Từ này đọc thế nào?',
+    card.skill === 'usage'
+      ? 'Mẫu này nghĩa là gì, dùng khi nào? Nghĩ một câu ví dụ rồi lật thẻ.'
+      : card.skill === 'kanji'
+        ? 'Chữ này nghĩa là gì, âm Hán Việt là gì?'
+        : card.skill === 'recall'
+          ? 'Từ tiếng Nhật nào mang nghĩa này?'
+          : card.skill !== 'reading'
+            ? 'Từ này nghĩa là gì?'
+            : kanaOnly
+              ? 'Đọc to từ này (viết bằng kana), rồi lật để kiểm tra.'
+              : 'Từ này đọc thế nào?',
   );
 </script>
 
@@ -59,11 +65,14 @@
   <div class="meta">
     <span class="badge">{SKILL_LABEL[card.skill] ?? card.skill}</span>
     {#if word?.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
+    {#if grammar?.level}<span class="badge">N{grammar.level}</span>{/if}
     {#if card.state === 'new'}<span class="badge">Mới</span>{/if}
   </div>
 
   <div class="front">
-    {#if kanji}
+    {#if grammar}
+      <div class="written pattern ja">{grammar.pattern}</div>
+    {:else if kanji}
       <div class="written ja">{kanji.literal}</div>
     {:else if card.skill === 'recall'}
       <div class="recall-meaning">{meanings.join('; ')}</div>
@@ -82,7 +91,35 @@
 
   {#if flipped}
     <div class="back">
-      {#if kanji}
+      {#if grammar}
+        <div class="gmeaning">
+          {#if grammarVi}
+            {grammarVi.value.join('; ')} <OriginBadge origin={grammarVi.origin} aiLabel="AI soạn" />
+          {:else if grammar.meaning_en}
+            {grammar.meaning_en} <span class="muted small">(tiếng Anh, tạm)</span>
+          {/if}
+        </div>
+        <!-- Giải thích sai thì sửa ngay tại đây; AI soạn lại cũng không ghi đè bản đã sửa. -->
+        <EditableField
+          itemId={grammar.id}
+          field="explanation_vi"
+          label="Giải thích"
+          multiline
+          value={grammar.explanation_vi?.value ?? ''}
+          origin={grammar.explanation_vi?.origin ?? ''}
+          aiLabel="AI soạn"
+          placeholder="Chưa có giải thích (AI soạn ở nền, hoặc tự viết)"
+        />
+        {#if grammar.explanation_alt?.value}
+          <div class="mnemonic">
+            <div class="label muted small">Cách giảng khác</div>
+            {grammar.explanation_alt.value}
+          </div>
+        {/if}
+        <a class="small" href={href('grammar', String(grammar.id))} onclick={(e) => e.stopPropagation()}>
+          Xem mẫu này
+        </a>
+      {:else if kanji}
         <div class="hanviet">
           {#if kanji.han_viet.length}
             {kanji.han_viet.join(', ')}
@@ -201,6 +238,13 @@
     font-weight: 600;
     line-height: 1.2;
     word-break: keep-all;
+  }
+  .pattern {
+    font-size: 2.2rem;
+  }
+  .gmeaning {
+    font-size: 1.2rem;
+    font-weight: 600;
   }
   .recall-meaning {
     font-size: 1.5rem;

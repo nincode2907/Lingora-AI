@@ -25,12 +25,17 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::Notify;
 
+use crate::assessment::{self, mistake};
+use crate::content::exercise::{self, PURPOSE_CONTRAST, PURPOSE_PRACTICE};
+use crate::content::grammar as grammar_content;
 use crate::content::{self, sentence, topic};
 use crate::db;
 use client::{AiClient, AiRequest};
 use schema::{
-    KanjiInput, TopicInput, TopicWord, WordInput, KIND_KANJI_ENRICH, KIND_TOPIC_TAG,
-    KIND_WORD_ENRICH,
+    ContrastInput, ContrastSide, GrammarExercisesInput, GrammarInput, KanjiInput, MistakeInput,
+    ReexplainInput, TopicInput, TopicWord, WordInput, KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH,
+    KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS,
+    KIND_TOPIC_TAG, KIND_WORD_ENRICH,
 };
 
 /// Số lần thử tối đa cho một việc trước khi dừng hẳn ở «lỗi» chờ sếp kiểm (giao diện hiện toast,
@@ -272,6 +277,235 @@ pub fn enqueue_topic_tags(conn: &Connection, level: i64, now: DateTime<Utc>) -> 
     Ok(n)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Mốc 3: ngữ pháp và học từ lỗi sai
+
+/// Số mẫu cùng cấp đưa cho AI làm gợi ý phương án nhiễu.
+const SIMILAR_PATTERNS: usize = 8;
+/// Số nguyên nhân của các lần sai gần nhất đưa cho AI khi giảng lại.
+const REEXPLAIN_CAUSES: usize = 3;
+
+/// Đầu vào soạn giải thích và mẫu cần biết trước, dựng từ dữ liệu đã lưu. Danh sách ứng viên là
+/// các mẫu đã có trong kho (cấp dễ hơn hoặc cùng cấp đứng trước); AI chỉ được chọn trong đó.
+pub fn grammar_input(conn: &Connection, id: i64) -> Result<Option<GrammarInput>> {
+    let Some(g) = grammar_content::brief(conn, id)? else {
+        return Ok(None);
+    };
+    let candidates = grammar_content::prerequisite_candidates(
+        conn,
+        id,
+        grammar_content::PREREQUISITE_CANDIDATES,
+    )?;
+    Ok(Some(GrammarInput {
+        item_id: id,
+        pattern: g.pattern,
+        level: g.level,
+        meaning_en: g.meaning_en.unwrap_or_default(),
+        candidates,
+    }))
+}
+
+pub fn grammar_exercises_input(conn: &Connection, id: i64) -> Result<Option<GrammarExercisesInput>> {
+    let Some(g) = grammar_content::brief(conn, id)? else {
+        return Ok(None);
+    };
+    let similar: Vec<String> = grammar_content::list(conn, g.level)?
+        .into_iter()
+        .filter(|r| r.id != id)
+        .take(SIMILAR_PATTERNS)
+        .map(|r| r.pattern)
+        .collect();
+    Ok(Some(GrammarExercisesInput {
+        item_id: id,
+        pattern: g.pattern,
+        level: g.level,
+        meaning_en: g.meaning_en.unwrap_or_default(),
+        similar,
+    }))
+}
+
+/// Xếp việc soạn giải thích (kèm mẫu cần biết trước) và việc soạn bài tập cho một mẫu ngữ pháp.
+/// Trả số việc đã xếp. Đã có kết quả cho cùng đầu vào thì không gọi lại (trừ khi `force`).
+pub fn enqueue_grammar(
+    conn: &Connection,
+    id: i64,
+    now: DateTime<Utc>,
+    force: bool,
+) -> Result<usize> {
+    let mut n = 0;
+    if let Some(input) = grammar_input(conn, id)? {
+        let value = serde_json::to_value(&input)?;
+        enqueue(conn, KIND_GRAMMAR_ENRICH, &item_key(id), &value, now, force)?;
+        n += 1;
+    }
+    if let Some(input) = grammar_exercises_input(conn, id)? {
+        let value = serde_json::to_value(&input)?;
+        enqueue(conn, KIND_GRAMMAR_EXERCISES, &item_key(id), &value, now, force)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// Đầu vào phân tích một câu sai (chữ của mục, câu hỏi, đáp án, mẫu có thể bị nhầm).
+pub fn mistake_input(conn: &Connection, mistake_id: i64) -> Result<Option<MistakeInput>> {
+    let Some(m) = mistake::get(conn, mistake_id)? else {
+        return Ok(None);
+    };
+    let Some(kind) = content::item_kind(conn, m.item_id)? else {
+        return Ok(None);
+    };
+    let exercise_row = match m.exercise_id {
+        Some(id) => exercise::exercise(conn, id)?,
+        None => None,
+    };
+    let (subject, level, meaning, mut question, candidates) = if kind == content::KIND_GRAMMAR {
+        let Some(g) = grammar_content::brief(conn, m.item_id)? else {
+            return Ok(None);
+        };
+        let candidates = grammar_content::confusion_candidates(
+            conn,
+            m.item_id,
+            &m.given,
+            grammar_content::CONFUSION_CANDIDATES,
+        )?;
+        (
+            g.pattern,
+            g.level,
+            g.meaning_en.unwrap_or_default(),
+            String::new(),
+            candidates,
+        )
+    } else if let Some(w) = content::word_view(conn, m.item_id)? {
+        let subject = if w.written == w.reading {
+            w.written.clone()
+        } else {
+            format!("{}【{}】", w.written, w.reading)
+        };
+        let meaning = w.display_meanings().join("; ");
+        let q = if m.exercise_type == assessment::EXERCISE_KANA_INPUT {
+            format!("Gõ cách đọc bằng kana của {}", w.written)
+        } else {
+            format!("Chọn nghĩa của {}", w.written)
+        };
+        (subject, w.jlpt_level, meaning, q, Vec::new())
+    } else {
+        return Ok(None);
+    };
+    if let Some(row) = &exercise_row {
+        question = exercise::question_text(row);
+    }
+    Ok(Some(MistakeInput {
+        mistake_id,
+        item_id: m.item_id,
+        item_kind: kind,
+        subject,
+        level,
+        meaning,
+        exercise_type: m.exercise_type,
+        question,
+        expected: m.expected,
+        given: m.given,
+        candidates,
+    }))
+}
+
+/// Xếp việc AI phân tích nhóm lỗi và nguyên nhân của một câu sai (chạy ở nền).
+pub fn enqueue_mistake(
+    conn: &Connection,
+    mistake_id: i64,
+    now: DateTime<Utc>,
+) -> Result<Option<i64>> {
+    let Some(input) = mistake_input(conn, mistake_id)? else {
+        return Ok(None);
+    };
+    let value = serde_json::to_value(&input)?;
+    enqueue(
+        conn,
+        KIND_MISTAKE_ANALYSIS,
+        &format!("mistake:{mistake_id}"),
+        &value,
+        now,
+        false,
+    )
+    .map(Some)
+}
+
+fn contrast_side(conn: &Connection, id: i64) -> Result<Option<ContrastSide>> {
+    Ok(grammar_content::brief(conn, id)?.map(|g| ContrastSide {
+        id,
+        pattern: g.pattern,
+        meaning_en: g.meaning_en.unwrap_or_default(),
+        explanation_vi: g.explanation_vi.map(|e| e.value),
+    }))
+}
+
+/// Xếp việc soạn bài đối chiếu cho hai mẫu dễ nhầm (một việc cho mỗi cặp, không phân biệt thứ tự).
+pub fn enqueue_contrast(
+    conn: &Connection,
+    a: i64,
+    b: i64,
+    now: DateTime<Utc>,
+) -> Result<Option<i64>> {
+    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+    let (Some(side_a), Some(side_b)) = (contrast_side(conn, lo)?, contrast_side(conn, hi)?) else {
+        return Ok(None);
+    };
+    let value = serde_json::to_value(ContrastInput {
+        a: side_a,
+        b: side_b,
+    })?;
+    enqueue(
+        conn,
+        KIND_GRAMMAR_CONTRAST,
+        &format!("pair:{lo}:{hi}"),
+        &value,
+        now,
+        false,
+    )
+    .map(Some)
+}
+
+/// Xếp việc giảng lại một mẫu theo cách khác sau khi sai cùng một nhóm lỗi nhiều lần. Mỗi
+/// (mẫu, nhóm lỗi) chỉ có một việc.
+pub fn enqueue_reexplain(
+    conn: &Connection,
+    item_id: i64,
+    category: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<i64>> {
+    let Some(g) = grammar_content::brief(conn, item_id)? else {
+        return Ok(None);
+    };
+    let causes: Vec<String> = mistake::of_item(conn, item_id, 50)?
+        .into_iter()
+        .filter(|m| m.status == "analyzed" && m.category.as_deref() == Some(category))
+        .filter_map(|m| m.cause)
+        .take(REEXPLAIN_CAUSES)
+        .collect();
+    let input = ReexplainInput {
+        item_id,
+        pattern: g.pattern,
+        level: g.level,
+        meaning_en: g.meaning_en.unwrap_or_default(),
+        explanation_vi: g.explanation_vi.map(|e| e.value).unwrap_or_default(),
+        category: category.to_string(),
+        category_label: assessment::category_label(category)
+            .map(str::to_string)
+            .unwrap_or_else(|| category.to_string()),
+        causes,
+    };
+    let value = serde_json::to_value(&input)?;
+    enqueue(
+        conn,
+        KIND_GRAMMAR_REEXPLAIN,
+        &format!("item:{item_id}:{category}"),
+        &value,
+        now,
+        false,
+    )
+    .map(Some)
+}
+
 /// Việc AI mới nhất (phiên bản khuôn hiện hành) của một mục theo loại việc.
 pub fn job_for_item(conn: &Connection, kind: &str, item_id: i64) -> Result<Option<JobBrief>> {
     let Some(version) = schema::version_of(kind) else {
@@ -296,6 +530,7 @@ pub fn jobs_for_items(conn: &Connection, ids: &[i64]) -> Result<HashMap<i64, Job
         let kind = match content::item_kind(conn, id)?.as_deref() {
             Some(content::KIND_WORD) => KIND_WORD_ENRICH,
             Some(content::KIND_KANJI) => KIND_KANJI_ENRICH,
+            Some(content::KIND_GRAMMAR) => KIND_GRAMMAR_ENRICH,
             _ => continue,
         };
         if let Some(job) = job_for_item(conn, kind, id)? {
@@ -417,6 +652,19 @@ fn build_request(job: &Claimed) -> Result<AiRequest, String> {
         KIND_WORD_ENRICH => prompt::word_enrich(&parse_input::<WordInput>(&job.input)?),
         KIND_KANJI_ENRICH => prompt::kanji_enrich(&parse_input::<KanjiInput>(&job.input)?),
         KIND_TOPIC_TAG => prompt::topic_tag(&parse_input::<TopicInput>(&job.input)?),
+        KIND_GRAMMAR_ENRICH => prompt::grammar_enrich(&parse_input::<GrammarInput>(&job.input)?),
+        KIND_GRAMMAR_EXERCISES => {
+            prompt::grammar_exercises(&parse_input::<GrammarExercisesInput>(&job.input)?)
+        }
+        KIND_MISTAKE_ANALYSIS => {
+            prompt::mistake_analysis(&parse_input::<MistakeInput>(&job.input)?)
+        }
+        KIND_GRAMMAR_CONTRAST => {
+            prompt::grammar_contrast(&parse_input::<ContrastInput>(&job.input)?)
+        }
+        KIND_GRAMMAR_REEXPLAIN => {
+            prompt::grammar_reexplain(&parse_input::<ReexplainInput>(&job.input)?)
+        }
         other => return Err(format!("loại việc AI lạ: {other}")),
     };
     Ok(AiRequest {
@@ -505,6 +753,148 @@ fn apply_result(
                 }
             }
             Ok(Ok(serde_json::to_value(&tags)?))
+        }
+        KIND_GRAMMAR_ENRICH => {
+            let input: GrammarInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            if content::item_kind(conn, input.item_id)?.as_deref() != Some(content::KIND_GRAMMAR) {
+                return Ok(Err(format!("không còn mẫu ngữ pháp {}", input.item_id)));
+            }
+            let checked = match schema::validate_grammar_enrich(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            if let Err(e) = grammar_content::set_ai_prerequisites(
+                conn,
+                input.item_id,
+                &checked.prerequisite_ids,
+                now,
+            )? {
+                return Ok(Err(e));
+            }
+            content::set_ai_field(
+                conn,
+                input.item_id,
+                content::FIELD_MEANINGS_VI,
+                &serde_json::to_string(&checked.meanings_vi)?,
+                now,
+            )?;
+            content::set_ai_field(
+                conn,
+                input.item_id,
+                content::FIELD_EXPLANATION_VI,
+                &checked.explanation_vi,
+                now,
+            )?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_GRAMMAR_EXERCISES => {
+            let input: GrammarExercisesInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            if content::item_kind(conn, input.item_id)?.as_deref() != Some(content::KIND_GRAMMAR) {
+                return Ok(Err(format!("không còn mẫu ngữ pháp {}", input.item_id)));
+            }
+            let payloads = match schema::validate_grammar_exercises(value) {
+                Ok(p) => p,
+                Err(e) => return Ok(Err(e)),
+            };
+            exercise::retire_ai_exercises(conn, input.item_id, PURPOSE_PRACTICE, None, now)?;
+            for p in &payloads {
+                exercise::insert_exercise(
+                    conn,
+                    input.item_id,
+                    PURPOSE_PRACTICE,
+                    None,
+                    p,
+                    content::ORIGIN_AI,
+                    now,
+                )?;
+            }
+            Ok(Ok(serde_json::to_value(&payloads)?))
+        }
+        KIND_MISTAKE_ANALYSIS => {
+            let input: MistakeInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let checked = match schema::validate_mistake(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            let analysis = mistake::Analysis {
+                category: checked.category.clone(),
+                cause_vi: checked.cause_vi.clone(),
+                confused_pattern_id: checked.confused_pattern_id,
+            };
+            mistake::apply_analysis(conn, input.mistake_id, &analysis, db::parse_ts(now)?)?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_GRAMMAR_CONTRAST => {
+            let input: ContrastInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            for id in [input.a.id, input.b.id] {
+                if content::item_kind(conn, id)?.as_deref() != Some(content::KIND_GRAMMAR) {
+                    return Ok(Err(format!("không còn mẫu ngữ pháp {id}")));
+                }
+            }
+            let checked = match schema::validate_contrast(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            grammar_content::set_contrast_note(
+                conn,
+                input.a.id,
+                input.b.id,
+                &checked.explanation_vi,
+                now,
+            )?;
+            exercise::retire_ai_exercises(conn, input.a.id, PURPOSE_CONTRAST, Some(input.b.id), now)?;
+            exercise::retire_ai_exercises(conn, input.b.id, PURPOSE_CONTRAST, Some(input.a.id), now)?;
+            for e in &checked.exercises {
+                let other = if e.about_id == input.a.id {
+                    input.b.id
+                } else {
+                    input.a.id
+                };
+                exercise::insert_exercise(
+                    conn,
+                    e.about_id,
+                    PURPOSE_CONTRAST,
+                    Some(other),
+                    &e.exercise,
+                    content::ORIGIN_AI,
+                    now,
+                )?;
+            }
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_GRAMMAR_REEXPLAIN => {
+            let input: ReexplainInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            if content::item_kind(conn, input.item_id)?.as_deref() != Some(content::KIND_GRAMMAR) {
+                return Ok(Err(format!("không còn mẫu ngữ pháp {}", input.item_id)));
+            }
+            let checked = match schema::validate_reexplain(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            // Chỉ ghi vào trường riêng `explanation_alt`: không đụng giải thích gốc hay bản sếp sửa.
+            content::set_ai_field(
+                conn,
+                input.item_id,
+                content::FIELD_EXPLANATION_ALT,
+                &checked.explanation_alt_vi,
+                now,
+            )?;
+            Ok(Ok(serde_json::to_value(&checked)?))
         }
         other => Ok(Err(format!("loại việc AI lạ: {other}"))),
     }

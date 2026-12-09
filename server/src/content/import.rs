@@ -22,6 +22,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::coverage::{self, FIELD_UNIHAN};
+use super::import_grammar::{self, GrammarStats};
 use super::import_jlpt::{self, Index, Outcome, Wanted};
 use super::import_jmdict::{self, JmWord};
 use super::import_kanjidic::{self, KdChar};
@@ -31,8 +32,8 @@ use super::json_stream::for_each_in_array;
 use super::{
     add_link, count_items, count_words, delete_meta, get_meta, ids_by_key, is_kanji,
     retire_missing, set_meta, set_source_field, upsert_item, ItemSpec, FIELD_KANJI_RANK,
-    KIND_COMPONENT, KIND_KANJI, KIND_WORD, LANG_JA, LINK_COMPONENT, LINK_KANJI_IN_WORD,
-    NO_FREQ_RANK,
+    KIND_COMPONENT, KIND_GRAMMAR, KIND_KANJI, KIND_WORD, LANG_JA, LINK_COMPONENT,
+    LINK_KANJI_IN_WORD, NO_FREQ_RANK,
 };
 use crate::db;
 
@@ -45,7 +46,7 @@ pub const META_VERSION: &str = "sources_version";
 pub const META_IMPORTER: &str = "importer_revision";
 /// Bản của bộ nạp. Tăng số này khi đổi cách nạp (đối chiếu, xếp thứ tự, đánh dấu mục…) để kho
 /// tạo bằng bộ nạp cũ được nạp lại một lần, kể cả khi dữ liệu gốc không đổi.
-pub const IMPORTER_REVISION: u32 = 1;
+pub const IMPORTER_REVISION: u32 = 2;
 /// Năm cấp JLPT phải có trong mỗi lần nạp (N5 … N1).
 pub const JLPT_LEVELS: [i64; 5] = [5, 4, 3, 2, 1];
 /// Báo cáo của lần nạp thất bại gần nhất (xoá khi nạp thành công).
@@ -79,6 +80,10 @@ impl SourcePaths {
     }
     pub fn unihan_dir(&self) -> PathBuf {
         self.dir.join("unihan")
+    }
+    /// Danh sách mẫu ngữ pháp theo cấp (`pattern,level,meaning_en,source`); có thể không có.
+    pub fn grammar(&self) -> PathBuf {
+        self.dir.join("grammar").join("grammar.csv")
     }
     pub fn versions_file(&self) -> PathBuf {
         self.dir.join(VERSIONS_FILE)
@@ -130,6 +135,8 @@ pub struct ImportReport {
     /// Từ có trong kho nhưng không còn trong danh sách đã đối chiếu, vừa bị đánh dấu ở lần nạp này
     /// (giữ thẻ, nhật ký và trạng thái; không vào hàng đợi ôn).
     pub words_retired: usize,
+    /// Mẫu ngữ pháp (`None`: không có tệp `grammar/grammar.csv`, chưa có nguồn mẫu).
+    pub grammar: Option<GrammarStats>,
     /// Lỗi làm lần nạp thất bại. Lần nạp thành công thì danh sách này rỗng.
     pub errors: Vec<String>,
 }
@@ -168,7 +175,11 @@ pub fn needs_import(conn: &Connection, paths: &SourcePaths) -> Result<bool> {
     if !paths.dir.is_dir() {
         return Ok(false);
     }
-    let incomplete = count_items(conn, KIND_KANJI)? == 0 || count_words(conn, 5, true)? == 0;
+    // Tệp mẫu ngữ pháp mới được thả vào (VERSIONS.txt không đổi) mà kho chưa có mẫu nào.
+    let grammar_pending = paths.grammar().is_file() && count_items(conn, KIND_GRAMMAR)? == 0;
+    let incomplete = count_items(conn, KIND_KANJI)? == 0
+        || count_words(conn, 5, true)? == 0
+        || grammar_pending;
     if incomplete || stored_importer_revision(conn)? != Some(IMPORTER_REVISION) {
         return Ok(true);
     }
@@ -245,6 +256,10 @@ pub fn import_all(
         }
         Err(e) => rep.errors.push(format!("JLPT/JMdict: {e:#}")),
     }
+    match grammar_step(&tx, paths, &now_s) {
+        Ok(stats) => rep.grammar = stats,
+        Err(e) => rep.errors.push(format!("Mẫu ngữ pháp: {e:#}")),
+    }
     if rep.errors.is_empty() {
         rep.errors = missing_parts(&rep);
     }
@@ -288,6 +303,17 @@ pub fn import_all(
 
 fn read(path: &std::path::Path) -> Result<Vec<u8>> {
     fs::read(path).with_context(|| format!("không đọc được {}", path.display()))
+}
+
+/// Nạp mẫu ngữ pháp nếu có tệp. Có tệp mà không có dòng dùng được nào thì là lỗi (huỷ cả lần nạp).
+fn grammar_step(conn: &Connection, paths: &SourcePaths, now: &str) -> Result<Option<GrammarStats>> {
+    let Some(list) = import_grammar::load(&paths.grammar())? else {
+        return Ok(None);
+    };
+    if list.entries.is_empty() {
+        bail!("{} không có dòng mẫu nào dùng được", paths.grammar().display());
+    }
+    Ok(Some(import_grammar::import(conn, &list, now)?))
 }
 
 fn kanjidic_step(

@@ -146,3 +146,55 @@ Ticket #31 không được đọc project codex-server (dịch vụ dùng chung)
 - `planner::quick`: cỡ gói = 300 giây ÷ trung vị `response_ms` của 200 lượt gần nhất (mỗi lượt tối đa 60 giây; chưa có dữ liệu thì 12 giây), giới hạn 8–30. Thẻ đến hạn sớm nhất trước; cả gói có tối đa 1 mục mới (mục có thẻ chưa ôn lần nào), kể cả thẻ mới đã đến hạn sẵn như từ của bài vừa thêm vào lịch; chưa có mục mới thì còn chỗ mới thêm 1 (từ chưa học đầu tiên của bài đã soạn chưa thêm vào lịch; không có thì từ N5 kế tiếp nếu ngày còn chỗ). Không lấy thẻ chưa đến hạn để lấp chỗ.
 - Thứ tự theo độ nhớ FSRS lúc mở buổi (R = (1 + 19/81 · t/S)^-0.5; thẻ mới tính là khó nhất): ¼ dễ nhất đầu, nhóm khó ở giữa, nhóm dễ kế tiếp ở cuối.
 - `study_session` (migration `0006`, module `motivation`), `review_log.session_id`. Tổng kết: số thẻ khác nhau đã ôn, số mục lần đầu ôn trong buổi, số phút (làm tròn lên, mỗi câu tối đa 60 giây), lựa chọn `more` hoặc `done`.
+
+## Việc mốc 3 đã quyết (ticket #32)
+
+### Mẫu ngữ pháp và danh sách nguồn
+
+- Mẫu ngữ pháp là mục `kind = 'grammar'`, `key` = chữ mẫu (ví dụ `〜から`), `jlpt_level` 1–5 và `sort_rank` = thứ tự học trong cấp, đều lấy từ tệp nguồn; AI không bịa danh sách hay cấp độ.
+- Tệp nguồn **tuỳ chọn** `grammar/grammar.csv` (`SourcePaths::grammar`), có hàng tiêu đề, cột theo tên (thứ tự tuỳ ý): `pattern`, `level` (`5` hoặc `N5`), `meaning_en`, `source` (hai cột sau không bắt buộc). Dòng hỏng được báo trong `ImportReport.grammar.invalid`, mẫu trùng giữ dòng đầu. Nạp bằng UPSERT: id giữ nguyên, chỉ cập nhật trường gốc, không đụng bản AI soạn, bản sếp sửa, liên kết và thẻ; mẫu rời khỏi tệp thì đánh dấu `retired_at`. Có tệp mà không dòng nào dùng được thì cả lần nạp lỗi (như các nguồn khác); không có tệp thì bỏ qua và trang «Ngữ pháp» báo chưa có mẫu. `IMPORTER_REVISION` tăng 1 → 2 nên cài đặt cũ nạp lại một lần.
+- **Chưa có nguồn mẫu thật**: `scripts/fetch-sources.sh` chỉ tải khi `GRAMMAR_CSV_URL` được đặt (mặc định trống, không bịa địa chỉ), kiểm tiêu đề, tuỳ chọn kiểm sha256 và ghi vào `VERSIONS.txt`.
+- Trường: `pattern`, `meaning_en` (gốc), `meanings_vi` (AI hoặc sếp), `explanation_vi` (AI hoặc sếp; `EDITABLE_FIELDS` có cả hai), `explanation_alt` (cách giảng khác do AI soạn, trường riêng: không bao giờ ghi vào `explanation_vi`).
+- Liên kết: `prerequisite` (cần biết trước, tối đa 5 mỗi mẫu, cấm vòng và tự nối, chỉ giữa mẫu ngữ pháp) và `confusable` (dễ nhầm, luôn hai chiều). Origin `ai` hoặc `manual`; AI soạn lại thay các liên kết `ai` của mẫu, giữ liên kết `manual`, và không thêm lại liên kết sếp đã gỡ (`link_dismissed`). Mẫu cần biết trước chưa vững chỉ hiện cảnh báo, chưa chặn (bộ xếp lộ trình dùng điều kiện học trước ở Mốc 5).
+- Bài học ngữ pháp: `lesson.item_kind` (`word` hoặc `grammar`, migration `0007`), 5 mẫu mỗi bài (`GRAMMAR_PER_LESSON`) theo thứ tự học; hàng «học nhanh» chỉ lấy mục của bài từ vựng. «Thêm vào lịch ôn» tạo thẻ `usage` («dùng trong câu»), không tính giới hạn từ mới mỗi ngày.
+
+### Việc AI và khuôn (v1)
+
+| Loại việc | Đầu vào | Kết quả được ghi |
+| --- | --- | --- |
+| `grammar_enrich` | mẫu, nghĩa tiếng Anh, tối đa 60 mẫu ứng viên (cấp dễ hơn hoặc đứng trước cùng cấp) | `meanings_vi`, `explanation_vi` (20–1000 ký tự), `prerequisite_ids` chỉ chọn trong ứng viên |
+| `grammar_exercises` | mẫu và vài mẫu cùng cấp | 3–8 bài, **ít nhất 3 dạng khác nhau**; bài cũ của AI được đặt `retired_at`, bài sếp tạo giữ nguyên |
+| `mistake_analysis` | câu hỏi, đáp án đúng, câu đã trả lời, tối đa 20 mẫu ứng viên | nhóm lỗi, nguyên nhân tiếng Việt, mẫu bị nhầm (chỉ khi nhóm «nhầm hai mẫu») |
+| `grammar_contrast` | hai mẫu (id nhỏ trước) và giải thích của hai mẫu | giải thích so sánh, 2–4 bài đối chiếu có bài cho cả hai mẫu |
+| `grammar_reexplain` | mẫu, giải thích cũ, nhóm lỗi, nguyên nhân 3 lần sai gần nhất | `explanation_alt` |
+
+Mọi kết quả qua `deny_unknown_fields` và kiểm riêng trong `server/src/ai/schema.rs`; sai thì bỏ cả kết quả, không lưu nửa vời. Khoá chống gọi lại: `(loại, phiên bản, input_key)` với `input_key` = `item:{id}`, `mistake:{id}`, `pair:{nhỏ}:{lớn}`, `item:{id}:{nhóm lỗi}`.
+
+### Dạng bài cố định (`content::exercise`, bảng `exercise`)
+
+- Chỉ bốn dạng, JSON gắn nhãn `type`: `choice` (đúng 3 phương án nhiễu, các phương án khác nhau), `cloze` (đúng một chỗ trống `＿＿`, 1–5 đáp án, `readings` chỉ kana), `matching` (3–5 cặp, mỗi vế duy nhất), `ordering` (3–8 mảnh khác nhau ghép lại đúng câu, `alt_orders` là hoán vị). Bài nào cũng có `hint_vi` (gợi ý tiếng Việt). AI không vẽ giao diện: giao diện dựng theo `type` (`ExerciseBody.svelte`).
+- Máy chủ chấm ngay, không gọi AI (`assessment::grade_exercise`). Điền chỗ trống đúng khi trùng một đáp án, một cách đọc kana hoặc một đáp án sếp đã thêm sau khi chuẩn hoá (katakana → hiragana, bỏ khoảng trắng và dấu câu). Sắp xếp câu đúng với thứ tự mẫu, thứ tự AI kèm hoặc thứ tự sếp đã lưu. Hai chữ Hán và kana khác nhau chỉ được coi là cùng một đáp án khi AI kèm cách đọc.
+- Bản gửi giao diện (`public_view`) không chứa đáp án; mảnh câu giữ `index` đúng mẫu, giao diện gửi lại dãy `index` theo thứ tự đã xếp.
+- Dạng bài trong lượt ôn của thẻ `usage` (`planner::usage_exercise`): có câu kiểm tra lại đến hạn thì hỏi câu đó (ưu tiên bài đối chiếu); ngược lại xoay vòng các dạng bài mẫu đang có theo số lượt ôn của thẻ (kể cả lượt đầu, vì bài ngữ pháp không có mặt sau để lật khi đã có bài); mẫu chưa có bài thì thẻ lật.
+
+### «Tính là đúng» (`review_override`, `review_log.card_before`)
+
+- `review_log` vẫn chỉ thêm. Mỗi lượt lưu ảnh chụp lịch của thẻ ngay trước đó (`card_before`). «Tính là đúng» ghi thêm một dòng `review_override` rồi xếp lại lịch của thẻ như thể lượt đó đã trả lời «Được» ngay từ đầu (tính từ ảnh chụp), không tạo lượt mới.
+- Chỉ sửa được lượt **mới nhất** của thẻ và chỉ lượt bị chấm «Quên» hoặc «Khó»; từ chối bằng 409 với `code` = `not_latest`, `already_overridden`, `not_wrong` hoặc `no_snapshot` (lượt ghi trước migration `0007` không có ảnh chụp). Lý do: sau lượt khác, lịch đã đi xa hơn và dựng lại sẽ sai.
+- Sửa xong thì dòng `mistake` thành `cancelled`, lỗi đã đếm được rút lại, câu kiểm tra lại hẹn từ lỗi đó bị huỷ; kết quả phân tích AI đến muộn cho dòng đã sửa thì bỏ qua. Với điền chỗ trống và sắp xếp câu, tuỳ chọn «nhớ câu này» lưu câu trả lời vào `exercise_answer` (origin `manual`) nên lần sau được chấm đúng.
+- Thống kê thời gian và độ vững dùng mức đã sửa (`logs_of_session` lấy `COALESCE(new_rating, rating)`).
+
+### Học từ lỗi sai (`mistake`, `item_error`, `recheck`)
+
+- Trả lời sai một bài tự chấm thì **cùng giao dịch** ghi: lượt trả lời, dòng `mistake` (`pending`) và việc `mistake_analysis` (và, nếu có, đóng câu kiểm tra lại vừa hỏi). Máy chủ không chờ AI; codex-server tắt thì dòng lỗi vẫn có, phân tích chạy khi AI trở lại.
+- Nhóm lỗi cố định (`assessment::CATEGORIES`): `meaning` (nhầm nghĩa), `reading`, `particle`, `conjugation`, `confusable` (nhầm hai mẫu), `word_order`, `other`. Kết quả phân tích ghi vào dòng lỗi và đếm vào `item_error (item_id, category, count)`.
+- Nhầm hai mẫu (`confusable`): hai mẫu nối «dễ nhầm» hai chiều (trừ khi sếp đã gỡ), xếp việc `grammar_contrast`, hẹn `recheck` vào **ngày địa phương kế tiếp** của lúc sai (`planner::local_day`); mỗi cặp chỉ một lần hẹn đang mở (chỉ mục `recheck_open`). Hẹn tới ngày thì thẻ `usage` của mẫu được đưa vào hàng ôn và lượt ôn hỏi bài đối chiếu (chưa soạn xong thì hỏi lại câu gốc đã sai); hỏi xong, đúng hay sai, thì đóng lần hẹn.
+- Sai cùng một nhóm lỗi đủ 3 lần (`profile::REEXPLAIN_AFTER`) thì xếp đúng một việc `grammar_reexplain` cho (mẫu, nhóm); kết quả vào `explanation_alt`, giải thích gốc và bản sếp sửa không bị đụng.
+
+### API mới
+
+`GET /api/grammar[?level=]`, `GET /api/grammar/{id}`, `POST /api/grammar/{id}/schedule|regenerate`, `POST /api/grammar/{id}/links` và `/links/remove` (thân `{kind, target_id}`; 409 `prerequisite_cycle`, `too_many_prerequisites`), `POST /api/exercises/{id}/check` (thử bài, không ghi lịch), `POST /api/logs/{id}/override` (thân luôn là JSON `{save_answer}`), `GET /api/mistakes`. `POST /api/cards/{id}/answer` nhận thêm `exercise_id`, `recheck_id`, `order`, `pairs` và trả thêm `mistake_id`; `POST /api/lessons` nhận `grammar_level`.
+
+### Chưa kiểm được ở ticket này
+
+Máy làm ticket không có Rust toolchain, Docker lẫn trình duyệt: mã Rust chưa biên dịch, chưa chạy `cargo test`; giao diện Svelte chưa build (chỉ chạy được `node --test` cho phần logic) và chưa xem trên điện thoại; giao thức codex-server vẫn là giả định của Mốc 2; chất lượng giải thích và bài tập tiếng Việt của AI chưa đánh giá được.
