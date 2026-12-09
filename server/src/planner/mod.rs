@@ -459,8 +459,18 @@ fn learning_words(conn: &Connection) -> Result<Vec<i64>> {
     Ok(out)
 }
 
+/// Thành phần của các chữ đã có thẻ kanji (biết 休 thì có 亻 và 木).
+fn known_parts(conn: &Connection, carded: &HashSet<i64>) -> Result<HashSet<String>> {
+    let mut out = HashSet::new();
+    for k in carded {
+        out.extend(content::component_keys(conn, *k)?);
+    }
+    Ok(out)
+}
+
 /// Mở thẻ kanji cho chữ có trong từ đang học, tối đa [`NEW_KANJI_PER_DAY`] chữ mỗi ngày, chữ thông
-/// dụng trước. Thành phần không bao giờ thành thẻ. Trả id các kanji vừa mở.
+/// dụng trước. Thành phần không bao giờ thành thẻ, và chữ là thành phần của chữ đã có thẻ (biết 休
+/// thì 木) không tự mở; sếp vẫn thêm được bằng «Luyện tập chữ này». Trả id các kanji vừa mở.
 pub fn top_up_kanji(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Vec<i64>> {
     let room = NEW_KANJI_PER_DAY - picked_kind_on(conn, today, PICK_KANJI)?;
     if room <= 0 {
@@ -468,11 +478,15 @@ pub fn top_up_kanji(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> 
     }
     let carded = memory::items_with_skill(conn, Skill::Kanji)?;
     let hidden = excluded_items(conn)?;
+    let parts = known_parts(conn, &carded)?;
     let mut first_word: HashMap<i64, i64> = HashMap::new();
     let mut order = Vec::new();
     for w in learning_words(conn)? {
         for k in content::links_from(conn, w, content::LINK_KANJI_IN_WORD)? {
             if carded.contains(&k) || hidden.contains(&k) || first_word.contains_key(&k) {
+                continue;
+            }
+            if content::item_key(conn, k)?.is_some_and(|ch| parts.contains(&ch)) {
                 continue;
             }
             first_word.insert(k, w);
@@ -552,10 +566,7 @@ pub struct KanjiSuggestion {
 pub fn kanji_suggestions(conn: &Connection, limit: usize) -> Result<Vec<KanjiSuggestion>> {
     let carded = memory::items_with_skill(conn, Skill::Kanji)?;
     let hidden = excluded_items(conn)?;
-    let mut known_parts: HashSet<String> = HashSet::new();
-    for k in &carded {
-        known_parts.extend(content::component_keys(conn, *k)?);
-    }
+    let known_parts = known_parts(conn, &carded)?;
     let learning_kanji: HashSet<i64> = content::kanji_of_words(conn, &learning_words(conn)?)?
         .into_iter()
         .collect();

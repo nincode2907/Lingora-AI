@@ -10,6 +10,10 @@
   let typed = $state('');
   const word = $derived(card.word);
   const latin = $derived(hasLatin(typed));
+  // Nghĩa để biết đang hỏi từ nào khi một chữ viết có nhiều cách đọc (今日: きょう «hôm nay»,
+  // こんにち «ngày nay»).
+  const vi = $derived(word.meanings_vi?.value?.length ? word.meanings_vi.value : null);
+  const meaning = $derived((vi ?? word.meanings ?? []).slice(0, 2).join('; '));
 
   function submit(e) {
     e.preventDefault();
@@ -25,7 +29,10 @@
   </div>
   <div class="front">
     <div class="written ja">{word.written}</div>
-    <p class="muted">Gõ cách đọc bằng hiragana hoặc katakana</p>
+    {#if meaning}
+      <p class="meaning">«{meaning}»{#if !vi}<span class="muted small"> (tiếng Anh, tạm)</span>{/if}</p>
+    {/if}
+    <p class="muted">Gõ cách đọc của từ mang nghĩa này, bằng hiragana hoặc katakana</p>
   </div>
   <form onsubmit={submit}>
     <!-- svelte-ignore a11y_autofocus -->
@@ -79,6 +86,9 @@
   }
   .front p {
     margin: 4px 0 0;
+  }
+  .front .meaning {
+    font-size: 1.1rem;
   }
   form {
     display: grid;

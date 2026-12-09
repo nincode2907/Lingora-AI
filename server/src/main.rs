@@ -103,7 +103,7 @@ async fn main() -> Result<()> {
                 let handle = ai::AiHandle::enabled();
                 ai::spawn_worker(state.db(), Arc::new(client), handle.clone());
                 state = state.with_ai(handle);
-                tracing::info!("đã bật tác vụ AI nền (codex-server: {url})");
+                tracing::info!("đã bật tác vụ AI nền (đã đặt CODEX_SERVER_URL)");
             }
             Err(e) => tracing::error!("CODEX_SERVER_URL không dùng được: {e:#}; tắt phần AI"),
         },

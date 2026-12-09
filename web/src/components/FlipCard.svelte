@@ -1,16 +1,18 @@
 <script>
   import brand from '../../../assets/brand/brand.json';
   import { href } from '../router.js';
+  import EditableField from './EditableField.svelte';
   import OriginBadge from './OriginBadge.svelte';
 
   /**
    * Thẻ lật. card: một phần tử của hàng đợi ôn (`word` cho thẻ từ, `kanji` cho thẻ kanji);
-   * flipped: đã lật chưa; onflip: bấm để lật.
+   * flipped: đã lật chưa; onflip: bấm để lật; onmeaningsaved(value): sếp vừa sửa nghĩa tiếng Việt
+   * ở mặt sau.
    *
    * Kỹ năng: meaning (nhìn từ nhớ nghĩa), reading (nhìn chữ nhớ cách đọc), recall (nhìn nghĩa nhớ
    * từ), kanji (nhìn chữ nhớ nghĩa và âm Hán Việt).
    */
-  let { card, flipped, onflip } = $props();
+  let { card, flipped, onflip, onmeaningsaved = () => {} } = $props();
 
   const SKILL_LABEL = {
     meaning: 'Hiểu nghĩa',
@@ -85,6 +87,9 @@
           {#if kanji.han_viet.length}
             {kanji.han_viet.join(', ')}
             <OriginBadge origin={kanji.han_viet_origin} aiLabel="AI điền" />
+          {:else if kanji.han_viet_origin}
+            <span class="muted small">Không có âm Hán Việt</span>
+            <OriginBadge origin={kanji.han_viet_origin} aiLabel="AI điền" />
           {:else}
             <span class="muted small">Âm Hán Việt: chưa có</span>
           {/if}
@@ -114,14 +119,22 @@
         {:else if card.skill === 'reading' || kanaOnly}
           <div class="answer-reading ja">{word.reading}</div>
         {/if}
-        {#if card.skill !== 'recall'}
-          <div class="label muted small">
-            {vi ? 'Nghĩa' : 'Nghĩa (tiếng Anh, tạm)'}
-            {#if vi}<OriginBadge origin={vi.origin} />{/if}
-          </div>
-          {#if meanings.length}
+        <!-- Nghĩa sai thì sửa ngay tại đây, không phải rời lượt ôn. -->
+        <EditableField
+          itemId={word.id}
+          field="meanings_vi"
+          label="Nghĩa tiếng Việt"
+          list
+          value={vi?.value ?? []}
+          origin={vi?.origin ?? ''}
+          placeholder="Chưa có"
+          onsaved={onmeaningsaved}
+        />
+        {#if !vi && card.skill !== 'recall'}
+          {#if word.meanings.length}
+            <div class="label muted small">Nghĩa tiếng Anh (JMdict, tạm)</div>
             <ol class="meanings">
-              {#each meanings as m, i (i)}
+              {#each word.meanings as m, i (i)}
                 <li>{m}</li>
               {/each}
             </ol>

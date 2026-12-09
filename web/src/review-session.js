@@ -79,6 +79,19 @@ export class ReviewSession {
     this.setCards(this.cards.filter((c) => c.item_id !== itemId));
   }
 
+  /**
+   * Sếp vừa sửa nghĩa tiếng Việt của một từ ngay trên thẻ: mọi thẻ của từ đó trong phiên hiện nghĩa
+   * mới. Không bắt đầu lại thẻ đang hiện (vẫn lật, mốc giờ giữ nguyên).
+   */
+  updateMeaning(itemId, value) {
+    this.cards = this.cards.map((c) =>
+      c.item_id === itemId && c.word
+        ? { ...c, word: { ...c.word, meanings_vi: { value, origin: 'manual' } } }
+        : c,
+    );
+    this.changed();
+  }
+
   flip() {
     if (!this.current || this.busy || exerciseType(this.current) !== EXERCISE_FLIP) return;
     this.flipped = true;

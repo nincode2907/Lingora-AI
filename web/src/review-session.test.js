@@ -153,3 +153,23 @@ test('tải lần đầu lỗi: không có thẻ, báo tải lỗi (không báo 
   assert.equal(s.loadFailed, true);
   assert.equal(s.loading, false);
 });
+
+test('sửa nghĩa ngay trên thẻ: mọi thẻ của từ hiện nghĩa mới, thẻ đang lật giữ nguyên', async () => {
+  const c = clock();
+  const api = fakeApi({
+    queues: [{ cards: [card(1, 10), card(2, 20), card(3, 10, 'reading')], next_due: null }],
+  });
+  const s = new ReviewSession({ api, now: c.now, perf: c.perf });
+  await s.load();
+  s.flip();
+  const shownAt = s.shownAt;
+  c.tick(3000);
+
+  s.updateMeaning(10, ['hôm nay']);
+
+  assert.equal(s.flipped, true);
+  assert.equal(s.shownAt, shownAt);
+  assert.deepEqual(s.cards[0].word.meanings_vi, { value: ['hôm nay'], origin: 'manual' });
+  assert.deepEqual(s.cards[2].word.meanings_vi, { value: ['hôm nay'], origin: 'manual' });
+  assert.equal(s.cards[1].word.meanings_vi, undefined);
+});

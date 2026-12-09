@@ -87,7 +87,7 @@
           origin={data.han_viet_origin ?? ''}
           aiLabel="AI điền"
           sourceLabel="Unihan"
-          placeholder="Âm Hán Việt: chưa có dữ liệu"
+          placeholder={data.han_viet_origin ? 'Không có âm Hán Việt' : 'Âm Hán Việt: chưa có dữ liệu'}
         />
       </div>
       {#if data.meanings.length}

@@ -119,6 +119,55 @@ pub fn to_hiragana(s: &str) -> String {
         .collect()
 }
 
+/// Thành phần là chính từ được minh hoạ: từ nội dung, dạng từ điển là chữ viết (hoặc dạng kana) của
+/// từ, và cách đọc trùng cách đọc của từ (katakana tính như hiragana).
+pub fn is_target_token(t: &SentenceToken, written: &str, reading: &str) -> bool {
+    t.content
+        && (t.base == written || t.base == reading)
+        && to_hiragana(t.reading.trim()) == to_hiragana(reading)
+}
+
+/// Kiểm trước khi lưu: trong mỗi câu, thành phần là từ được minh hoạ phải đối chiếu ra đúng mục
+/// `word_id` (hoặc chưa có trong kho, như dạng kana của từ có chữ Hán), không phải một mục khác.
+/// Trả `Err` kèm lý do khi có câu không đạt.
+pub fn check_example_targets(
+    conn: &Connection,
+    word_id: i64,
+    examples: &[ExampleSentence],
+) -> Result<std::result::Result<(), String>> {
+    let Some(key) = super::item_key(conn, word_id)? else {
+        return Ok(Err(format!("không còn từ {word_id}")));
+    };
+    let (written, reading) = super::split_word_key(&key);
+    for (i, ex) in examples.iter().enumerate() {
+        let mut found = false;
+        for t in ex
+            .tokens
+            .iter()
+            .filter(|t| is_target_token(t, &written, &reading))
+        {
+            match match_token(conn, t)? {
+                Some(other) if other != word_id => {
+                    return Ok(Err(format!(
+                        "câu ví dụ {}: «{}【{}】» khớp với mục {other} trong kho, không phải từ «{written}【{reading}】»",
+                        i + 1,
+                        t.base,
+                        t.reading
+                    )));
+                }
+                _ => found = true,
+            }
+        }
+        if !found {
+            return Ok(Err(format!(
+                "câu ví dụ {} không có thành phần nào là từ «{written}【{reading}】»",
+                i + 1
+            )));
+        }
+    }
+    Ok(Ok(()))
+}
+
 /// Tìm từ trong kho cho một thành phần: ưu tiên đúng cặp chữ viết – cách đọc, rồi đúng chữ viết
 /// (chỉ khi chữ viết đó chỉ ứng với một từ, hoặc khớp cách đọc), rồi từ chỉ có kana.
 pub fn match_token(conn: &Connection, token: &SentenceToken) -> Result<Option<i64>> {
@@ -150,7 +199,9 @@ pub fn match_token(conn: &Connection, token: &SentenceToken) -> Result<Option<i6
 }
 
 /// Lưu một câu (tạo mục mới hoặc dùng lại câu đã có) rồi nối với từ được minh hoạ và từng từ
-/// trong câu. Bản dịch sếp đã sửa tay không bị ghi đè. Trả về (id câu, thành phần không khớp).
+/// trong câu. Thành phần là từ được minh hoạ (xem [`is_target_token`]) nối thẳng với `word_id`;
+/// gọi [`check_example_targets`] trước để chắc nó không trỏ sang mục khác. Bản dịch sếp đã sửa tay
+/// không bị ghi đè. Trả về (id câu, thành phần không khớp).
 pub fn save_example(
     conn: &Connection,
     word_id: i64,
@@ -158,6 +209,9 @@ pub fn save_example(
     ex: &ExampleSentence,
     now: &str,
 ) -> Result<(i64, Vec<String>)> {
+    let (written, reading) = super::item_key(conn, word_id)?
+        .map(|k| super::split_word_key(&k))
+        .unwrap_or_default();
     let id = upsert_item(
         conn,
         &ItemSpec {
@@ -174,7 +228,9 @@ pub fn save_example(
     let mut stored = Vec::with_capacity(ex.tokens.len());
     let mut unmatched = Vec::new();
     for (i, t) in ex.tokens.iter().enumerate() {
-        let matched = if t.content {
+        let matched = if is_target_token(t, &written, &reading) {
+            Some(word_id)
+        } else if t.content {
             match_token(conn, t)?
         } else {
             None

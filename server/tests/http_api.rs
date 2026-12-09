@@ -411,6 +411,57 @@ async fn choice_and_kana_answers_are_graded_by_server() {
     assert_eq!(logs.last().unwrap().exercise_type, "choice");
 }
 
+/// Chữ viết có nhiều cách đọc (今日: きょう «today», こんにち «these days») là hai mục riêng. Câu
+/// «gõ cách đọc» gửi kèm nghĩa của đúng mục đang hỏi để giao diện hiện, và chấm theo cách đọc của
+/// mục đó.
+#[tokio::test]
+async fn kana_input_for_a_multi_reading_word_carries_its_meaning() {
+    let (addr, shared, _) = start_seeded().await;
+    let reading = {
+        let mut c = shared.lock().unwrap();
+        let kyou = common::word(&c, "今日", "きょう", 5, 20, "today");
+        common::word(&c, "今日", "こんにち", 5, 21, "these days");
+        let t = chrono::Utc::now() - chrono::Duration::days(3);
+        lingora::profile::start_learning(&c, kyou, t).unwrap();
+        let reading = memory::ensure_card(&c, kyou, memory::Skill::Reading, t).unwrap();
+        let ans = memory::Answer {
+            grade: memory::Grade::Good,
+            shown_at: t,
+            response_ms: 3000,
+            exercise_type: "flip".into(),
+            session_id: None,
+        };
+        memory::answer(&mut c, reading, &ans, t).unwrap().unwrap();
+        reading
+    };
+    let (_, queue) = call(addr, "GET", "/api/review/queue", None).await;
+    let rc = queue["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["card_id"] == reading)
+        .unwrap()
+        .clone();
+    assert_eq!(rc["exercise"]["type"], "kana_input");
+    assert_eq!(rc["word"]["written"], "今日");
+    assert_eq!(rc["word"]["meanings"], serde_json::json!(["today"]));
+
+    let body = format!(
+        r#"{{"exercise_type":"kana_input","typed":"こんにち","response_ms":2000,"shown_at":"{}"}}"#,
+        shown_at()
+    );
+    let (status, out) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{reading}/answer"),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["correct"], false);
+    assert_eq!(out["expected"], "きょう");
+}
+
 /// Buổi 5 phút khi chưa nối codex-server (và có việc AI đang chờ): vào học ngay, trả lời trong buổi,
 /// tổng kết đếm đúng theo buổi; hai lựa chọn khi hết gói.
 #[tokio::test]

@@ -72,9 +72,10 @@ impl HttpAiClient {
                 if h.is_empty() {
                     bail!("CODEX_SERVER_URL thiếu tên máy");
                 }
+                // Không đưa phần nào của URL vào thông báo (có thể có thông tin xác thực).
                 let port: u16 = p
                     .parse()
-                    .with_context(|| format!("cổng trong CODEX_SERVER_URL không hợp lệ: {p}"))?;
+                    .context("cổng trong CODEX_SERVER_URL không phải số hợp lệ")?;
                 (h.to_string(), port)
             }
             _ => (authority.to_string(), 80),
@@ -96,7 +97,7 @@ impl HttpAiClient {
         let addr = format!("{}:{}", self.host.trim_matches(['[', ']']), self.port);
         let mut stream = tokio::net::TcpStream::connect(&addr)
             .await
-            .with_context(|| format!("không kết nối được codex-server ở {addr}"))?;
+            .context("không kết nối được codex-server")?;
         let host_header = if self.port == 80 {
             self.host.clone()
         } else {
@@ -126,8 +127,8 @@ impl HttpAiClient {
         }
         let (status, body) = parse_response(&buf)?;
         if !(200..300).contains(&status) {
-            let snippet: String = body.chars().take(300).collect();
-            bail!("codex-server trả mã {status}: {snippet}");
+            // Chỉ ghi mã HTTP: thân lỗi có thể chứa thông tin không nên vào nhật ký.
+            bail!("codex-server trả mã {status}");
         }
         Ok(extract_text(&body))
     }

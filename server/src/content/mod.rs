@@ -899,8 +899,8 @@ pub struct KanjiView {
     pub grade: Option<i64>,
     pub joyo: bool,
     pub freq: Option<i64>,
-    /// Âm Hán Việt để hiển thị: Unihan (hoặc bản sếp sửa), không có thì bản AI điền; rỗng nghĩa
-    /// là chưa có.
+    /// Âm Hán Việt để hiển thị: Unihan (hoặc bản sếp sửa), không có thì bản AI điền. Rỗng kèm nguồn
+    /// `ai`: chữ không có âm Hán Việt; rỗng và không có nguồn: chưa có, cần bổ sung.
     pub han_viet: Vec<String>,
     /// Nguồn của `han_viet`: `source` (Unihan), `manual`, `ai` (AI điền); `None` khi chưa có.
     pub han_viet_origin: Option<String>,
@@ -978,16 +978,18 @@ pub fn kanji_view(conn: &Connection, ch: &str) -> Result<Option<KanjiView>> {
 }
 
 /// Âm Hán Việt để hiển thị: trường `han_viet` (Unihan hoặc sếp sửa) nếu có, không thì trường
-/// AI điền.
+/// AI điền. Trường AI điền là danh sách rỗng nghĩa là chữ không có âm Hán Việt: trả danh sách rỗng
+/// kèm nguồn `ai`. Rỗng và không có nguồn là «chưa có, cần bổ sung».
 fn resolve_han_viet(fo: &HashMap<String, (String, String)>) -> (Vec<String>, Option<String>) {
-    for key in [FIELD_HAN_VIET, FIELD_HAN_VIET_AI] {
-        if let Some(s) = sourced_list(fo, key) {
-            if !s.value.is_empty() {
-                return (s.value, Some(s.origin));
-            }
+    if let Some(s) = sourced_list(fo, FIELD_HAN_VIET) {
+        if !s.value.is_empty() {
+            return (s.value, Some(s.origin));
         }
     }
-    (Vec::new(), None)
+    match sourced_list(fo, FIELD_HAN_VIET_AI) {
+        Some(s) => (s.value, Some(s.origin)),
+        None => (Vec::new(), None),
+    }
 }
 
 /// Kanji gọn (cho thẻ ôn, bài học, gợi ý).
@@ -1039,7 +1041,8 @@ pub fn kanji_brief(conn: &Connection, id: i64) -> Result<Option<KanjiBrief>> {
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct KanjiAiContent {
     pub meanings_vi: Vec<String>,
-    /// Âm Hán Việt AI điền; chỉ dùng khi chữ chưa có âm từ Unihan (hoặc sếp sửa).
+    /// Âm Hán Việt AI điền; chỉ dùng khi chữ chưa có âm từ Unihan (hoặc sếp sửa). `None`: AI chưa
+    /// điền được; `Some([])`: chữ không có âm Hán Việt.
     pub han_viet: Option<Vec<String>>,
     pub mnemonic: String,
 }

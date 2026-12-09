@@ -266,6 +266,43 @@ async fn kanji_ai_fills_missing_han_viet_with_mark_and_never_overrides_source() 
     assert_eq!(toge.han_viet_origin.as_deref(), Some("manual"));
 }
 
+/// Chữ chưa có âm Hán Việt trong dữ liệu gốc: AI trả `null` (không chắc) thì vẫn là «chưa có, cần
+/// bổ sung» (không nguồn); AI trả `[]` thì là «không có âm Hán Việt» (nguồn `ai`).
+#[tokio::test]
+async fn kanji_without_han_viet_keeps_missing_apart_from_none() {
+    let (db, _) = setup();
+    let (unsure, none) = {
+        let c = db.lock().unwrap();
+        (
+            common::kanji(&c, "峠", &[], Some(2000), "mountain pass"),
+            common::kanji(&c, "畑", &[], Some(1500), "field"),
+        )
+    };
+    let fake = ScriptedAi::new(move |req: &AiRequest| {
+        let han_viet = if req.prompt.contains("峠") {
+            serde_json::Value::Null
+        } else {
+            json!([])
+        };
+        Ok(json!({"meanings_vi": ["x"], "han_viet": han_viet, "mnemonic": "y"}).to_string())
+    });
+    {
+        let c = db.lock().unwrap();
+        ai::enqueue_kanji(&c, unsure, t0(), false).unwrap();
+        ai::enqueue_kanji(&c, none, t0(), false).unwrap();
+    }
+    ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
+    ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
+
+    let c = db.lock().unwrap();
+    let toge = content::kanji_view(&c, "峠").unwrap().unwrap();
+    assert!(toge.han_viet.is_empty());
+    assert_eq!(toge.han_viet_origin, None, "chưa điền được: cần bổ sung");
+    let hatake = content::kanji_view(&c, "畑").unwrap().unwrap();
+    assert!(hatake.han_viet.is_empty());
+    assert_eq!(hatake.han_viet_origin.as_deref(), Some("ai"), "không có âm");
+}
+
 #[tokio::test]
 async fn topic_tags_allow_lessons_by_topic() {
     let (db, s) = setup();
@@ -304,6 +341,54 @@ async fn topic_tags_allow_lessons_by_topic() {
     assert!(!items.is_empty() && !items.contains(&s.aru));
     // Đã gắn hết thì không xếp việc gắn nữa.
     assert_eq!(ai::enqueue_topic_tags(&c, 5, t0()).unwrap(), 0);
+}
+
+/// 今日【きょう】 và 今日【こんにち】 là hai mục cùng mặt chữ: câu dùng 今日 đọc こんにち không được lưu
+/// làm ví dụ cho 今日【きょう】; câu đúng cách đọc thì nối với đúng mục.
+#[tokio::test]
+async fn example_must_use_the_same_reading_as_the_word() {
+    let (db, _) = setup();
+    let (kyou, konnichi) = {
+        let c = db.lock().unwrap();
+        (
+            common::word(&c, "今日", "きょう", 5, 20, "today"),
+            common::word(&c, "今日", "こんにち", 5, 21, "these days"),
+        )
+    };
+    let reply = Arc::new(Mutex::new(simple_reply("今日", "こんにち", "hôm nay", None)));
+    let r = reply.clone();
+    let fake = ScriptedAi::new(move |_| Ok(r.lock().unwrap().clone()));
+    ai::enqueue_word(&db.lock().unwrap(), kyou, t0(), false).unwrap();
+    let out = ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
+    let RunOutcome::Failed { error, .. } = out else {
+        panic!("phải bị từ chối: {out:?}");
+    };
+    assert!(error.contains("きょう"), "{error}");
+    {
+        let c = db.lock().unwrap();
+        let w = content::word_view(&c, kyou).unwrap().unwrap();
+        assert!(w.examples.is_empty());
+        assert!(w.meanings_vi.is_none(), "kết quả bị bỏ cả, không ghi dở");
+    }
+
+    *reply.lock().unwrap() = simple_reply("今日", "きょう", "hôm nay", None);
+    let later = t0() + Duration::hours(2);
+    let out = ai::run_once(&db, &fake, later).await.unwrap().unwrap();
+    assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
+    let c = db.lock().unwrap();
+    let w = content::word_view(&c, kyou).unwrap().unwrap();
+    assert_eq!(w.examples.len(), 1);
+    let ex = &w.examples[0];
+    assert_eq!(
+        content::links_from(&c, ex.id, LINK_WORD_IN_SENTENCE).unwrap(),
+        [kyou]
+    );
+    assert_eq!(ex.tokens[0].item_id, Some(kyou));
+    assert!(content::word_view(&c, konnichi)
+        .unwrap()
+        .unwrap()
+        .examples
+        .is_empty());
 }
 
 #[tokio::test]
@@ -403,5 +488,34 @@ async fn http_client_reports_unreachable_server() {
         schema_version: 1,
         prompt: "x".into(),
     };
-    assert!(client.complete(&req).await.is_err());
+    let err = format!("{:#}", client.complete(&req).await.unwrap_err());
+    assert!(!err.contains(&addr.to_string()), "không ghi địa chỉ: {err}");
+}
+
+/// codex-server trả mã lỗi: thông báo lỗi (được lưu và ghi nhật ký) chỉ có mã HTTP, không có thân
+/// trả về hay địa chỉ.
+#[tokio::test]
+async fn http_client_error_keeps_only_the_status_code() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let reply = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 14\r\n\r\ntoken=bi-mat-1";
+        sock.write_all(reply.as_bytes()).await.unwrap();
+        sock.shutdown().await.unwrap();
+        // Đọc hết yêu cầu tới khi client đóng, để không cắt ngang kết nối.
+        let mut rest = Vec::new();
+        let _ = sock.read_to_end(&mut rest).await;
+    });
+    let client = HttpAiClient::from_url(&format!("http://{addr}/run")).unwrap();
+    let req = AiRequest {
+        kind: KIND_WORD_ENRICH.into(),
+        schema_version: 1,
+        prompt: "x".into(),
+    };
+    let err = format!("{:#}", client.complete(&req).await.unwrap_err());
+    assert!(err.contains("401"), "{err}");
+    assert!(!err.contains("bi-mat"), "không ghi thân lỗi: {err}");
+    assert!(!err.contains(&addr.to_string()), "{err}");
+    server.await.unwrap();
 }

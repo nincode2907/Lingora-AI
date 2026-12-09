@@ -57,7 +57,12 @@
     {:else if type === 'kana_input'}
       <KanaInput {card} feedback={view.feedback} busy={view.busy} onsubmit={(t) => session.type(t)} />
     {:else}
-      <FlipCard {card} flipped={view.flipped} onflip={() => session.flip()} />
+      <FlipCard
+        {card}
+        flipped={view.flipped}
+        onflip={() => session.flip()}
+        onmeaningsaved={(v) => session.updateMeaning(card.item_id, v)}
+      />
     {/if}
   {/key}
 

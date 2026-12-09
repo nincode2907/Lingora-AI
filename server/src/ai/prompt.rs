@@ -55,7 +55,7 @@ pub fn word_enrich(input: &WordInput) -> String {
          - han_viet chỉ dùng âm có trong danh sách của từng chữ ở trên (nếu chữ đó có danh sách).\n\
          - tokens tách câu thành từng thành phần theo thứ tự; ghép mọi \"surface\" lại phải ra đúng nguyên câu \"ja\", kể cả dấu câu.\n\
          - kind = \"content\" cho danh từ, động từ, tính từ, trạng từ, đại từ; \"function\" cho trợ từ, trợ động từ, đuôi です/ます, dấu câu.\n\
-         - Phải có một thành phần \"content\" có base đúng bằng \"{written}\" hoặc \"{reading}\".\n",
+         - Phải có một thành phần \"content\" có base đúng bằng \"{written}\" hoặc \"{reading}\" và reading đúng bằng \"{reading}\" (dùng từ với đúng cách đọc và nghĩa này, không dùng từ khác cùng chữ viết).\n",
         written = input.written,
         reading = input.reading,
         meanings = json_list(&input.meanings_en),
@@ -73,8 +73,8 @@ pub fn word_enrich(input: &WordInput) -> String {
 pub fn kanji_enrich(input: &KanjiInput) -> String {
     let han_viet_rule = if input.han_viet.is_empty() {
         "Dữ liệu gốc CHƯA có âm Hán Việt cho chữ này: điền \"han_viet\" là danh sách 1–3 âm Hán Việt \
-         (mỗi âm một tiếng, viết thường) nếu bạn chắc chắn; nếu chữ không có âm Hán Việt (ví dụ chữ \
-         do Nhật tự tạo) thì để null."
+         (mỗi âm một tiếng, viết thường) nếu bạn chắc chắn; nếu chữ thực sự không có âm Hán Việt \
+         (ví dụ chữ do Nhật tự tạo) thì để [] (danh sách rỗng); nếu không chắc thì để null."
             .to_string()
     } else {
         format!(
@@ -93,7 +93,7 @@ pub fn kanji_enrich(input: &KanjiInput) -> String {
          Khuôn JSON:\n\
          {{\n\
            \"meanings_vi\": [\"1 đến {max_m} nghĩa tiếng Việt ngắn, nghĩa thường gặp trước\"],\n\
-           \"han_viet\": [\"âm Hán Việt\"] hoặc null,\n\
+           \"han_viet\": [\"âm Hán Việt\"], [] hoặc null,\n\
            \"mnemonic\": \"mẹo nhớ ngắn (tối đa 2 câu) dựa trên các thành phần cấu tạo\"\n\
          }}\n\n\
          Yêu cầu:\n\

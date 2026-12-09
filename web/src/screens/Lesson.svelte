@@ -24,12 +24,27 @@
     failed: 'soạn lỗi',
   };
 
+  // Còn việc AI đang chờ hoặc đang chạy (và đã nối codex-server) thì tải lại định kỳ để hiện kết quả
+  // khi soạn xong; hết việc thì dừng.
+  const POLL_MS = 5000;
+  let timer = null;
+  let closed = false;
+
+  function pollWhileWaiting() {
+    clearTimeout(timer);
+    const waiting =
+      data?.ai_enabled &&
+      Object.values(data.jobs ?? {}).some((j) => j.status === 'pending' || j.status === 'running');
+    if (waiting && !closed) timer = setTimeout(load, POLL_MS);
+  }
+
   async function load() {
     try {
       data = await api.lesson(id);
     } catch (e) {
       error = e.message;
     }
+    pollWhileWaiting();
   }
 
   async function act(fn, done) {
@@ -66,8 +81,16 @@
   const retry = (jobId) => act(() => api.retryJob(jobId), () => 'Đã đặt lại việc để chạy lại.');
 
   const job = (itemId) => data?.jobs?.[itemId] ?? null;
+  // Kanji: âm Hán Việt rỗng kèm nguồn là «chữ không có âm Hán Việt»; rỗng không nguồn là chưa có.
+  // Việc AI đã xong mà vẫn chưa có thì báo «thiếu âm Hán Việt» để sếp bổ sung.
 
-  onMount(load);
+  onMount(() => {
+    load();
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  });
 </script>
 
 <p class="back"><a class="btn link" href="#/lessons">← Bài học</a></p>
@@ -184,6 +207,7 @@
     <h2>Kanji trong bài</h2>
     {#each data.kanji as k (k.id)}
       {@const j = job(k.id)}
+      {@const hvMissing = j?.status === 'done' && !k.han_viet.length && !k.han_viet_origin}
       <section class="card kanji">
         <div class="kanji-head">
           <a class="ja literal" href={href('kanji', k.literal)}>{k.literal}</a>
@@ -197,9 +221,14 @@
               origin={k.han_viet_origin ?? ''}
               aiLabel="AI điền"
               sourceLabel="Unihan"
+              placeholder={k.han_viet_origin ? 'Không có âm Hán Việt' : 'Chưa có, cần bổ sung'}
             />
           </div>
-          {#if j}<span class="job {j.status}">{JOB_LABEL[j.status] ?? j.status}</span>{/if}
+          {#if j}
+            <span class="job {j.status}" class:missing={hvMissing}>
+              {JOB_LABEL[j.status] ?? j.status}{#if hvMissing}, thiếu âm Hán Việt{/if}
+            </span>
+          {/if}
         </div>
         <EditableField
           itemId={k.id}
@@ -296,6 +325,9 @@
   }
   .job.done {
     color: var(--theme);
+  }
+  .job.missing {
+    color: var(--danger);
   }
   .label {
     margin-top: 4px;

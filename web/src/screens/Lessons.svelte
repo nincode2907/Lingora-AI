@@ -17,6 +17,18 @@
   let notice = $state('');
   let tagLevel = $state(5);
 
+  // Còn việc AI đang chờ hoặc đang chạy (và đã nối codex-server) thì tải lại định kỳ để số việc và
+  // số từ theo chủ đề cập nhật; hết việc thì dừng.
+  const POLL_MS = 5000;
+  let timer = null;
+  let closed = false;
+
+  function pollWhileWaiting() {
+    clearTimeout(timer);
+    const waiting = aiEnabled && jobs && jobs.counts.pending + jobs.counts.running > 0;
+    if (waiting && !closed) timer = setTimeout(load, POLL_MS);
+  }
+
   async function load() {
     try {
       const [l, t, j] = await Promise.all([api.lessons(), api.topics(), api.aiJobs()]);
@@ -28,6 +40,7 @@
     } catch (e) {
       error = e.message;
     }
+    pollWhileWaiting();
   }
 
   async function create(body) {
@@ -60,7 +73,13 @@
     }
   }
 
-  onMount(load);
+  onMount(() => {
+    load();
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  });
 </script>
 
 <h1>Bài học</h1>

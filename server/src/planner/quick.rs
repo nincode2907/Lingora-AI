@@ -3,8 +3,9 @@
 //!
 //! - Cỡ gói: 300 giây chia cho trung vị thời gian trả lời thật (mỗi câu tính tối đa 60 giây;
 //!   chưa có dữ liệu thì 12 giây một câu), giới hạn [`MIN_CARDS`]–[`MAX_CARDS`] câu.
-//! - Thẻ đến hạn gấp nhất (hạn sớm nhất) vào trước; còn chỗ thì thêm đúng 1 mục mới. Không lấy thẻ
-//!   chưa đến hạn để lấp chỗ (không làm tỉ lệ đúng đẹp giả tạo).
+//! - Thẻ đến hạn gấp nhất (hạn sớm nhất) vào trước; cả gói có tối đa 1 mục mới (thẻ mới đã đến hạn
+//!   tính vào đó; chưa có thì còn chỗ mới thêm). Không lấy thẻ chưa đến hạn để lấp chỗ (không làm
+//!   tỉ lệ đúng đẹp giả tạo).
 //! - Thứ tự «buổi học có đà» theo độ nhớ FSRS: dễ trước, khó giữa, nhẹ cuối.
 
 use std::cmp::Ordering;
@@ -72,13 +73,27 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     let ms_per_card = seconds_per_card_ms(&recent);
     let target = target_size(&recent);
     let hidden = excluded_items(conn)?;
-    let mut cards: Vec<CardRow> = memory::due_cards(conn, now)?
-        .into_iter()
-        .filter(|c| !hidden.contains(&c.item_id))
-        .take(target)
-        .collect();
+    // Cả gói có tối đa một mục mới (mục có thẻ chưa ôn lần nào), kể cả khi thẻ mới đã đến hạn sẵn
+    // (ví dụ vừa thêm bài vào lịch). Thẻ mới của mục khác để dành cho lượt ôn thường.
     let mut new_item = None;
-    if cards.len() < target {
+    let mut cards: Vec<CardRow> = Vec::new();
+    for c in memory::due_cards(conn, now)? {
+        if cards.len() >= target {
+            break;
+        }
+        if hidden.contains(&c.item_id) {
+            continue;
+        }
+        if c.state == "new" {
+            match new_item {
+                None => new_item = Some(c.item_id),
+                Some(id) if id != c.item_id => continue,
+                Some(_) => {}
+            }
+        }
+        cards.push(c);
+    }
+    if new_item.is_none() && cards.len() < target {
         if let Some(item) = pick_new_item(conn, now, today)? {
             new_item = Some(item);
             for c in memory::cards_of_item(conn, item)? {

@@ -466,6 +466,11 @@ fn apply_result(
                 Ok(c) => c,
                 Err(e) => return Ok(Err(e)),
             };
+            if let Err(e) =
+                sentence::check_example_targets(conn, input.item_id, &checked.examples)?
+            {
+                return Ok(Err(e));
+            }
             sentence::apply_word_content(conn, input.item_id, &checked, now)?;
             Ok(Ok(serde_json::to_value(&checked)?))
         }

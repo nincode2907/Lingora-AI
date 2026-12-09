@@ -200,7 +200,7 @@ fn knowing_a_kanji_never_asks_to_relearn_its_parts() {
     let conn = db::open_in_memory().unwrap();
     let s = seed(&conn);
     // Từ N5 木: chữ 木 nằm trong phạm vi gợi ý.
-    common::word(&conn, "木", "き", 5, 9, "tree");
+    let ki = common::word(&conn, "木", "き", 5, 9, "tree");
     // Sếp luyện 休 (亻 + 木).
     planner::practice_kanji(&conn, s.k_yasumu, t0(), day()).unwrap();
     // Chưa học từ nào: không tự sinh thẻ cho 木 hay chữ nào khác.
@@ -229,6 +229,17 @@ fn knowing_a_kanji_never_asks_to_relearn_its_parts() {
             "xếp theo số thành phần chung"
         );
     }
+
+    // Sếp học từ 木: lịch ôn cũng không tự mở thẻ cho 木 (thành phần của 休 đã biết).
+    profile::start_learning(&conn, ki, t0()).unwrap();
+    assert!(planner::top_up_kanji(&conn, t0(), day())
+        .unwrap()
+        .is_empty());
+    assert!(memory::card_of(&conn, s.k_ki, Skill::Kanji)
+        .unwrap()
+        .is_none());
+    // «Luyện tập chữ này» vẫn thêm được.
+    assert!(planner::practice_kanji(&conn, s.k_ki, t0(), day()).unwrap());
 }
 
 #[test]
@@ -411,6 +422,28 @@ fn quick_pack_takes_most_urgent_due_cards_and_at_most_one_new_item() {
     assert!(new_items.len() <= 1, "{new_items:?}");
     // Từ của bài không tính vào giới hạn ngày.
     assert_eq!(planner::picked_on(&conn, day()).unwrap(), 0);
+}
+
+/// Bài vừa thêm vào lịch: thẻ mới của nhiều từ cùng đến hạn, nhưng gói chỉ có một mục mới.
+#[test]
+fn quick_pack_after_scheduling_a_lesson_has_one_new_item() {
+    let mut conn = db::open_in_memory().unwrap();
+    seed(&conn);
+    let lesson_id = planner::create_lesson(&mut conn, &planner::LessonBasis::Level(5), t0())
+        .unwrap()
+        .unwrap();
+    planner::schedule_lesson(&mut conn, lesson_id, t0(), day())
+        .unwrap()
+        .unwrap();
+    let pack = quick::build_pack(&mut conn, t0(), day()).unwrap();
+    let new_items: std::collections::HashSet<i64> = pack
+        .cards
+        .iter()
+        .filter(|c| c.state == "new")
+        .map(|c| c.item_id)
+        .collect();
+    assert_eq!(new_items.len(), 1, "{new_items:?}");
+    assert_eq!(pack.new_item, new_items.into_iter().next());
 }
 
 #[test]

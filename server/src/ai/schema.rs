@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::content::sentence::{ExampleSentence, SentenceToken, WordAiContent};
+use crate::content::sentence::{self, ExampleSentence, SentenceToken, WordAiContent};
 use crate::content::topic::is_topic;
 use crate::content::{is_kanji, KanjiAiContent};
 
@@ -311,13 +311,14 @@ fn check_example(input: &WordInput, ex: RawExample, n: usize) -> Result<ExampleS
             "câu {n}: ghép các thành phần ra «{joined}», khác câu gốc «{ja}»"
         ));
     }
-    let has_target = tokens
+    // Đúng cả chữ viết lẫn cách đọc: 今日 đọc こんにち không minh hoạ cho 今日【きょう】.
+    if !tokens
         .iter()
-        .any(|t| t.content && (t.base == input.written || t.base == input.reading));
-    if !has_target {
+        .any(|t| sentence::is_target_token(t, &input.written, &input.reading))
+    {
         return Err(format!(
-            "câu {n} không có thành phần nào là từ «{}» (dạng từ điển)",
-            input.written
+            "câu {n} không có thành phần nào là từ «{}【{}】» (dạng từ điển, đúng cách đọc)",
+            input.written, input.reading
         ));
     }
     let reading = ex
@@ -404,8 +405,10 @@ pub fn validate_kanji(input: &KanjiInput, value: Value) -> Result<KanjiAiContent
         None
     } else {
         match raw.han_viet {
+            // AI không chắc: để trống, giao diện báo «chưa có, cần bổ sung».
             None => None,
-            Some(list) if list.is_empty() => None,
+            // Chữ thực sự không có âm Hán Việt (ví dụ chữ do Nhật tự tạo).
+            Some(list) if list.is_empty() => Some(Vec::new()),
             Some(list) => {
                 let list: Vec<String> = list.into_iter().map(|s| s.trim().to_lowercase()).collect();
                 let list = clean_list(list, "han_viet", MAX_HAN_VIET_PER_KANJI, 8)?;
@@ -543,6 +546,15 @@ mod tests {
         let mut v = good_word();
         v["examples"][0]["tokens"][2]["base"] = json!("先生");
         assert!(validate_word(&gakusei(), v).is_err());
+        // Đúng chữ viết nhưng khác cách đọc (từ khác cùng mặt chữ): bị từ chối.
+        let mut v = good_word();
+        v["examples"][0]["tokens"][2]["reading"] = json!("がくしょう");
+        let err = validate_word(&gakusei(), v).unwrap_err();
+        assert!(err.contains("がくせい"), "{err}");
+        // Cách đọc viết bằng katakana vẫn là cùng từ.
+        let mut v = good_word();
+        v["examples"][0]["tokens"][2]["reading"] = json!("ガクセイ");
+        assert!(validate_word(&gakusei(), v).is_ok());
     }
 
     #[test]
@@ -586,6 +598,11 @@ mod tests {
         input.han_viet = vec![];
         let bad = json!({"meanings_vi": ["đèo"], "han_viet": ["đèo núi"], "mnemonic": "x"});
         assert!(validate_kanji(&input, bad).is_err());
+        // [] là «chữ không có âm Hán Việt», null là «chưa điền được»: giữ khác nhau.
+        let none = json!({"meanings_vi": ["đèo"], "han_viet": [], "mnemonic": "x"});
+        assert_eq!(validate_kanji(&input, none).unwrap().han_viet, Some(vec![]));
+        let unsure = json!({"meanings_vi": ["đèo"], "han_viet": null, "mnemonic": "x"});
+        assert_eq!(validate_kanji(&input, unsure).unwrap().han_viet, None);
     }
 
     #[test]
