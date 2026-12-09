@@ -17,6 +17,9 @@
   import Document from './screens/Document.svelte';
   import Reading from './screens/Reading.svelte';
   import Profile from './screens/Profile.svelte';
+  import Onboarding from './screens/Onboarding.svelte';
+  import Roadmap from './screens/Roadmap.svelte';
+  import Progress from './screens/Progress.svelte';
 
   let route = $state(parse(location.hash));
   // Việc AI đã thử đủ lần mà vẫn lỗi (máy chủ dừng tự thử): báo một toast, chờ sếp kiểm.
@@ -53,6 +56,8 @@
   <nav>
     <a href="#/lessons" class:active={route.name === 'lessons' || route.name === 'lesson'}>Bài học</a>
     <a href="#/grammar" class:active={route.name === 'grammar' || route.name === 'grammar-item'}>Ngữ pháp</a>
+    <a href="#/roadmap" class:active={route.name === 'roadmap' || route.name === 'onboarding'}>Lộ trình</a>
+    <a href="#/progress" class:active={route.name === 'progress'}>Tiến bộ</a>
     <a href="#/review" class:active={route.name === 'review'}>Ôn tập</a>
     <a href="#/documents" class:active={route.name === 'documents' || route.name === 'document'}>Tài liệu</a>
     <a href="#/sources" class:active={route.name === 'sources'}>Nguồn</a>
@@ -106,6 +111,12 @@
     <Reading />
   {:else if route.name === 'profile'}
     <Profile />
+  {:else if route.name === 'onboarding'}
+    <Onboarding />
+  {:else if route.name === 'roadmap'}
+    <Roadmap />
+  {:else if route.name === 'progress'}
+    <Progress />
   {:else}
     <Home />
   {/if}

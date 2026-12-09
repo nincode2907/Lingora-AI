@@ -22,6 +22,13 @@
 
 <h1>Hồ sơ</h1>
 
+<section class="card">
+  <h2>Mục tiêu và lộ trình</h2>
+  <p class="muted small">Đổi mục tiêu hoặc thời gian học thì lộ trình tính lại, kèm lý do; thành tựu giữ nguyên.</p>
+  <a class="btn block" href="#/onboarding">Đổi mục tiêu</a>
+  <a class="btn block" href="#/roadmap">Xem lộ trình</a>
+</section>
+
 {#if error}<p class="error">{error}</p>{/if}
 
 {#if skills}

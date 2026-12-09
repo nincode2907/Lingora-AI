@@ -150,3 +150,27 @@ test('gõ kana: rỗng thì không gửi; có kết quả thì không gửi lạ
   assert.equal(api.calls.answer.length, 1);
   assert.equal(s.feedback.correct, true);
 });
+
+test('gói có câu dò: giữ lại để màn hình hỏi; mở buổi mới thì lấy câu dò mới', async () => {
+  const probe = { id: 3, question: { item_id: 10, options: ['a', 'b'] } };
+  const api = fakeApi({
+    starts: [
+      { session_id: 1, target: 8, cards: [card(1, 10)], probe },
+      { session_id: 2, target: 8, cards: [card(3, 30)] },
+    ],
+  });
+  api.probeAnswer = async (id, body) => {
+    api.calls.probe = { id, body };
+    return { correct: false, expected: 'a', reopened: true };
+  };
+  const s = new QuickSession({ api });
+  await s.load();
+  assert.equal(s.probeSession.pending, true);
+  await s.probeSession.answer('b');
+  assert.equal(api.calls.probe.id, 3);
+  assert.equal(api.calls.probe.body.session_id, 1);
+  s.flip();
+  await s.grade('good');
+  assert.equal(await s.finish(OUTCOME_MORE), true);
+  assert.equal(s.probeSession.pending, false, 'buổi mới không có câu dò');
+});

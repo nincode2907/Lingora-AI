@@ -58,6 +58,8 @@ export class ReviewSession {
     // Báo nhẹ khi thẻ bị gỡ vì mục đã bị bỏ, đánh dấu «đã biết» hoặc không còn trong danh sách.
     this.notice = '';
     this.nextDue = null;
+    // Câu dò cho mục «đã biết» do máy chủ xen vào hàng đợi (Mốc 5).
+    this.probes = [];
     this.flipped = false;
     // Kết quả câu do máy chủ chấm: { correct, expected, given }.
     this.feedback = null;
@@ -136,6 +138,7 @@ export class ReviewSession {
   async fetchCards() {
     const q = await this.api.queue();
     this.nextDue = q.next_due;
+    this.probes = q.probes ?? [];
     return q.cards;
   }
 
