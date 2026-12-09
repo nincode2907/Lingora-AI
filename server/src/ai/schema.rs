@@ -1165,7 +1165,8 @@ pub struct ReadingResult {
 
 /// Mục có mặt trong đoạn văn: chữ viết, cách đọc (từ 2 ký tự), hoặc dạng chia của từ có đuôi kana:
 /// phần gốc bỏ kana cuối (bỏ «する» với động từ する; 食べる → 食べ, 休む → 休, 勉強する → 勉強) có chữ
-/// Hán và đứng ngay trước một chữ hiragana (休みます; không tính 休日, 食事). Mẫu thì phần lõi bỏ «〜».
+/// Hán và đứng ngay trước chữ kana mở đầu một dạng chia của chính đuôi đó (休みます; không tính 休日,
+/// 食事, và 見せます không tính là 見る), xem [`conjugation_heads`]. Mẫu thì phần lõi bỏ «〜».
 pub fn item_appears(passage: &str, item: &ReadingItem) -> bool {
     if item.kind == crate::content::KIND_GRAMMAR {
         let core = crate::content::grammar::core_of(&item.text);
@@ -1177,19 +1178,42 @@ pub fn item_appears(passage: &str, item: &ReadingItem) -> bool {
     if chars(&item.reading) >= 2 && passage.contains(&item.reading) {
         return true;
     }
-    let is_hiragana = |c: char| ('\u{3041}'..='\u{3096}').contains(&c);
-    let stem = match item.text.strip_suffix("する") {
-        Some(stem) => stem,
-        None => match item.text.chars().last() {
-            Some(last) if is_hiragana(last) => &item.text[..item.text.len() - last.len_utf8()],
-            _ => return false,
+    let (stem, next) = match item.text.strip_suffix("する") {
+        Some(stem) => (stem, "さしすせ"),
+        None => match item.text.chars().last().and_then(|last| {
+            conjugation_heads(last).map(|next| (&item.text[..item.text.len() - last.len_utf8()], next))
+        }) {
+            Some(found) => found,
+            None => return false,
         },
     };
     !stem.is_empty()
         && stem.chars().any(is_kanji)
-        && passage
-            .match_indices(stem)
-            .any(|(i, _)| passage[i + stem.len()..].chars().next().is_some_and(is_hiragana))
+        && passage.match_indices(stem).any(|(i, _)| {
+            passage[i + stem.len()..]
+                .chars()
+                .next()
+                .is_some_and(|c| next.contains(c))
+        })
+}
+
+/// Chữ kana có thể đứng ngay sau phần gốc khi chia từ có đuôi `last` (động từ, tính từ đuôi い).
+/// Đuôi «る» gộp cả động từ nhóm 2 (見ます、見ない、見て、見られる) lẫn nhóm 1 (帰ります、帰って), nhưng
+/// không nhận động từ khác cùng chữ Hán (見せます: «せ» không phải dạng chia của 見る).
+fn conjugation_heads(last: char) -> Option<&'static str> {
+    Some(match last {
+        'る' => "らりるれろっまなてたよさず",
+        'う' => "わいうえおっ",
+        'く' => "かきくけこい",
+        'ぐ' => "がぎぐげごい",
+        'す' => "さしすせそ",
+        'つ' => "たちつてとっ",
+        'ぬ' => "なにぬねのん",
+        'ぶ' => "ばびぶべぼん",
+        'む' => "まみむめもん",
+        'い' => "いかくけさそ",
+        _ => return None,
+    })
 }
 
 /// Kiểm kết quả `reading_passage` v1: 2–3 câu dạng `choice` đúng khuôn, câu hỏi không trùng; bài
@@ -1470,6 +1494,12 @@ mod tests {
         assert!(!item_appears("休日です。", &yasumu));
         let benkyou = reading_item(3, "勉強する", "べんきょうする");
         assert!(item_appears("図書館で勉強しました。", &benkyou));
+        let miru = reading_item(4, "見る", "みる");
+        assert!(item_appears("毎朝テレビを見ます。", &miru));
+        assert!(item_appears("映画を見て、寝ました。", &miru));
+        assert!(!item_appears("写真を見せます。", &miru), "見せる là động từ khác, không phải 見る");
+        let kaeru = reading_item(5, "帰る", "かえる");
+        assert!(item_appears("家に帰って、休みました。", &kaeru));
     }
 
     #[test]

@@ -214,6 +214,8 @@ pub fn review_queue(
     limit: usize,
 ) -> Result<Queue> {
     top_up_new_words(conn, now, today)?;
+    // Luồng ôn vừa có thể tạo đủ mục đang học: xếp sẵn bài đọc ngay, không đợi sếp mở «Đọc hiểu».
+    document::ensure_reading_ready(conn, now)?;
     unlock_recall_cards(conn, now, today)?;
     top_up_kanji(conn, now, today)?;
     let hidden = excluded_items(conn)?;

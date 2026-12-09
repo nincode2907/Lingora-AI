@@ -195,6 +195,26 @@ async fn document_passage_is_a_verbatim_excerpt_and_answers_are_append_only() {
     assert!(prep.ready.is_none() && prep.pending);
 }
 
+#[test]
+fn review_queue_prepares_a_learned_passage_without_documents() {
+    // Sếp chỉ học từ trong luồng ôn, chưa nhập tài liệu: bài đọc được xếp ngay khi hàng ôn tạo đủ
+    // mục đang học, không đợi sếp mở «Đọc hiểu».
+    let mut conn = db::open_in_memory().unwrap();
+    seed(&conn);
+    assert_eq!(count(&conn, "SELECT COUNT(*) FROM ai_job WHERE kind = 'reading_passage'"), 0);
+    lingora::planner::review_queue(&mut conn, t0(), t0().date_naive(), 50).unwrap();
+    assert!(profile::learning_items(&conn).unwrap().len() >= 3, "điều kiện của test");
+    let mode: String = conn
+        .query_row(
+            "SELECT json_extract(input, '$.mode') FROM ai_job
+             WHERE kind = 'reading_passage' AND status = 'pending'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(mode, "learned");
+}
+
 #[tokio::test]
 async fn learned_passage_must_use_the_items_and_sources_alternate() {
     let conn = db::open_in_memory().unwrap();
@@ -321,6 +341,7 @@ async fn http_documents_and_reading_work_with_ai_off() {
     assert_eq!(page["progress"]["done"], 0);
     assert!(page["progress"]["pending"].as_u64().unwrap() >= 2);
     assert!(page["candidates"].as_array().unwrap().is_empty());
+    assert_eq!(page["enriching"], 0, "chưa nối mục nào: không có việc soạn theo tài liệu");
 
     // Việc soạn bài đọc được xếp ngay khi lưu tài liệu, chưa cần mở «Đọc hiểu».
     fn reading_jobs(c: &Connection) -> i64 {

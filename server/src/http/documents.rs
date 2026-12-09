@@ -305,6 +305,20 @@ struct ExampleBrief {
     translation_vi: Option<String>,
 }
 
+/// Nhóm của một ứng viên trên màn duyệt. Cách đọc lệch giữ nhóm riêng (cảnh báo, không chọn sẵn)
+/// kể cả khi từ đã có trong kho; chọn thì vẫn chỉ ghi nguồn cho từ đã có.
+fn group_of(kind: &str, dict_status: &str, addable: bool, in_store: bool) -> &'static str {
+    if kind == document::CANDIDATE_GRAMMAR {
+        return if addable { GROUP_GRAMMAR } else { GROUP_GRAMMAR_UNLISTED };
+    }
+    match dict_status {
+        document::STATUS_READING_MISMATCH => GROUP_READING_MISMATCH,
+        _ if addable && in_store => GROUP_IN_STORE,
+        document::STATUS_MATCH => GROUP_MATCH,
+        _ => GROUP_NOT_FOUND,
+    }
+}
+
 fn candidate_view(
     c: &Connection,
     row: CandidateRow,
@@ -350,21 +364,7 @@ fn candidate_view(
         }
     }
     let addable = document::is_addable(&row);
-    let group = if row.kind == document::CANDIDATE_GRAMMAR {
-        if addable {
-            GROUP_GRAMMAR
-        } else {
-            GROUP_GRAMMAR_UNLISTED
-        }
-    } else if addable && item_id.is_some() {
-        GROUP_IN_STORE
-    } else {
-        match row.dict_status.as_str() {
-            document::STATUS_MATCH => GROUP_MATCH,
-            document::STATUS_READING_MISMATCH => GROUP_READING_MISMATCH,
-            _ => GROUP_NOT_FOUND,
-        }
-    };
+    let group = group_of(&row.kind, &row.dict_status, addable, item_id.is_some());
     if !contexts.contains_key(&row.chunk_id) {
         let sents = document::chunk_row(c, row.chunk_id)?
             .map(|ch| document::sentences(&ch.text))
@@ -413,6 +413,8 @@ struct DocumentPage {
     candidates: Vec<CandidateView>,
     /// Mục đã nối với tài liệu.
     items: Vec<LinkedItem>,
+    /// Số mục đã nối còn chờ AI soạn nghĩa và ví dụ theo tài liệu (giao diện tiếp tục cập nhật).
+    enriching: usize,
     ai_enabled: bool,
 }
 
@@ -426,10 +428,19 @@ fn document_page(c: &Connection, id: i64, ai_enabled: bool) -> Result<DocumentPa
     for row in document::candidates(c, id)? {
         candidates.push(candidate_view(c, row, &mut contexts)?);
     }
-    let items = document::items_of_document(c, id)?
+    let items: Vec<LinkedItem> = document::items_of_document(c, id)?
         .into_iter()
         .map(|(id, kind)| LinkedItem { id, kind })
         .collect();
+    let mut enriching = 0;
+    for it in &items {
+        let key = ai::doc_item_key(it.id, id);
+        if let Some(j) = ai::job_by_key(c, ai::schema::KIND_DOC_ITEM_ENRICH, &key)? {
+            if j.status == "pending" || j.status == "running" {
+                enriching += 1;
+            }
+        }
+    }
     Ok(DocumentPage {
         doc,
         body,
@@ -437,6 +448,7 @@ fn document_page(c: &Connection, id: i64, ai_enabled: bool) -> Result<DocumentPa
         failed_jobs,
         candidates,
         items,
+        enriching,
         ai_enabled,
     })
 }
@@ -619,4 +631,24 @@ async fn profile_skills(State(s): State<AppState>) -> Result<Json<profile::Skill
     with_db(&s, move |c| Ok(profile::skills(c, now)?))
         .await
         .map(Json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reading_mismatch_keeps_its_group_even_for_words_in_store() {
+        let word = document::CANDIDATE_WORD;
+        assert_eq!(
+            group_of(word, document::STATUS_READING_MISMATCH, true, true),
+            GROUP_READING_MISMATCH
+        );
+        assert_eq!(
+            group_of(word, document::STATUS_READING_MISMATCH, true, false),
+            GROUP_READING_MISMATCH
+        );
+        assert_eq!(group_of(word, document::STATUS_MATCH, true, true), GROUP_IN_STORE);
+        assert_eq!(group_of(word, document::STATUS_MATCH, true, false), GROUP_MATCH);
+    }
 }

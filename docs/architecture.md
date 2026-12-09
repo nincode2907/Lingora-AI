@@ -231,8 +231,8 @@ Máy làm ticket không có Rust toolchain, Docker lẫn trình duyệt: mã Rus
 
 ### Đọc hiểu (`content::reading`, `assessment::reading`)
 
-- Hai nguồn, xoay vòng: **từ mục đã học** — gửi 5 mục đang học (ưu tiên mục chưa dùng ở bài nào), AI viết đoạn 150–400 ký tự, cần ít nhất 3 mục đang học mới soạn; app kiểm độ dài và đoạn văn dùng **đủ mọi mục** đã gửi (từ có đuôi kana tính theo dạng chia: phần gốc phải đứng ngay trước hiragana, nên 食事 không tính là đã dùng 食べる); **trích tài liệu** — app trích nguyên văn các câu liền nhau của tài liệu (150–400 ký tự, đoạn cuối ≥ 40), AI chỉ ra câu hỏi và bản dịch, trả cả đoạn văn thì bỏ kết quả.
-- Luôn giữ sẵn một bài chưa làm (`planner::document::ensure_reading_ready`, gọi khi lưu tài liệu, khi mở màn và sau khi nộp); chỉ xếp việc, không gọi AI. AI tắt thì việc nằm chờ; bài đã có vẫn làm được.
+- Hai nguồn, xoay vòng: **từ mục đã học** — gửi 5 mục đang học (ưu tiên mục chưa dùng ở bài nào), AI viết đoạn 150–400 ký tự, cần ít nhất 3 mục đang học mới soạn; app kiểm độ dài và đoạn văn dùng **đủ mọi mục** đã gửi (từ có đuôi kana tính theo dạng chia: phần gốc phải đứng ngay trước kana mở đầu một dạng chia của chính đuôi đó, nên 食事 không tính là đã dùng 食べる, 見せます không tính là đã dùng 見る); **trích tài liệu** — app trích nguyên văn các câu liền nhau của tài liệu (150–400 ký tự, đoạn cuối ≥ 40), AI chỉ ra câu hỏi và bản dịch, trả cả đoạn văn thì bỏ kết quả.
+- Luôn giữ sẵn một bài chưa làm (`planner::document::ensure_reading_ready`, gọi khi lưu tài liệu, khi lấy hàng ôn (từ mới vừa vào lịch), khi mở màn và sau khi nộp); chỉ xếp việc, không gọi AI. AI tắt thì việc nằm chờ; bài đã có vẫn làm được.
 - 2–3 câu hỏi dạng `choice`, chấm ngay theo đáp án đã lưu; bản gửi giao diện không có đáp án. Mỗi lượt làm ghi `reading_attempt` và `reading_answer` (**chỉ thêm**, trigger chặn sửa và xoá). Đọc hiểu **không tạo thẻ ôn**.
 - Hồ sơ `GET /api/profile/skills`: «Đọc hiểu» = số lượt, câu đúng / tổng câu và phần trăm trong 7 và 30 ngày, lần làm gần nhất (`#/profile`).
 

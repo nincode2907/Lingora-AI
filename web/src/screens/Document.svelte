@@ -31,7 +31,7 @@
     {
       key: 'reading_mismatch',
       title: 'Cách đọc khác từ điển',
-      note: 'Chữ viết có trong JMdict nhưng cách đọc AI đưa ra khác; nếu chọn, app thêm theo cách đọc của từ điển.',
+      note: 'Chữ viết có trong JMdict nhưng cách đọc AI đưa ra khác; nếu chọn, app thêm theo cách đọc của từ điển (từ đã có trong kho thì chỉ ghi nguồn tài liệu).',
       defaultOn: false,
     },
     { key: 'in_store', title: 'Đã có trong kho', note: 'Từ đã có trong kho (kể cả từ chưa học); chọn thì chỉ ghi nguồn tài liệu, lịch ôn giữ nguyên.', defaultOn: true },
@@ -63,7 +63,9 @@
       error = e.message;
     }
     clearTimeout(timer);
-    if (!closed && page?.ai_enabled && page.progress.pending > 0) timer = setTimeout(load, POLL_MS);
+    // Cập nhật tiếp khi còn đoạn chờ rút từ, hoặc mục vừa thêm còn chờ soạn nghĩa và ví dụ.
+    const waiting = page && (page.progress.pending > 0 || page.enriching > 0);
+    if (!closed && page?.ai_enabled && waiting) timer = setTimeout(load, POLL_MS);
   }
 
   onMount(() => {
@@ -219,6 +221,7 @@
                   {#if c.level}<span class="badge">N{c.level}</span>{/if}
                   {#if c.group === 'reading_mismatch'}
                     <span class="small warn">AI đọc «<span class="ja">{c.ai_reading}</span>», từ điển «<span class="ja">{c.dict_reading}</span>»</span>
+                    {#if c.item_id}<span class="small muted">đã có trong kho: chọn thì chỉ ghi nguồn</span>{/if}
                   {/if}
                 {/if}
                 {#if c.item_state}<span class="small muted"> · {STATE_LABEL[c.item_state] ?? c.item_state}</span>{/if}
