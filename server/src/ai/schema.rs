@@ -34,6 +34,10 @@ pub const KIND_DOC_EXTRACT: &str = "doc_extract";
 pub const KIND_DOC_ITEM_ENRICH: &str = "doc_item_enrich";
 /// Mốc 4: bài đọc hiểu (đoạn văn ngắn + 2–3 câu chọn đáp án).
 pub const KIND_READING_PASSAGE: &str = "reading_passage";
+/// Mốc 5: lần rà lộ trình hằng tuần (đề xuất, sếp duyệt mới áp dụng).
+pub const KIND_PLAN_REVIEW: &str = "plan_review";
+/// Mốc 5: đoạn «bằng chứng tiến bộ» hằng tuần (dùng lại khuôn và phần kiểm của `reading_passage`).
+pub const KIND_PROGRESS_EVIDENCE: &str = "progress_evidence";
 
 pub const WORD_ENRICH_VERSION: i64 = 1;
 pub const KANJI_ENRICH_VERSION: i64 = 1;
@@ -46,6 +50,8 @@ pub const GRAMMAR_REEXPLAIN_VERSION: i64 = 1;
 pub const DOC_EXTRACT_VERSION: i64 = 1;
 pub const DOC_ITEM_ENRICH_VERSION: i64 = 1;
 pub const READING_PASSAGE_VERSION: i64 = 1;
+pub const PLAN_REVIEW_VERSION: i64 = 1;
+pub const PROGRESS_EVIDENCE_VERSION: i64 = 1;
 
 /// Phiên bản khuôn hiện hành của một loại việc.
 pub fn version_of(kind: &str) -> Option<i64> {
@@ -61,6 +67,8 @@ pub fn version_of(kind: &str) -> Option<i64> {
         KIND_DOC_EXTRACT => Some(DOC_EXTRACT_VERSION),
         KIND_DOC_ITEM_ENRICH => Some(DOC_ITEM_ENRICH_VERSION),
         KIND_READING_PASSAGE => Some(READING_PASSAGE_VERSION),
+        KIND_PLAN_REVIEW => Some(PLAN_REVIEW_VERSION),
+        KIND_PROGRESS_EVIDENCE => Some(PROGRESS_EVIDENCE_VERSION),
         _ => None,
     }
 }
@@ -1257,6 +1265,89 @@ pub fn validate_reading(input: &ReadingInput, value: Value) -> Result<ReadingRes
         translation_vi,
         questions,
         item_ids,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mốc 5: rà lộ trình hằng tuần
+
+/// Số liệu một tuần gửi AI rà lộ trình (app tự tính từ lịch sử học thật).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanReviewInput {
+    /// Thứ Hai của tuần được rà (YYYY-MM-DD).
+    pub week_start: String,
+    pub goal: String,
+    pub minutes_per_day: i64,
+    pub skipped_skills: Vec<String>,
+    /// Mục mới mỗi ngày theo kế hoạch.
+    pub planned_new_per_day: i64,
+    /// Trung bình phút học thật mỗi ngày trong 7 ngày.
+    pub avg_minutes: f64,
+    pub days_studied: i64,
+    /// Số buổi 5 phút sếp chọn «học thêm 5 phút» / «xong hôm nay».
+    pub quick_more: i64,
+    pub quick_done: i64,
+    pub new_items: i64,
+    /// Tỉ lệ nhớ lại (phần trăm) của lượt ôn trong tuần.
+    pub recall_percent: Option<i64>,
+    /// Thẻ đang đến hạn lúc rà.
+    pub due_backlog: i64,
+    /// Nhóm lỗi nhiều nhất (tên, số lần).
+    pub top_errors: Vec<(String, i64)>,
+    pub eta: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPlanReview {
+    summary_vi: String,
+    minutes_per_day: i64,
+    reason_vi: String,
+}
+
+/// Đề xuất đã kiểm.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlanReviewProposal {
+    pub summary_vi: String,
+    pub minutes_per_day: i64,
+    pub reason_vi: String,
+}
+
+pub const PLAN_REVIEW_SUMMARY_CHARS: (usize, usize) = (20, 600);
+pub const PLAN_REVIEW_REASON_CHARS: (usize, usize) = (10, 400);
+
+/// Kiểm kết quả `plan_review` v1: đúng ba trường; số phút 5–240 và không đổi quá gấp đôi hay quá một
+/// nửa so với hiện tại (đề xuất chỉnh dần, sếp vẫn đổi tay được); chữ tiếng Việt đủ dài, không quá dài.
+pub fn validate_plan_review(
+    input: &PlanReviewInput,
+    value: Value,
+) -> Result<PlanReviewProposal, String> {
+    let raw: RawPlanReview =
+        serde_json::from_value(value).map_err(|e| format!("sai khuôn plan_review v1: {e}"))?;
+    let summary = raw.summary_vi.trim().to_string();
+    let reason = raw.reason_vi.trim().to_string();
+    let (lo, hi) = PLAN_REVIEW_SUMMARY_CHARS;
+    if !(lo..=hi).contains(&chars(&summary)) {
+        return Err(format!("summary_vi cần {lo}–{hi} ký tự"));
+    }
+    let (lo, hi) = PLAN_REVIEW_REASON_CHARS;
+    if !(lo..=hi).contains(&chars(&reason)) {
+        return Err(format!("reason_vi cần {lo}–{hi} ký tự"));
+    }
+    let m = raw.minutes_per_day;
+    if !(5..=240).contains(&m) {
+        return Err("minutes_per_day phải từ 5 tới 240".into());
+    }
+    let cur = input.minutes_per_day.max(1);
+    if m > cur * 2 || m * 2 < cur {
+        return Err(format!(
+            "minutes_per_day {m} đổi quá xa so với {cur} hiện tại (chỉ trong khoảng một nửa tới gấp đôi)"
+        ));
+    }
+    Ok(PlanReviewProposal {
+        summary_vi: summary,
+        minutes_per_day: m,
+        reason_vi: reason,
     })
 }
 

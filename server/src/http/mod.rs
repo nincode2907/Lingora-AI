@@ -24,6 +24,8 @@ use crate::{ai, assessment, db, memory, motivation, planner, profile};
 
 mod documents;
 mod grammar;
+mod plan;
+mod progress;
 
 /// Số thẻ tối đa mỗi lần lấy hàng đợi.
 pub const QUEUE_LIMIT: usize = 50;
@@ -93,6 +95,8 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/stats/coverage", get(stats_coverage))
         .merge(grammar::routes())
         .merge(documents::routes())
+        .merge(plan::routes())
+        .merge(progress::routes())
         .fallback(api_not_found)
         .with_state(state);
     let app = Router::new().nest("/api", api);
@@ -198,6 +202,14 @@ fn today() -> NaiveDate {
     Local::now().date_naive()
 }
 
+/// Ghi mức của ngày và xét thành tựu sau một lượt học. Lỗi chỉ ghi log: lượt học đã lưu xong, phần
+/// động lực không được làm hỏng nó.
+fn note_activity(c: &Connection, now: chrono::DateTime<Utc>, day: NaiveDate) {
+    if let Err(e) = motivation::after_activity(c, now, day) {
+        tracing::warn!("không ghi được mức của ngày: {e:#}");
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Handler
 
@@ -288,6 +300,8 @@ struct QueueResponse {
     next_due: Option<String>,
     new_today: i64,
     new_limit: i64,
+    /// Câu dò cho mục «đã biết» (Mốc 5): giao diện xen vào lượt ôn, trả lời qua `/probes/{id}/answer`.
+    probes: Vec<planner::probe::ProbeCard>,
 }
 
 async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, ApiError> {
@@ -305,7 +319,8 @@ async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, 
             cards,
             next_due: q.next_due.map(db::ts),
             new_today: q.new_today,
-            new_limit: planner::NEW_WORDS_PER_DAY,
+            new_limit: q.new_limit,
+            probes: q.probes,
         })
     })
     .await
@@ -614,6 +629,7 @@ async fn answer(
             planner::recheck::mark_done(&tx, rid, card.item_id, now)?;
         }
         tx.commit()?;
+        note_activity(c, now, planner::local_day(now));
         Ok(AnswerResponse {
             card_id: out.card_id,
             log_id: out.log_id,
@@ -1077,6 +1093,9 @@ struct QuickStart {
     ms_per_card: i64,
     new_item: Option<i64>,
     cards: Vec<QueueCard>,
+    /// Một câu dò cho mục «đã biết» (Mốc 5), nếu có.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    probe: Option<planner::probe::ProbeCard>,
 }
 
 /// «Bắt đầu 5 phút»: dựng gói từ nội dung đã lưu (không gọi AI) và mở buổi.
@@ -1099,6 +1118,7 @@ async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiE
             ms_per_card: pack.ms_per_card,
             new_item: pack.new_item,
             cards,
+            probe: pack.probe,
         })
     })
     .await
@@ -1123,17 +1143,39 @@ struct FinishBody {
     outcome: String,
 }
 
+/// Tổng kết buổi khi kết thúc, kèm so với hôm qua (Mốc 5) và thành tựu vừa đạt.
+#[derive(Serialize)]
+struct FinishView {
+    #[serde(flatten)]
+    summary: motivation::SessionSummary,
+    vs_yesterday: Option<motivation::progress::VsYesterday>,
+    achievements: Vec<motivation::achievement::Achievement>,
+}
+
 async fn quick_finish(
     State(s): State<AppState>,
     Path(id): Path<i64>,
     Json(body): Json<FinishBody>,
-) -> Result<Json<motivation::SessionSummary>, ApiError> {
+) -> Result<Json<FinishView>, ApiError> {
     let outcome = motivation::Outcome::parse(&body.outcome)
         .ok_or_else(|| ApiError::BadRequest("outcome phải là more hoặc done".to_string()))?;
     let now = Utc::now();
     with_db(&s, move |c| {
-        motivation::finish_session(c, id, outcome, now)?
-            .ok_or_else(|| ApiError::NotFound(format!("Không có buổi học {id}")))
+        let summary = motivation::finish_session(c, id, outcome, now)?
+            .ok_or_else(|| ApiError::NotFound(format!("Không có buổi học {id}")))?;
+        let day = planner::local_day(now);
+        let achievements = motivation::after_activity(c, now, day).unwrap_or_else(|e| {
+            tracing::warn!("không ghi được mức của ngày: {e:#}");
+            Vec::new()
+        });
+        let vs_yesterday = motivation::progress::vs_yesterday(c, day)
+            .map_err(|e| tracing::warn!("không tính được so với hôm qua: {e:#}"))
+            .ok();
+        Ok(FinishView {
+            summary,
+            vs_yesterday,
+            achievements,
+        })
     })
     .await
     .map(Json)

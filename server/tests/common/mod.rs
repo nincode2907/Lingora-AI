@@ -212,3 +212,48 @@ pub fn simple_reply(written: &str, reading: &str, meaning: &str, han_viet: Optio
     })
     .to_string()
 }
+
+// ---------------------------------------------------------------------------------------------
+// Mốc 5: kho từ dựng tay đủ lớn cho bài dò và bộ xếp lộ trình
+
+const KANA: [&str; 20] = [
+    "か", "き", "く", "け", "こ", "さ", "し", "す", "せ", "そ", "た", "ち", "つ", "て", "と", "な",
+    "に", "ぬ", "ね", "の",
+];
+
+/// `n` từ cấp `level` chỉ gồm kana (không nối kanji), nghĩa tiếng Anh `w{level}-{i}`, thứ tự học
+/// từ `rank0`. Trả id theo thứ tự.
+pub fn kana_words(conn: &Connection, level: i64, n: usize, rank0: i64) -> Vec<i64> {
+    (0..n)
+        .map(|i| {
+            let a = KANA[i % KANA.len()];
+            let b = KANA[(i / KANA.len() + level as usize * 3) % KANA.len()];
+            let c = KANA[(level as usize + 7) % KANA.len()];
+            let text = format!("{a}{b}{c}{}", "ー".repeat(i / 400));
+            word(conn, &text, &text, level, rank0 + i as i64, &format!("w{level}-{i}"))
+        })
+        .collect()
+}
+
+/// Mẫu ngữ pháp cấp `level`.
+pub fn pattern(conn: &Connection, key: &str, level: i64, rank: i64) -> i64 {
+    content::upsert_item(
+        conn,
+        &ItemSpec {
+            lang: LANG_JA,
+            kind: content::KIND_GRAMMAR,
+            key,
+            jlpt_level: Some(level),
+            is_common: true,
+            sort_rank: Some(rank),
+            source_ref: None,
+        },
+        &now_s(),
+    )
+    .unwrap()
+}
+
+/// Mốc giờ 12:00 UTC của ngày thứ `d` kể từ 01/12/2026 (không lệch ngày dù `TZ` là gì).
+pub fn noon(d: i64) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 12, 1, 12, 0, 0).unwrap() + chrono::Duration::days(d)
+}

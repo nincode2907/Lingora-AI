@@ -6,8 +6,17 @@
 //! Bảng của module này: `study_session`. Lượt trả lời trong buổi ghi `review_log.session_id`
 //! (module `memory`); tổng kết đọc qua [`memory::logs_of_session`].
 //!
-//! Các mốc sau: tiến bộ (Hôm nay, 7 ngày, 30 ngày), thành tựu theo năng lực, lịch ô màu, chuỗi ngày.
+//! Mốc 5: thời gian học theo ngày (`time`), lịch ô màu, độ đều đặn và chuỗi ngày học (`rhythm`), thẻ
+//! tiến bộ Hôm nay / 7 ngày / 30 ngày, tiến bộ tuần và so với hôm qua (`progress`), thành tựu theo
+//! năng lực và nhật ký hành trình (`achievement`), bằng chứng tiến bộ hằng tuần (`evidence`, AI soạn
+//! ở nền). Gần như toàn bộ là luật và thống kê do app tính.
 //! Không làm: điểm kinh nghiệm, lên cấp, linh vật, bảng xếp hạng, phần thưởng ảo, thông báo dồn dập.
+
+pub mod achievement;
+pub mod evidence;
+pub mod progress;
+pub mod rhythm;
+pub mod time;
 
 use std::collections::HashSet;
 
@@ -128,17 +137,20 @@ pub fn summary(conn: &Connection, id: i64) -> Result<Option<SessionSummary>> {
         .filter(|l| l.first_of_item)
         .map(|l| l.item_id)
         .collect();
+    // Câu dò xen trong buổi cũng tính thời gian (mỗi câu tối đa 60 giây).
+    let (probe_ms, probes) = crate::planner::probe::session_time(conn, id)?;
     let ms: i64 = logs
         .iter()
         .map(|l| l.response_ms.clamp(0, MAX_COUNTED_MS))
-        .sum();
+        .sum::<i64>()
+        + probe_ms;
     let seconds = (ms + 999) / 1000;
     let minutes = (seconds + 59) / 60;
     Ok(Some(SessionSummary {
         session_id: id,
         planned,
         cards_reviewed: cards.len(),
-        answers: logs.len(),
+        answers: logs.len() + usize::try_from(probes).unwrap_or(0),
         good_answers: logs.iter().filter(|l| l.rating >= 3).count(),
         new_items: new_items.len(),
         seconds,
@@ -162,4 +174,44 @@ pub fn finish_session(
         params![id, db::ts(now), outcome.as_str()],
     )?;
     summary(conn, id)
+}
+
+/// Đã có buổi 5 phút kết thúc (có ít nhất một lượt trả lời) trong ngày `day` chưa: mức «giữ nhịp».
+pub fn quick_finished_on(conn: &Connection, day: NaiveDate) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM study_session s
+                        WHERE s.local_day = ?1 AND s.finished_at IS NOT NULL
+                          AND EXISTS (SELECT 1 FROM review_log l WHERE l.session_id = s.id))",
+        [day.format("%Y-%m-%d").to_string()],
+        |r| r.get(0),
+    )?)
+}
+
+/// Số buổi 5 phút kết thúc bằng «học thêm 5 phút» và bằng «xong hôm nay» trong khoảng ngày [from, to].
+pub fn quick_outcomes_between(conn: &Connection, from: NaiveDate, to: NaiveDate) -> Result<(i64, i64)> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(SUM(outcome = 'more'), 0), COALESCE(SUM(outcome = 'done'), 0)
+         FROM study_session WHERE local_day >= ?1 AND local_day <= ?2",
+        params![
+            from.format("%Y-%m-%d").to_string(),
+            to.format("%Y-%m-%d").to_string()
+        ],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
+/// Số buổi học đã bắt đầu (chỉ số phụ của thống kê).
+pub fn sessions_started(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM study_session", [], |r| r.get(0))?)
+}
+
+/// Gọi sau mỗi lượt học (trả lời thẻ, câu dò, bài đọc, kết thúc buổi): ghi mức của ngày và xét thành
+/// tựu. Trả các thành tựu vừa đạt.
+pub fn after_activity(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<Vec<achievement::Achievement>> {
+    rhythm::record_day(conn, now, today)?;
+    achievement::check(conn, now, today)
 }

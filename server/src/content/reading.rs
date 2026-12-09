@@ -119,6 +119,17 @@ pub fn passage(conn: &Connection, id: i64) -> Result<Option<PassageRow>> {
         .optional()?)
 }
 
+/// Bài soạn từ việc AI có khoá `input_key`.
+pub fn passage_by_key(conn: &Connection, input_key: &str) -> Result<Option<PassageRow>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {PASSAGE_COLUMNS} FROM reading_passage WHERE input_key = ?1"),
+            [input_key],
+            read_passage,
+        )
+        .optional()?)
+}
+
 /// Id mọi bài, cũ trước.
 pub fn passage_ids(conn: &Connection) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare("SELECT id FROM reading_passage ORDER BY id")?;

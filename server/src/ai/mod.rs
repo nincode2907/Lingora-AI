@@ -36,8 +36,8 @@ use schema::{
     GrammarExercisesInput, GrammarInput, KanjiInput, MistakeInput, ReadingInput, ReexplainInput,
     TopicInput, TopicWord, WordInput, KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH,
     KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH, KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_REEXPLAIN,
-    KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_READING_PASSAGE, KIND_TOPIC_TAG,
-    KIND_WORD_ENRICH,
+    KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE,
+    KIND_READING_PASSAGE, KIND_TOPIC_TAG, KIND_WORD_ENRICH,
 };
 use crate::content::{dictionary, document, reading as reading_content};
 
@@ -652,6 +652,39 @@ pub fn enqueue_reading(
     )
 }
 
+/// Xếp việc rà lộ trình hằng tuần (khoá `week:{thứ Hai}`). Đã có thì không xếp lại.
+pub fn enqueue_plan_review(
+    conn: &Connection,
+    input: &schema::PlanReviewInput,
+    now: DateTime<Utc>,
+) -> Result<i64> {
+    enqueue(
+        conn,
+        KIND_PLAN_REVIEW,
+        &format!("week:{}", input.week_start),
+        &serde_json::to_value(input)?,
+        now,
+        false,
+    )
+}
+
+/// Xếp việc soạn đoạn bằng chứng tiến bộ với khoá `key` (`evidence:{thứ Hai}`).
+pub fn enqueue_evidence(
+    conn: &Connection,
+    key: &str,
+    input: &ReadingInput,
+    now: DateTime<Utc>,
+) -> Result<i64> {
+    enqueue(
+        conn,
+        KIND_PROGRESS_EVIDENCE,
+        key,
+        &serde_json::to_value(input)?,
+        now,
+        false,
+    )
+}
+
 /// Khoá đầu vào của mọi việc thuộc một loại (phiên bản khuôn hiện hành).
 pub fn job_keys(conn: &Connection, kind: &str) -> Result<std::collections::HashSet<String>> {
     let version = schema::version_of(kind).unwrap_or(0);
@@ -869,6 +902,12 @@ fn build_request(job: &Claimed) -> Result<AiRequest, String> {
         }
         KIND_READING_PASSAGE => {
             prompt::reading_passage(&parse_input::<ReadingInput>(&job.input)?)
+        }
+        KIND_PLAN_REVIEW => {
+            prompt::plan_review(&parse_input::<schema::PlanReviewInput>(&job.input)?)
+        }
+        KIND_PROGRESS_EVIDENCE => {
+            prompt::progress_evidence(&parse_input::<ReadingInput>(&job.input)?)
         }
         other => return Err(format!("loại việc AI lạ: {other}")),
     };
@@ -1165,6 +1204,50 @@ fn apply_result(
                 &reading_content::NewPassage {
                     source: &input.mode,
                     document_id: input.document_id,
+                    title: &checked.title,
+                    body: &checked.passage,
+                    translation_vi: Some(&checked.translation_vi),
+                    item_ids: &checked.item_ids,
+                    input_key: &job.input_key,
+                    questions: &checked.questions,
+                },
+                now,
+            )?;
+            let mut out = serde_json::to_value(&checked)?;
+            out["passage_id"] = Value::from(id);
+            Ok(Ok(out))
+        }
+        KIND_PLAN_REVIEW => {
+            let input: schema::PlanReviewInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let checked = match schema::validate_plan_review(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            // Chỉ lưu đề xuất (chờ sếp duyệt); không đổi mục tiêu hay lộ trình.
+            crate::planner::review::record_proposal(conn, &input.week_start, &checked, now)?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_PROGRESS_EVIDENCE => {
+            let input: ReadingInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            if input.mode != reading_content::SOURCE_LEARNED {
+                return Ok(Err("bằng chứng tiến bộ chỉ dùng bài «từ mục đã học»".into()));
+            }
+            // Cùng phần kiểm với bài đọc: đủ mọi mục đã gửi, đúng nguyên dạng, 2–3 câu hỏi.
+            let checked = match schema::validate_reading(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            let id = reading_content::insert_passage(
+                conn,
+                &reading_content::NewPassage {
+                    source: reading_content::SOURCE_LEARNED,
+                    document_id: None,
                     title: &checked.title,
                     body: &checked.passage,
                     translation_vi: Some(&checked.translation_vi),

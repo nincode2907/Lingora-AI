@@ -1,0 +1,283 @@
+//! Mốc 5 · Bộ xếp lộ trình: chưa có mục tiêu thì giữ luật cũ (H6); có mục tiêu thì chọn theo điểm kèm
+//! lý do; mẫu thiếu «cần biết trước» bị chặn; đổi mục tiêu thì bài kế tiếp và ngày dự kiến đổi, bản cũ
+//! còn kèm lý do, thành tựu không mất; «học thêm» tăng thẻ mới và tính lại ngày dự kiến; cảnh báo bỏ
+//! phần thi; lần rà hằng tuần chỉ là đề xuất chờ duyệt, kết quả sai khuôn không ghi gì.
+
+mod common;
+
+use std::sync::{Arc, Mutex};
+
+use chrono::Duration;
+use common::{kana_words, noon, pattern};
+use lingora::ai::client::ScriptedAi;
+use lingora::ai::{self, schema, RunOutcome};
+use lingora::content::{self, KIND_GRAMMAR, LINK_PREREQUISITE};
+use lingora::memory::{self, Answer, Grade, Skill};
+use lingora::motivation::achievement;
+use lingora::planner::{self, review, roadmap, score};
+use lingora::profile::goal;
+use lingora::db;
+use rusqlite::Connection;
+use serde_json::json;
+
+fn new_goal(kind: &str, target: Option<i64>, minutes: i64, skipped: &[&str]) -> goal::NewGoal {
+    goal::NewGoal {
+        kind: kind.into(),
+        target_level: target,
+        self_level: None,
+        exam_date: None,
+        minutes_per_day: minutes,
+        skipped_skills: skipped.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+fn set_goal(conn: &Connection, g: &goal::NewGoal, reason: &str, at: chrono::DateTime<chrono::Utc>) {
+    roadmap::change_goal(conn, g, reason, at, planner::local_day(at))
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn without_a_goal_the_old_rule_stays_ten_n5_words_a_day() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 30, 100);
+    kana_words(&conn, 4, 30, 200);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let picked = planner::top_up_new_words(&mut conn, now, day).unwrap();
+    assert_eq!(picked.len(), planner::NEW_WORDS_PER_DAY as usize);
+    let q = roadmap::daily_quota(&conn, now, day).unwrap();
+    assert!(!q.has_goal);
+    assert_eq!(q.words, 10);
+    for p in planner::picks_on(&conn, day).unwrap() {
+        assert_eq!(content::jlpt_level_of(&conn, p.item_id).unwrap(), Some(5));
+        assert!(p.score.is_none(), "luật cũ không ghi thành phần điểm");
+    }
+    assert!(roadmap::roadmap(&conn, now, day).unwrap().is_none());
+}
+
+#[test]
+fn prerequisite_blocks_a_pattern_until_the_required_one_is_solid() {
+    let mut conn = db::open_in_memory().unwrap();
+    let base = pattern(&conn, "〜です", 5, 1);
+    let next = pattern(&conn, "〜でした", 5, 2);
+    content::add_link(&conn, next, base, LINK_PREREQUISITE, None, &common::now_s()).unwrap();
+    set_goal(&conn, &new_goal(goal::GOAL_JLPT, Some(5), 20, &[]), "Thi N5", noon(0));
+    let g = goal::current_goal(&conn).unwrap().unwrap();
+
+    let (cands, blocked) = score::Context::load(&conn, &g).unwrap().candidates(KIND_GRAMMAR);
+    let ids: Vec<i64> = cands.iter().map(|c| c.item.id).collect();
+    assert_eq!(ids, vec![base]);
+    assert_eq!(blocked.len(), 1);
+    assert_eq!(blocked[0].item_id, next);
+    assert_eq!(blocked[0].missing, vec!["〜です".to_string()]);
+    assert!(cands[0].detail.has("unlocks"), "mẫu mở đường cho mẫu khác được cộng điểm");
+
+    // Đang học nhưng chưa vững: vẫn chặn.
+    let card = memory::ensure_card(&conn, base, Skill::Usage, noon(0)).unwrap();
+    lingora::profile::start_learning(&conn, base, noon(0)).unwrap();
+    let mut at = noon(0);
+    let ans = |at| Answer {
+        grade: Grade::Good,
+        shown_at: at,
+        response_ms: 3000,
+        exercise_type: "cloze".into(),
+        session_id: None,
+    };
+    memory::answer(&mut conn, card, &ans(at), at).unwrap().unwrap();
+    let ctx = score::Context::load(&conn, &g).unwrap();
+    assert_eq!(ctx.missing_prereqs(next), vec![base]);
+    // Ôn tới khi lịch giãn từ 7 ngày: mẫu sau được chọn.
+    for _ in 0..30 {
+        let row = memory::get_card(&conn, card).unwrap().unwrap();
+        if row.state != "new" && row.scheduled_days >= memory::SOLID_DAYS {
+            break;
+        }
+        at = at.max(row.due);
+        memory::answer(&mut conn, card, &ans(at), at).unwrap().unwrap();
+    }
+    let (cands, blocked) = score::Context::load(&conn, &g).unwrap().candidates(KIND_GRAMMAR);
+    assert!(blocked.is_empty());
+    assert_eq!(cands.iter().map(|c| c.item.id).collect::<Vec<_>>(), vec![next]);
+}
+
+#[test]
+fn changing_the_goal_changes_next_items_and_eta_keeps_old_versions_and_achievements() {
+    let conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 60, 100);
+    for i in 0..8 {
+        pattern(&conn, &format!("〜ぱ{i}"), 5, i);
+    }
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 10, &[]), "Khảo sát đầu tiên", now);
+    let before = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    assert!(before.next_items.iter().any(|n| n.kind == content::KIND_WORD));
+    assert!(before.eta.date.is_some(), "{}", before.eta.note);
+    achievement::award(&conn, "test_badge", "Thử", "Thành tựu dựng tay", now, day).unwrap();
+    let badges = achievement::count(&conn).unwrap();
+
+    // Tạm bỏ từ vựng và tăng thời gian: chỉ còn mẫu ngữ pháp, ngày dự kiến sớm hơn.
+    let later = now + Duration::hours(1);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 60, &[goal::SKILL_VOCABULARY]),
+        "Tập trung ngữ pháp trước",
+        later,
+    );
+    let after = roadmap::roadmap(&conn, later, day).unwrap().unwrap();
+    assert!(!after.next_items.is_empty());
+    assert!(after.next_items.iter().all(|n| n.kind == KIND_GRAMMAR));
+    assert_ne!(before.eta.date, after.eta.date);
+    assert!(after.eta.date < before.eta.date);
+    assert_eq!(after.quota.words, 0);
+    // Bản cũ còn, mỗi bản có lý do.
+    assert_eq!(after.versions.len(), 2);
+    let reasons: Vec<&str> = after.versions.iter().map(|v| v.reason.as_str()).collect();
+    assert!(reasons.contains(&"Tập trung ngữ pháp trước"), "{reasons:?}");
+    assert!(reasons.iter().any(|r| r.contains("Khảo sát") || r.contains("Lập lộ trình")));
+    assert_eq!(goal::goal_history(&conn).unwrap().len(), 2);
+    assert!(achievement::count(&conn).unwrap() >= badges, "thành tựu không bao giờ mất");
+    // Bản lộ trình chỉ thêm.
+    assert!(conn.execute("DELETE FROM plan_version", []).is_err());
+}
+
+#[test]
+fn learn_more_adds_new_cards_today_and_recomputes_the_eta() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 80, 100);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(&conn, &new_goal(goal::GOAL_JLPT, Some(5), 10, &[]), "Thi N5", now);
+    planner::top_up_new_words(&mut conn, now, day).unwrap();
+    let before_q = roadmap::daily_quota(&conn, now, day).unwrap();
+    let before = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    let picked_before = planner::picks_on(&conn, day).unwrap().len();
+
+    let added = roadmap::add_extra(&mut conn, now, day).unwrap();
+    assert_eq!(added.len() as i64, roadmap::EXTRA_BATCH);
+    let after_q = roadmap::daily_quota(&conn, now, day).unwrap();
+    assert_eq!(after_q.words, before_q.words + roadmap::EXTRA_BATCH);
+    assert_eq!(after_q.extra, roadmap::EXTRA_BATCH);
+    assert_eq!(
+        planner::picks_on(&conn, day).unwrap().len(),
+        picked_before + roadmap::EXTRA_BATCH as usize
+    );
+    let after = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    assert_eq!(
+        after.eta.remaining_words + roadmap::EXTRA_BATCH as usize,
+        before.eta.remaining_words
+    );
+    assert!(after.eta.date <= before.eta.date);
+    if before.pace.per_day <= roadmap::EXTRA_BATCH as f64 {
+        assert!(after.eta.date < before.eta.date, "học thêm một lô phải kéo ngày dự kiến sớm hơn");
+    }
+}
+
+#[test]
+fn jlpt_goal_skipping_listening_warns_but_documents_goal_does_not() {
+    let conn = db::open_in_memory().unwrap();
+    let now = noon(0);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_JLPT, Some(4), 30, &[goal::SKILL_LISTENING]),
+        "Thi N4",
+        now,
+    );
+    let g = goal::current_goal(&conn).unwrap().unwrap();
+    let w = roadmap::exam_warnings(&g);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("Nghe hiểu") && w[0].contains("19/60"), "{}", w[0]);
+
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_DOCUMENTS, None, 30, &[goal::SKILL_LISTENING]),
+        "Đọc tài liệu",
+        now,
+    );
+    let g = goal::current_goal(&conn).unwrap().unwrap();
+    assert!(roadmap::exam_warnings(&g).is_empty());
+}
+
+#[test]
+fn goal_survey_rejects_bad_input_and_goal_versions_are_append_only() {
+    let conn = db::open_in_memory().unwrap();
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let bad = roadmap::change_goal(&conn, &new_goal(goal::GOAL_JLPT, None, 30, &[]), "x", now, day)
+        .unwrap();
+    assert!(bad.is_err(), "thi JLPT phải có cấp");
+    let bad = roadmap::change_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 1, &[]), "x", now, day)
+        .unwrap();
+    assert!(bad.is_err(), "số phút ngoài 5–240");
+    assert!(goal::current_goal(&conn).unwrap().is_none());
+    set_goal(&conn, &new_goal(goal::GOAL_GENERAL, None, 30, &[]), "Khảo sát đầu tiên", now);
+    assert!(conn.execute("UPDATE learner_goal SET minutes_per_day = 99", []).is_err());
+    assert!(conn.execute("DELETE FROM learner_goal", []).is_err());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lần rà hằng tuần
+
+fn proposal(minutes: i64) -> String {
+    json!({
+        "summary_vi": "Tuần qua sếp học đều sáu ngày, nhớ tốt, thẻ ôn không dồn.",
+        "minutes_per_day": minutes,
+        "reason_vi": "Nhịp ổn định, tăng nhẹ thời gian để kịp ngày thi."
+    })
+    .to_string()
+}
+
+#[tokio::test]
+async fn weekly_review_is_a_proposal_until_approved_and_bad_schema_stores_nothing() {
+    let conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 40, 100);
+    set_goal(&conn, &new_goal(goal::GOAL_JLPT, Some(5), 20, &[]), "Thi N5", noon(0));
+    // Tuần đầu chưa rà.
+    assert!(!review::maybe_enqueue(&conn, noon(3), planner::local_day(noon(3))).unwrap());
+    let now = noon(8);
+    let day = planner::local_day(now);
+    assert!(review::maybe_enqueue(&conn, now, day).unwrap());
+    assert!(!review::maybe_enqueue(&conn, now, day).unwrap(), "mỗi tuần một lần");
+    let db = Arc::new(Mutex::new(conn));
+
+    // Kết quả sai khuôn (đổi số phút quá gấp đôi, thừa trường): không ghi gì.
+    let bad = ScriptedAi::new(|req| {
+        assert_eq!(req.kind, schema::KIND_PLAN_REVIEW);
+        Ok(json!({"summary_vi": "Tuần ổn định, học đều.", "minutes_per_day": 200,
+                  "reason_vi": "Tăng mạnh cho nhanh.", "extra": 1})
+        .to_string())
+    });
+    let out = ai::run_once(&db, &bad, now).await.unwrap().unwrap();
+    assert!(matches!(out, RunOutcome::Failed { .. }), "{out:?}");
+    {
+        let c = db.lock().unwrap();
+        assert!(review::list(&c).unwrap().is_empty());
+        assert_eq!(goal::current_goal(&c).unwrap().unwrap().minutes_per_day, 20);
+    }
+
+    // Lần thử lại trả đúng khuôn: chỉ là đề xuất, mục tiêu chưa đổi.
+    let good = ScriptedAi::new(|_| Ok(proposal(30)));
+    let retry_at = now + Duration::seconds(ai::RETRY_DELAY_SECS + 1);
+    let out = ai::run_once(&db, &good, retry_at).await.unwrap().unwrap();
+    assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
+    let c = db.lock().unwrap();
+    let list = review::list(&c).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].status, "pending");
+    assert_eq!(list[0].minutes_per_day, 30);
+    assert_eq!(goal::current_goal(&c).unwrap().unwrap().minutes_per_day, 20);
+    let versions = roadmap::version_count(&c).unwrap();
+
+    // Sếp duyệt: phiên bản mục tiêu mới và bản lộ trình mới kèm lý do.
+    let v = review::decide(&c, list[0].id, true, retry_at, day).unwrap().unwrap();
+    assert!(v.is_some());
+    assert_eq!(goal::current_goal(&c).unwrap().unwrap().minutes_per_day, 30);
+    assert_eq!(roadmap::version_count(&c).unwrap(), versions + 1);
+    let latest = &roadmap::versions(&c).unwrap()[0];
+    assert!(latest.reason.contains("Duyệt đề xuất"), "{}", latest.reason);
+    assert_eq!(
+        review::decide(&c, list[0].id, false, retry_at, day).unwrap(),
+        Err(review::DecideError::AlreadyDecided)
+    );
+}

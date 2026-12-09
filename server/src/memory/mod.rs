@@ -623,6 +623,175 @@ pub fn logs_of_session(conn: &Connection, session_id: i64) -> Result<Vec<Session
     Ok(out)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Mốc 5: số liệu cho bộ xếp lộ trình và phần động lực (chỉ đọc)
+
+/// Một lượt trả lời kèm mục và kỹ năng của thẻ; `rating` là mức đã sửa («tính là đúng») nếu có.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnswerRow {
+    pub log_id: i64,
+    pub card_id: i64,
+    pub item_id: i64,
+    pub skill: String,
+    pub state_before: String,
+    pub rating: i64,
+    pub response_ms: i64,
+    pub answered_at: DateTime<Utc>,
+    pub session_id: Option<i64>,
+}
+
+/// Lượt trả lời có `from <= answered_at < to`, theo thứ tự ghi.
+pub fn answers_between(
+    conn: &Connection,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> Result<Vec<AnswerRow>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT l.id, l.card_id, c.item_id, c.skill, l.state_before,
+                COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating),
+                l.response_ms, l.answered_at, l.session_id
+         FROM review_log l JOIN review_card c ON c.id = l.card_id
+         WHERE l.answered_at >= ?1 AND l.answered_at < ?2
+         ORDER BY l.id",
+    )?;
+    let rows = stmt.query_map(params![db::ts(from), db::ts(to)], |r| {
+        Ok(AnswerRow {
+            log_id: r.get(0)?,
+            card_id: r.get(1)?,
+            item_id: r.get(2)?,
+            skill: r.get(3)?,
+            state_before: r.get(4)?,
+            rating: r.get(5)?,
+            response_ms: r.get(6)?,
+            answered_at: db::ts_col(r, 7)?,
+            session_id: r.get(8)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Lịch sử «khoảng ôn» của một thẻ: sau mỗi lượt trả lời, lịch giãn bao nhiêu ngày (mức đã sửa nếu
+/// lượt đó được «tính là đúng»). Dựng lại được độ vững ở bất kỳ ngày nào mà không cần bảng chụp số liệu.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CardHistory {
+    pub card_id: i64,
+    pub item_id: i64,
+    pub skill: String,
+    /// (lúc trả lời, số ngày lịch giãn sau lượt đó), theo thời gian.
+    pub points: Vec<(DateTime<Utc>, i64)>,
+}
+
+impl CardHistory {
+    /// Thẻ đã «vững» vào lúc `t` (lượt gần nhất trước `t` hẹn từ [`SOLID_DAYS`] ngày).
+    pub fn solid_at(&self, t: DateTime<Utc>) -> bool {
+        self.points
+            .iter()
+            .rev()
+            .find(|(at, _)| *at <= t)
+            .is_some_and(|(_, days)| *days >= SOLID_DAYS)
+    }
+}
+
+/// Lịch sử khoảng ôn của mọi thẻ đã có lượt trả lời.
+pub fn card_histories(conn: &Connection) -> Result<Vec<CardHistory>> {
+    let mut stmt = conn.prepare(
+        "SELECT l.card_id, c.item_id, c.skill, l.answered_at,
+                COALESCE((SELECT scheduled_days_after FROM review_override WHERE log_id = l.id),
+                         l.scheduled_days_after)
+         FROM review_log l JOIN review_card c ON c.id = l.card_id
+         ORDER BY l.card_id, l.answered_at, l.id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, String>(2)?,
+            db::ts_col(r, 3)?,
+            r.get::<_, i64>(4)?,
+        ))
+    })?;
+    let mut out: Vec<CardHistory> = Vec::new();
+    for row in rows {
+        let (card, item, skill, at, days) = row?;
+        match out.last_mut() {
+            Some(h) if h.card_id == card => h.points.push((at, days)),
+            _ => out.push(CardHistory {
+                card_id: card,
+                item_id: item,
+                skill,
+                points: vec![(at, days)],
+            }),
+        }
+    }
+    Ok(out)
+}
+
+/// Lần trả lời đầu tiên của từng mục (bất kỳ thẻ nào).
+pub fn first_answer_by_item(conn: &Connection) -> Result<std::collections::HashMap<i64, DateTime<Utc>>> {
+    let mut stmt = conn.prepare(
+        "SELECT c.item_id, MIN(l.answered_at) FROM review_log l
+         JOIN review_card c ON c.id = l.card_id GROUP BY c.item_id",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, db::ts_col(r, 1)?)))?;
+    let mut out = std::collections::HashMap::new();
+    for row in rows {
+        let (id, at) = row?;
+        out.insert(id, at);
+    }
+    Ok(out)
+}
+
+/// Tổng mili giây trả lời (mỗi lượt tối đa [`MAX_COUNTED_MS`]) của mọi lượt.
+pub fn total_counted_ms(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(SUM(MIN(response_ms, ?1)), 0) FROM review_log",
+        [MAX_COUNTED_MS],
+        |r| r.get(0),
+    )?)
+}
+
+/// Số lượt ôn lại (thẻ đã học trước đó) nhớ được: mức (đã sửa) «Được» hoặc «Dễ».
+pub fn recalled_count(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM review_log l
+         WHERE l.state_before != 'new'
+           AND COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating) >= 3",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+/// Lượt trả lời gần nhất trước `before`.
+pub fn last_answer_before(conn: &Connection, before: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> {
+    Ok(conn
+        .query_row(
+            "SELECT answered_at FROM review_log WHERE answered_at < ?1
+             ORDER BY answered_at DESC, id DESC LIMIT 1",
+            [db::ts(before)],
+            |r| db::ts_col(r, 0),
+        )
+        .optional()?)
+}
+
+/// Mức (đã sửa) của tối đa `n` lượt gần nhất của mọi thẻ thuộc một mục, mới trước.
+pub fn last_ratings(conn: &Connection, item_id: i64, n: i64) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating)
+         FROM review_log l JOIN review_card c ON c.id = l.card_id
+         WHERE c.item_id = ?1 ORDER BY l.answered_at DESC, l.id DESC LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![item_id, n], |r| r.get::<_, i64>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

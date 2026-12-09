@@ -1,0 +1,1052 @@
+//! Lộ trình (Lingora Path, Mốc 5): số thẻ mới mỗi ngày, «học thêm», ngày dự kiến đạt mục tiêu, chặng
+//! 2–4 tuần, cột mốc gần nhất 3–7 ngày, các bản lộ trình kèm lý do, cảnh báo bỏ phần thi.
+//!
+//! Tính hoàn toàn bằng luật từ dữ liệu đã có (trạng thái mục, thẻ ôn, nhật ký, liên kết «cần biết
+//! trước», lần chọn) và mục tiêu hiện hành; không gọi AI.
+//!
+//! Bảng: `plan_day` (số thẻ mới của ngày), `plan_extra` («học thêm»), `plan_version` (bản lộ trình).
+
+use std::collections::{BTreeMap, HashSet};
+
+use anyhow::Result;
+use chrono::{DateTime, Duration, NaiveDate, Utc};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use super::score::{Blocked, Context, Scored};
+use super::{day_key, day_start_utc, excluded_items, local_day, quick, NEW_KANJI_PER_DAY, NEW_WORDS_PER_DAY};
+use crate::content::{self, KIND_GRAMMAR, KIND_WORD};
+use crate::memory;
+use crate::profile::goal::{self, Gap, Goal, LevelCoverage};
+use crate::profile;
+use crate::{db, motivation};
+
+/// Mỗi thẻ mới tốn khoảng chừng này lượt trả lời (ngày đầu vài lượt, cộng phần ôn những ngày sau).
+pub const ANSWERS_PER_NEW_CARD: i64 = 4;
+/// Ngày đủ thời gian (từ 15 phút) thì để dành chừng này cho một bài đọc hiểu.
+pub const READING_RESERVE_MS: i64 = 180_000;
+pub const READING_MIN_MINUTES: i64 = 15;
+/// Số thẻ mới tối thiểu mỗi ngày (khi thẻ ôn chưa dồn quá gấp đôi thời gian có).
+pub const MIN_NEW_CARDS: i64 = 2;
+pub const MAX_NEW_CARDS: i64 = 60;
+/// Mỗi lần bấm «học thêm» thêm chừng này mục mới cho ngày đó.
+pub const EXTRA_BATCH: i64 = 5;
+/// Từ lúc học hết mục mới trong phạm vi tới lúc các mục đó vững (lịch giãn ~1 tuần): ước chừng.
+pub const SOLID_LAG_DAYS: i64 = 14;
+/// Đủ chừng này ngày từ lúc đặt mục tiêu thì nhịp tính theo 7 ngày gần nhất (trước đó: theo kế hoạch).
+pub const PACE_WINDOW_DAYS: i64 = 7;
+/// Độ dài chặng (ngày).
+pub const STAGE_MIN_DAYS: i64 = 14;
+pub const STAGE_MAX_DAYS: i64 = 28;
+/// Cột mốc gần nhất (ngày).
+pub const MILESTONE_MIN_DAYS: i64 = 3;
+pub const MILESTONE_MAX_DAYS: i64 = 7;
+/// Số bài kế tiếp hiện trên màn hình lộ trình.
+pub const NEXT_ITEMS: usize = 10;
+
+/// Loại lần chọn tính là «mục mới» (để đo nhịp học thật).
+const INTRO_KINDS: &[&str] = &[
+    super::PICK_DAILY,
+    super::PICK_DAILY_GRAMMAR,
+    super::PICK_LESSON,
+    super::PICK_QUICK,
+    super::PICK_DOCUMENT,
+];
+
+// ---------------------------------------------------------------------------------------------
+// Số thẻ mới mỗi ngày
+
+/// Số thẻ mới của một ngày.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DailyQuota {
+    /// Có mục tiêu (không có: luật cũ, [`NEW_WORDS_PER_DAY`] từ N5 mỗi ngày).
+    pub has_goal: bool,
+    pub minutes: Option<i64>,
+    /// Thời gian mỗi câu (mili giây), theo thời gian trả lời thật.
+    pub ms_per_card: i64,
+    /// Thẻ ôn (không tính thẻ mới) của ngày lúc tính.
+    pub due_reviews: i64,
+    pub review_minutes: i64,
+    pub reading_minutes: i64,
+    /// Tổng thẻ mới dự kiến.
+    pub new_cards: i64,
+    pub words: i64,
+    pub grammar: i64,
+    pub kanji: i64,
+    /// Mục «học thêm» của ngày (đã cộng vào `words`, hoặc `grammar` khi tạm bỏ từ vựng).
+    #[serde(default)]
+    pub extra: i64,
+    pub note: Option<String>,
+}
+
+impl DailyQuota {
+    /// Mục mới (từ + mẫu) mỗi ngày theo kế hoạch, không tính «học thêm».
+    pub fn planned_items(&self) -> i64 {
+        (self.words + self.grammar - self.extra).max(0)
+    }
+}
+
+fn legacy_quota(ms_per_card: i64) -> DailyQuota {
+    DailyQuota {
+        has_goal: false,
+        minutes: None,
+        ms_per_card,
+        due_reviews: 0,
+        review_minutes: 0,
+        reading_minutes: 0,
+        new_cards: NEW_WORDS_PER_DAY * 2 + NEW_KANJI_PER_DAY,
+        words: NEW_WORDS_PER_DAY,
+        grammar: 0,
+        kanji: NEW_KANJI_PER_DAY,
+        extra: 0,
+        note: None,
+    }
+}
+
+fn minutes_of(ms: i64) -> i64 {
+    (ms + 59_999) / 60_000
+}
+
+/// Thẻ ôn của ngày (không tính thẻ mới và thẻ của mục vừa chọn hôm nay): thẻ đã ôn hôm nay cộng
+/// thẻ còn đến hạn tới hết ngày. Ôn bớt thẻ trong ngày không làm con số giảm.
+pub fn review_load(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<i64> {
+    let start = day_start_utc(today);
+    let end = day_start_utc(today + Duration::days(1));
+    let hidden = excluded_items(conn)?;
+    let picked: HashSet<i64> = super::picks_on(conn, today)?.into_iter().map(|p| p.item_id).collect();
+    let mut cards: HashSet<i64> = HashSet::new();
+    for c in memory::due_cards(conn, end.max(now))? {
+        if c.state != "new" && !hidden.contains(&c.item_id) && !picked.contains(&c.item_id) {
+            cards.insert(c.id);
+        }
+    }
+    for a in memory::answers_between(conn, start, end)? {
+        if a.state_before != "new" && !hidden.contains(&a.item_id) && !picked.contains(&a.item_id) {
+            cards.insert(a.card_id);
+        }
+    }
+    Ok(cards.len() as i64)
+}
+
+fn compute_quota(conn: &Connection, g: &Goal, now: DateTime<Utc>, today: NaiveDate) -> Result<DailyQuota> {
+    let recent = memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?;
+    let spc = quick::seconds_per_card_ms(&recent);
+    let due = review_load(conn, now, today)?;
+    let budget = g.minutes_per_day * 60_000;
+    let review_ms = due * spc;
+    let reading_ms = if !g.skips(goal::SKILL_READING) && g.minutes_per_day >= READING_MIN_MINUTES {
+        READING_RESERVE_MS
+    } else {
+        0
+    };
+    let left = budget - review_ms - reading_ms;
+    let backlog = review_ms > 2 * budget;
+    let mut cards = if left > 0 {
+        left / (spc * ANSWERS_PER_NEW_CARD)
+    } else {
+        0
+    };
+    if !backlog {
+        cards = cards.max(MIN_NEW_CARDS);
+    }
+    cards = cards.min(MAX_NEW_CARDS);
+    let vocab = !g.skips(goal::SKILL_VOCABULARY);
+    let kanji_on = vocab && !g.skips(goal::SKILL_KANJI);
+    let grammar_on =
+        !g.skips(goal::SKILL_GRAMMAR) && content::count_items(conn, KIND_GRAMMAR)? > 0;
+    let kanji = if kanji_on {
+        (cards / 5).min(NEW_KANJI_PER_DAY)
+    } else {
+        0
+    };
+    let mut grammar = if grammar_on {
+        (cards / 5).max(i64::from(cards >= 3))
+    } else {
+        0
+    };
+    let word_cards = (cards - kanji - grammar).max(0);
+    let words = if vocab {
+        (word_cards / 2).max(i64::from(cards > 0))
+    } else {
+        if grammar_on {
+            grammar += word_cards;
+        }
+        0
+    };
+    let note = if backlog {
+        Some(format!(
+            "Thẻ ôn đang dồn (khoảng {} phút, quá gấp đôi {} phút mỗi ngày): hôm nay không thêm bài mới để kịp ôn.",
+            minutes_of(review_ms),
+            g.minutes_per_day
+        ))
+    } else if left <= 0 {
+        Some("Thẻ ôn chiếm gần hết thời gian hôm nay: chỉ thêm ít bài mới.".to_string())
+    } else {
+        None
+    };
+    Ok(DailyQuota {
+        has_goal: true,
+        minutes: Some(g.minutes_per_day),
+        ms_per_card: spc,
+        due_reviews: due,
+        review_minutes: minutes_of(review_ms),
+        reading_minutes: minutes_of(reading_ms),
+        new_cards: cards,
+        words,
+        grammar,
+        kanji,
+        extra: 0,
+        note,
+    })
+}
+
+/// Số «học thêm» của ngày.
+pub fn extra_on(conn: &Connection, today: NaiveDate) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(SUM(amount), 0) FROM plan_extra WHERE local_day = ?1",
+        [day_key(today)],
+        |r| r.get(0),
+    )?)
+}
+
+/// Số thẻ mới của ngày `today`. Có mục tiêu: tính một lần đầu ngày rồi giữ (tính lại khi mục tiêu
+/// đổi); không có: luật cũ. Cộng thêm các lần «học thêm» của ngày.
+pub fn daily_quota(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<DailyQuota> {
+    let extra = extra_on(conn, today)?;
+    let mut q = match goal::current_goal(conn)? {
+        None => {
+            let recent = memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?;
+            legacy_quota(quick::seconds_per_card_ms(&recent))
+        }
+        Some(g) => {
+            let stored: Option<(i64, String)> = conn
+                .query_row(
+                    "SELECT goal_id, quota FROM plan_day WHERE local_day = ?1",
+                    [day_key(today)],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            match stored
+                .filter(|(gid, _)| *gid == g.id)
+                .and_then(|(_, q)| serde_json::from_str::<DailyQuota>(&q).ok())
+            {
+                Some(q) => q,
+                None => {
+                    let q = compute_quota(conn, &g, now, today)?;
+                    conn.execute(
+                        "INSERT INTO plan_day (local_day, goal_id, quota, created_at) VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT (local_day) DO UPDATE SET goal_id = excluded.goal_id,
+                             quota = excluded.quota, created_at = excluded.created_at",
+                        params![day_key(today), g.id, serde_json::to_string(&q)?, db::ts(now)],
+                    )?;
+                    q
+                }
+            }
+        }
+    };
+    if extra > 0 {
+        q.extra = extra;
+        let vocab = q.words > 0 || !q.has_goal || q.grammar == 0;
+        if vocab {
+            q.words += extra;
+        } else {
+            q.grammar += extra;
+        }
+    }
+    Ok(q)
+}
+
+/// «Học thêm»: thêm một lô [`EXTRA_BATCH`] mục mới cho hôm nay rồi chọn ngay. Trả id các mục vừa chọn.
+pub fn add_extra(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Vec<i64>> {
+    conn.execute(
+        "INSERT INTO plan_extra (local_day, amount, created_at) VALUES (?1, ?2, ?3)",
+        params![day_key(today), EXTRA_BATCH, db::ts(now)],
+    )?;
+    super::top_up_new_words(conn, now, today)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cảnh báo bỏ phần thi
+
+/// Một phần thi JLPT có điểm sàn và các kỹ năng của app thuộc phần đó.
+struct Section {
+    name: &'static str,
+    skills: &'static [&'static str],
+    pass_mark: &'static str,
+}
+
+/// Phần thi theo cấp. Nguồn: quy định chấm điểm công khai của JLPT (jlpt.jp, mục «Scoring»): N1–N3
+/// có ba phần tính điểm, mỗi phần 0–60 điểm, điểm sàn 19; N4–N5 gộp «Kiến thức ngôn ngữ (chữ, từ
+/// vựng, ngữ pháp)・Đọc hiểu» 0–120 điểm, điểm sàn 38, và «Nghe hiểu» 0–60, điểm sàn 19. Không đạt
+/// điểm sàn một phần là trượt dù tổng điểm đủ. Ghi cứng ở đây; sếp nên xem lại khi quy định đổi.
+fn sections(level: i64) -> Vec<Section> {
+    if level >= 4 {
+        vec![
+            Section {
+                name: "Kiến thức ngôn ngữ và Đọc hiểu",
+                skills: &[
+                    goal::SKILL_VOCABULARY,
+                    goal::SKILL_KANJI,
+                    goal::SKILL_GRAMMAR,
+                    goal::SKILL_READING,
+                ],
+                pass_mark: "38/120",
+            },
+            Section {
+                name: "Nghe hiểu",
+                skills: &[goal::SKILL_LISTENING],
+                pass_mark: "19/60",
+            },
+        ]
+    } else {
+        vec![
+            Section {
+                name: "Kiến thức ngôn ngữ (chữ, từ vựng, ngữ pháp)",
+                skills: &[goal::SKILL_VOCABULARY, goal::SKILL_KANJI, goal::SKILL_GRAMMAR],
+                pass_mark: "19/60",
+            },
+            Section {
+                name: "Đọc hiểu",
+                skills: &[goal::SKILL_READING],
+                pass_mark: "19/60",
+            },
+            Section {
+                name: "Nghe hiểu",
+                skills: &[goal::SKILL_LISTENING],
+                pass_mark: "19/60",
+            },
+        ]
+    }
+}
+
+/// Cảnh báo khi mục tiêu là thi JLPT mà sếp bỏ hẳn một phần thi có điểm sàn. Mục tiêu khác: rỗng.
+pub fn exam_warnings(g: &Goal) -> Vec<String> {
+    if g.kind != goal::GOAL_JLPT {
+        return Vec::new();
+    }
+    let level = g.floor_level();
+    sections(level)
+        .into_iter()
+        .filter(|s| s.skills.iter().all(|k| g.skips(k)))
+        .map(|s| {
+            format!(
+                "Sếp đang bỏ hẳn phần thi «{}» của N{level}. Phần này có điểm sàn {}: không đạt điểm sàn một phần là trượt dù tổng điểm đủ.",
+                s.name, s.pass_mark
+            )
+        })
+        .collect()
+}
+
+/// Ghi chú về kỹ năng (không phải cảnh báo): bỏ một phần của phần thi, phần app chưa có bài luyện.
+pub fn skill_notes(g: &Goal) -> Vec<String> {
+    let mut out = Vec::new();
+    if g.kind == goal::GOAL_JLPT {
+        for s in sections(g.floor_level()) {
+            let skipped: Vec<&str> = s
+                .skills
+                .iter()
+                .filter(|k| g.skips(k))
+                .filter_map(|k| goal::skill_label(k))
+                .collect();
+            if !skipped.is_empty() && skipped.len() < s.skills.len() {
+                out.push(format!(
+                    "Tạm bỏ {} sẽ mất điểm ở phần «{}».",
+                    skipped.join(", "),
+                    s.name
+                ));
+            }
+        }
+        if !g.skips(goal::SKILL_LISTENING) {
+            out.push("App chưa có bài luyện nghe: phần Nghe hiểu cần luyện ngoài app.".to_string());
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Nhịp học và ngày dự kiến
+
+/// Số mục mới mỗi ngày (theo `plan_pick`), trong khoảng [from, to].
+pub fn introduced_by_day(
+    conn: &Connection,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<BTreeMap<NaiveDate, i64>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT local_day, COUNT(DISTINCT item_id) FROM plan_pick
+         WHERE local_day >= ?1 AND local_day <= ?2 AND kind IN ({})
+         GROUP BY local_day",
+        INTRO_KINDS
+            .iter()
+            .map(|k| format!("'{k}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))?;
+    let rows = stmt.query_map(params![day_key(from), day_key(to)], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    let mut out = BTreeMap::new();
+    for row in rows {
+        let (d, n) = row?;
+        if let Ok(d) = NaiveDate::parse_from_str(&d, "%Y-%m-%d") {
+            out.insert(d, n);
+        }
+    }
+    Ok(out)
+}
+
+/// Nhịp học: số mục mới mỗi ngày dùng để tính ngày dự kiến.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Pace {
+    pub per_day: f64,
+    /// `planned` (theo kế hoạch, chưa đủ 7 ngày học thật) hoặc `observed` (7 ngày gần nhất).
+    pub basis: String,
+    pub planned: i64,
+    pub observed: f64,
+}
+
+fn goal_start_day(conn: &Connection) -> Result<Option<NaiveDate>> {
+    let first: Option<String> = conn
+        .query_row("SELECT MIN(created_at) FROM learner_goal", [], |r| r.get(0))
+        .optional()?
+        .flatten();
+    Ok(first
+        .as_deref()
+        .and_then(|s| db::parse_ts(s).ok())
+        .map(local_day))
+}
+
+pub fn pace(conn: &Connection, quota: &DailyQuota, today: NaiveDate) -> Result<Pace> {
+    let planned = quota.planned_items().max(1);
+    let start = goal_start_day(conn)?.unwrap_or(today).min(today);
+    let days = (today - start).num_days() + 1;
+    if days >= PACE_WINDOW_DAYS {
+        let from = today - Duration::days(PACE_WINDOW_DAYS - 1);
+        let n: i64 = introduced_by_day(conn, from, today)?.values().sum();
+        let observed = n as f64 / PACE_WINDOW_DAYS as f64;
+        return Ok(Pace {
+            per_day: observed,
+            basis: "observed".into(),
+            planned,
+            observed,
+        });
+    }
+    let n: i64 = introduced_by_day(conn, start, today)?.values().sum();
+    let observed = n as f64 / days as f64;
+    Ok(Pace {
+        per_day: observed.max(planned as f64),
+        basis: "planned".into(),
+        planned,
+        observed,
+    })
+}
+
+/// Ngày dự kiến đạt mục tiêu.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Eta {
+    /// Mục trong phạm vi chưa học (từ, mẫu).
+    pub remaining_words: usize,
+    pub remaining_grammar: usize,
+    /// Ngày học hết mục mới trong phạm vi.
+    pub intro_done: Option<NaiveDate>,
+    /// Ngày dự kiến đạt mục tiêu (học hết + khoảng [`SOLID_LAG_DAYS`] ngày để vững).
+    pub date: Option<NaiveDate>,
+    pub note: String,
+    /// Có ngày thi: có kịp không.
+    pub fits_exam: Option<bool>,
+}
+
+fn eta(
+    conn: &Connection,
+    g: &Goal,
+    ctx: &Context,
+    quota: &DailyQuota,
+    pace: &Pace,
+    today: NaiveDate,
+) -> Result<Eta> {
+    let rw = ctx.remaining(KIND_WORD);
+    let rg = ctx.remaining(KIND_GRAMMAR);
+    let remaining = (rw + rg) as i64;
+    let picked: i64 = super::picks_on(conn, today)?
+        .iter()
+        .filter(|p| p.kind == super::PICK_DAILY || p.kind == super::PICK_DAILY_GRAMMAR)
+        .count() as i64;
+    let today_room = (quota.words + quota.grammar - picked).max(0);
+    let after_today = (remaining - today_room).max(0);
+    let (intro_done, date, note) = if remaining == 0 {
+        (
+            Some(today),
+            Some(today + Duration::days(SOLID_LAG_DAYS)),
+            "Đã bắt đầu học mọi mục trong phạm vi; ước thêm khoảng 2 tuần để các mục vững.".to_string(),
+        )
+    } else if pace.per_day <= 0.0 {
+        (
+            None,
+            None,
+            "Chưa ước được: 7 ngày qua chưa học mục mới nào.".to_string(),
+        )
+    } else {
+        let days = (after_today as f64 / pace.per_day).ceil() as i64;
+        let done = today + Duration::days(days);
+        let basis = if pace.basis == "observed" {
+            format!("nhịp thật 7 ngày gần nhất ({:.1} mục mới mỗi ngày)", pace.per_day)
+        } else {
+            format!(
+                "kế hoạch {} mục mới mỗi ngày (chưa đủ 7 ngày học thật để tính theo nhịp thật)",
+                pace.per_day.round() as i64
+            )
+        };
+        (
+            Some(done),
+            Some(done + Duration::days(SOLID_LAG_DAYS)),
+            format!(
+                "Còn {rw} từ và {rg} mẫu chưa học trong phạm vi; theo {basis} thì học hết vào {}, cộng khoảng 2 tuần để vững. Danh sách JLPT là của cộng đồng nên tổng số mục có thể lệch.",
+                done.format("%d/%m/%Y")
+            ),
+        )
+    };
+    let fits_exam = match (g.exam_date, date) {
+        (Some(exam), Some(d)) => Some(d <= exam),
+        (Some(_), None) => Some(false),
+        _ => None,
+    };
+    Ok(Eta {
+        remaining_words: rw,
+        remaining_grammar: rg,
+        intro_done,
+        date,
+        note,
+        fits_exam,
+    })
+}
+
+/// Ngày dự kiến đạt mục tiêu hiện hành (cho lần rà hằng tuần); `None` khi chưa có mục tiêu hoặc chưa
+/// ước được.
+pub fn roadmap_eta(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Option<NaiveDate>> {
+    let Some(g) = goal::current_goal(conn)? else {
+        return Ok(None);
+    };
+    let quota = daily_quota(conn, now, today)?;
+    let ctx = Context::load(conn, &g)?;
+    let pace = pace(conn, &quota, today)?;
+    Ok(eta(conn, &g, &ctx, &quota, &pace, today)?.date)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Chặng và cột mốc
+
+/// Một chặng 2–4 tuần (lưu trong bản lộ trình).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StagePlan {
+    pub name: String,
+    pub start: NaiveDate,
+    pub end: NaiveDate,
+    /// Mục của chặng theo thứ tự dự kiến học.
+    pub items: Vec<i64>,
+}
+
+/// Ghép từ và mẫu theo tỉ lệ số thẻ mới mỗi ngày, giữ thứ tự điểm trong từng loại.
+fn merge_order(words: &[Scored], grammar: &[i64], words_per_day: i64, grammar_per_day: i64) -> Vec<i64> {
+    let total = (words_per_day + grammar_per_day).max(1) as f64;
+    let share = grammar_per_day as f64 / total;
+    let mut out = Vec::with_capacity(words.len() + grammar.len());
+    let (mut wi, mut gi) = (0, 0);
+    while wi < words.len() || gi < grammar.len() {
+        let take_grammar = gi < grammar.len()
+            && (wi >= words.len() || (gi as f64) < share * (out.len() as f64 + 1.0));
+        if take_grammar {
+            out.push(grammar[gi]);
+            gi += 1;
+        } else {
+            out.push(words[wi].item.id);
+            wi += 1;
+        }
+    }
+    out
+}
+
+fn stage_name(conn: &Connection, ctx: &Context, items: &[i64], floor: i64) -> Result<String> {
+    if items.is_empty() {
+        return Ok("Ôn và củng cố".to_string());
+    }
+    let n = items.len();
+    let gaps = items.iter().filter(|i| ctx.is_gap(**i)).count();
+    let docs = items.iter().filter(|i| ctx.is_document(**i)).count();
+    let mut levels: BTreeMap<i64, usize> = BTreeMap::new();
+    for i in items {
+        if let Some(l) = content::jlpt_level_of(conn, *i)? {
+            *levels.entry(l).or_default() += 1;
+        }
+    }
+    let level = levels.iter().max_by_key(|(l, c)| (**c, **l)).map(|(l, _)| *l);
+    Ok(if gaps * 2 >= n {
+        format!("Lấp lỗ hổng N{}", level.unwrap_or(floor))
+    } else if docs * 2 >= n {
+        "Từ và mẫu trong tài liệu của sếp".to_string()
+    } else {
+        match level {
+            Some(5) if floor < 5 => "Củng cố nền tảng N5".to_string(),
+            Some(l) if l == floor => format!("Trọng tâm N{l}"),
+            Some(l) => format!("Mở rộng N{l}"),
+            None => "Mục ngoài danh sách JLPT".to_string(),
+        }
+    })
+}
+
+/// Dựng chặng cho phần còn lại của lộ trình, từ hôm nay: thứ tự học dự kiến chia theo nhịp, mỗi chặng
+/// 14–28 ngày.
+fn build_stages(
+    conn: &Connection,
+    ctx: &Context,
+    quota: &DailyQuota,
+    pace: &Pace,
+    today: NaiveDate,
+) -> Result<Vec<StagePlan>> {
+    let (words, _) = ctx.candidates(KIND_WORD);
+    let (grammar, blocked) = ctx.candidates(KIND_GRAMMAR);
+    let mut grammar_ids: Vec<i64> = grammar.iter().map(|s| s.item.id).collect();
+    // Mẫu đang chờ mẫu cần biết trước: xếp sau (mở khi mẫu kia vững).
+    grammar_ids.extend(blocked.iter().map(|b| b.item_id));
+    let order = merge_order(&words, &grammar_ids, quota.words.max(1), quota.grammar);
+    if order.is_empty() || pace.per_day <= 0.0 {
+        return Ok(Vec::new());
+    }
+    let per_day = pace.per_day.max(0.1);
+    let total_days = ((order.len() as f64) / per_day).ceil().max(1.0) as i64;
+    let n = ((total_days + STAGE_MAX_DAYS - 1) / STAGE_MAX_DAYS).max(1);
+    let len = ((total_days + n - 1) / n).max(STAGE_MIN_DAYS);
+    let mut stages = Vec::new();
+    let floor = ctx.goal.floor_level();
+    let mut idx = 0usize;
+    let mut s = 0i64;
+    while idx < order.len() {
+        let end_day = (s + 1) * len;
+        let mut items = Vec::new();
+        while idx < order.len() && (((idx as f64) / per_day).floor() as i64) < end_day {
+            items.push(order[idx]);
+            idx += 1;
+        }
+        let start = today + Duration::days(s * len);
+        stages.push(StagePlan {
+            name: stage_name(conn, ctx, &items, floor)?,
+            start,
+            end: start + Duration::days(len - 1),
+            items,
+        });
+        s += 1;
+    }
+    Ok(stages)
+}
+
+/// Một chặng như màn hình cần: tên, ngày, tiến độ (số mục của chặng đã bắt đầu học hoặc đã biết).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StageView {
+    pub index: usize,
+    pub name: String,
+    pub start: NaiveDate,
+    pub end: NaiveDate,
+    pub words_total: usize,
+    pub words_done: usize,
+    pub grammar_total: usize,
+    pub grammar_done: usize,
+    pub current: bool,
+    pub done: bool,
+}
+
+/// Cột mốc gần nhất (3–7 ngày).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Milestone {
+    pub title: String,
+    pub stage: String,
+    pub days: i64,
+    pub due: NaiveDate,
+    pub words: usize,
+    pub grammar: usize,
+}
+
+fn stage_views(
+    conn: &Connection,
+    stages: &[StagePlan],
+) -> Result<(Vec<StageView>, Vec<Vec<i64>>)> {
+    let touched = profile::touched_items(conn)?;
+    let kinds = content::item_kinds(conn)?;
+    let mut views = Vec::new();
+    let mut rest = Vec::new();
+    let mut current_set = false;
+    for (i, s) in stages.iter().enumerate() {
+        let (mut wt, mut wd, mut gt, mut gd) = (0, 0, 0, 0);
+        let mut left = Vec::new();
+        for id in &s.items {
+            let done = touched.contains(id);
+            match kinds.get(id).map(String::as_str) {
+                Some(KIND_WORD) => {
+                    wt += 1;
+                    wd += usize::from(done);
+                }
+                Some(KIND_GRAMMAR) => {
+                    gt += 1;
+                    gd += usize::from(done);
+                }
+                _ => continue,
+            }
+            if !done {
+                left.push(*id);
+            }
+        }
+        let done = left.is_empty();
+        let current = !done && !current_set;
+        current_set |= current;
+        views.push(StageView {
+            index: i,
+            name: s.name.clone(),
+            start: s.start,
+            end: s.end,
+            words_total: wt,
+            words_done: wd,
+            grammar_total: gt,
+            grammar_done: gd,
+            current,
+            done,
+        });
+        rest.push(left);
+    }
+    Ok((views, rest))
+}
+
+fn milestone(
+    conn: &Connection,
+    views: &[StageView],
+    rest: &[Vec<i64>],
+    pace: &Pace,
+    today: NaiveDate,
+) -> Result<Option<Milestone>> {
+    let Some(cur) = views.iter().position(|v| v.current) else {
+        return Ok(None);
+    };
+    let left = &rest[cur];
+    let per_day = pace.per_day.max(0.1);
+    let days = ((left.len() as f64) / per_day)
+        .ceil()
+        .clamp(MILESTONE_MIN_DAYS as f64, MILESTONE_MAX_DAYS as f64) as i64;
+    let take = ((per_day * days as f64).ceil() as usize).min(left.len());
+    let kinds = content::item_kinds(conn)?;
+    let words = left[..take]
+        .iter()
+        .filter(|i| kinds.get(i).map(String::as_str) == Some(KIND_WORD))
+        .count();
+    let grammar = take - words;
+    let what = match (words, grammar) {
+        (w, 0) => format!("{w} từ"),
+        (0, g) => format!("{g} mẫu ngữ pháp"),
+        (w, g) => format!("{w} từ và {g} mẫu ngữ pháp"),
+    };
+    let name = &views[cur].name;
+    let title = if take == left.len() {
+        format!("Còn {what} để xong chặng «{name}»")
+    } else {
+        format!("Học thêm {what} của chặng «{name}»")
+    };
+    Ok(Some(Milestone {
+        title,
+        stage: name.clone(),
+        days,
+        due: today + Duration::days(days),
+        words,
+        grammar,
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bản lộ trình
+
+/// Ảnh chụp lưu trong `plan_version.snapshot`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub goal_id: i64,
+    pub goal_label: String,
+    pub minutes_per_day: i64,
+    pub eta: Option<NaiveDate>,
+    pub pace_per_day: f64,
+    pub words_per_day: i64,
+    pub grammar_per_day: i64,
+    pub stages: Vec<StagePlan>,
+    /// Bài kế tiếp lúc lập (id).
+    pub next_items: Vec<i64>,
+    pub warnings: Vec<String>,
+}
+
+/// Một bản lộ trình (không kèm danh sách mục của chặng).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VersionView {
+    pub id: i64,
+    pub created_at: String,
+    pub reason: String,
+    pub goal_label: String,
+    pub minutes_per_day: i64,
+    pub eta: Option<NaiveDate>,
+    pub pace_per_day: f64,
+    pub stages: Vec<String>,
+    pub next_items: Vec<String>,
+}
+
+fn latest_snapshot(conn: &Connection) -> Result<Option<(i64, Snapshot)>> {
+    let row: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT id, snapshot FROM plan_version ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.and_then(|(id, s)| serde_json::from_str(&s).ok().map(|s| (id, s))))
+}
+
+/// Mọi bản lộ trình, mới trước.
+pub fn versions(conn: &Connection) -> Result<Vec<VersionView>> {
+    let mut stmt =
+        conn.prepare("SELECT id, created_at, reason, snapshot FROM plan_version ORDER BY id DESC")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, created_at, reason, snap) = row?;
+        let Ok(s) = serde_json::from_str::<Snapshot>(&snap) else {
+            continue;
+        };
+        let mut next = Vec::new();
+        for i in &s.next_items {
+            next.push(item_text(conn, *i)?);
+        }
+        out.push(VersionView {
+            id,
+            created_at,
+            reason,
+            goal_label: s.goal_label,
+            minutes_per_day: s.minutes_per_day,
+            eta: s.eta,
+            pace_per_day: s.pace_per_day,
+            stages: s.stages.iter().map(|x| x.name.clone()).collect(),
+            next_items: next,
+        });
+    }
+    Ok(out)
+}
+
+/// Số bản lộ trình.
+pub fn version_count(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM plan_version", [], |r| r.get(0))?)
+}
+
+fn item_text(conn: &Connection, id: i64) -> Result<String> {
+    let key = content::item_key(conn, id)?.unwrap_or_default();
+    Ok(if content::item_kind(conn, id)?.as_deref() == Some(KIND_WORD) {
+        content::split_word_key(&key).0
+    } else {
+        key
+    })
+}
+
+/// Lập (lại) lộ trình theo mục tiêu hiện hành và lưu một bản mới kèm lý do. Bản trước vẫn giữ.
+/// Trả id bản mới; `None` khi chưa có mục tiêu.
+pub fn save_version(
+    conn: &Connection,
+    reason: &str,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<Option<i64>> {
+    let Some(g) = goal::current_goal(conn)? else {
+        return Ok(None);
+    };
+    let quota = daily_quota(conn, now, today)?;
+    let ctx = Context::load(conn, &g)?;
+    let pace = pace(conn, &quota, today)?;
+    let eta = eta(conn, &g, &ctx, &quota, &pace, today)?;
+    let stages = build_stages(conn, &ctx, &quota, &pace, today)?;
+    let next = next_items(&ctx);
+    let snap = Snapshot {
+        goal_id: g.id,
+        goal_label: g.label(),
+        minutes_per_day: g.minutes_per_day,
+        eta: eta.date,
+        pace_per_day: (pace.per_day * 10.0).round() / 10.0,
+        words_per_day: quota.words,
+        grammar_per_day: quota.grammar,
+        stages,
+        next_items: next.iter().map(|s| s.item.id).collect(),
+        warnings: exam_warnings(&g),
+    };
+    conn.execute(
+        "INSERT INTO plan_version (goal_id, reason, snapshot, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![g.id, reason, serde_json::to_string(&snap)?, db::ts(now)],
+    )?;
+    Ok(Some(conn.last_insert_rowid()))
+}
+
+/// Đổi mục tiêu (hoặc thời gian học): thêm phiên bản mục tiêu, tính lại số thẻ mới của hôm nay và lưu
+/// bản lộ trình mới kèm lý do. Thành tựu và dữ liệu học không bị đụng. Trả id bản lộ trình.
+pub fn change_goal(
+    conn: &Connection,
+    g: &goal::NewGoal,
+    reason: &str,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<std::result::Result<i64, String>> {
+    if let Err(e) = goal::add_goal(conn, g, reason, now)? {
+        return Ok(Err(e));
+    }
+    conn.execute("DELETE FROM plan_day WHERE local_day = ?1", [day_key(today)])?;
+    Ok(Ok(save_version(conn, reason, now, today)?.unwrap_or(0)))
+}
+
+fn next_items(ctx: &Context) -> Vec<Scored> {
+    let (words, _) = ctx.candidates(KIND_WORD);
+    let (grammar, _) = ctx.candidates(KIND_GRAMMAR);
+    let mut all: Vec<Scored> = words.into_iter().take(NEXT_ITEMS).collect();
+    all.extend(grammar.into_iter().take(NEXT_ITEMS));
+    all.sort_by(|a, b| b.detail.total.cmp(&a.detail.total).then(a.item.id.cmp(&b.item.id)));
+    all.truncate(NEXT_ITEMS);
+    all
+}
+
+// ---------------------------------------------------------------------------------------------
+// Màn hình lộ trình
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NextItem {
+    pub item_id: i64,
+    pub kind: String,
+    pub text: String,
+    pub level: Option<i64>,
+    pub score: i64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Roadmap {
+    pub goal: Goal,
+    pub goal_label: String,
+    pub skipped_labels: Vec<String>,
+    pub warnings: Vec<String>,
+    pub notes: Vec<String>,
+    pub quota: DailyQuota,
+    pub pace: Pace,
+    pub eta: Eta,
+    pub coverage: Vec<LevelCoverage>,
+    pub kanji_solid: usize,
+    pub gaps: Vec<Gap>,
+    pub stages: Vec<StageView>,
+    pub milestone: Option<Milestone>,
+    pub next_items: Vec<NextItem>,
+    pub blocked: Vec<Blocked>,
+    pub versions: Vec<VersionView>,
+    pub grammar_available: bool,
+}
+
+/// Màn hình lộ trình; `None` khi chưa có mục tiêu. Chưa có bản lộ trình nào thì lập bản đầu.
+pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Option<Roadmap>> {
+    let Some(g) = goal::current_goal(conn)? else {
+        return Ok(None);
+    };
+    let snap = match latest_snapshot(conn)? {
+        Some((_, s)) if s.goal_id == g.id => s,
+        _ => {
+            save_version(conn, "Lập lộ trình theo mục tiêu hiện hành", now, today)?;
+            latest_snapshot(conn)?.map(|(_, s)| s).unwrap_or_else(|| Snapshot {
+                goal_id: g.id,
+                goal_label: g.label(),
+                minutes_per_day: g.minutes_per_day,
+                eta: None,
+                pace_per_day: 0.0,
+                words_per_day: 0,
+                grammar_per_day: 0,
+                stages: Vec::new(),
+                next_items: Vec::new(),
+                warnings: Vec::new(),
+            })
+        }
+    };
+    let quota = daily_quota(conn, now, today)?;
+    let ctx = Context::load(conn, &g)?;
+    let pace = pace(conn, &quota, today)?;
+    let eta = eta(conn, &g, &ctx, &quota, &pace, today)?;
+    let (views, rest) = stage_views(conn, &snap.stages)?;
+    for v in views.iter().filter(|v| v.done && v.words_total + v.grammar_total > 0) {
+        motivation::achievement::award(
+            conn,
+            &format!("stage:{}:{}:{}", snap.goal_id, v.index, v.name),
+            &format!("Xong chặng «{}»", v.name),
+            &format!(
+                "Đã bắt đầu học hoặc đã biết mọi mục của chặng: {} từ, {} mẫu ngữ pháp.",
+                v.words_total, v.grammar_total
+            ),
+            now,
+            today,
+        )?;
+    }
+    let ms = milestone(conn, &views, &rest, &pace, today)?;
+    let next = next_items(&ctx)
+        .into_iter()
+        .map(|s| NextItem {
+            item_id: s.item.id,
+            kind: s.item.kind.clone(),
+            text: s.text(),
+            level: s.item.level,
+            score: s.detail.total,
+            reason: s.detail.reason(),
+        })
+        .collect();
+    let (_, blocked) = ctx.candidates(KIND_GRAMMAR);
+    let grammar_available = content::count_items(conn, KIND_GRAMMAR)? > 0;
+    let mut notes = skill_notes(&g);
+    if !grammar_available {
+        notes.push(
+            "Kho chưa có mẫu ngữ pháp (chưa nạp danh sách mẫu): độ phủ và câu dò ngữ pháp để trống."
+                .to_string(),
+        );
+    }
+    if let (Some(false), Some(exam)) = (eta.fits_exam, g.exam_date) {
+        notes.push(format!(
+            "Theo nhịp hiện tại không kịp học hết phạm vi trước ngày thi {}: lộ trình ưu tiên cấp dễ hơn và từ thông dụng (phần dễ lấy điểm), mục ít gặp để sau.",
+            exam.format("%d/%m/%Y")
+        ));
+    }
+    if let Some(n) = &quota.note {
+        notes.push(n.clone());
+    }
+    let kanji_solid = {
+        let solid = goal::solid_items(conn)?;
+        let kinds = content::item_kinds(conn)?;
+        solid
+            .iter()
+            .filter(|i| kinds.get(i).map(String::as_str) == Some(content::KIND_KANJI))
+            .count()
+    };
+    Ok(Some(Roadmap {
+        goal_label: g.label(),
+        skipped_labels: g
+            .skipped_skills
+            .iter()
+            .filter_map(|s| goal::skill_label(s).map(str::to_string))
+            .collect(),
+        warnings: exam_warnings(&g),
+        notes,
+        quota,
+        pace,
+        eta,
+        coverage: goal::coverage(conn)?,
+        kanji_solid,
+        gaps: goal::gaps(conn)?,
+        stages: views,
+        milestone: ms,
+        next_items: next,
+        blocked,
+        versions: versions(conn)?,
+        grammar_available,
+        goal: g,
+    }))
+}

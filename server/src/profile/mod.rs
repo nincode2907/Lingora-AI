@@ -1,7 +1,10 @@
-//! `profile`: hồ sơ người học. Mốc 1 chỉ có trạng thái từng mục.
+//! `profile`: hồ sơ người học. Mốc 1 chỉ có trạng thái từng mục; Mốc 5 thêm mục tiêu (`goal`), độ phủ
+//! từng cấp và lỗ hổng.
 //!
 //! Bảng của module này: `item_state` và `item_error`. Mục chưa có dòng nào là «chưa học». `item_error`
 //! đếm số lỗi theo (mục, nhóm lỗi); nhóm lỗi do `assessment` định nghĩa, AI chỉ xếp lỗi vào nhóm.
+
+pub mod goal;
 
 use std::collections::HashSet;
 
