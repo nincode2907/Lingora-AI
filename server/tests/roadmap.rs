@@ -198,7 +198,9 @@ fn learn_more_adds_new_cards_today_and_recomputes_the_eta() {
     let picked_before = planner::picks_on(&conn, day).unwrap().len();
 
     let added = roadmap::add_extra(&mut conn, now, day).unwrap();
-    assert_eq!(added.len() as i64, roadmap::EXTRA_BATCH);
+    assert_eq!(added.status, roadmap::EXTRA_ADDED);
+    assert_eq!(added.added.len() as i64, roadmap::EXTRA_BATCH);
+    assert_eq!(added.by_kind, [roadmap::EXTRA_BATCH, 0, 0]);
     let after_q = roadmap::daily_quota(&conn, now, day).unwrap();
     assert_eq!(after_q.words, before_q.words + roadmap::EXTRA_BATCH);
     assert_eq!(after_q.extra, roadmap::EXTRA_BATCH);
@@ -291,20 +293,23 @@ fn changing_only_minutes_after_a_week_changes_pace_eta_and_next_items() {
         "Khảo sát đầu tiên",
         noon(0),
     );
+    // Nhịp thật đếm mục đã trả lời (48#2), nên mỗi ngày học hết thẻ mới vừa xếp.
     for d in 0..=8 {
         let at = noon(d);
         planner::top_up_new_words(&mut conn, at, planner::local_day(at)).unwrap();
+        answer_new_cards(&mut conn, at);
     }
     let now = noon(8);
     let day = planner::local_day(now);
     let before = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
     assert_eq!(before.pace.basis, "observed");
 
-    // Chỉ giảm số phút (không đổi kỹ năng): nhịp theo ngân sách mới ngay.
+    // Chỉ giảm số phút (không đổi kỹ năng): nhịp theo ngân sách mới ngay. (5 phút: thẻ ôn của các
+    // ngày đã học chiếm gần hết, nên số từ mỗi ngày nhỏ hẳn và ngày hẹn của bài kế tiếp giãn ra.)
     let later = now + Duration::hours(1);
     set_goal(
         &conn,
-        &new_goal(goal::GOAL_GENERAL, None, 10, &[]),
+        &new_goal(goal::GOAL_GENERAL, None, 5, &[]),
         "Bớt thời gian",
         later,
     );
@@ -332,6 +337,27 @@ fn changing_only_minutes_after_a_week_changes_pace_eta_and_next_items() {
         "ngày học dự kiến của bài kế tiếp đổi theo"
     );
     assert_eq!(after.versions[0].reason, "Bớt thời gian");
+}
+
+/// Trả lời «Dễ» mọi thẻ mới đang đến hạn lúc `at` (học xong bài mới của ngày).
+fn answer_new_cards(conn: &mut Connection, at: chrono::DateTime<chrono::Utc>) {
+    let cards: Vec<i64> = memory::due_cards(conn, at)
+        .unwrap()
+        .into_iter()
+        .filter(|c| c.state == "new")
+        .map(|c| c.id)
+        .collect();
+    for (i, id) in cards.into_iter().enumerate() {
+        let t = at + Duration::seconds(5 * (i as i64 + 1));
+        let a = Answer {
+            grade: Grade::Easy,
+            shown_at: t - Duration::seconds(4),
+            response_ms: 4000,
+            exercise_type: "flip".into(),
+            session_id: None,
+        };
+        memory::answer(conn, id, &a, t).unwrap().unwrap();
+    }
 }
 
 #[test]
@@ -442,6 +468,49 @@ fn next_items_do_not_date_a_kind_with_no_daily_quota() {
             .iter()
             .map(|n| (&n.kind, n.day))
             .collect::<Vec<_>>()
+    );
+    // 51#1: chữ Hán không có suất thì ngày dự kiến cũng không tính như thể sẽ học hết chữ Hán.
+    assert_eq!(r.eta.date, None, "{}", r.eta.note);
+    assert_eq!(r.eta.intro_done, None);
+    assert!(r.eta.note.contains("chữ Hán"), "{}", r.eta.note);
+}
+
+/// 51#1: mọi loại đều có suất thì ngày dự kiến theo loại chậm nhất (số còn lại chia suất của loại),
+/// không theo tổng chia nhịp chung.
+#[test]
+fn eta_follows_the_slowest_kind_by_its_own_quota() {
+    let mut conn = db::open_in_memory().unwrap();
+    common::seed(&conn);
+    kana_words(&conn, 5, 80, 100);
+    for i in 0..30 {
+        pattern(&conn, &format!("〜ぱ{i}"), 5, i);
+    }
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 30, &[goal::SKILL_KANJI]),
+        "Khảo sát đầu tiên",
+        now,
+    );
+    planner::top_up_new_words(&mut conn, now, day).unwrap();
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    let planned = r.quota.planned_by_kind();
+    assert!(planned[0] > 0 && planned[1] > 0, "{:?}", r.quota);
+    assert_eq!(r.pace.basis, "planned");
+    let left = [r.eta.remaining_words as i64, r.eta.remaining_grammar as i64];
+    // Hôm nay đã xếp đủ suất nên số còn lại là của các ngày sau.
+    let days = (0..2)
+        .filter(|&i| left[i] > 0)
+        .map(|i| (left[i] + planned[i] - 1) / planned[i])
+        .max()
+        .unwrap();
+    assert_eq!(
+        r.eta.intro_done,
+        Some(day + Duration::days(days)),
+        "{} | {:?}",
+        r.eta.note,
+        r.quota
     );
 }
 
@@ -676,6 +745,430 @@ async fn weekly_review_is_a_proposal_until_approved_and_bad_schema_stores_nothin
     assert!(latest.reason.contains("Duyệt đề xuất"), "{}", latest.reason);
     assert_eq!(
         review::decide(&c, list[0].id, false, retry_at, day).unwrap(),
+        Err(review::DecideError::AlreadyDecided)
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Vòng 8: «học thêm» nguyên tử, cổng «cần biết trước» lúc giao thẻ, đổi mục tiêu với hàng ôn,
+// nhịp thật theo lượt trả lời, đề xuất hằng tuần đã cũ.
+
+fn extra_rows(conn: &Connection) -> i64 {
+    conn.query_row("SELECT COUNT(*) FROM plan_extra", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// Bấm «Học thêm» khi đã hết mục: không ghi gì, bấm nhiều lần không làm số thẻ mới phình ra.
+#[test]
+fn learn_more_with_nothing_left_records_nothing_even_after_repeated_clicks() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 7, 100);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_JLPT, Some(5), 30, &[]),
+        "Thi N5",
+        now,
+    );
+    planner::top_up_new_words(&mut conn, now, day).unwrap();
+    // Lô đầu lấy nốt các từ còn lại (ít hơn một lô): chỉ ghi đúng số đã chọn.
+    let first = roadmap::add_extra(&mut conn, now, day).unwrap();
+    let left = first.by_kind[0];
+    assert!(left < roadmap::EXTRA_BATCH, "{first:?}");
+    assert_eq!(roadmap::extra_on(&conn, day).unwrap(), left);
+    let q = roadmap::daily_quota(&conn, now, day).unwrap();
+    for _ in 0..3 {
+        let out = roadmap::add_extra(&mut conn, now, day).unwrap();
+        assert_eq!(out.status, roadmap::EXTRA_NONE, "{out:?}");
+        assert!(out.added.is_empty());
+        assert!(!out.message.is_empty());
+    }
+    assert_eq!(roadmap::extra_on(&conn, day).unwrap(), left);
+    assert_eq!(extra_rows(&conn), i64::from(left > 0));
+    assert_eq!(roadmap::daily_quota(&conn, now, day).unwrap(), q);
+    // Có thêm từ sau đó (nạp kho mới): lần chọn kế tiếp không bị dồn 5×N thẻ, chỉ tới suất của ngày.
+    kana_words(&conn, 5, 40, 500);
+    planner::top_up_new_words(&mut conn, now, day).unwrap();
+    assert_eq!(planner::picked_on(&conn, day).unwrap(), q.words);
+}
+
+/// Đã học hết từ trong phạm vi, còn mẫu ngữ pháp: «Học thêm» cấp suất cho mẫu (48#4).
+#[test]
+fn learn_more_moves_to_grammar_when_vocabulary_is_exhausted() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 3, 100);
+    for i in 0..12 {
+        pattern(&conn, &format!("〜ぱ{i}"), 5, i);
+    }
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 15, &[]),
+        "Khảo sát đầu tiên",
+        now,
+    );
+    planner::top_up_new_words(&mut conn, now, day).unwrap();
+    let q = roadmap::daily_quota(&conn, now, day).unwrap();
+    assert!(q.words > 0, "{q:?}");
+    let grammar_before = planner::picks_on(&conn, day)
+        .unwrap()
+        .iter()
+        .filter(|p| p.kind == planner::PICK_DAILY_GRAMMAR)
+        .count() as i64;
+    let out = roadmap::add_extra(&mut conn, now, day).unwrap();
+    assert_eq!(out.status, roadmap::EXTRA_ADDED, "{out:?}");
+    assert_eq!(out.by_kind[0], 0, "hết từ: không cấp suất cho từ");
+    assert_eq!(out.by_kind[1], roadmap::EXTRA_BATCH);
+    let grammar_after = planner::picks_on(&conn, day)
+        .unwrap()
+        .iter()
+        .filter(|p| p.kind == planner::PICK_DAILY_GRAMMAR)
+        .count() as i64;
+    assert_eq!(grammar_after, grammar_before + roadmap::EXTRA_BATCH);
+    let after = roadmap::daily_quota(&conn, now, day).unwrap();
+    assert_eq!(after.grammar, q.grammar + roadmap::EXTRA_BATCH);
+    assert_eq!(after.words, q.words);
+    assert_eq!(after.planned_by_kind(), q.planned_by_kind());
+}
+
+/// Khảo sát còn dở (lộ trình chưa chốt): «Học thêm» không ghi gì, không chọn gì.
+#[test]
+fn learn_more_before_the_roadmap_is_finalized_does_nothing() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 40, 100);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    roadmap::change_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 20, &[]),
+        "Khảo sát đầu tiên",
+        now,
+        day,
+    )
+    .unwrap()
+    .unwrap();
+    let out = roadmap::add_extra(&mut conn, now, day).unwrap();
+    assert_eq!(out.status, roadmap::EXTRA_SURVEY_PENDING);
+    assert!(out.added.is_empty());
+    assert_eq!(extra_rows(&conn), 0);
+    assert!(planner::picks_on(&conn, day).unwrap().is_empty());
+}
+
+/// Trả lời thẻ «dùng trong câu» của `item` cho tới khi lịch giãn từ 7 ngày (vững). Trả thời điểm cuối.
+fn make_solid(
+    conn: &mut Connection,
+    item: i64,
+    mut at: chrono::DateTime<chrono::Utc>,
+) -> chrono::DateTime<chrono::Utc> {
+    let card = memory::card_of(conn, item, Skill::Usage)
+        .unwrap()
+        .unwrap()
+        .id;
+    for _ in 0..30 {
+        let row = memory::get_card(conn, card).unwrap().unwrap();
+        if row.state != "new" && row.scheduled_days >= memory::SOLID_DAYS {
+            break;
+        }
+        at = at.max(row.due) + Duration::seconds(1);
+        let a = Answer {
+            grade: Grade::Good,
+            shown_at: at,
+            response_ms: 3000,
+            exercise_type: "cloze".into(),
+            session_id: None,
+        };
+        memory::answer(conn, card, &a, at).unwrap().unwrap();
+    }
+    at
+}
+
+/// 48#1: mẫu mới được chọn khi chưa có liên kết; AI lưu liên kết «cần biết trước» sau đó; hàng ôn và
+/// gói 5 phút không giao thẻ mới của mẫu đó tới khi mẫu nền vững.
+#[test]
+fn a_pattern_whose_prerequisite_link_arrives_after_the_pick_is_not_served_until_ready() {
+    let mut conn = db::open_in_memory().unwrap();
+    let base = pattern(&conn, "〜です", 5, 1);
+    let next = pattern(&conn, "〜でした", 5, 2);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(
+        &conn,
+        &new_goal(
+            goal::GOAL_GENERAL,
+            None,
+            20,
+            &[goal::SKILL_VOCABULARY, goal::SKILL_KANJI],
+        ),
+        "Tập trung ngữ pháp",
+        now,
+    );
+    let picked = planner::top_up_new_words(&mut conn, now, day).unwrap();
+    assert!(
+        picked.contains(&base) && picked.contains(&next),
+        "{picked:?}"
+    );
+    let served = |conn: &mut Connection, at| -> Vec<i64> {
+        planner::review_queue(conn, at, planner::local_day(at), 100)
+            .unwrap()
+            .cards
+            .iter()
+            .map(|c| c.item_id)
+            .collect()
+    };
+    assert!(
+        served(&mut conn, now).contains(&next),
+        "chưa có liên kết thì được giao"
+    );
+    // AI soạn xong mẫu: lưu liên kết «cần biết trước» (cùng hàm `ai` dùng khi nhận kết quả).
+    content::grammar::set_ai_prerequisites(&conn, next, &[base], &common::now_s())
+        .unwrap()
+        .unwrap();
+    let q = served(&mut conn, now);
+    assert!(q.contains(&base), "{q:?}");
+    assert!(!q.contains(&next), "mẫu nền chưa vững: không giao mẫu sau");
+    let pack = planner::quick::build_pack(&mut conn, now, day).unwrap();
+    assert!(pack.cards.iter().all(|c| c.item_id != next));
+    assert!(planner::held_new_items(&conn).unwrap().contains(&next));
+    // Mẫu nền vững: mẫu sau được giao lại (thẻ không bị xoá).
+    let at = make_solid(&mut conn, base, now);
+    assert!(served(&mut conn, at).contains(&next));
+}
+
+/// Sếp tự thêm mẫu còn thiếu mẫu cần biết trước: vẫn thêm, kèm cảnh báo; bài ngữ pháp app tự lập bỏ
+/// qua mẫu đó.
+#[test]
+fn manual_grammar_paths_warn_or_skip_on_missing_prerequisites() {
+    let mut conn = db::open_in_memory().unwrap();
+    let base = pattern(&conn, "〜です", 5, 1);
+    let next = pattern(&conn, "〜でした", 5, 2);
+    content::add_link(&conn, next, base, LINK_PREREQUISITE, None, &common::now_s()).unwrap();
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let lesson = planner::create_grammar_lesson(&mut conn, 5, now)
+        .unwrap()
+        .unwrap();
+    let items = lingora::content::lesson::lesson_items(&conn, lesson).unwrap();
+    assert_eq!(items, vec![base], "mẫu thiếu mẫu cần biết trước để bài sau");
+    assert_eq!(
+        planner::missing_prerequisite_patterns(&conn, next).unwrap(),
+        vec!["〜です".to_string()]
+    );
+    assert!(planner::schedule_grammar_item(&conn, next, "Sếp thêm.", now, day).unwrap());
+    let reasons = planner::reasons_for(&conn, next).unwrap();
+    assert!(
+        reasons[0].contains("Cảnh báo") && reasons[0].contains("〜です"),
+        "{reasons:?}"
+    );
+    // Sếp tự thêm thì vẫn được giao.
+    let q = planner::review_queue(&mut conn, now, day, 100).unwrap();
+    assert!(q.cards.iter().any(|c| c.item_id == next));
+}
+
+/// 48#3: đổi mục tiêu bỏ từ vựng: thẻ từ mới tự xếp mà chưa trả lời không còn được giao; thẻ đã trả
+/// lời giữ lịch ôn.
+#[test]
+fn changing_the_goal_hides_unanswered_auto_picked_cards_but_keeps_answered_ones() {
+    let mut conn = db::open_in_memory().unwrap();
+    let words = kana_words(&conn, 5, 40, 100);
+    for i in 0..8 {
+        pattern(&conn, &format!("〜ぱ{i}"), 5, i);
+    }
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 20, &[]),
+        "Khảo sát đầu tiên",
+        now,
+    );
+    let picked = planner::top_up_new_words(&mut conn, now, day).unwrap();
+    let picked_words: Vec<i64> = picked
+        .iter()
+        .copied()
+        .filter(|id| words.contains(id))
+        .collect();
+    assert!(picked_words.len() >= 2, "{picked:?}");
+    // Học một từ (trả lời «Quên»: thẻ đến hạn lại sau vài phút).
+    let learned = picked_words[0];
+    let mut t = now;
+    for c in memory::cards_of_item(&conn, learned).unwrap() {
+        t += Duration::seconds(5);
+        let a = Answer {
+            grade: Grade::Again,
+            shown_at: t,
+            response_ms: 3000,
+            exercise_type: "flip".into(),
+            session_id: None,
+        };
+        memory::answer(&mut conn, c.id, &a, t).unwrap().unwrap();
+    }
+    let later = now + Duration::hours(1);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 20, &[goal::SKILL_VOCABULARY]),
+        "Tạm bỏ từ vựng",
+        later,
+    );
+    let q = planner::review_queue(&mut conn, later, day, 200).unwrap();
+    let served: Vec<i64> = q.cards.iter().map(|c| c.item_id).collect();
+    assert!(served.contains(&learned), "thẻ đã trả lời giữ lịch ôn");
+    for w in &picked_words[1..] {
+        assert!(
+            !served.contains(w),
+            "thẻ từ mới theo mục tiêu cũ vẫn được giao"
+        );
+    }
+    assert!(
+        served.iter().any(|id| !words.contains(id)),
+        "mẫu ngữ pháp vẫn được giao"
+    );
+    let today = planner::today::today(&mut conn, later, day).unwrap();
+    let new_block = today
+        .blocks
+        .iter()
+        .find(|b| b.key == planner::today::BLOCK_NEW);
+    assert!(
+        new_block.is_none_or(|b| b.total < picked.len() as i64),
+        "khối «Học mới» không đếm thẻ đã gác: {new_block:?}"
+    );
+    // Đổi lại mục tiêu: thẻ được giao lại.
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 20, &[]),
+        "Học lại từ vựng",
+        later + Duration::minutes(1),
+    );
+    let q = planner::review_queue(&mut conn, later + Duration::minutes(2), day, 200).unwrap();
+    assert!(q.cards.iter().any(|c| c.item_id == picked_words[1]));
+}
+
+/// 51#3: mục tiêu N4, mở Hôm nay (xếp chữ 書, cấp N4 theo từ 書く), chưa học thì đổi xuống N5: chữ
+/// ngoài phạm vi mới không được giao làm thẻ mới; đổi lại N4 thì giao lại.
+#[test]
+fn narrowing_the_goal_holds_unanswered_kanji_outside_the_new_scope() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 40, 100);
+    let kj = common::kanji(&conn, "書", &["thư"], Some(169), "write");
+    common::word(&conn, "書く", "かく", 4, 1, "to write");
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_JLPT, Some(4), 30, &[]),
+        "Khảo sát đầu tiên",
+        now,
+    );
+    planner::today::today(&mut conn, now, day).unwrap();
+    assert!(
+        planner::picks_on(&conn, day)
+            .unwrap()
+            .iter()
+            .any(|p| p.item_id == kj),
+        "chữ N4 được xếp theo mục tiêu N4"
+    );
+    let later = now + Duration::hours(1);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_JLPT, Some(5), 30, &[]),
+        "Thu hẹp về N5",
+        later,
+    );
+    let q = planner::review_queue(&mut conn, later, day, 200).unwrap();
+    assert!(
+        q.cards.iter().all(|c| c.item_id != kj),
+        "chữ ngoài phạm vi N5 không được giao làm thẻ mới"
+    );
+    assert!(!q.cards.is_empty(), "từ N5 vẫn được giao");
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_JLPT, Some(4), 30, &[]),
+        "Quay lại N4",
+        later + Duration::minutes(1),
+    );
+    let q = planner::review_queue(&mut conn, later + Duration::minutes(2), day, 200).unwrap();
+    assert!(q.cards.iter().any(|c| c.item_id == kj));
+}
+
+/// 48#2: mở Hôm nay nhiều ngày mà không trả lời: nhịp thật và tiến độ chặng không tăng.
+#[test]
+fn opening_today_without_answering_does_not_count_as_learning() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 200, 100);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_GENERAL, None, 20, &[]),
+        "Khảo sát đầu tiên",
+        noon(0),
+    );
+    for d in 0..=8 {
+        let at = noon(d);
+        planner::today::today(&mut conn, at, planner::local_day(at)).unwrap();
+    }
+    let now = noon(8);
+    let day = planner::local_day(now);
+    assert!(
+        !planner::picks_on(&conn, day).unwrap().is_empty(),
+        "có xếp bài"
+    );
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    assert_eq!(r.pace.basis, "observed");
+    assert_eq!(r.pace.observed, 0.0, "{:?}", r.pace);
+    assert!(
+        r.stages.iter().all(|s| s.words_done == 0 && !s.done),
+        "{:?}",
+        r.stages
+    );
+    // Trả lời thì mới tính.
+    answer_new_cards(&mut conn, now);
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    assert!(r.pace.observed > 0.0);
+    assert!(r.stages.iter().any(|s| s.words_done > 0));
+}
+
+/// Sếp tự đổi số phút sau khi việc rà đã xếp: đề xuất của AI (dựa trên số phút cũ) không ghi đè, được
+/// đánh dấu «cũ».
+#[tokio::test]
+async fn a_weekly_proposal_based_on_an_old_goal_is_outdated_on_approval() {
+    let conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 40, 100);
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_JLPT, Some(5), 20, &[]),
+        "Thi N5",
+        noon(0),
+    );
+    let now = noon(8);
+    let day = planner::local_day(now);
+    assert!(review::maybe_enqueue(&conn, now, day).unwrap());
+    // Trong lúc việc rà còn chờ, sếp tự đổi sang 25 phút.
+    set_goal(
+        &conn,
+        &new_goal(goal::GOAL_JLPT, Some(5), 25, &[]),
+        "Sếp tự đổi",
+        now + Duration::minutes(1),
+    );
+    let db = Arc::new(Mutex::new(conn));
+    let good = ScriptedAi::new(|_| Ok(proposal(30)));
+    let out = ai::run_once(&db, &good, now + Duration::minutes(2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
+    let c = db.lock().unwrap();
+    let list = review::list(&c).unwrap();
+    assert_eq!(list.len(), 1);
+    let versions = roadmap::version_count(&c).unwrap();
+    assert_eq!(
+        review::decide(&c, list[0].id, true, now + Duration::minutes(3), day).unwrap(),
+        Err(review::DecideError::Outdated)
+    );
+    assert_eq!(goal::current_goal(&c).unwrap().unwrap().minutes_per_day, 25);
+    assert_eq!(roadmap::version_count(&c).unwrap(), versions);
+    assert_eq!(review::list(&c).unwrap()[0].status, review::STATUS_OUTDATED);
+    assert_eq!(
+        review::decide(&c, list[0].id, true, now + Duration::minutes(4), day).unwrap(),
         Err(review::DecideError::AlreadyDecided)
     );
 }

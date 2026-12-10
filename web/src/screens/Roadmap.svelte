@@ -39,7 +39,13 @@
       else await api.rejectReview(id);
       await load();
     } catch (e) {
-      error = e.message;
+      if (e.code === 'review_outdated') {
+        // Máy chủ đã đánh dấu đề xuất «cũ»: tải lại để nó rời khỏi danh sách chờ duyệt.
+        await load();
+        error = 'Đề xuất này đã cũ vì mục tiêu đã đổi.';
+      } else {
+        error = e.message;
+      }
     } finally {
       busyReview = 0;
     }

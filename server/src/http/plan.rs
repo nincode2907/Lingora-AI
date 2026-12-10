@@ -269,13 +269,22 @@ async fn get_today(State(s): State<AppState>) -> Result<Json<planner::today::Tod
 }
 
 /// «Học thêm»: thêm một lô thẻ mới cho hôm nay (sau khi đã đạt mục tiêu ngày, hoặc bất cứ lúc nào).
+/// Không còn mục phù hợp hay lộ trình chưa chốt thì không ghi gì: `added` là 0, `status` và
+/// `message` nói rõ vì sao.
 async fn plan_extra(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
     let now = Utc::now();
     let day = today();
     with_db(&s, move |c| {
-        let added = roadmap::add_extra(c, now, day)?;
+        let out = roadmap::add_extra(c, now, day)?;
         let quota = roadmap::daily_quota(c, now, day)?;
-        Ok(json!({ "added": added.len(), "item_ids": added, "quota": quota }))
+        Ok(json!({
+            "added": out.added.len(),
+            "item_ids": out.added,
+            "by_kind": out.by_kind,
+            "status": out.status,
+            "message": out.message,
+            "quota": quota
+        }))
     })
     .await
     .map(Json)
@@ -365,6 +374,14 @@ async fn decide(s: AppState, id: i64, approve: bool) -> Result<Json<Value>, ApiE
                     code: "no_goal",
                     message: "Chưa có mục tiêu để áp dụng đề xuất.".into(),
                 })
+            }
+            Err(review::DecideError::Outdated) => {
+                // Giữ trạng thái «cũ» vừa ghi rồi mới báo lỗi.
+                tx.commit()?;
+                return Err(ApiError::Conflict {
+                    code: "review_outdated",
+                    message: "Đề xuất này đã cũ vì mục tiêu đã đổi.".into(),
+                });
             }
         };
         tx.commit()?;

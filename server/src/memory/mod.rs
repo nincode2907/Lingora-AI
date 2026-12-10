@@ -562,6 +562,17 @@ pub fn recent_response_ms(conn: &Connection, limit: i64) -> Result<Vec<i64>> {
     Ok(out)
 }
 
+/// Mục có ít nhất một thẻ ôn (bất kỳ kỹ năng nào).
+pub fn items_with_cards(conn: &Connection) -> Result<HashSet<i64>> {
+    let mut stmt = conn.prepare("SELECT DISTINCT item_id FROM review_card")?;
+    let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+    let mut out = HashSet::new();
+    for row in rows {
+        out.insert(row?);
+    }
+    Ok(out)
+}
+
 /// Mục có thẻ của một kỹ năng.
 pub fn items_with_skill(conn: &Connection, skill: Skill) -> Result<HashSet<i64>> {
     let mut stmt = conn.prepare("SELECT item_id FROM review_card WHERE skill = ?1")?;
@@ -623,6 +634,15 @@ pub fn item_reviewed(conn: &Connection, item_id: i64) -> Result<bool> {
         "SELECT EXISTS (SELECT 1 FROM review_log l JOIN review_card c ON c.id = l.card_id
                         WHERE c.item_id = ?1)",
         [item_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Số lượt trả lời ghi trong một buổi học.
+pub fn session_answer_count(conn: &Connection, session_id: i64) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM review_log WHERE session_id = ?1",
+        [session_id],
         |r| r.get(0),
     )?)
 }
@@ -802,6 +822,16 @@ pub fn last_answer_before(
             |r| db::ts_col(r, 0),
         )
         .optional()?)
+}
+
+/// Số lượt trả lời của mọi thẻ thuộc một mục trước thời điểm `before`.
+pub fn answers_before_count(conn: &Connection, item_id: i64, before: DateTime<Utc>) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM review_log l JOIN review_card c ON c.id = l.card_id
+         WHERE c.item_id = ?1 AND l.answered_at < ?2",
+        params![item_id, db::ts(before)],
+        |r| r.get(0),
+    )?)
 }
 
 /// Mức (đã sửa) của tối đa `n` lượt gần nhất của mọi thẻ thuộc một mục, mới trước.

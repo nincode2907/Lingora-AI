@@ -1,6 +1,7 @@
 //! Thời gian học theo ngày (Mốc 5): cộng `response_ms` của mọi lượt trả lời (thẻ ôn, câu dò, câu bài
-//! đọc, câu bài dò đầu vào), mỗi câu tính tối đa 60 giây như tổng kết buổi 5 phút. Ngày theo giờ địa
-//! phương. Thời gian từng ngày và tổng tích luỹ dùng chung một nguồn ([`ms_by_day`]).
+//! dò đầu vào, câu bài đọc), mỗi câu tính tối đa 60 giây như tổng kết buổi 5 phút; câu bài đọc tính
+//! thời gian riêng của câu ([`reading::question_times`]). Ngày theo giờ địa phương. Thời gian từng
+//! ngày và tổng tích luỹ dùng chung một nguồn ([`ms_by_day`]).
 
 use std::collections::BTreeMap;
 
@@ -12,10 +13,6 @@ use crate::assessment::{placement, reading};
 use crate::memory::{self, MAX_COUNTED_MS};
 use crate::planner::{self, probe};
 
-fn counted(ms: i64) -> i64 {
-    ms.clamp(0, MAX_COUNTED_MS)
-}
-
 /// Mili giây học (đã giới hạn mỗi câu) theo ngày địa phương, của mọi lượt trả lời có
 /// `start <= lúc trả lời < end`. Ngày không học thì không có trong bảng.
 fn ms_by_day(
@@ -26,13 +23,13 @@ fn ms_by_day(
     let mut ms: BTreeMap<NaiveDate, i64> = BTreeMap::new();
     let mut add = |at: DateTime<Utc>, v: i64| {
         if at >= start && at < end {
-            *ms.entry(planner::local_day(at)).or_default() += counted(v);
+            *ms.entry(planner::local_day(at)).or_default() += v.clamp(0, MAX_COUNTED_MS);
         }
     };
     for a in memory::answers_between(conn, start, end)? {
         add(a.answered_at, a.response_ms);
     }
-    for (at, v) in reading::answer_times(conn, start, end)? {
+    for (at, v) in reading::question_times(conn, start, end)? {
         add(at, v);
     }
     for (at, v, _) in probe::answer_times(conn, start)? {

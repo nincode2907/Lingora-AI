@@ -86,9 +86,12 @@ pub struct DailyQuota {
     pub words: i64,
     pub grammar: i64,
     pub kanji: i64,
-    /// Mục «học thêm» của ngày (đã cộng vào `words`; tạm bỏ từ vựng thì vào `grammar`, rồi `kanji`).
+    /// Mục «học thêm» của ngày (đã cộng vào loại đã nhận suất, xem `extra_by_kind`).
     #[serde(default)]
     pub extra: i64,
+    /// «Học thêm» theo loại [từ, mẫu, chữ Hán]: số mục thật sự chọn được của từng loại.
+    #[serde(default)]
+    pub extra_by_kind: [i64; 3],
     pub note: Option<String>,
 }
 
@@ -103,23 +106,11 @@ impl DailyQuota {
         (self.new_items() - self.extra).max(0)
     }
 
-    /// Suất từ, mẫu, chữ Hán mỗi ngày theo kế hoạch: bỏ «học thêm» khỏi đúng loại đã nhận nó (như
-    /// [`daily_quota`] cộng: từ nếu có suất từ, rồi mẫu, rồi chữ Hán, không loại nào thì từ).
+    /// Suất từ, mẫu, chữ Hán mỗi ngày theo kế hoạch: bỏ «học thêm» khỏi đúng loại đã nhận nó.
     pub fn planned_by_kind(&self) -> [i64; 3] {
         let mut k = [self.words, self.grammar, self.kanji];
-        if self.extra > 0 {
-            let to_words =
-                !self.has_goal || self.words > self.extra || (self.grammar == 0 && self.kanji == 0);
-            let i = if to_words {
-                0
-            } else if self.grammar > self.extra {
-                1
-            } else if self.kanji > self.extra {
-                2
-            } else {
-                0
-            };
-            k[i] = (k[i] - self.extra).max(0);
+        for (v, e) in k.iter_mut().zip(self.extra_by_kind) {
+            *v = (*v - e).max(0);
         }
         k
     }
@@ -138,6 +129,7 @@ fn legacy_quota(ms_per_card: i64) -> DailyQuota {
         grammar: 0,
         kanji: NEW_KANJI_PER_DAY,
         extra: 0,
+        extra_by_kind: [0; 3],
         note: None,
     }
 }
@@ -251,23 +243,30 @@ fn compute_quota(
         grammar,
         kanji,
         extra: 0,
+        extra_by_kind: [0; 3],
         note,
     })
 }
 
 /// Số «học thêm» của ngày.
 pub fn extra_on(conn: &Connection, today: NaiveDate) -> Result<i64> {
+    Ok(extra_by_kind(conn, today)?.iter().sum())
+}
+
+/// Số «học thêm» của ngày theo loại [từ, mẫu, chữ Hán].
+pub fn extra_by_kind(conn: &Connection, today: NaiveDate) -> Result<[i64; 3]> {
     Ok(conn.query_row(
-        "SELECT COALESCE(SUM(amount), 0) FROM plan_extra WHERE local_day = ?1",
+        "SELECT COALESCE(SUM(words), 0), COALESCE(SUM(grammar), 0), COALESCE(SUM(kanji), 0)
+         FROM plan_extra WHERE local_day = ?1",
         [day_key(today)],
-        |r| r.get(0),
+        |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?]),
     )?)
 }
 
 /// Số thẻ mới của ngày `today`. Có mục tiêu: tính một lần đầu ngày rồi giữ (tính lại khi mục tiêu
 /// đổi); không có: luật cũ. Cộng thêm các lần «học thêm» của ngày.
 pub fn daily_quota(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<DailyQuota> {
-    let extra = extra_on(conn, today)?;
+    let extra = extra_by_kind(conn, today)?;
     let mut q = match goal::current_goal(conn)? {
         None => {
             let recent = memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?;
@@ -299,28 +298,158 @@ pub fn daily_quota(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> R
             }
         }
     };
-    if extra > 0 {
-        q.extra = extra;
-        if q.words > 0 || !q.has_goal {
-            q.words += extra;
-        } else if q.grammar > 0 {
-            q.grammar += extra;
-        } else if q.kanji > 0 {
-            q.kanji += extra;
-        } else {
-            q.words += extra;
-        }
-    }
+    q.extra = extra.iter().sum();
+    q.extra_by_kind = extra;
+    q.words += extra[0];
+    q.grammar += extra[1];
+    q.kanji += extra[2];
     Ok(q)
 }
 
-/// «Học thêm»: thêm một lô [`EXTRA_BATCH`] mục mới cho hôm nay rồi chọn ngay. Trả id các mục vừa chọn.
-pub fn add_extra(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Vec<i64>> {
-    conn.execute(
-        "INSERT INTO plan_extra (local_day, amount, created_at) VALUES (?1, ?2, ?3)",
-        params![day_key(today), EXTRA_BATCH, db::ts(now)],
-    )?;
-    super::top_up_new_words(conn, now, today)
+/// Kết quả một lần bấm «Học thêm».
+pub const EXTRA_ADDED: &str = "added";
+/// Không còn mục mới nào hợp lệ (đã học hết, đã biết hết, hoặc loại còn lại đang tạm bỏ).
+pub const EXTRA_NONE: &str = "none";
+/// Có mục tiêu mà lộ trình chưa chốt (khảo sát và bài dò còn dở): chưa tự xếp bài mới.
+pub const EXTRA_SURVEY_PENDING: &str = "survey_pending";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Extra {
+    /// `added`, `none` hoặc `survey_pending`.
+    pub status: &'static str,
+    /// Id các mục vừa chọn thêm.
+    pub added: Vec<i64>,
+    /// Số mục chọn thêm theo loại [từ, mẫu, chữ Hán].
+    pub by_kind: [i64; 3],
+    pub message: String,
+}
+
+/// Số ứng viên còn chọn được của từng loại [từ, mẫu, chữ Hán] (cùng luật bộ xếp đang dùng).
+fn available_by_kind(conn: &Connection, g: Option<&Goal>) -> Result<[i64; 3]> {
+    Ok(match g {
+        Some(g) => {
+            let ctx = Context::load(conn, g)?;
+            let n = |k: &str| ctx.candidates(k).0.len() as i64;
+            [n(KIND_WORD), n(KIND_GRAMMAR), n(KIND_KANJI)]
+        }
+        None => {
+            let touched = profile::touched_items(conn)?;
+            let words = content::word_candidates(conn, content::LANG_JA, super::START_LEVEL, true)?
+                .iter()
+                .filter(|w| !touched.contains(&w.item_id))
+                .count() as i64;
+            [words, 0, 0]
+        }
+    })
+}
+
+/// Chia một lô «học thêm» `batch` mục cho các loại còn ứng viên: loại đang có suất mỗi ngày trước
+/// (từ, mẫu, chữ Hán), rồi tới loại khác còn ứng viên; mỗi loại không quá số ứng viên của nó.
+pub fn allocate_extra(batch: i64, planned: [i64; 3], available: [i64; 3]) -> [i64; 3] {
+    let mut out = [0; 3];
+    let mut left = batch.max(0);
+    let order = (0..3)
+        .filter(|&i| planned[i] > 0)
+        .chain((0..3).filter(|&i| planned[i] <= 0));
+    for i in order {
+        let take = left.min(available[i].max(0));
+        out[i] = take;
+        left -= take;
+    }
+    out
+}
+
+fn picked_by_kind(conn: &Connection, today: NaiveDate) -> Result<[i64; 3]> {
+    let mut out = [0; 3];
+    for (v, kind) in out.iter_mut().zip(DAILY_KINDS) {
+        *v = super::picked_kind_on(conn, today, kind)?;
+    }
+    Ok(out)
+}
+
+/// «Học thêm»: thêm tối đa [`EXTRA_BATCH`] mục mới cho hôm nay rồi chọn ngay, trong một giao dịch.
+/// Lô chia cho các loại còn ứng viên ([`allocate_extra`]); chỉ ghi vào `plan_extra` số mục thật sự
+/// chọn được, nên bấm nhiều lần khi đã hết mục không làm số thẻ mới của ngày phình ra. Lộ trình chưa
+/// chốt hoặc không còn mục nào: không ghi gì, trả trạng thái rõ ràng.
+pub fn add_extra(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Extra> {
+    let tx = conn.transaction()?;
+    let g = goal::current_goal(&tx)?;
+    if g.is_some() && !finalized(&tx)? {
+        return Ok(Extra {
+            status: EXTRA_SURVEY_PENDING,
+            added: Vec::new(),
+            by_kind: [0; 3],
+            message: "Lộ trình chưa chốt: làm xong khảo sát và bài dò trước khi học thêm."
+                .to_string(),
+        });
+    }
+    // Chỗ trống thường của hôm nay chọn trước, để lô «học thêm» chỉ tính phần vượt suất.
+    let mut added = super::top_up_in(&tx, now, today)?;
+    let quota = daily_quota(&tx, now, today)?;
+    let alloc = allocate_extra(
+        EXTRA_BATCH,
+        quota.planned_by_kind(),
+        available_by_kind(&tx, g.as_ref())?,
+    );
+    let total: i64 = alloc.iter().sum();
+    let mut used = [0; 3];
+    if total > 0 {
+        tx.execute(
+            "INSERT INTO plan_extra (local_day, amount, words, grammar, kanji, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                day_key(today),
+                total,
+                alloc[0],
+                alloc[1],
+                alloc[2],
+                db::ts(now)
+            ],
+        )?;
+        let row = tx.last_insert_rowid();
+        let before = picked_by_kind(&tx, today)?;
+        added.extend(super::top_up_in(&tx, now, today)?);
+        let after = picked_by_kind(&tx, today)?;
+        for i in 0..3 {
+            used[i] = (after[i] - before[i]).clamp(0, alloc[i]);
+        }
+        let n: i64 = used.iter().sum();
+        if n == 0 {
+            tx.execute("DELETE FROM plan_extra WHERE id = ?1", [row])?;
+        } else if used != alloc {
+            tx.execute(
+                "UPDATE plan_extra SET amount = ?2, words = ?3, grammar = ?4, kanji = ?5
+                 WHERE id = ?1",
+                params![row, n, used[0], used[1], used[2]],
+            )?;
+        }
+    }
+    tx.commit()?;
+    let n: i64 = used.iter().sum();
+    let (status, message) = if n > 0 {
+        let mut parts = Vec::new();
+        for (count, label) in used.iter().zip(["từ", "mẫu ngữ pháp", "chữ Hán"]) {
+            if *count > 0 {
+                parts.push(format!("{count} {label}"));
+            }
+        }
+        (
+            EXTRA_ADDED,
+            format!("Đã thêm {} mới cho hôm nay.", parts.join(", ")),
+        )
+    } else {
+        (
+            EXTRA_NONE,
+            "Chưa có mục mới phù hợp để học thêm: các mục trong phạm vi đã học hoặc đã biết, hoặc đang tạm bỏ."
+                .to_string(),
+        )
+    };
+    Ok(Extra {
+        status,
+        added,
+        by_kind: used,
+        message,
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -428,30 +557,38 @@ pub fn skill_notes(g: &Goal) -> Vec<String> {
 // ---------------------------------------------------------------------------------------------
 // Nhịp học và ngày dự kiến
 
-/// Số mục mới mỗi ngày (theo `plan_pick`), trong khoảng [from, to].
-pub fn introduced_by_day(
-    conn: &Connection,
-    from: NaiveDate,
-    to: NaiveDate,
-) -> Result<BTreeMap<NaiveDate, i64>> {
+/// Mục từng được chọn làm bài mới (các loại [`INTRO_KINDS`]).
+fn introduced_items(conn: &Connection) -> Result<HashSet<i64>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT local_day, COUNT(DISTINCT item_id) FROM plan_pick
-         WHERE local_day >= ?1 AND local_day <= ?2 AND kind IN ({})
-         GROUP BY local_day",
+        "SELECT DISTINCT item_id FROM plan_pick WHERE kind IN ({})",
         INTRO_KINDS
             .iter()
             .map(|k| format!("'{k}'"))
             .collect::<Vec<_>>()
             .join(", ")
     ))?;
-    let rows = stmt.query_map(params![day_key(from), day_key(to)], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-    })?;
-    let mut out = BTreeMap::new();
+    let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+    let mut out = HashSet::new();
     for row in rows {
-        let (d, n) = row?;
-        if let Ok(d) = NaiveDate::parse_from_str(&d, "%Y-%m-%d") {
-            out.insert(d, n);
+        out.insert(row?);
+    }
+    Ok(out)
+}
+
+/// Số mục mới thật sự học mỗi ngày trong khoảng [from, to]: mục được chọn làm bài mới, tính vào ngày
+/// của lượt trả lời đầu tiên. Mục mới chỉ được xếp (mở Hôm nay rồi thoát) mà chưa trả lời thì không
+/// tính.
+pub fn introduced_by_day(
+    conn: &Connection,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<BTreeMap<NaiveDate, i64>> {
+    let intro = introduced_items(conn)?;
+    let mut out = BTreeMap::new();
+    for (id, at) in memory::first_answer_by_item(conn)? {
+        let d = local_day(at);
+        if d >= from && d <= to && intro.contains(&id) {
+            *out.entry(d).or_insert(0) += 1;
         }
     }
     Ok(out)
@@ -524,11 +661,6 @@ fn today_rooms(conn: &Connection, quota: &DailyQuota, today: NaiveDate) -> Resul
     Ok(out)
 }
 
-/// Số mục mới hôm nay còn chọn được (tổng các loại).
-fn today_room(conn: &Connection, quota: &DailyQuota, today: NaiveDate) -> Result<i64> {
-    Ok(today_rooms(conn, quota, today)?.iter().sum())
-}
-
 fn eta(
     conn: &Connection,
     g: &Goal,
@@ -541,7 +673,30 @@ fn eta(
     let rg = ctx.remaining(KIND_GRAMMAR);
     let rk = ctx.remaining(KIND_KANJI);
     let remaining = (rw + rg + rk) as i64;
-    let after_today = (remaining - today_room(conn, quota, today)?).max(0);
+    // Bộ xếp giao theo suất từng loại, nên mỗi loại học hết theo nhịp riêng: nhịp chung chia theo tỉ
+    // lệ suất kế hoạch của loại. Loại còn mục mà không có suất thì không bao giờ học hết.
+    let rooms = today_rooms(conn, quota, today)?;
+    let planned = quota.planned_by_kind();
+    let planned_sum: i64 = planned.iter().sum();
+    let kind_names = ["từ", "mẫu", "chữ Hán"];
+    let mut days_needed = 0i64;
+    let mut no_quota = Vec::new();
+    for (i, left) in [rw, rg, rk].into_iter().enumerate() {
+        let after = (left as i64 - rooms[i]).max(0);
+        if after == 0 {
+            continue;
+        }
+        let rate = if planned_sum > 0 {
+            pace.per_day * planned[i] as f64 / planned_sum as f64
+        } else {
+            0.0
+        };
+        if rate <= 0.0 {
+            no_quota.push(format!("{left} {}", kind_names[i]));
+        } else {
+            days_needed = days_needed.max((after as f64 / rate).ceil() as i64);
+        }
+    }
     let (intro_done, date, note) = if remaining == 0 {
         (
             Some(today),
@@ -555,9 +710,17 @@ fn eta(
             None,
             "Chưa ước được: 7 ngày qua chưa học mục mới nào.".to_string(),
         )
+    } else if !no_quota.is_empty() {
+        (
+            None,
+            None,
+            format!(
+                "Chưa ước được: còn {} chưa học trong phạm vi nhưng số phút mỗi ngày chưa đủ chỗ cho loại này (suất mỗi ngày bằng 0). Tăng số phút mỗi ngày hoặc tạm bỏ kỹ năng đó.",
+                no_quota.join(", ")
+            ),
+        )
     } else {
-        let days = (after_today as f64 / pace.per_day).ceil() as i64;
-        let done = today + Duration::days(days);
+        let done = today + Duration::days(days_needed);
         let basis = if pace.basis == "observed" {
             format!(
                 "nhịp thật 7 ngày gần nhất ({:.1} mục mới mỗi ngày)",
@@ -731,7 +894,8 @@ fn build_stages(order: &[i64], ctx: &Context, pace: &Pace, today: NaiveDate) -> 
     stages
 }
 
-/// Một chặng như màn hình cần: tên, ngày, tiến độ (số mục của chặng đã bắt đầu học hoặc đã biết).
+/// Một chặng như màn hình cần: tên, ngày, tiến độ (số mục của chặng đã học thật — có lượt trả lời —
+/// hoặc đã xác nhận biết, đã thuộc, đã bỏ; mục chỉ mới được xếp thì chưa tính).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StageView {
     pub index: usize,
@@ -760,8 +924,19 @@ pub struct Milestone {
     pub kanji: usize,
 }
 
+/// Mục coi là «đã làm» trong chặng: có lượt trả lời, hoặc trạng thái «đã biết», «đã thuộc», «bỏ».
+fn resolved_items(conn: &Connection) -> Result<HashSet<i64>> {
+    let mut out: HashSet<i64> = memory::first_answer_by_item(conn)?.into_keys().collect();
+    for (id, st) in goal::all_states(conn)? {
+        if st != profile::ItemState::Learning {
+            out.insert(id);
+        }
+    }
+    Ok(out)
+}
+
 fn stage_views(conn: &Connection, stages: &[StagePlan]) -> Result<(Vec<StageView>, Vec<Vec<i64>>)> {
-    let touched = profile::touched_items(conn)?;
+    let touched = resolved_items(conn)?;
     let kinds = content::item_kinds(conn)?;
     let mut views = Vec::new();
     let mut rest = Vec::new();
@@ -1181,7 +1356,7 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
             &format!("stage:{}:{}:{}", snap.goal_id, v.index, v.name),
             &format!("Xong chặng «{}»", v.name),
             &format!(
-                "Đã bắt đầu học hoặc đã biết mọi mục của chặng: {} từ, {} mẫu ngữ pháp, {} chữ Hán.",
+                "Đã học hoặc đã biết mọi mục của chặng: {} từ, {} mẫu ngữ pháp, {} chữ Hán.",
                 v.words_total, v.grammar_total, v.kanji_total
             ),
             now,

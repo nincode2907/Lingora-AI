@@ -8,7 +8,7 @@
    */
   import { onMount } from 'svelte';
   import { api } from '../api.js';
-  import { MODE_CHANGE, startState } from '../onboarding.js';
+  import { MODE_CHANGE, examMin, localToday, startState } from '../onboarding.js';
 
   const KINDS = [
     { code: 'jlpt', label: 'Thi JLPT' },
@@ -210,7 +210,7 @@
       </label>
       <label>
         Ngày thi (nếu có)
-        <input type="date" bind:value={examDate} />
+        <input type="date" min={examMin(meta?.goal?.exam_date, localToday())} bind:value={examDate} />
       </label>
     {/if}
 

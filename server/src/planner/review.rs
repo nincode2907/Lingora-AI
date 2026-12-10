@@ -56,7 +56,7 @@ fn build_input(
     let stats = motivation::progress::week_stats(conn, week)?;
     let quota = roadmap::daily_quota(conn, now, today)?;
     let (more, done) = motivation::quick_outcomes_between(conn, week, week + Duration::days(6))?;
-    let hidden = super::excluded_items(conn)?;
+    let hidden = super::undeliverable_items(conn)?;
     let backlog = memory::due_cards(conn, now)?
         .iter()
         .filter(|c| !hidden.contains(&c.item_id))
@@ -76,6 +76,7 @@ fn build_input(
     let eta = roadmap::roadmap_eta(conn, now, today)?;
     Ok(schema::PlanReviewInput {
         week_start: day_key(week),
+        goal_id: Some(g.id),
         goal: g.label(),
         minutes_per_day: g.minutes_per_day,
         skipped_skills: g
@@ -97,20 +98,34 @@ fn build_input(
 }
 
 /// Ghi đề xuất đã kiểm (gọi từ `ai` khi việc xong). Tuần đã có đề xuất thì giữ bản cũ.
+///
+/// Đề xuất gắn với mục tiêu và số phút lúc xếp việc (số liệu AI đã đọc), không phải mục tiêu lúc AI
+/// trả lời: sếp đổi mục tiêu trong lúc việc chờ thì đề xuất đã cũ ngay từ đầu. Việc xếp từ bản cũ
+/// (chưa ghi `goal_id`) thì lấy mục tiêu hiện hành.
 pub fn record_proposal(
     conn: &Connection,
-    week_start: &str,
+    input: &schema::PlanReviewInput,
     p: &schema::PlanReviewProposal,
     now: &str,
 ) -> Result<()> {
-    let Some(g) = goal::current_goal(conn)? else {
-        return Ok(());
+    let goal_id = match input.goal_id {
+        Some(id) if goal::goal(conn, id)?.is_some() => id,
+        _ => match goal::current_goal(conn)? {
+            Some(g) => g.id,
+            None => return Ok(()),
+        },
     };
     conn.execute(
-        "INSERT INTO plan_review (week_start, goal_id, proposal, status, created_at)
-         VALUES (?1, ?2, ?3, 'pending', ?4)
+        "INSERT INTO plan_review (week_start, goal_id, base_minutes, proposal, status, created_at)
+         VALUES (?1, ?2, ?3, ?4, 'pending', ?5)
          ON CONFLICT (week_start) DO NOTHING",
-        params![week_start, g.id, serde_json::to_string(p)?, now],
+        params![
+            input.week_start,
+            goal_id,
+            input.minutes_per_day,
+            serde_json::to_string(p)?,
+            now
+        ],
     )?;
     Ok(())
 }
@@ -172,10 +187,19 @@ pub enum DecideError {
     NotFound,
     AlreadyDecided,
     NoGoal,
+    /// Mục tiêu (hoặc số phút) đã đổi sau khi xếp việc rà: đề xuất đã được đánh dấu «cũ», không áp
+    /// dụng. Người gọi vẫn commit để giữ trạng thái đó.
+    Outdated,
 }
 
+/// Trạng thái đề xuất đã cũ vì mục tiêu đổi sau lúc rà.
+pub const STATUS_OUTDATED: &str = "outdated";
+
 /// Sếp duyệt (`approve`) hoặc từ chối một đề xuất. Duyệt mà số phút khác hiện tại thì thêm phiên bản
-/// mục tiêu và lưu bản lộ trình mới kèm lý do. Chạy trong giao dịch của người gọi.
+/// mục tiêu và lưu bản lộ trình mới kèm lý do. Mục tiêu hiện hành không còn là mục tiêu lúc rà (khác
+/// phiên bản, hoặc số phút khác số phút AI đã đọc) thì không áp dụng: đánh dấu đề xuất «cũ» và trả
+/// [`DecideError::Outdated`], để thay đổi sếp tự làm sau đó không bị ghi đè. Chạy trong giao dịch
+/// của người gọi.
 pub fn decide(
     conn: &Connection,
     id: i64,
@@ -183,18 +207,32 @@ pub fn decide(
     now: DateTime<Utc>,
     today: NaiveDate,
 ) -> Result<std::result::Result<Option<i64>, DecideError>> {
-    let row: Option<(String, String, String)> = conn
+    let row: Option<(String, String, String, i64, i64)> = conn
         .query_row(
-            "SELECT status, proposal, week_start FROM plan_review WHERE id = ?1",
+            "SELECT status, proposal, week_start, goal_id, base_minutes FROM plan_review
+             WHERE id = ?1",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?;
-    let Some((status, p, week)) = row else {
+    let Some((status, p, week, goal_id, base_minutes)) = row else {
         return Ok(Err(DecideError::NotFound));
     };
     if status != "pending" {
         return Ok(Err(DecideError::AlreadyDecided));
+    }
+    let current = goal::current_goal(conn)?;
+    if approve {
+        let stale = current
+            .as_ref()
+            .is_some_and(|g| g.id != goal_id || g.minutes_per_day != base_minutes);
+        if stale {
+            conn.execute(
+                "UPDATE plan_review SET status = ?2, decided_at = ?3 WHERE id = ?1",
+                params![id, STATUS_OUTDATED, db::ts(now)],
+            )?;
+            return Ok(Err(DecideError::Outdated));
+        }
     }
     conn.execute(
         "UPDATE plan_review SET status = ?2, decided_at = ?3 WHERE id = ?1",
@@ -208,7 +246,7 @@ pub fn decide(
         return Ok(Ok(None));
     }
     let p: schema::PlanReviewProposal = serde_json::from_str(&p)?;
-    let Some(g) = goal::current_goal(conn)? else {
+    let Some(g) = current else {
         return Ok(Err(DecideError::NoGoal));
     };
     if g.minutes_per_day == p.minutes_per_day {

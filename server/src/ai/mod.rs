@@ -759,6 +759,20 @@ pub fn job_by_key(conn: &Connection, kind: &str, key: &str) -> Result<Option<Job
         .optional()?)
 }
 
+/// Đầu vào đã lưu (JSON) của một việc theo (loại, khoá) với phiên bản khuôn hiện hành.
+pub fn job_input(conn: &Connection, kind: &str, key: &str) -> Result<Option<String>> {
+    let Some(version) = schema::version_of(kind) else {
+        return Ok(None);
+    };
+    Ok(conn
+        .query_row(
+            "SELECT input FROM ai_job WHERE kind = ?1 AND schema_version = ?2 AND input_key = ?3",
+            params![kind, version, key],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 /// Việc rút từ của các đoạn một tài liệu, theo thứ tự đoạn.
 pub fn document_jobs(conn: &Connection, document_id: i64) -> Result<Vec<JobBrief>> {
     let mut out = Vec::new();
@@ -1269,7 +1283,7 @@ fn apply_result(
                 Err(e) => return Ok(Err(e)),
             };
             // Chỉ lưu đề xuất (chờ sếp duyệt); không đổi mục tiêu hay lộ trình.
-            crate::planner::review::record_proposal(conn, &input.week_start, &checked, now)?;
+            crate::planner::review::record_proposal(conn, &input, &checked, now)?;
             Ok(Ok(serde_json::to_value(&checked)?))
         }
         KIND_PROGRESS_EVIDENCE => {

@@ -15,8 +15,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::Connection;
 
 use super::{
-    excluded_items, picked_on, probe, recheck_cards, record_pick, record_pick_scored, roadmap,
-    score, spread_by, unlock_recall_cards, PICK_DAILY, PICK_QUICK, START_LEVEL, WORD_SKILLS,
+    picked_on, probe, recheck_cards, record_pick, record_pick_scored, roadmap, score, spread_by,
+    undeliverable_items, unlock_recall_cards, PICK_DAILY, PICK_QUICK, START_LEVEL, WORD_SKILLS,
 };
 use crate::content::{self, lesson, LANG_JA};
 use crate::memory::{self, CardRow, MAX_COUNTED_MS};
@@ -74,7 +74,7 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     let recent = memory::recent_response_ms(conn, RESPONSE_SAMPLE)?;
     let ms_per_card = seconds_per_card_ms(&recent);
     let target = target_size(&recent);
-    let hidden = excluded_items(conn)?;
+    let hidden = undeliverable_items(conn)?;
     // Cả gói có tối đa một mục mới (mục chưa có thẻ nào từng được ôn), kể cả khi thẻ mới đã đến hạn sẵn
     // (ví dụ vừa thêm bài vào lịch). Thẻ mới của mục khác để dành cho lượt ôn thường.
     let mut new_item = None;

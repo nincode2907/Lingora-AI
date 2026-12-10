@@ -143,7 +143,7 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
         last_session,
     } = two_weeks();
     let today = day_of(LAST);
-    // Một bài đọc ngày READING_DAY, 2 câu, mỗi câu 12 giây.
+    // Một bài đọc ngày READING_DAY, 2 câu, làm trong 24 giây.
     let reading_secs = read_one_passage(&conn, READING_DAY);
 
     // Số phút từng ngày và tích luỹ (mỗi lượt 6 giây; bài đọc cộng vào ngày của nó).
@@ -215,6 +215,19 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
             .clone()
     };
     assert_eq!(level(REST_DAY), rhythm::LEVEL_NONE);
+    // Lịch phân biệt ngày nghỉ được tha với ngày trước khi bắt đầu (không gọi mọi ngày trống là «nghỉ»).
+    let role = |d: NaiveDate| {
+        r.calendar
+            .iter()
+            .find(|c| c.day == d)
+            .unwrap()
+            .streak
+            .clone()
+    };
+    assert_eq!(role(day_of(REST_DAY)), rhythm::STREAK_REST);
+    assert_eq!(role(day_of(RHYTHM_DAY)), rhythm::STREAK_REST);
+    assert_eq!(role(day_of(0)), rhythm::STREAK_COUNTED);
+    assert_eq!(role(day_of(0) - Duration::days(1)), rhythm::STREAK_BEFORE);
     assert_eq!(level(RHYTHM_DAY), rhythm::LEVEL_RHYTHM);
     for d in (0..LAST).filter(|d| ![REST_DAY, RHYTHM_DAY].contains(d)) {
         assert!(
@@ -276,7 +289,7 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     // bắt buộc, còn chờ học.
     let after = last_answer + Duration::minutes(1);
     let added = planner::roadmap::add_extra(&mut conn, after, day_of(d)).unwrap();
-    assert!(!added.is_empty(), "còn từ N5 để học thêm");
+    assert!(!added.added.is_empty(), "còn từ N5 để học thêm");
     let t = planner::today::today(&mut conn, after, day_of(d)).unwrap();
     assert!(t.levels.goal, "{:?}", t.levels);
     assert_eq!(t.fill_percent, 100);
@@ -334,7 +347,7 @@ fn learn_more_label_waits_for_answers_and_due_cards_stay_required() {
 
     t += Duration::seconds(30);
     let added = planner::roadmap::add_extra(&mut conn, t, day).unwrap();
-    assert!(!added.is_empty(), "còn từ N5 để học thêm");
+    assert!(!added.added.is_empty(), "còn từ N5 để học thêm");
     let v = planner::today::today(&mut conn, t, day).unwrap();
     assert!(v.levels.goal && v.quota.extra > 0);
     assert!(
@@ -382,16 +395,25 @@ fn learn_more_label_waits_for_answers_and_due_cards_stay_required() {
     assert!(v.extra, "{:?}", rhythm::mark_of(&conn, day).unwrap());
 }
 
-/// Ghi một bài đọc 2 câu làm lúc 15:00 ngày `d`, mỗi câu 12 giây. Trả số giây đã tính.
+/// Ghi một bài đọc 2 câu nộp lúc 15:00 ngày `d`, mở bài 24 giây trước đó. Như giao diện, thời gian
+/// từng câu tính từ lúc mở bài (câu 1 trả lời ở giây 12, câu 2 ở giây 24). Trả số giây đã tính: 24
+/// (12 + 12 giây riêng của từng câu), không phải 36 (cộng thẳng các mốc cộng dồn).
 fn read_one_passage(conn: &Connection, d: i64) -> i64 {
+    read_passage_at(conn, d, "test:reading-time", 24, &[12_000, 24_000]);
+    24
+}
+
+/// Ghi một bài đọc nộp lúc 15:00 ngày `d`, mở bài `open_secs` giây trước đó; `per_question` là
+/// thời gian giao diện gửi cho từng câu (cộng dồn từ lúc mở bài).
+fn read_passage_at(conn: &Connection, d: i64, key: &str, open_secs: i64, per_question: &[i64]) {
     conn.execute(
         "INSERT INTO reading_passage (lang, source, title, body, input_key, schema_version, created_at)
-         VALUES ('ja', 'learned', 'Thử', 'ねこ', 'test:reading-time', 1, ?1)",
-        [db::ts(noon(d))],
+         VALUES ('ja', 'learned', 'Thử', 'ねこ', ?2, 1, ?1)",
+        rusqlite::params![db::ts(noon(d)), key],
     )
     .unwrap();
     let pid = conn.last_insert_rowid();
-    for pos in 0..2 {
+    for pos in 0..per_question.len() {
         let q = json!({"type": "choice", "stem": "ねこ?", "hint_vi": "", "correct": "mèo",
                        "distractors": ["chó", "cá", "chim"]});
         conn.execute(
@@ -403,18 +425,150 @@ fn read_one_passage(conn: &Connection, d: i64) -> i64 {
     let qs = reading_content::questions(conn, pid).unwrap();
     let ans: Vec<reading::Answer> = qs
         .iter()
-        .map(|q| reading::Answer {
+        .zip(per_question)
+        .map(|(q, ms)| reading::Answer {
             question_id: q.id,
             choice: q.choice.correct.clone(),
-            response_ms: 12_000,
+            response_ms: *ms,
         })
         .collect();
     let at = noon(d) + Duration::hours(3);
-    reading::submit(conn, pid, &ans, at - Duration::seconds(24), at, day_of(d))
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    24
+    reading::submit(
+        conn,
+        pid,
+        &ans,
+        at - Duration::seconds(open_secs),
+        at,
+        day_of(d),
+    )
+    .unwrap()
+    .unwrap()
+    .unwrap();
+}
+
+/// Thời gian bài đọc tính theo thời gian riêng từng câu (giao diện gửi mốc cộng dồn từ lúc mở bài,
+/// thời gian riêng là khoảng từ câu chọn trước đó), mỗi câu tối đa 60 giây; thời gian chờ sau câu cuối
+/// tới lúc nộp không tính (51#5). Số phút từng ngày, tổng tích luỹ, lịch và ba thẻ dùng cùng nguồn.
+#[test]
+fn reading_time_counts_each_question_on_its_own_capped_at_60_seconds() {
+    let conn = db::open_in_memory().unwrap();
+    // Bài 3 câu làm trong 90 giây: giao diện gửi 30, 60, 90 giây (mỗi câu riêng 30 giây).
+    read_passage_at(&conn, 0, "test:r1", 90, &[30_000, 60_000, 90_000]);
+    // Bài 2 câu, mỗi câu nghĩ 10 phút: mỗi câu tính tối đa 60 giây.
+    read_passage_at(&conn, 1, "test:r2", 1200, &[600_000, 1_200_000]);
+    // Trả lời cả ba câu trong 30 giây rồi để bài mở thêm vài phút mới nộp: chỉ tính 30 giây.
+    read_passage_at(&conn, 2, "test:r3", 200, &[10_000, 20_000, 30_000]);
+    // Chọn lại đáp án câu 1 sau câu 2: theo thứ tự thời gian (20 giây, rồi thêm 30 giây).
+    read_passage_at(&conn, 3, "test:r4", 50, &[50_000, 20_000]);
+    let secs = time::seconds_by_day(&conn, day_of(0), day_of(3)).unwrap();
+    assert_eq!(secs[&day_of(0)], 90);
+    assert_eq!(secs[&day_of(1)], 120);
+    assert_eq!(secs[&day_of(2)], 30);
+    assert_eq!(secs[&day_of(3)], 50);
+    assert_eq!(time::total_seconds(&conn, day_of(3)).unwrap(), 290);
+    let cal = rhythm::calendar(&conn, day_of(0), day_of(3)).unwrap();
+    assert_eq!(cal[0].minutes, 2);
+    assert_eq!(cal[1].minutes, 2);
+    assert_eq!(cal[2].minutes, 1);
+    let p = progress::progress(&conn, noon(3) + Duration::hours(4), day_of(3)).unwrap();
+    assert_eq!(p.total_minutes, time::minutes_of(290));
+    let week = p.tabs.iter().find(|t| t.key == "7d").expect("thẻ 7 ngày");
+    assert_eq!(week.minutes, time::minutes_of(290));
+}
+
+/// 48#5: kho trước Mốc 5 (chưa có bảng mức ngày) nâng cấp xong, các ngày đã học vẫn được tô đúng
+/// mức suy ra được từ nhật ký: ôn xong thẻ đến hạn → «có học», buổi 5 phút xong → «giữ nhịp».
+#[test]
+fn upgrading_a_pre_milestone_5_database_backfills_day_levels_from_old_logs() {
+    let mut conn = db::open_in_memory_unmigrated().unwrap();
+    db::migrate_to(&mut conn, 8).unwrap();
+    let ids = kana_words(&conn, 5, 5, 100);
+    let ans =
+        |conn: &mut Connection, item: i64, grade: Grade, at: DateTime<Utc>, s: Option<i64>| {
+            let card = memory::ensure_card(conn, item, memory::Skill::Meaning, at).unwrap();
+            let a = Answer {
+                grade,
+                shown_at: at - Duration::milliseconds(MS),
+                response_ms: MS,
+                exercise_type: "flip".into(),
+                session_id: s,
+            };
+            memory::answer(conn, card, &a, at).unwrap().unwrap();
+        };
+    // Ngày 0: học ba từ (thẻ «Quên» hẹn lại sau vài phút, lúc lượt cuối chưa đến hạn).
+    ans(&mut conn, ids[0], Grade::Easy, noon(0), None);
+    ans(
+        &mut conn,
+        ids[1],
+        Grade::Easy,
+        noon(0) + Duration::seconds(10),
+        None,
+    );
+    ans(
+        &mut conn,
+        ids[3],
+        Grade::Again,
+        noon(0) + Duration::seconds(20),
+        None,
+    );
+    // Ngày 2: một buổi 5 phút xong một câu, thẻ ngày 0 vẫn đến hạn chưa ôn: chỉ «giữ nhịp».
+    conn.execute(
+        "INSERT INTO study_session (kind, started_at, local_day, target_cards, plan, finished_at, outcome)
+         VALUES ('quick', ?1, ?2, 8, '[]', ?3, 'done')",
+        rusqlite::params![
+            db::ts(noon(2)),
+            day_of(2).to_string(),
+            db::ts(noon(2) + Duration::minutes(5))
+        ],
+    )
+    .unwrap();
+    let sid = conn.last_insert_rowid();
+    ans(
+        &mut conn,
+        ids[2],
+        Grade::Again,
+        noon(2) + Duration::minutes(1),
+        Some(sid),
+    );
+    // Nâng cấp lên bản hiện tại.
+    db::migrate(&mut conn).unwrap();
+    let cal = rhythm::calendar(&conn, day_of(0), day_of(3)).unwrap();
+    let level = |d: i64| cal[d as usize].level.clone();
+    assert_eq!(level(0), rhythm::LEVEL_STUDIED);
+    assert_eq!(level(1), rhythm::LEVEL_NONE);
+    assert_eq!(level(2), rhythm::LEVEL_RHYTHM);
+    assert!(cal[0].counted && !cal[2].counted);
+    assert_eq!(cal[1].streak, rhythm::STREAK_REST);
+    assert!(cal[0].minutes > 0 && cal[2].minutes > 0);
+}
+
+/// Buổi 5 phút bắt đầu trước nửa đêm, kết thúc sau nửa đêm: mức «giữ nhịp» ghi cho ngày bắt đầu.
+#[test]
+fn a_quick_session_crossing_midnight_keeps_rhythm_on_its_start_day() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 40, 100);
+    let midnight = planner::day_start_utc(day_of(1));
+    let start = midnight - Duration::minutes(3);
+    let day0 = planner::local_day(start);
+    let pack = quick::build_pack(&mut conn, start, day0).unwrap();
+    let plan: Vec<i64> = pack.cards.iter().map(|c| c.id).collect();
+    let sid = motivation::start_session(&conn, pack.target, &plan, start, day0).unwrap();
+    let c = &pack.cards[0];
+    answer(
+        &mut conn,
+        c.id,
+        c.item_id,
+        midnight - Duration::minutes(1),
+        Some(sid),
+    );
+    let end = midnight + Duration::minutes(2);
+    let day1 = planner::local_day(end);
+    assert_ne!(day0, day1);
+    motivation::finish_session(&conn, sid, motivation::Outcome::Done, end).unwrap();
+    motivation::after_activity(&conn, end, day1).unwrap();
+    assert!(rhythm::mark_of(&conn, day0).unwrap().rhythm);
+    assert!(motivation::quick_finished_on(&conn, day0).unwrap());
+    assert!(!rhythm::mark_of(&conn, day1).unwrap().rhythm);
 }
 
 #[test]
@@ -464,6 +618,68 @@ async fn evidence_uses_only_items_new_last_week_and_bad_ai_output_stores_nothing
     let pending = evidence::latest(&conn, today).unwrap();
     assert_eq!(pending.status, "pending");
     assert!(pending.passage.is_none());
+    // Danh sách là danh sách đã gửi AI; mỗi mục kèm số liệu trước–sau từ nhật ký, chỉ gọi «vững» khi
+    // đúng tiêu chí vững.
+    let sent: Vec<String> = input.items.iter().map(|i| i.text.clone()).collect();
+    assert_eq!(pending.items, sent);
+    let solid = goal::solid_items(&conn).unwrap();
+    for e in &pending.item_evidence {
+        assert_eq!(e.answers_before, 0, "mục mới của tuần: đầu tuần chưa học");
+        assert!(e.answers_now > 0 && e.correct_now > 0);
+        assert_eq!(e.solid, solid.contains(&e.item_id));
+        assert_eq!(e.status == "vững", e.solid);
+        assert!(e
+            .first_day
+            .is_some_and(|d| d >= day_of(6) && d < day_of(LAST)));
+    }
+    assert_eq!(
+        pending.solid_count,
+        pending.item_evidence.iter().filter(|e| e.solid).count()
+    );
+    // Đoạn văn đã lưu dùng danh sách của chính nó (không tính lại khi mở màn hình).
+    let key = evidence::evidence_key(day_of(6));
+    let kept: Vec<i64> = input.items.iter().take(3).map(|i| i.id).collect();
+    reading_content::insert_passage(
+        &conn,
+        &reading_content::NewPassage {
+            source: reading_content::SOURCE_LEARNED,
+            document_id: None,
+            title: "Tuần qua",
+            body: "ねこ",
+            translation_vi: None,
+            item_ids: &kept,
+            input_key: &key,
+            questions: &[],
+        },
+        &db::ts(end()),
+    )
+    .unwrap();
+    let ready = evidence::latest(&conn, today).unwrap();
+    assert_eq!(ready.status, "ready");
+    assert_eq!(
+        ready
+            .item_evidence
+            .iter()
+            .map(|e| e.item_id)
+            .collect::<Vec<_>>(),
+        kept
+    );
+    assert!(ready
+        .note
+        .contains(&format!("{}/{}", ready.solid_count, kept.len())));
+    let conn = {
+        // Bỏ đoạn văn thử để phần kiểm AI sai khuôn bên dưới bắt đầu từ trạng thái «chờ».
+        let mut conn = conn;
+        let tx = conn.transaction().unwrap();
+        tx.execute_batch(
+            "DROP TRIGGER IF EXISTS reading_passage_no_delete;
+             DELETE FROM reading_question;
+             DELETE FROM reading_passage;",
+        )
+        .unwrap();
+        tx.commit().unwrap();
+        conn
+    };
     assert!(
         pending.stats.answers > 0,
         "số liệu tuần vẫn hiện khi chưa có đoạn văn"

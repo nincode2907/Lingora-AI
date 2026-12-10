@@ -140,6 +140,9 @@ pub fn validate(g: &NewGoal) -> std::result::Result<Option<NaiveDate>, String> {
             return Err(format!("kỹ năng trùng: {s}"));
         }
     }
+    if seen.len() == SKILLS.len() {
+        return Err("không thể tạm bỏ cả năm kỹ năng: cần giữ ít nhất một kỹ năng để học".into());
+    }
     let exam = match g
         .exam_date
         .as_deref()
@@ -188,6 +191,17 @@ pub fn add_goal(
         Ok(e) => e,
         Err(e) => return Ok(Err(e)),
     };
+    // Ngày thi đã qua: chỉ chấp nhận khi giữ nguyên ngày thi của mục tiêu hiện hành (đổi phần khác,
+    // ví dụ duyệt đề xuất số phút, không bị chặn vì kỳ thi cũ đã qua).
+    if let Some(d) = exam {
+        let today = planner::local_day(now);
+        let unchanged = current_goal(conn)?.is_some_and(|c| c.exam_date == Some(d));
+        if d < today && !unchanged {
+            return Ok(Err(
+                "ngày thi đã qua: chọn một ngày từ hôm nay trở đi".into()
+            ));
+        }
+    }
     let reason = reason.trim();
     if reason.is_empty() || reason.chars().count() > MAX_REASON_CHARS {
         return Ok(Err(format!(

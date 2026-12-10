@@ -6,7 +6,8 @@
    */
   import { onMount } from 'svelte';
   import { api } from '../api.js';
-  import { weeks, regularityText, cellTitle, LEVEL_LABELS } from '../calendar.js';
+  import { weeks, regularityText, cellTitle, cellClass, LEVEL_LABELS, LEGEND } from '../calendar.js';
+  import { highlight, evidenceLine } from '../evidence.js';
 
   let data = $state(null);
   let evidence = $state(null);
@@ -126,7 +127,7 @@
         <div class="week" role="row">
           {#each row as c, j (j)}
             {#if c}
-              <span class="cell {c.level}" class:counted={c.counted} role="gridcell" title={cellTitle(c)} aria-label={cellTitle(c)}>{c.day.slice(-2)}</span>
+              <span class="cell {cellClass(c)}" class:counted={c.counted} role="gridcell" title={cellTitle(c)} aria-label={cellTitle(c)}>{c.day.slice(-2)}</span>
             {:else}
               <span class="cell blank"></span>
             {/if}
@@ -135,8 +136,8 @@
       {/each}
     </div>
     <ul class="legend small">
-      {#each ['goal', 'extra', 'studied', 'rhythm', 'none'] as l (l)}
-        <li><span class="swatch {l}"></span>{LEVEL_LABELS[l]}</li>
+      {#each LEGEND as l (l.key)}
+        <li><span class="swatch {l.key}"></span>{l.label}</li>
       {/each}
     </ul>
   </section>
@@ -163,15 +164,23 @@
     {#if !evidence}
       <p class="muted">Chưa lấy được.</p>
     {:else if evidence.status === 'ready' && evidence.passage}
-      <p class="muted small">Đoạn đọc chỉ dùng những mục bạn chưa biết từ 7 ngày trước, nay đã vững:</p>
-      <p class="ja passage">{evidence.passage.body}</p>
+      <p class="muted small">{evidence.note}</p>
+      <p class="ja passage">
+        {#each highlight(evidence.passage.body, evidence.items) as part, i (i)}{#if part.mark}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+      </p>
       {#if evidence.passage.translation_vi}<p class="muted small">{evidence.passage.translation_vi}</p>{/if}
     {:else if evidence.status === 'pending'}
       <p class="muted">Lingora Coach đang soạn đoạn đọc (chạy ở nền). Quay lại sau.</p>
     {:else}
       <p class="muted">{evidence.note}</p>
     {/if}
-    {#if evidence?.items?.length}
+    {#if evidence?.item_evidence?.length}
+      <ul class="evidence small">
+        {#each evidence.item_evidence as e (e.item_id)}
+          <li><span class="ja"><strong>{e.text}</strong></span> <span class="muted">{evidenceLine(e)}</span></li>
+        {/each}
+      </ul>
+    {:else if evidence?.items?.length}
       <p class="muted small ja">Mục: {evidence.items.join('、')}</p>
     {/if}
   </section>
@@ -290,6 +299,35 @@
   }
   .swatch.none {
     background: var(--card);
+  }
+  .cell.rest,
+  .swatch.rest {
+    background: var(--card);
+    border: 2px dashed var(--theme);
+  }
+  .cell.missed,
+  .swatch.missed {
+    background: #f1e4e4;
+    color: #8a4b4b;
+  }
+  .cell.before,
+  .swatch.before {
+    background: transparent;
+    border-style: dotted;
+    color: var(--muted);
+    opacity: 0.6;
+  }
+  .evidence {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 6px;
+  }
+  mark {
+    background: #cdeee3;
+    border-radius: 3px;
+    padding: 0 1px;
   }
   .legend {
     list-style: none;

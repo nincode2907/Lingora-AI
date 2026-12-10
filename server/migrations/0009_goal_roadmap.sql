@@ -70,12 +70,17 @@ END;
 -- Thành phần điểm của lần chọn (JSON), để ghép mục «vì sao hôm nay học những bài này».
 ALTER TABLE plan_pick ADD COLUMN score_detail TEXT;
 
--- «Học thêm»: mỗi lần bấm thêm một lô thẻ mới cho ngày đó.
+-- «Học thêm»: mỗi lần bấm thêm một lô thẻ mới cho ngày đó. Chỉ ghi số mục thật sự chọn được, chia
+-- theo loại (từ, mẫu, chữ Hán) đã nhận suất; bấm mà không chọn được mục nào thì không ghi dòng nào.
 CREATE TABLE plan_extra (
     id         INTEGER PRIMARY KEY,
     local_day  TEXT    NOT NULL,
     amount     INTEGER NOT NULL CHECK (amount > 0),
-    created_at TEXT    NOT NULL
+    words      INTEGER NOT NULL DEFAULT 0 CHECK (words >= 0),
+    grammar    INTEGER NOT NULL DEFAULT 0 CHECK (grammar >= 0),
+    kanji      INTEGER NOT NULL DEFAULT 0 CHECK (kanji >= 0),
+    created_at TEXT    NOT NULL,
+    CHECK (amount = words + grammar + kanji)
 );
 CREATE INDEX plan_extra_day ON plan_extra (local_day);
 
@@ -123,13 +128,17 @@ CREATE TABLE probe (
 CREATE INDEX probe_day ON probe (local_day);
 CREATE INDEX probe_item ON probe (item_id);
 
--- Đề xuất chỉnh lộ trình của lần AI rà hằng tuần: chỉ áp dụng khi sếp duyệt.
+-- Đề xuất chỉnh lộ trình của lần AI rà hằng tuần: chỉ áp dụng khi sếp duyệt. `goal_id` và
+-- `base_minutes` là mục tiêu và số phút lúc xếp việc rà (số liệu AI đã đọc); mục tiêu đổi sau đó thì
+-- đề xuất thành «cũ» (`outdated`) khi sếp bấm duyệt, không ghi đè thay đổi của sếp.
 CREATE TABLE plan_review (
-    id          INTEGER PRIMARY KEY,
-    week_start  TEXT    NOT NULL UNIQUE,                            -- thứ Hai của tuần được rà
-    goal_id     INTEGER NOT NULL REFERENCES learner_goal (id),
-    proposal    TEXT    NOT NULL,                                   -- JSON đã kiểm
-    status      TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+    id           INTEGER PRIMARY KEY,
+    week_start   TEXT    NOT NULL UNIQUE,                           -- thứ Hai của tuần được rà
+    goal_id      INTEGER NOT NULL REFERENCES learner_goal (id),
+    base_minutes INTEGER NOT NULL,
+    proposal     TEXT    NOT NULL,                                  -- JSON đã kiểm
+    status       TEXT    NOT NULL DEFAULT 'pending'
+                 CHECK (status IN ('pending', 'approved', 'rejected', 'outdated')),
     created_at  TEXT    NOT NULL,
     decided_at  TEXT
 );
@@ -167,3 +176,38 @@ CREATE TABLE day_status (
     goal_at    TEXT,                                                -- lúc đạt mục tiêu lần đầu trong ngày
     updated_at TEXT    NOT NULL
 );
+
+-- Ngày đã học trước khi có bảng này (kho trước Mốc 5): dựng lại các mức xác định được từ nhật ký cũ,
+-- để lịch không tô các ngày đó là «không học».
+-- - rhythm: có buổi 5 phút đã kết thúc và có lượt trả lời, theo ngày bắt đầu buổi.
+-- - studied: luật chuỗi cũ, xét lúc lượt cuối cùng của ngày (thẻ ôn, bài đọc): không còn thẻ đã học
+--   (không tính thẻ mới) của mục chưa «đã biết», chưa «bỏ», còn trong dữ liệu gốc mà đến hạn
+--   (`due_after` của lượt gần nhất của thẻ không muộn hơn lúc đó).
+-- - goal, extra: chưa có mục tiêu trước Mốc 5 nên để 0.
+-- Ngày theo giờ địa phương: `date(..., 'localtime')` dùng biến `TZ` của tiến trình, như `chrono::Local`.
+INSERT INTO day_status (local_day, studied, rhythm, goal, extra, goal_at, updated_at)
+SELECT d.local_day,
+       NOT EXISTS (
+           SELECT 1 FROM review_card c
+           WHERE (SELECT l.due_after FROM review_log l
+                  WHERE l.card_id = c.id AND l.answered_at <= d.t_last
+                  ORDER BY l.answered_at DESC, l.id DESC LIMIT 1) <= d.t_last
+             AND c.item_id NOT IN (SELECT item_id FROM item_state
+                                   WHERE state IN ('known_before', 'dropped'))
+             AND c.item_id NOT IN (SELECT id FROM knowledge_item WHERE retired_at IS NOT NULL)
+       ),
+       EXISTS (
+           SELECT 1 FROM study_session s
+           WHERE s.local_day = d.local_day AND s.finished_at IS NOT NULL
+             AND EXISTS (SELECT 1 FROM review_log l WHERE l.session_id = s.id)
+       ),
+       0, 0, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+FROM (
+    SELECT local_day, MAX(at) AS t_last
+    FROM (
+        SELECT date(answered_at, 'localtime') AS local_day, answered_at AS at FROM review_log
+        UNION ALL
+        SELECT local_day, answered_at FROM reading_attempt
+    )
+    GROUP BY local_day
+) d;

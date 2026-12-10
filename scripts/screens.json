@@ -13,6 +13,9 @@
     { "id": "documents", "name": "Tài liệu", "route": "/#/documents", "viewports": ["mobile"] },
     { "id": "reading", "name": "Đọc hiểu", "route": "/#/reading", "viewports": ["mobile"] },
     { "id": "profile", "name": "Hồ sơ kỹ năng", "route": "/#/profile", "viewports": ["mobile", "desktop"] },
-    { "id": "sources", "name": "Nguồn dữ liệu", "route": "/#/sources", "viewports": ["mobile"] }
+    { "id": "sources", "name": "Nguồn dữ liệu", "route": "/#/sources", "viewports": ["mobile"] },
+    { "id": "onboarding", "name": "Khảo sát mục tiêu", "route": "/#/onboarding", "viewports": ["mobile", "desktop"] },
+    { "id": "roadmap", "name": "Lộ trình", "route": "/#/roadmap", "viewports": ["mobile", "desktop"] },
+    { "id": "progress", "name": "Tiến bộ", "route": "/#/progress", "viewports": ["mobile", "desktop"] }
   ]
 }

@@ -42,7 +42,7 @@
     extraNote = '';
     try {
       const r = await api.planExtra();
-      extraNote = r.added > 0 ? `Đã thêm ${r.added} thẻ mới cho hôm nay.` : 'Hiện chưa có thêm mục mới phù hợp.';
+      extraNote = r.message || (r.added > 0 ? `Đã thêm ${r.added} mục mới cho hôm nay.` : 'Hiện chưa có thêm mục mới phù hợp.');
       await loadToday();
       summary = await api.summary();
     } catch (e) {

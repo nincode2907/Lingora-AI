@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { startState, MODE_CHANGE, MODE_FIRST } from './onboarding.js';
+import { startState, MODE_CHANGE, MODE_FIRST, localToday, examMin } from './onboarding.js';
 
 const goal = { kind: 'jlpt', target_level: 4, minutes_per_day: 20, skipped_skills: [] };
 
@@ -24,4 +24,11 @@ test('lộ trình đã chốt: đổi mục tiêu', () => {
     mode: MODE_CHANGE,
     step: 'form',
   });
+});
+
+test('ngày thi: không chọn được ngày đã qua, trừ khi giữ nguyên ngày thi cũ', () => {
+  assert.equal(localToday(new Date(2026, 11, 3, 23, 30)), '2026-12-03');
+  assert.equal(examMin(null, '2026-12-10'), '2026-12-10');
+  assert.equal(examMin('2027-07-05', '2026-12-10'), '2026-12-10');
+  assert.equal(examMin('2026-07-05', '2026-12-10'), '2026-07-05');
 });

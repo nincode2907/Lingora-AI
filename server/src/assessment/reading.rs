@@ -212,8 +212,40 @@ pub fn median_attempt_ms(conn: &Connection) -> Result<Option<i64>> {
     Ok(Some(v[v.len() / 2]))
 }
 
-/// Thời điểm trả lời và thời gian (ms) của từng câu bài đọc trong khoảng [start, end), để cộng thời
-/// gian học theo ngày.
+/// Thời gian riêng của từng câu bài đọc, của các lượt nộp trong khoảng [start, end): (lúc nộp, mili
+/// giây của câu). Giao diện gửi mỗi câu mốc giờ chọn đáp án tính từ lúc mở bài (cộng dồn), nên thời
+/// gian riêng của một câu là khoảng từ câu chọn trước đó (hoặc lúc mở bài) tới lúc chọn câu này, theo
+/// thứ tự thời gian. Thời gian chờ sau câu cuối tới lúc bấm «Nộp bài» không tính.
+pub fn question_times(
+    conn: &Connection,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<Vec<(DateTime<Utc>, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.id, t.answered_at, a.response_ms
+         FROM reading_answer a JOIN reading_attempt t ON t.id = a.attempt_id
+         WHERE t.answered_at >= ?1 AND t.answered_at < ?2
+         ORDER BY t.id, a.response_ms, a.id",
+    )?;
+    let rows = stmt.query_map(params![db::ts(start), db::ts(end)], |r| {
+        Ok((r.get::<_, i64>(0)?, db::ts_col(r, 1)?, r.get::<_, i64>(2)?))
+    })?;
+    let mut out = Vec::new();
+    let mut prev: Option<(i64, i64)> = None;
+    for row in rows {
+        let (attempt, at, ms) = row?;
+        let before = match prev {
+            Some((a, m)) if a == attempt => m,
+            _ => 0,
+        };
+        out.push((at, (ms - before).max(0)));
+        prev = Some((attempt, ms));
+    }
+    Ok(out)
+}
+
+/// Thời điểm trả lời và thời gian (ms, tính từ lúc mở bài) của từng câu bài đọc trong khoảng [start,
+/// end). Chỉ để đếm số câu đã trả lời; thời gian học lấy theo [`question_times`].
 pub fn answer_times(
     conn: &Connection,
     start: DateTime<Utc>,

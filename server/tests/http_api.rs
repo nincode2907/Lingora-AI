@@ -756,3 +756,68 @@ async fn grammar_answer_is_graded_immediately_and_can_be_counted_as_correct() {
     assert_eq!(out["correct"], true);
     assert_eq!(memory::log_count(&shared.lock().unwrap()).unwrap(), 2);
 }
+
+/// 51#4: lượt ôn đã tải thẻ mới của một mẫu; AI thêm mẫu cần biết trước (chưa vững) trong lúc sếp
+/// đang làm các thẻ đầu. Trả lời thẻ đã tải của mẫu đó: máy chủ từ chối (409), không ghi nhật ký.
+#[tokio::test]
+async fn answering_a_loaded_pattern_whose_prerequisite_arrived_later_is_refused() {
+    let (addr, shared, _) = start().await;
+    let (base, next) = {
+        let conn = shared.lock().unwrap();
+        let base = common::pattern(&conn, "〜です", 5, 1);
+        let next = common::pattern(&conn, "〜でした", 5, 2);
+        let at = chrono::Utc::now();
+        let day = lingora::planner::local_day(at);
+        let g = lingora::profile::goal::NewGoal {
+            kind: lingora::profile::goal::GOAL_GENERAL.into(),
+            target_level: None,
+            self_level: None,
+            exam_date: None,
+            minutes_per_day: 20,
+            skipped_skills: vec![
+                lingora::profile::goal::SKILL_VOCABULARY.into(),
+                lingora::profile::goal::SKILL_KANJI.into(),
+            ],
+        };
+        lingora::planner::roadmap::change_goal(&conn, &g, "Tập trung ngữ pháp", at, day)
+            .unwrap()
+            .unwrap();
+        lingora::planner::roadmap::finalize(&conn, at, day)
+            .unwrap()
+            .unwrap();
+        (base, next)
+    };
+    let (status, queue) = call(addr, "GET", "/api/review/queue", None).await;
+    assert_eq!(status, 200, "{queue}");
+    let card_of = |item: i64| {
+        queue["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["item_id"].as_i64() == Some(item))
+            .and_then(|c| c["card_id"].as_i64())
+    };
+    assert!(card_of(base).is_some(), "{queue}");
+    let next_card = card_of(next).expect("mẫu sau có trong lượt đã tải");
+    content::grammar::set_ai_prerequisites(
+        &shared.lock().unwrap(),
+        next,
+        &[base],
+        &db::ts(chrono::Utc::now()),
+    )
+    .unwrap()
+    .unwrap();
+    let before = memory::log_count(&shared.lock().unwrap()).unwrap();
+    let shown_at = db::ts(chrono::Utc::now() - chrono::Duration::seconds(3));
+    let body = format!(r#"{{"rating":"good","response_ms":3000,"shown_at":"{shown_at}"}}"#);
+    let (status, out) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{next_card}/answer"),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 409, "{out}");
+    assert_eq!(out["code"], "item_held");
+    assert_eq!(memory::log_count(&shared.lock().unwrap()).unwrap(), before);
+}

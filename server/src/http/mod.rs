@@ -136,6 +136,9 @@ pub const CODE_ITEM_HIDDEN: &str = "item_hidden";
 pub const CODE_ITEM_RETIRED: &str = "item_retired";
 const MSG_ITEM_RETIRED: &str =
     "Từ này không còn trong danh sách từ đã đối chiếu; lượt này không được lưu.";
+/// Mã lỗi khi trả lời thẻ mới của mục đang tạm gác (`planner::held_new_items`: mẫu cần biết trước
+/// chưa vững, hoặc mục ngoài mục tiêu hiện hành) mà lượt ôn đã tải từ trước.
+pub const CODE_ITEM_HELD: &str = "item_held";
 
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
@@ -618,6 +621,14 @@ async fn answer(
             return Err(ApiError::Conflict {
                 code: CODE_ITEM_RETIRED,
                 message: MSG_ITEM_RETIRED.to_string(),
+            });
+        }
+        // Cùng điều kiện gác như lúc tải hàng đợi: mẫu cần biết trước có thể vừa được AI thêm sau
+        // khi lượt ôn đã tải thẻ.
+        if planner::held_new_items(c)?.contains(&card.item_id) {
+            return Err(ApiError::Conflict {
+                code: CODE_ITEM_HELD,
+                message: "Mục này tạm chưa học (cần vững mẫu nền trước, hoặc ngoài mục tiêu hiện tại); lượt này không được lưu.".to_string(),
             });
         }
         if let Some(sid) = body.session_id {

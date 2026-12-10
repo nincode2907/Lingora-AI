@@ -68,7 +68,10 @@
       () => api.scheduleLesson(id),
       (o) =>
         data?.item_kind === 'grammar'
-          ? `Đã thêm ${o.words} mẫu vào lịch ôn (${o.new_cards} thẻ mới).`
+          ? `Đã thêm ${o.words} mẫu vào lịch ôn (${o.new_cards} thẻ mới).` +
+            (o.missing_prerequisites?.length
+              ? ` Lưu ý: ${o.missing_prerequisites.join(', ')} còn thiếu mẫu cần biết trước chưa vững.`
+              : '')
           : `Đã thêm ${o.words} từ vào lịch ôn (${o.new_cards} thẻ mới${o.kanji_cards ? `, ${o.kanji_cards} thẻ kanji` : ''}).`,
     );
   const regenerate = () =>

@@ -1303,6 +1303,9 @@ pub fn validate_reading(input: &ReadingInput, value: Value) -> Result<ReadingRes
 pub struct PlanReviewInput {
     /// Thứ Hai của tuần được rà (YYYY-MM-DD).
     pub week_start: String,
+    /// Phiên bản mục tiêu lúc xếp việc (không gửi AI; để biết đề xuất đã cũ khi mục tiêu đổi).
+    #[serde(default)]
+    pub goal_id: Option<i64>,
     pub goal: String,
     pub minutes_per_day: i64,
     pub skipped_skills: Vec<String>,

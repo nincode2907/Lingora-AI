@@ -30,6 +30,9 @@ pub const OPTIONS: usize = 4;
 /// Một cấp đúng từ tỉ lệ này (và đủ [`SUGGEST_MIN_QUESTIONS`] câu) thì gợi ý đánh dấu hàng loạt.
 pub const SUGGEST_PERCENT: i64 = 90;
 pub const SUGGEST_MIN_QUESTIONS: i64 = 5;
+/// Cấp dễ hơn mức tự đánh giá chỉ được hỏi ít câu (cấp lấy mẫu): đúng hết và có từ chừng này câu thì
+/// cũng gợi ý đánh dấu hàng loạt.
+pub const SAMPLE_MIN_QUESTIONS: i64 = 2;
 
 /// Một câu chọn đáp án dựng từ dữ liệu đã lưu, kèm đáp án (không gửi giao diện).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -214,20 +217,47 @@ fn grammar_question(conn: &Connection, id: i64, seed: i64) -> Result<Option<Ques
 // ---------------------------------------------------------------------------------------------
 // Bài dò
 
-/// Số câu mỗi cấp quanh mức tự đánh giá `self_level` (`None`: mới bắt đầu → chỉ N5). Mức tự đánh
-/// giá L nghĩa là «đã nắm khoảng N L»: hỏi cấp dễ hơn một bậc (kiểm nền), chính cấp đó (nhiều nhất)
-/// và cấp khó hơn một bậc.
+/// Số câu mỗi cấp quanh mức tự đánh giá `self_level` (`None`: mới bắt đầu → chỉ N5), dễ trước. Mức tự
+/// đánh giá L nghĩa là «đã nắm khoảng N L»: hỏi cấp dễ hơn một bậc (kiểm nền), chính cấp đó (nhiều
+/// nhất) và cấp khó hơn một bậc. Phạm vi lộ trình luôn gồm mọi cấp dễ hơn (tới N5), nên mỗi cấp dễ hơn
+/// nữa cũng được hỏi vài câu (cấp lấy mẫu: 3 câu khi chỉ có một cấp, 2 câu khi nhiều cấp), lấy bớt
+/// từ phần của cấp dễ hơn một bậc (giữ ít nhất 3 câu) rồi tới chính cấp L; tổng vẫn
+/// [`TARGET_QUESTIONS`] câu. Nhờ đó cấp nào cũng có kết quả để gợi ý «đã biết cả cấp», thay vì
+/// lộ trình đưa từ N5 cho người tự đánh giá N3.
 pub fn level_plan(self_level: Option<i64>) -> Vec<(i64, usize)> {
     let Some(l) = self_level else {
         return vec![(5, TARGET_QUESTIONS)];
     };
     let easier = (l < 5).then_some(l + 1);
     let harder = (l > 1).then_some(l - 1);
-    match (easier, harder) {
+    let mut plan = match (easier, harder) {
         (Some(e), Some(h)) => vec![(e, 5), (l, 8), (h, 7)],
         (None, Some(h)) => vec![(l, 12), (h, 8)],
         (Some(e), None) => vec![(e, 8), (l, 12)],
         (None, None) => vec![(l, TARGET_QUESTIONS)],
+    };
+    let sampled = sampled_levels(self_level);
+    if sampled.is_empty() {
+        return plan;
+    }
+    let per = if sampled.len() == 1 { 3 } else { 2 };
+    let mut need = per * sampled.len();
+    // plan[0] là cấp dễ hơn một bậc, plan[1] là chính cấp L.
+    for (i, floor) in [(0usize, 3usize), (1, 3)] {
+        let take = need.min(plan[i].1.saturating_sub(floor));
+        plan[i].1 -= take;
+        need -= take;
+    }
+    let mut out: Vec<(i64, usize)> = sampled.into_iter().map(|lv| (lv, per)).collect();
+    out.extend(plan);
+    out
+}
+
+/// Cấp dễ hơn cấp dễ nhất được hỏi kỹ (L+2 tới N5), dễ trước: chỉ hỏi vài câu (cấp lấy mẫu).
+pub fn sampled_levels(self_level: Option<i64>) -> Vec<i64> {
+    match self_level {
+        Some(l) if l + 2 <= 5 => (l + 2..=5).rev().collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -409,14 +439,14 @@ pub fn submit(
     answers: &[Answer],
     now: DateTime<Utc>,
 ) -> Result<std::result::Result<Outcome, SubmitError>> {
-    let row: Option<(String, Option<String>)> = conn
+    let row: Option<(String, Option<String>, Option<i64>)> = conn
         .query_row(
-            "SELECT questions, finished_at FROM placement_test WHERE id = ?1",
+            "SELECT questions, finished_at, self_level FROM placement_test WHERE id = ?1",
             [test_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let Some((questions, finished)) = row else {
+    let Some((questions, finished, self_level)) = row else {
         return Ok(Err(SubmitError::NotFound));
     };
     if finished.is_some() {
@@ -495,9 +525,7 @@ pub fn submit(
     levels.sort_by_key(|a| std::cmp::Reverse(a.level));
     let suggest = levels
         .iter()
-        .filter(|l| {
-            l.total >= SUGGEST_MIN_QUESTIONS && l.correct * 100 >= SUGGEST_PERCENT * l.total
-        })
+        .filter(|l| suggests_bulk(l, self_level))
         .filter_map(|l| l.level)
         .collect();
     let correct = results.iter().filter(|r| r.correct).count() as i64;
@@ -511,6 +539,18 @@ pub fn submit(
         suggest_bulk_levels: suggest,
         answers: results,
     }))
+}
+
+/// Cấp có nên gợi ý «đánh dấu cả cấp đã biết» không: đủ [`SUGGEST_MIN_QUESTIONS`] câu và đúng từ
+/// [`SUGGEST_PERCENT`]%; cấp dễ hơn mức tự đánh giá mà bài dò chỉ hỏi ít câu (cấp lấy mẫu, hoặc cấp dễ
+/// hơn một bậc bị bớt câu) thì cần đúng hết, có từ [`SAMPLE_MIN_QUESTIONS`] câu. Đánh dấu hàng loạt
+/// vẫn giữ mục trả lời sai làm lỗ hổng (`profile::goal::mark_known_bulk`).
+fn suggests_bulk(l: &LevelResult, self_level: Option<i64>) -> bool {
+    if l.total >= SUGGEST_MIN_QUESTIONS {
+        return l.correct * 100 >= SUGGEST_PERCENT * l.total;
+    }
+    let easier = matches!((l.level, self_level), (Some(lv), Some(s)) if lv > s);
+    easier && l.total >= SAMPLE_MIN_QUESTIONS && l.correct == l.total
 }
 
 /// Mọi lượt trả lời bài dò: (mục, đúng, lúc trả lời). Dùng để tính lỗ hổng.
@@ -573,17 +613,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn levels_center_on_self_assessment() {
+    fn levels_center_on_self_assessment_and_sample_every_easier_level() {
         assert_eq!(level_plan(None), vec![(5, 20)]);
         assert_eq!(level_plan(Some(5)), vec![(5, 12), (4, 8)]);
         assert_eq!(level_plan(Some(4)), vec![(5, 5), (4, 8), (3, 7)]);
-        assert_eq!(level_plan(Some(1)), vec![(2, 8), (1, 12)]);
-        for l in [None, Some(1), Some(3), Some(5)] {
+        // Tự đánh giá N3: N5 (trong phạm vi lộ trình) cũng được hỏi, lấy bớt từ N4 rồi N3.
+        assert_eq!(level_plan(Some(3)), vec![(5, 3), (4, 3), (3, 7), (2, 7)]);
+        assert_eq!(
+            level_plan(Some(2)),
+            vec![(5, 2), (4, 2), (3, 3), (2, 6), (1, 7)]
+        );
+        assert_eq!(
+            level_plan(Some(1)),
+            vec![(5, 2), (4, 2), (3, 2), (2, 3), (1, 11)]
+        );
+        for l in [None, Some(1), Some(2), Some(3), Some(4), Some(5)] {
+            let levels: Vec<i64> = level_plan(l).iter().map(|x| x.0).collect();
+            // Mọi cấp từ cấp khó nhất được hỏi tới N5 đều có câu.
+            let hardest = *levels.iter().min().unwrap();
+            assert_eq!(levels, (hardest..=5).rev().collect::<Vec<_>>(), "{l:?}");
+        }
+        for l in [None, Some(1), Some(2), Some(3), Some(4), Some(5)] {
             assert_eq!(
                 level_plan(l).iter().map(|x| x.1).sum::<usize>(),
                 TARGET_QUESTIONS
             );
         }
+    }
+
+    #[test]
+    fn sampled_easier_levels_are_suggested_only_when_all_right() {
+        let r = |level, correct, total| LevelResult {
+            level: Some(level),
+            correct,
+            total,
+        };
+        assert!(suggests_bulk(&r(5, 3, 3), Some(3)));
+        assert!(!suggests_bulk(&r(5, 2, 3), Some(3)), "sai một câu mẫu");
+        assert!(!suggests_bulk(&r(5, 1, 1), Some(3)), "quá ít câu");
+        assert!(
+            !suggests_bulk(&r(3, 3, 3), Some(3)),
+            "chính cấp tự đánh giá cần đủ câu"
+        );
+        assert!(suggests_bulk(&r(3, 7, 7), Some(3)));
+        assert!(!suggests_bulk(&r(3, 6, 7), Some(3)));
     }
 
     #[test]

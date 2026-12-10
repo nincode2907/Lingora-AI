@@ -18,3 +18,17 @@ export function startState(meta) {
   }
   return { mode: MODE_CHANGE, step: 'form' };
 }
+
+/** Ngày hôm nay theo giờ của máy, dạng 'YYYY-MM-DD' (giá trị `min` của ô ngày thi). */
+export function localToday(now = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
+
+/**
+ * Ngày sớm nhất được chọn làm ngày thi: hôm nay; mục tiêu hiện hành đã có ngày thi đã qua thì cho
+ * giữ nguyên ngày đó (máy chủ chỉ nhận ngày đã qua khi không đổi).
+ */
+export function examMin(currentExam, today) {
+  return currentExam && currentExam < today ? currentExam : today;
+}

@@ -24,8 +24,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::{
-    day_start_utc, excluded_items, picks_on, quick, roadmap, score, PICK_DAILY, PICK_DAILY_GRAMMAR,
-    START_LEVEL,
+    day_start_utc, picks_on, quick, roadmap, score, PICK_DAILY, PICK_DAILY_GRAMMAR, START_LEVEL,
 };
 use crate::assessment::reading as reading_assessment;
 use crate::content::{self, LANG_JA};
@@ -143,7 +142,7 @@ fn has_candidates(conn: &Connection, words: bool, grammar: bool) -> Result<bool>
 fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work> {
     let start = day_start_utc(today);
     let end = day_start_utc(today + Duration::days(1));
-    let hidden = excluded_items(conn)?;
+    let hidden = super::undeliverable_items(conn)?;
     let gaps = goal::gap_ids(conn)?;
     let mut review_left = 0;
     let mut gap_left = 0;
@@ -350,10 +349,14 @@ fn why(
     Ok(out)
 }
 
-/// Màn hình hôm nay. Chọn bài mới của ngày nếu còn chỗ (như khi mở lượt ôn).
+/// Màn hình hôm nay. Có mục tiêu: chọn bài mới của ngày nếu còn chỗ (như khi mở lượt ôn). Chưa có
+/// mục tiêu: không chọn gì (màn hình mời làm khảo sát); luật cũ chỉ xếp bài khi sếp bắt đầu ôn, để
+/// mở Hôm nay rồi làm khảo sát không biến từ thành «đang học» trước bài dò và đánh dấu «đã biết».
 pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Today> {
-    super::top_up_new_words(conn, now, today)?;
-    super::top_up_kanji(conn, now, today)?;
+    if goal::current_goal(conn)?.is_some() {
+        super::top_up_new_words(conn, now, today)?;
+        super::top_up_kanji(conn, now, today)?;
+    }
     let conn: &Connection = conn;
     let g = goal::current_goal(conn)?;
     let w = work(conn, now, today)?;

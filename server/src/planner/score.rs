@@ -103,6 +103,17 @@ pub struct Blocked {
     pub missing: Vec<String>,
 }
 
+/// Mục coi như đã nắm (đủ làm mẫu cần biết trước): vững, «đã biết», «đã thuộc».
+pub fn ready_items(conn: &Connection) -> Result<HashSet<i64>> {
+    let mut ready = goal::solid_items(conn)?;
+    for (id, s) in goal::all_states(conn)? {
+        if matches!(s, ItemState::KnownBefore | ItemState::Mastered) {
+            ready.insert(id);
+        }
+    }
+    Ok(ready)
+}
+
 /// Dữ liệu dùng chung khi chấm (đọc một lần).
 pub struct Context {
     pub goal: Goal,
@@ -138,12 +149,7 @@ impl Context {
                 *unlocks.entry(*r).or_default() += 1;
             }
         }
-        let mut ready = goal::solid_items(conn)?;
-        for (id, s) in goal::all_states(conn)? {
-            if matches!(s, ItemState::KnownBefore | ItemState::Mastered) {
-                ready.insert(id);
-            }
-        }
+        let ready = ready_items(conn)?;
         let mut items = content::leveled_items(conn, LANG_JA)?;
         items.extend(content::kanji_scope(conn, LANG_JA)?);
         let keys = items.iter().map(|i| (i.id, i.key.clone())).collect();

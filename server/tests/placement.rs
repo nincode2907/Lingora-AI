@@ -305,3 +305,152 @@ fn bulk_known_after_the_placement_test_keeps_wrong_answers_as_gaps() {
     let picked = planner::top_up_new_words(&mut conn, now, day).unwrap();
     assert!(picked.contains(&wrong_item), "{picked:?}");
 }
+
+/// 51#2: mở «Hôm nay» lần đầu (chưa có mục tiêu) rồi mới làm khảo sát: màn hình không tự xếp từ nào,
+/// nên bài dò vẫn hỏi đủ câu và «Đánh dấu cả N5 là đã biết» không để lọt thẻ mới vào lượt ôn.
+#[test]
+fn opening_today_before_the_survey_picks_nothing_for_the_placement_test_or_bulk_known() {
+    let (mut conn, ids) = setup();
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let t = planner::today::today(&mut conn, now, day).unwrap();
+    assert!(!t.has_goal);
+    assert!(planner::picks_on(&conn, day).unwrap().is_empty());
+    assert!(profile::touched_items(&conn).unwrap().is_empty());
+
+    roadmap::change_goal(&conn, &general_goal(20), "Khảo sát đầu tiên", now, day)
+        .unwrap()
+        .unwrap();
+    let started = placement::start(&conn, None, None, now).unwrap();
+    assert_eq!(started.questions.len(), placement::TARGET_QUESTIONS);
+
+    let out = goal::mark_known_bulk(&conn, &ids, now).unwrap();
+    assert_eq!(out.marked, ids.len());
+    let q = planner::review_queue(&mut conn, now, day, 50).unwrap();
+    assert!(
+        q.cards.iter().all(|c| !ids.contains(&c.item_id)),
+        "mục đã đánh dấu «đã biết» không được thành thẻ mới"
+    );
+}
+
+/// Tự đánh giá N3: phạm vi lộ trình gồm N5, nên bài dò cũng hỏi vài câu N5 (lấy từ phần của N4). Đúng
+/// hết thì gợi ý «đánh dấu cả N5 đã biết»; đánh dấu xong, lộ trình không đưa từ N5 làm bài mới (trừ
+/// lỗ hổng). Sai một câu N5 thì không gợi ý cấp đó, câu sai thành lỗ hổng.
+#[test]
+fn self_assessed_n3_also_samples_easier_levels_and_can_mark_them_known() {
+    let run = |wrong_n5: bool| {
+        let mut conn = db::open_in_memory().unwrap();
+        let mut right = HashMap::new();
+        let mut by_level = HashMap::new();
+        for (lv, rank) in [(5, 100), (4, 200), (3, 300), (2, 400)] {
+            let ids = kana_words(&conn, lv, 30, rank);
+            right.extend(meanings(&ids, lv));
+            by_level.insert(lv, ids);
+        }
+        let now = noon(0);
+        let day = planner::local_day(now);
+        let mut g = general_goal(20);
+        g.self_level = Some(3);
+        roadmap::change_goal(&conn, &g, "Khảo sát đầu tiên", now, day)
+            .unwrap()
+            .unwrap();
+        let started = placement::start(&conn, None, Some(3), now).unwrap();
+        let count = |lv: i64| {
+            started
+                .questions
+                .iter()
+                .filter(|q| by_level[&lv].contains(&q.item_id))
+                .count()
+        };
+        assert_eq!((count(5), count(4), count(3), count(2)), (3, 3, 7, 7));
+        let wrong_at: Vec<usize> = if wrong_n5 {
+            let pos = started
+                .questions
+                .iter()
+                .position(|q| by_level[&5].contains(&q.item_id))
+                .unwrap();
+            vec![pos]
+        } else {
+            Vec::new()
+        };
+        let answers: Vec<Answer> = started
+            .questions
+            .iter()
+            .enumerate()
+            .map(|(pos, q)| Answer {
+                position: pos,
+                choice: (!wrong_at.contains(&pos)).then(|| right[&q.item_id].clone()),
+                response_ms: 4000,
+            })
+            .collect();
+        let tx = conn.transaction().unwrap();
+        let out = placement::submit(&tx, started.test_id, &answers, now)
+            .unwrap()
+            .unwrap();
+        tx.commit().unwrap();
+        (conn, out, by_level)
+    };
+
+    let (mut conn, out, by_level) = run(false);
+    assert!(out.suggest_bulk_levels.contains(&5), "{:?}", out.by_level);
+    assert!(out.suggest_bulk_levels.contains(&4), "{:?}", out.by_level);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    goal::mark_known_bulk(&conn, &by_level[&5], now).unwrap();
+    roadmap::finalize(&conn, now, day).unwrap().unwrap();
+    let picked = planner::top_up_new_words(&mut conn, now, day).unwrap();
+    assert!(!picked.is_empty());
+    assert!(
+        picked.iter().all(|id| !by_level[&5].contains(id)),
+        "tự đánh giá N3 đã xác nhận N5: không học lại từ N5"
+    );
+
+    let (conn, out, by_level) = run(true);
+    assert!(!out.suggest_bulk_levels.contains(&5), "{:?}", out.by_level);
+    let wrong: Vec<i64> = out
+        .answers
+        .iter()
+        .filter(|a| !a.correct)
+        .map(|a| a.item_id)
+        .collect();
+    assert_eq!(wrong.len(), 1);
+    assert!(by_level[&5].contains(&wrong[0]));
+    assert!(goal::gap_ids(&conn).unwrap().contains(&wrong[0]));
+}
+
+/// Khảo sát: không cho bỏ cả năm kỹ năng, không cho ngày thi đã qua (giữ nguyên ngày thi cũ thì được).
+#[test]
+fn goal_rejects_skipping_every_skill_and_a_past_exam_date() {
+    let conn = db::open_in_memory().unwrap();
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let mut g = general_goal(20);
+    g.skipped_skills = goal::SKILLS.iter().map(|(c, _)| c.to_string()).collect();
+    assert!(roadmap::change_goal(&conn, &g, "x", now, day)
+        .unwrap()
+        .is_err());
+    let mut jlpt = general_goal(20);
+    jlpt.kind = goal::GOAL_JLPT.into();
+    jlpt.target_level = Some(4);
+    jlpt.exam_date = Some((day - chrono::Duration::days(1)).to_string());
+    assert!(roadmap::change_goal(&conn, &jlpt, "x", now, day)
+        .unwrap()
+        .is_err());
+    jlpt.exam_date = Some((day + chrono::Duration::days(30)).to_string());
+    roadmap::change_goal(&conn, &jlpt, "Thi N4", now, day)
+        .unwrap()
+        .unwrap();
+    // Kỳ thi đã qua: đổi phần khác mà giữ nguyên ngày thi vẫn được.
+    let later = now + chrono::Duration::days(40);
+    let mut same = jlpt.clone();
+    same.minutes_per_day = 30;
+    roadmap::change_goal(
+        &conn,
+        &same,
+        "Thêm thời gian",
+        later,
+        planner::local_day(later),
+    )
+    .unwrap()
+    .unwrap();
+}

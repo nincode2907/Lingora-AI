@@ -162,29 +162,54 @@ pub fn summary(conn: &Connection, id: i64) -> Result<Option<SessionSummary>> {
 }
 
 /// Kết thúc buổi với lựa chọn của sếp (gọi lại thì giữ lần kết thúc đầu). Trả tổng kết.
+///
+/// Mức «giữ nhịp» thuộc về ngày bắt đầu buổi (`study_session.local_day`), kể cả khi buổi kết thúc
+/// sau nửa đêm: buổi có lượt trả lời thì ghi ngay mức đó cho ngày bắt đầu.
 pub fn finish_session(
     conn: &Connection,
     id: i64,
     outcome: Outcome,
     now: DateTime<Utc>,
 ) -> Result<Option<SessionSummary>> {
-    conn.execute(
+    let changed = conn.execute(
         "UPDATE study_session SET finished_at = ?2, outcome = ?3
          WHERE id = ?1 AND finished_at IS NULL",
         params![id, db::ts(now), outcome.as_str()],
     )?;
+    if changed > 0 && memory::session_answer_count(conn, id)? > 0 {
+        if let Some(day) = session_day(conn, id)? {
+            rhythm::mark_rhythm(conn, day, now)?;
+        }
+    }
     summary(conn, id)
 }
 
-/// Đã có buổi 5 phút kết thúc (có ít nhất một lượt trả lời) trong ngày `day` chưa: mức «giữ nhịp».
+/// Ngày (giờ địa phương) bắt đầu của một buổi.
+fn session_day(conn: &Connection, id: i64) -> Result<Option<NaiveDate>> {
+    let s: Option<String> = conn
+        .query_row(
+            "SELECT local_day FROM study_session WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(s.and_then(|s| NaiveDate::parse_from_str(&s, "%Y-%m-%d").ok()))
+}
+
+/// Đã có buổi 5 phút kết thúc (có ít nhất một lượt trả lời) bắt đầu trong ngày `day` chưa: mức «giữ
+/// nhịp». Lượt trả lời của buổi đọc qua `memory` (không đọc thẳng bảng nhật ký).
 pub fn quick_finished_on(conn: &Connection, day: NaiveDate) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM study_session s
-                        WHERE s.local_day = ?1 AND s.finished_at IS NOT NULL
-                          AND EXISTS (SELECT 1 FROM review_log l WHERE l.session_id = s.id))",
-        [day.format("%Y-%m-%d").to_string()],
-        |r| r.get(0),
-    )?)
+    let mut stmt = conn
+        .prepare("SELECT id FROM study_session WHERE local_day = ?1 AND finished_at IS NOT NULL")?;
+    let ids: Vec<i64> = stmt
+        .query_map([day.format("%Y-%m-%d").to_string()], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in ids {
+        if memory::session_answer_count(conn, id)? > 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Số buổi 5 phút kết thúc bằng «học thêm 5 phút» và bằng «xong hôm nay» trong khoảng ngày [from, to].

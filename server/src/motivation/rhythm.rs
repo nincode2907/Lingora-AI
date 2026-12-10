@@ -120,6 +120,17 @@ pub fn record_day(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Re
     mark_of(conn, today)
 }
 
+/// Ghi mức «giữ nhịp» cho ngày `day` (ngày bắt đầu một buổi 5 phút vừa kết thúc), kể cả khi buổi
+/// kết thúc sang ngày sau. Chỉ nâng lên, không đụng các mức khác.
+pub fn mark_rhythm(conn: &Connection, day: NaiveDate, now: DateTime<Utc>) -> Result<()> {
+    conn.execute(
+        "INSERT INTO day_status (local_day, rhythm, updated_at) VALUES (?1, 1, ?2)
+         ON CONFLICT (local_day) DO UPDATE SET rhythm = 1, updated_at = excluded.updated_at",
+        params![day_key(day), db::ts(now)],
+    )?;
+    Ok(())
+}
+
 /// Số câu trả lời (thẻ, câu dò, câu bài đọc) trong khoảng (after, now].
 fn extra_answers_after(conn: &Connection, after: DateTime<Utc>, now: DateTime<Utc>) -> Result<i64> {
     let from = after + Duration::milliseconds(1);
@@ -195,36 +206,65 @@ pub struct Streak {
     pub today_counted: bool,
 }
 
+/// Vai trò của một ngày với chuỗi (để lịch phân biệt ngày nghỉ được tha với ngày làm đứt chuỗi).
+/// Ngày được tính vào chuỗi.
+pub const STREAK_COUNTED: &str = "counted";
+/// Ngày nghỉ của tuần: không học (hoặc chỉ giữ nhịp) mà chuỗi vẫn giữ.
+pub const STREAK_REST: &str = "rest";
+/// Ngày không được tính và không được tha (làm đứt chuỗi, hoặc lúc chưa có chuỗi nào đang chạy).
+pub const STREAK_MISSED: &str = "missed";
+/// Trước ngày đầu tiên được tính (chưa bắt đầu dùng app hoặc chưa có ngày nào được tính).
+pub const STREAK_BEFORE: &str = "before_start";
+/// Hôm nay chưa được tính: chưa đứt, cũng chưa tính.
+pub const STREAK_PENDING: &str = "pending";
+
 /// Tính chuỗi từ tập ngày được tính (hàm thuần, để kiểm riêng). Đi từ ngày đầu tiên được tính tới
 /// `today`: ngày không được tính đầu tiên của một tuần (khi chuỗi đang chạy) là ngày nghỉ; ngày thứ hai
 /// trong cùng tuần làm đứt chuỗi. Hôm nay chưa được tính thì không đứt.
 pub fn streak_of(counted: &HashSet<NaiveDate>, today: NaiveDate) -> Streak {
+    streak_days(counted, today).0
+}
+
+/// Như [`streak_of`], kèm vai trò của từng ngày từ ngày đầu tiên được tính tới `today` (các mã
+/// `STREAK_*`; ngày trước đó không có trong bảng, coi là [`STREAK_BEFORE`]). Cùng một vòng lặp nên
+/// lịch và con số chuỗi không lệch nhau.
+pub fn streak_days(
+    counted: &HashSet<NaiveDate>,
+    today: NaiveDate,
+) -> (Streak, BTreeMap<NaiveDate, &'static str>) {
+    let mut roles = BTreeMap::new();
     let Some(first) = counted.iter().min().copied() else {
-        return Streak::default();
+        return (Streak::default(), roles);
     };
     let mut rest_weeks: HashSet<NaiveDate> = HashSet::new();
     let mut run = 0;
     let mut best = 0;
     let mut d = first;
     while d <= today {
-        if counted.contains(&d) {
+        let role = if counted.contains(&d) {
             run += 1;
             best = best.max(run);
+            STREAK_COUNTED
         } else if d == today {
             // Hôm nay chưa xong: chưa tính, cũng chưa đứt.
+            STREAK_PENDING
         } else if run > 0 && rest_weeks.insert(monday(d)) {
             // Ngày nghỉ của tuần.
+            STREAK_REST
         } else {
             run = 0;
-        }
+            STREAK_MISSED
+        };
+        roles.insert(d, role);
         d += Duration::days(1);
     }
-    Streak {
+    let streak = Streak {
         current: run,
         best,
         rest_used_this_week: run > 0 && rest_weeks.contains(&monday(today)),
         today_counted: counted.contains(&today),
-    }
+    };
+    (streak, roles)
 }
 
 /// Một ô của lịch.
@@ -235,11 +275,24 @@ pub struct CalendarDay {
     pub minutes: i64,
     /// Ngày được tính vào chuỗi.
     pub counted: bool,
+    /// Vai trò với chuỗi (`STREAK_*`): được tính, ngày nghỉ được tha, không học (không được tha),
+    /// trước ngày bắt đầu, hôm nay chưa xong. Để lịch không gọi mọi ngày không học là «nghỉ».
+    pub streak: String,
 }
 
-/// Lịch từ `from` tới `to`.
+/// Các ngày được tính vào chuỗi tới hết `to`.
+fn counted_days(marks: &BTreeMap<NaiveDate, DayMark>, to: NaiveDate) -> HashSet<NaiveDate> {
+    marks
+        .iter()
+        .filter(|(d, m)| m.counts() && **d <= to)
+        .map(|(d, _)| *d)
+        .collect()
+}
+
+/// Lịch từ `from` tới `to` (`to` là hôm nay: ngày `to` chưa được tính thì «chưa xong», không đứt).
 pub fn calendar(conn: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Vec<CalendarDay>> {
     let marks = marks(conn)?;
+    let (_, roles) = streak_days(&counted_days(&marks, to), to);
     let secs = time::seconds_by_day(conn, from, to)?;
     Ok(secs
         .into_iter()
@@ -250,6 +303,11 @@ pub fn calendar(conn: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Vec
                 level: m.level().to_string(),
                 minutes: time::minutes_of(s),
                 counted: m.counts(),
+                streak: roles
+                    .get(&day)
+                    .copied()
+                    .unwrap_or(STREAK_BEFORE)
+                    .to_string(),
             }
         })
         .collect())
@@ -268,11 +326,7 @@ pub struct Rhythm {
 
 pub fn rhythm(conn: &Connection, today: NaiveDate) -> Result<Rhythm> {
     let marks = marks(conn)?;
-    let counted: HashSet<NaiveDate> = marks
-        .iter()
-        .filter(|(d, m)| m.counts() && **d <= today)
-        .map(|(d, _)| *d)
-        .collect();
+    let counted = counted_days(&marks, today);
     let from = today - Duration::days(REGULARITY_DAYS - 1);
     let calendar = calendar(conn, from, today)?;
     let regular_days = calendar
@@ -360,6 +414,33 @@ mod tests {
         assert_eq!(s.current, 2);
         assert!(!s.today_counted);
         assert!(!s.rest_used_this_week);
+    }
+
+    #[test]
+    fn calendar_roles_tell_rest_days_from_missed_days_and_days_before_start() {
+        // Tuần 07/12: học thứ Hai, nghỉ thứ Ba (được tha), học thứ Tư, bỏ thứ Năm và thứ Sáu (đứt),
+        // học thứ Bảy; hôm nay Chủ nhật chưa xong.
+        let (s, roles) = streak_days(
+            &set(&["2026-12-07", "2026-12-09", "2026-12-12"]),
+            d("2026-12-13"),
+        );
+        assert_eq!(s.current, 1);
+        let role = |x: &str| roles.get(&d(x)).copied().unwrap_or(STREAK_BEFORE);
+        assert_eq!(role("2026-12-06"), STREAK_BEFORE);
+        assert_eq!(role("2026-12-07"), STREAK_COUNTED);
+        assert_eq!(role("2026-12-08"), STREAK_REST);
+        assert_eq!(role("2026-12-10"), STREAK_MISSED);
+        assert_eq!(role("2026-12-11"), STREAK_MISSED);
+        assert_eq!(role("2026-12-12"), STREAK_COUNTED);
+        assert_eq!(role("2026-12-13"), STREAK_PENDING);
+        // Cùng vòng lặp với con số chuỗi.
+        assert_eq!(
+            streak_of(
+                &set(&["2026-12-07", "2026-12-09", "2026-12-12"]),
+                d("2026-12-13")
+            ),
+            s
+        );
     }
 
     #[test]
