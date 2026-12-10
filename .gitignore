@@ -21,3 +21,6 @@ build/
 release/
 .svelte-kit/
 *.tsbuildinfo
+
+# Ảnh chụp màn của ui-lens (.ui-review.json)
+/artifacts/ui-review/
