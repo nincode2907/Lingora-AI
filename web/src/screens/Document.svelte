@@ -347,7 +347,8 @@
   }
   .bar {
     position: sticky;
-    bottom: 0;
+    /* Trên điện thoại đứng ngay trên thanh tab ở đáy. */
+    bottom: var(--tabbar-space, 0px);
     padding: 8px 0;
     background: var(--bg, #f0faf9);
   }

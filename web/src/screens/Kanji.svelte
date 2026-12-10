@@ -143,38 +143,40 @@
   </section>
 
   <section class="card">
-    <table>
-      <tbody>
-        <tr>
-          <th>Âm On</th>
-          <td class="ja">{data.on.length ? data.on.join('、') : '—'}</td>
-        </tr>
-        <tr>
-          <th>Âm Kun</th>
-          <td class="ja">{data.kun.length ? data.kun.join('、') : '—'}</td>
-        </tr>
-        <tr>
-          <th>Số nét</th>
-          <td>{data.strokes ?? '—'}</td>
-        </tr>
-        <tr>
-          <th>Nhóm chữ</th>
-          <td>{joyoLabel(data)}</td>
-        </tr>
-        <tr>
-          <th>Cấu tạo</th>
-          <td class="ja">
-            {#if data.components.length}
-              {#each data.components as c, i (c.ch)}
-                {#if i > 0}<span class="plus"> + </span>{/if}<a class="part" href={href('component', c.ch)}>{c.ch}</a>
-              {/each}
-            {:else}
-              <span class="muted">chưa có dữ liệu</span>
-            {/if}
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <div class="table-wrap">
+      <table>
+        <tbody>
+          <tr>
+            <th>Âm On</th>
+            <td class="ja">{data.on.length ? data.on.join('、') : '—'}</td>
+          </tr>
+          <tr>
+            <th>Âm Kun</th>
+            <td class="ja">{data.kun.length ? data.kun.join('、') : '—'}</td>
+          </tr>
+          <tr>
+            <th>Số nét</th>
+            <td>{data.strokes ?? '—'}</td>
+          </tr>
+          <tr>
+            <th>Nhóm chữ</th>
+            <td>{joyoLabel(data)}</td>
+          </tr>
+          <tr>
+            <th>Cấu tạo</th>
+            <td class="ja">
+              {#if data.components.length}
+                {#each data.components as c, i (c.ch)}
+                  {#if i > 0}<span class="plus"> + </span>{/if}<a class="part" href={href('component', c.ch)}>{c.ch}</a>
+                {/each}
+              {:else}
+                <span class="muted">chưa có dữ liệu</span>
+              {/if}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
     {#if data.as_component_count > 0}
       <p class="small">
         <a href={href('component', data.literal)}>Bản đồ {data.as_component_count} chữ có thành phần {data.literal}</a>

@@ -48,6 +48,8 @@
       placeholder="ví dụ: がくせい"
       aria-label="Cách đọc"
       disabled={!!feedback}
+      class:wrong={feedback && !feedback.correct}
+      class:right={feedback?.correct}
       autofocus
     />
     {#if latin && !feedback}
@@ -101,11 +103,23 @@
     border: 1px solid var(--line);
     border-radius: 12px;
     text-align: center;
+    background: var(--card);
+  }
+  input.right {
+    border-color: var(--theme);
+    background: #e7f6f1;
+    animation: lg-pop var(--dur-slow) var(--ease);
+  }
+  input.wrong {
+    border-color: var(--danger);
+    background: #fdeceb;
+    animation: lg-shake var(--dur-slow) var(--ease);
   }
   .result {
     margin: 0;
     color: var(--danger);
     font-weight: 600;
+    animation: lg-rise var(--dur) var(--ease) backwards;
     text-align: center;
     font-size: 1.1rem;
   }

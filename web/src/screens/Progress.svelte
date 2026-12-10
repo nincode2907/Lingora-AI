@@ -45,162 +45,169 @@
 {#if !data && !error}
   <p class="muted">Đang tải…</p>
 {:else if data}
-  <section class="card">
-    <div class="tabs" role="tablist">
-      {#each data.progress.tabs as t (t.key)}
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === t.key}
-          class:on={tab === t.key}
-          onclick={() => (tab = t.key)}>{t.label}</button
-        >
-      {/each}
-    </div>
-    {#if period}
-      <div class="stats">
-        <div><strong>{data.progress.solid_now}</strong><span class="muted small">mục «vững» hiện có</span></div>
-        <div><strong>+{period.solid_gained}</strong><span class="muted small">thành vững</span></div>
-        <div><strong>{period.minutes}</strong><span class="muted small">phút</span></div>
-      </div>
-      <p class="muted small">
-        {period.new_items} mục mới · {period.answers} lượt trả lời · {period.days_studied} ngày có học
-        {#if period.recall_percent !== null}· nhớ được {period.recall_percent}% khi ôn lại{/if}
-        {#if period.reading_percent !== null}· đọc hiểu đúng {period.reading_percent}%{/if}
-      </p>
-    {/if}
-    <p>{data.progress.vs_yesterday.text}</p>
-  </section>
-
-  <section class="card">
-    <h2>Mục «vững» theo ngày</h2>
-    {#if data.progress.timeline.length}
-      <ul class="timeline">
-        {#each data.progress.timeline.slice(-8) as p (p.day)}
-          <li><span class="muted small">{p.day.slice(5)}</span> <strong>{p.solid}</strong></li>
+  <!-- Laptop: hai cột, thẻ tổng quan trải ngang trên cùng. -->
+  <div class="cols">
+    <section class="card span">
+      <div class="tabs" role="tablist">
+        {#each data.progress.tabs as t (t.key)}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === t.key}
+            class:on={tab === t.key}
+            onclick={() => (tab = t.key)}>{t.label}</button
+          >
         {/each}
-      </ul>
-    {:else}
-      <p class="muted">Chưa có dữ liệu.</p>
-    {/if}
-  </section>
-
-  <section class="card">
-    <h2>Tuần so với tuần trước</h2>
-    {#if data.progress.weeks.length >= 2}
-      <table>
-        <thead>
-          <tr><th>Tuần từ</th><th class="num">Phút</th><th class="num">Ngày học</th><th class="num">Mục mới</th><th class="num">Thành vững</th></tr>
-        </thead>
-        <tbody>
-          {#each data.progress.weeks as w (w.from)}
-            <tr>
-              <td>{w.from.slice(5)}</td>
-              <td class="num">{w.minutes}</td>
-              <td class="num">{w.days_studied}</td>
-              <td class="num">{w.new_items}</td>
-              <td class="num">{w.solid_gained}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-      <p class="muted small">
-        Tuần này: {data.progress.weeks[0].minutes} phút {diff(data.progress.weeks[0].minutes, data.progress.weeks[1].minutes)}
-      </p>
-    {:else}
-      <p class="muted">Cần ít nhất hai tuần dữ liệu để so sánh. Số thật hiện từ tuần thứ hai.</p>
-    {/if}
-  </section>
-
-  <section class="card">
-    <h2>Lịch học</h2>
-    <p>
-      Chuỗi ngày học: <strong>{data.rhythm.streak.current}</strong> (tốt nhất {data.rhythm.streak.best}) · Độ đều đặn:
-      <strong>{regularityText(data.rhythm)}</strong>
-    </p>
-    <p class="muted small">{data.rhythm.rule}</p>
-    <div class="cal" role="grid" aria-label="Lịch ô màu">
-      <div class="head" aria-hidden="true">
-        {#each ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'] as d (d)}<span>{d}</span>{/each}
       </div>
-      {#each rows as row, i (i)}
-        <div class="week" role="row">
-          {#each row as c, j (j)}
-            {#if c}
-              <span class="cell {cellClass(c)}" class:counted={c.counted} role="gridcell" title={cellTitle(c)} aria-label={cellTitle(c)}>{c.day.slice(-2)}</span>
-            {:else}
-              <span class="cell blank"></span>
-            {/if}
-          {/each}
+      {#if period}
+        <div class="stats">
+          <div><strong>{data.progress.solid_now}</strong><span class="muted small">mục «vững» hiện có</span></div>
+          <div><strong>+{period.solid_gained}</strong><span class="muted small">thành vững</span></div>
+          <div><strong>{period.minutes}</strong><span class="muted small">phút</span></div>
         </div>
-      {/each}
-    </div>
-    <ul class="legend small">
-      {#each LEGEND as l (l.key)}
-        <li><span class="swatch {l.key}"></span>{l.label}</li>
-      {/each}
-    </ul>
-  </section>
+        <p class="muted small">
+          {period.new_items} mục mới · {period.answers} lượt trả lời · {period.days_studied} ngày có học
+          {#if period.recall_percent !== null}· nhớ được {period.recall_percent}% khi ôn lại{/if}
+          {#if period.reading_percent !== null}· đọc hiểu đúng {period.reading_percent}%{/if}
+        </p>
+      {/if}
+      <p>{data.progress.vs_yesterday.text}</p>
+    </section>
 
-  <section class="card">
-    <h2>Thời gian học</h2>
-    <p>Tổng tích luỹ: <strong>{data.progress.total_minutes} phút</strong> · {data.progress.sessions} buổi 5 phút</p>
-    {#if dailyMinutes.length}
-      <table>
-        <thead><tr><th>Ngày</th><th>Mức</th><th class="num">Phút</th></tr></thead>
-        <tbody>
-          {#each dailyMinutes as d (d.day)}
-            <tr><td>{d.day}</td><td>{LEVEL_LABELS[d.level] ?? d.level}</td><td class="num">{d.minutes}</td></tr>
+    <section class="card">
+      <h2>Mục «vững» theo ngày</h2>
+      {#if data.progress.timeline.length}
+        <ul class="timeline">
+          {#each data.progress.timeline.slice(-8) as p (p.day)}
+            <li><span class="muted small">{p.day.slice(5)}</span> <strong>{p.solid}</strong></li>
           {/each}
-        </tbody>
-      </table>
-    {:else}
-      <p class="muted">Chưa có ngày nào ghi thời gian.</p>
-    {/if}
-  </section>
+        </ul>
+      {:else}
+        <p class="muted">Chưa có dữ liệu.</p>
+      {/if}
+    </section>
 
-  <section class="card">
-    <h2>Bằng chứng tiến bộ tuần này</h2>
-    {#if !evidence}
-      <p class="muted">Chưa lấy được.</p>
-    {:else if evidence.status === 'ready' && evidence.passage}
-      <p class="muted small">{evidence.note}</p>
-      <p class="ja passage">
-        {#each highlight(evidence.passage.body, evidence.items) as part, i (i)}{#if part.mark}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+    <section class="card">
+      <h2>Tuần so với tuần trước</h2>
+      {#if data.progress.weeks.length >= 2}
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Tuần từ</th><th class="num">Phút</th><th class="num">Ngày học</th><th class="num">Mục mới</th><th class="num">Thành vững</th></tr>
+            </thead>
+            <tbody>
+              {#each data.progress.weeks as w (w.from)}
+                <tr>
+                  <td>{w.from.slice(5)}</td>
+                  <td class="num">{w.minutes}</td>
+                  <td class="num">{w.days_studied}</td>
+                  <td class="num">{w.new_items}</td>
+                  <td class="num">{w.solid_gained}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        <p class="muted small">
+          Tuần này: {data.progress.weeks[0].minutes} phút {diff(data.progress.weeks[0].minutes, data.progress.weeks[1].minutes)}
+        </p>
+      {:else}
+        <p class="muted">Cần ít nhất hai tuần dữ liệu để so sánh. Số thật hiện từ tuần thứ hai.</p>
+      {/if}
+    </section>
+
+    <section class="card">
+      <h2>Lịch học</h2>
+      <p>
+        Chuỗi ngày học: <strong>{data.rhythm.streak.current}</strong> (tốt nhất {data.rhythm.streak.best}) · Độ đều đặn:
+        <strong>{regularityText(data.rhythm)}</strong>
       </p>
-      {#if evidence.passage.translation_vi}<p class="muted small">{evidence.passage.translation_vi}</p>{/if}
-    {:else if evidence.status === 'pending'}
-      <p class="muted">Lingora Coach đang soạn đoạn đọc (chạy ở nền). Quay lại sau.</p>
-    {:else}
-      <p class="muted">{evidence.note}</p>
-    {/if}
-    {#if evidence?.item_evidence?.length}
-      <ul class="evidence small">
-        {#each evidence.item_evidence as e (e.item_id)}
-          <li><span class="ja"><strong>{e.text}</strong></span> <span class="muted">{evidenceLine(e)}</span></li>
+      <p class="muted small">{data.rhythm.rule}</p>
+      <div class="cal" role="grid" aria-label="Lịch ô màu">
+        <div class="head" aria-hidden="true">
+          {#each ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'] as d (d)}<span>{d}</span>{/each}
+        </div>
+        {#each rows as row, i (i)}
+          <div class="week" role="row">
+            {#each row as c, j (j)}
+              {#if c}
+                <span class="cell {cellClass(c)}" class:counted={c.counted} role="gridcell" title={cellTitle(c)} aria-label={cellTitle(c)}>{c.day.slice(-2)}</span>
+              {:else}
+                <span class="cell blank"></span>
+              {/if}
+            {/each}
+          </div>
+        {/each}
+      </div>
+      <ul class="legend small">
+        {#each LEGEND as l (l.key)}
+          <li><span class="swatch {l.key}"></span>{l.label}</li>
         {/each}
       </ul>
-    {:else if evidence?.items?.length}
-      <p class="muted small ja">Mục: {evidence.items.join('、')}</p>
-    {/if}
-  </section>
+    </section>
 
-  <section class="card">
-    <h2>Nhật ký hành trình</h2>
-    {#if data.journey.length}
-      <ul class="journey">
-        {#each data.journey as j (j.at + j.title)}
-          <li>
-            <span class="muted small">{j.at.slice(0, 10)}</span>
-            <strong>{j.title}</strong>
-            <span class="muted small">{j.detail}</span>
-          </li>
-        {/each}
-      </ul>
-    {:else}
-      <p class="muted">Chưa có mốc nào. Thành tựu đầu tiên sẽ hiện ở đây kèm ngày.</p>
-    {/if}
-  </section>
+    <section class="card">
+      <h2>Thời gian học</h2>
+      <p>Tổng tích luỹ: <strong>{data.progress.total_minutes} phút</strong> · {data.progress.sessions} buổi 5 phút</p>
+      {#if dailyMinutes.length}
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Ngày</th><th>Mức</th><th class="num">Phút</th></tr></thead>
+            <tbody>
+              {#each dailyMinutes as d (d.day)}
+                <tr><td>{d.day}</td><td>{LEVEL_LABELS[d.level] ?? d.level}</td><td class="num">{d.minutes}</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {:else}
+        <p class="muted">Chưa có ngày nào ghi thời gian.</p>
+      {/if}
+    </section>
+
+    <section class="card">
+      <h2>Bằng chứng tiến bộ tuần này</h2>
+      {#if !evidence}
+        <p class="muted">Chưa lấy được.</p>
+      {:else if evidence.status === 'ready' && evidence.passage}
+        <p class="muted small">{evidence.note}</p>
+        <p class="ja passage">
+          {#each highlight(evidence.passage.body, evidence.items) as part, i (i)}{#if part.mark}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+        </p>
+        {#if evidence.passage.translation_vi}<p class="muted small">{evidence.passage.translation_vi}</p>{/if}
+      {:else if evidence.status === 'pending'}
+        <p class="muted">Lingora Coach đang soạn đoạn đọc (chạy ở nền). Quay lại sau.</p>
+      {:else}
+        <p class="muted">{evidence.note}</p>
+      {/if}
+      {#if evidence?.item_evidence?.length}
+        <ul class="evidence small">
+          {#each evidence.item_evidence as e (e.item_id)}
+            <li><span class="ja"><strong>{e.text}</strong></span> <span class="muted">{evidenceLine(e)}</span></li>
+          {/each}
+        </ul>
+      {:else if evidence?.items?.length}
+        <p class="muted small ja">Mục: {evidence.items.join('、')}</p>
+      {/if}
+    </section>
+
+    <section class="card">
+      <h2>Nhật ký hành trình</h2>
+      {#if data.journey.length}
+        <ul class="journey">
+          {#each data.journey as j (j.at + j.title)}
+            <li>
+              <span class="muted small">{j.at.slice(0, 10)}</span>
+              <strong>{j.title}</strong>
+              <span class="muted small">{j.detail}</span>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <p class="muted">Chưa có mốc nào. Thành tựu đầu tiên sẽ hiện ở đây kèm ngày.</p>
+      {/if}
+    </section>
+  </div>
 
   <p><a class="btn block" href="#/roadmap">Xem lộ trình</a></p>
 {/if}
@@ -222,7 +229,20 @@
     border-radius: 10px;
     font: inherit;
     font-weight: 600;
+    color: var(--text);
     cursor: pointer;
+    transition:
+      background-color var(--dur-fast),
+      border-color var(--dur-fast),
+      transform var(--dur-fast) var(--ease);
+  }
+  .tabs button:active {
+    transform: scale(0.97);
+  }
+  @media (hover: hover) {
+    .tabs button:not(.on):hover {
+      border-color: var(--theme);
+    }
   }
   .tabs button.on {
     background: var(--theme);

@@ -50,6 +50,7 @@
     flex-wrap: wrap;
   }
   .after {
+    animation: lg-rise var(--dur) var(--ease) backwards;
     display: grid;
     gap: 4px;
     padding-top: 10px;

@@ -120,6 +120,23 @@
     border-radius: 12px;
     text-decoration: none;
     color: var(--text);
+    transition:
+      border-color var(--dur-fast),
+      transform var(--dur-fast) var(--ease);
+  }
+  .list a:active {
+    transform: scale(0.99);
+  }
+  @media (hover: hover) {
+    .list a:hover {
+      border-color: var(--theme);
+    }
+  }
+  /* Laptop: danh sách mẫu hai cột. */
+  @media (min-width: 1024px) {
+    .list {
+      grid-template-columns: 1fr 1fr;
+    }
   }
   .pattern {
     font-size: 1.15rem;

@@ -128,7 +128,7 @@
     font-size: 0.85rem;
     padding: 6px 4px;
     cursor: pointer;
-    min-height: 32px;
+    min-height: 44px;
   }
   form {
     display: grid;

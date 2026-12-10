@@ -97,61 +97,68 @@
   </p>
 {/if}
 
-<h2>Theo cấp độ</h2>
-<p class="muted small">Mỗi bài {wordsPerLesson} từ chưa học, từ thông dụng trước.</p>
-<div class="levels">
-  {#each [5, 4, 3, 2, 1] as level (level)}
-    <button class="btn" disabled={busy} onclick={() => create({ level })}>N{level}</button>
-  {/each}
-</div>
+<!-- Laptop: tạo bài bên trái, danh sách bài đã tạo bên phải. -->
+<div class="split">
+  <div>
+    <h2>Theo cấp độ</h2>
+    <p class="muted small">Mỗi bài {wordsPerLesson} từ chưa học, từ thông dụng trước.</p>
+    <div class="levels">
+      {#each [5, 4, 3, 2, 1] as level (level)}
+        <button class="btn" disabled={busy} onclick={() => create({ level })}>N{level}</button>
+      {/each}
+    </div>
 
-<h2>Ngữ pháp</h2>
-<p class="muted small">
-  Mỗi bài vài mẫu ngữ pháp chưa học của cấp đã chọn, theo thứ tự học của danh sách.
-  <a href="#/grammar">Xem tất cả mẫu</a>
-</p>
-<div class="levels">
-  {#each [5, 4, 3, 2, 1] as level (level)}
-    <button class="btn" disabled={busy} onclick={() => create({ grammar_level: level })}>N{level}</button>
-  {/each}
-</div>
+    <h2>Ngữ pháp</h2>
+    <p class="muted small">
+      Mỗi bài vài mẫu ngữ pháp chưa học của cấp đã chọn, theo thứ tự học của danh sách.
+      <a href="#/grammar">Xem tất cả mẫu</a>
+    </p>
+    <div class="levels">
+      {#each [5, 4, 3, 2, 1] as level (level)}
+        <button class="btn" disabled={busy} onclick={() => create({ grammar_level: level })}>N{level}</button>
+      {/each}
+    </div>
 
-<h2>Theo chủ đề</h2>
-{#if topics.some((t) => t.words > 0)}
-  <div class="topics">
-    {#each topics.filter((t) => t.words > 0) as t (t.slug)}
-      <button class="btn topic" disabled={busy} onclick={() => create({ topic: t.slug })}>
-        <span>{t.name}</span><span class="muted small">{t.words} từ</span>
-      </button>
-    {/each}
+    <h2>Theo chủ đề</h2>
+    {#if topics.some((t) => t.words > 0)}
+      <div class="topics">
+        {#each topics.filter((t) => t.words > 0) as t (t.slug)}
+          <button class="btn topic" disabled={busy} onclick={() => create({ topic: t.slug })}>
+            <span>{t.name}</span><span class="muted small">{t.words} từ</span>
+          </button>
+        {/each}
+      </div>
+    {:else}
+      <p class="muted small">Chưa có từ nào được gắn chủ đề.</p>
+    {/if}
+    <div class="tag">
+      <select bind:value={tagLevel} aria-label="Cấp cần gắn chủ đề">
+        {#each [5, 4, 3, 2, 1] as level (level)}
+          <option value={level}>N{level}</option>
+        {/each}
+      </select>
+      <button class="btn" disabled={busy} onclick={tag}>Nhờ {brand.features.coach} gắn chủ đề</button>
+    </div>
   </div>
-{:else}
-  <p class="muted small">Chưa có từ nào được gắn chủ đề.</p>
-{/if}
-<div class="tag">
-  <select bind:value={tagLevel} aria-label="Cấp cần gắn chủ đề">
-    {#each [5, 4, 3, 2, 1] as level (level)}
-      <option value={level}>N{level}</option>
-    {/each}
-  </select>
-  <button class="btn" disabled={busy} onclick={tag}>Nhờ {brand.features.coach} gắn chủ đề</button>
-</div>
 
-<h2>Bài đã tạo</h2>
-{#if lessons.length}
-  <ul class="list">
-    {#each lessons as l (l.id)}
-      <li>
-        <a href={`#/lesson/${l.id}`}>
-          <strong>{l.title}</strong>
-          <span class="muted small">{l.word_count} {l.item_kind === 'grammar' ? 'mẫu' : 'từ'} · {l.scheduled_at ? 'đã thêm vào lịch ôn' : 'chưa thêm vào lịch ôn'}</span>
-        </a>
-      </li>
-    {/each}
-  </ul>
-{:else}
-  <p class="muted">Chưa có bài nào.</p>
-{/if}
+  <div>
+    <h2>Bài đã tạo</h2>
+    {#if lessons.length}
+      <ul class="list">
+        {#each lessons as l (l.id)}
+          <li>
+            <a href={`#/lesson/${l.id}`}>
+              <strong>{l.title}</strong>
+              <span class="muted small">{l.word_count} {l.item_kind === 'grammar' ? 'mẫu' : 'từ'} · {l.scheduled_at ? 'đã thêm vào lịch ôn' : 'chưa thêm vào lịch ôn'}</span>
+            </a>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="muted">Chưa có bài nào.</p>
+    {/if}
+  </div>
+</div>
 
 <style>
   .ai {
@@ -209,5 +216,25 @@
     border-radius: 12px;
     text-decoration: none;
     color: var(--text);
+    transition:
+      border-color var(--dur-fast),
+      transform var(--dur-fast) var(--ease);
+  }
+  .list a:active {
+    transform: scale(0.99);
+  }
+  @media (hover: hover) {
+    .list a:hover {
+      border-color: var(--theme);
+    }
+  }
+  .tag select {
+    min-width: 0;
+  }
+  .tag .btn {
+    flex: 1;
+  }
+  .levels .btn {
+    padding: 0 4px;
   }
 </style>

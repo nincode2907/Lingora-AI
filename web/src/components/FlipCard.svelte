@@ -215,11 +215,23 @@
     gap: 12px;
     cursor: pointer;
     user-select: none;
+    transition:
+      transform var(--dur-fast) var(--ease),
+      border-color var(--dur-fast);
   }
   .flip.flipped {
     cursor: default;
     user-select: text;
   }
+  @media (hover: hover) {
+    .flip:not(.flipped):hover {
+      border-color: var(--theme);
+    }
+  }
+  .flip:not(.flipped):active {
+    transform: scale(0.99);
+  }
+
   .meta {
     display: flex;
     gap: 6px;
@@ -255,6 +267,8 @@
     padding-top: 12px;
     display: grid;
     gap: 8px;
+    /* Lật thẻ: mặt sau hiện lên nhẹ thay vì bật ra ngay. */
+    animation: lg-rise var(--dur) var(--ease) backwards;
   }
   .answer-word {
     font-size: 2.4rem;

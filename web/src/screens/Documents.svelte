@@ -214,7 +214,7 @@
   }
   .tabs button {
     flex: 1;
-    min-height: 40px;
+    min-height: 44px;
     border: 1px solid var(--border, #ccc);
     border-radius: var(--radius);
     background: var(--card);
@@ -236,6 +236,9 @@
     box-sizing: border-box;
     font: inherit;
     padding: 8px;
+  }
+  input:not([type='file']) {
+    min-height: 44px;
   }
   textarea {
     font-size: 1.05rem;
