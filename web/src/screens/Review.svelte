@@ -4,6 +4,9 @@
   import { ReviewSession } from '../review-session.js';
   import ExerciseCard from '../components/ExerciseCard.svelte';
   import ProbeBox from '../components/ProbeBox.svelte';
+  import StudyHead from '../components/StudyHead.svelte';
+  import StudySkeleton from '../components/StudySkeleton.svelte';
+  import StudyDone from '../components/StudyDone.svelte';
   import { ProbeSession } from '../probe-session.js';
 
   // Logic của lượt ôn nằm ở review-session.js (có test); màn hình chỉ hiển thị bản chụp trạng thái.
@@ -32,6 +35,10 @@
   const probe = $derived(view.probes?.find((p) => !probesDone.includes(p.id)) ?? null);
   const probeSession = $derived(probe ? new ProbeSession({ probe, api }) : null);
 
+  // Tiến độ lượt: thẻ chấm bằng máy chủ đã tính vào «đã ôn» khi còn hiện kết quả, nên trừ ra khi đếm thẻ còn lại.
+  const remaining = $derived(Math.max(0, view.cards.length - (view.feedback ? 1 : 0)));
+  const total = $derived(view.reviewed + remaining);
+
   function formatTime(iso) {
     const d = new Date(iso);
     return d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
@@ -58,19 +65,19 @@
 </script>
 
 {#if view.error}
-  <p class="error">{view.error}</p>
+  <p class="error reveal">{view.error}</p>
 {/if}
 {#if view.notice}
-  <p class="muted small">{view.notice}</p>
+  <p class="notice small reveal">{view.notice}</p>
 {/if}
 
 {#if view.loading && !view.current}
-  <p class="muted">Đang tải thẻ…</p>
+  <StudySkeleton label="Đang tải thẻ" />
 {:else if view.loadFailed && !view.current}
-  <section class="card done">
+  <section class="card raised empty reveal">
     <h1>Chưa tải được thẻ ôn</h1>
-    <p class="muted">Chưa biết còn thẻ nào đến hạn. Kiểm tra kết nối rồi thử lại.</p>
-    <button class="btn block" onclick={() => session.load()} disabled={view.loading}>Thử lại</button>
+    <p>Chưa biết còn thẻ nào đến hạn. Kiểm tra kết nối rồi thử lại.</p>
+    <button class="btn primary" onclick={() => session.load()} disabled={view.loading}>Thử lại</button>
     <a class="btn link" href="#/">Về màn hình chính</a>
   </section>
 {:else if probeSession}
@@ -78,15 +85,20 @@
     <ProbeBox {probeSession} ondone={() => (probesDone = [...probesDone, probe.id])} />
   {/key}
 {:else if view.current}
-  <p class="progress muted small">
-    Còn {view.cards.length} thẻ trong lượt này{#if view.reviewed} · đã ôn {view.reviewed}{/if}
-  </p>
+  <StudyHead
+    label="Ôn tập"
+    count={view.reviewed ? `Đã ôn ${view.reviewed} · còn ${remaining}` : `Còn ${remaining} thẻ`}
+    done={view.reviewed}
+    {total}
+  />
   <ExerciseCard {view} {session} />
 {:else}
-  <section class="card done">
-    <h1>Đã ôn hết thẻ đến hạn</h1>
+  <StudyDone title={view.reviewed ? 'Đã ôn hết thẻ đến hạn' : 'Không còn thẻ nào đến hạn'}>
     {#if view.reviewed}
-      <p>Lượt này đã ôn {view.reviewed} thẻ trong khoảng {view.minutes} phút.</p>
+      <div class="stats">
+        <div class="stat"><strong>{view.reviewed}</strong><span>thẻ đã ôn</span></div>
+        <div class="stat"><strong>{view.minutes}</strong><span>phút</span></div>
+      </div>
       {#if vsYesterday}<p class="muted" data-testid="vs-yesterday">{vsYesterday.text}</p>{/if}
     {/if}
     {#if view.nextDue}
@@ -94,23 +106,34 @@
     {:else}
       <p class="muted">Chưa có thẻ nào hẹn ôn lại.</p>
     {/if}
-    <button class="btn block" onclick={() => session.load()} disabled={view.loading}>Kiểm tra lại</button>
-    <a class="btn link" href="#/lessons">Thêm bài học mới</a>
-    <a class="btn link" href="#/">Về màn hình chính</a>
-  </section>
+    {#snippet actions()}
+      <a class="btn primary lg block" href="#/">Về màn hình chính</a>
+      <a class="btn soft block" href="#/lessons">Thêm bài học mới</a>
+      <button class="btn link" onclick={() => session.load()} disabled={view.loading}>Kiểm tra lại</button>
+    {/snippet}
+  </StudyDone>
 {/if}
 
 <style>
-  .progress {
-    margin: 0 0 8px;
+  .stats {
+    width: 100%;
+    max-width: 320px;
+    grid-template-columns: repeat(2, 1fr);
   }
-  .done {
-    text-align: center;
-    display: grid;
-    gap: 10px;
+  .stat {
+    justify-items: center;
+    padding: 14px;
   }
-  .done h1 {
-    font-size: 1.3rem;
+  .stat strong {
+    font-size: var(--fs-2xl);
+    color: var(--theme-ink);
+  }
+  .empty h1 {
+    font-size: var(--fs-xl);
     margin: 0;
+  }
+  .error,
+  .notice {
+    margin: 0 0 12px;
   }
 </style>

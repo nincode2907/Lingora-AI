@@ -9,6 +9,9 @@
   import { QuickSession, OUTCOME_DONE, OUTCOME_MORE } from '../quick-session.js';
   import ExerciseCard from '../components/ExerciseCard.svelte';
   import ProbeBox from '../components/ProbeBox.svelte';
+  import StudyHead from '../components/StudyHead.svelte';
+  import StudySkeleton from '../components/StudySkeleton.svelte';
+  import StudyDone from '../components/StudyDone.svelte';
 
   function snapshot(s) {
     return {
@@ -36,6 +39,9 @@
   let probeClosed = $state(false);
   const askProbe = $derived(!probeClosed && view.probeSession?.pending);
 
+  // Số câu đã xong: câu đang hiện kết quả (máy chủ đã chấm) tính là xong.
+  const answered = $derived(view.total - view.cards.length + (view.feedback ? 1 : 0));
+
   async function finish(outcome) {
     const ok = await session.finish(outcome);
     if (ok && outcome === OUTCOME_MORE) probeClosed = false;
@@ -45,101 +51,82 @@
   onMount(() => session.load());
 </script>
 
-<p class="head muted small">{brand.features.quick} · 5 phút</p>
-
 {#if view.error}
-  <p class="error">{view.error}</p>
+  <p class="error reveal">{view.error}</p>
 {/if}
 {#if view.notice}
-  <p class="muted small">{view.notice}</p>
+  <p class="notice small reveal">{view.notice}</p>
 {/if}
 
 {#if view.loading && !view.current && !view.done}
-  <p class="muted">Đang soạn gói câu…</p>
+  <StudySkeleton label="Đang soạn gói câu" />
 {:else if view.loadFailed && !view.current}
-  <section class="card done">
+  <section class="card raised empty reveal">
     <h1>Chưa mở được buổi học</h1>
-    <p class="muted">Kiểm tra kết nối tới máy chủ rồi thử lại.</p>
-    <button class="btn primary block" onclick={() => session.load()} disabled={view.loading}>Thử lại</button>
+    <p>Kiểm tra kết nối tới máy chủ rồi thử lại.</p>
+    <button class="btn primary" onclick={() => session.load()} disabled={view.loading}>Thử lại</button>
     <a class="btn link" href="#/">Về màn hình chính</a>
   </section>
 {:else if askProbe}
   <ProbeBox probeSession={view.probeSession} ondone={() => (probeClosed = true)} />
 {:else if view.current}
-  <div class="bar" aria-hidden="true">
-    <div class="fill" style:width="{view.total ? Math.round((100 * (view.total - view.cards.length)) / view.total) : 0}%"></div>
-  </div>
-  <p class="progress muted small">Câu {view.total - view.cards.length + 1}/{view.total}</p>
+  <StudyHead
+    label="{brand.features.quick} · 5 phút"
+    count="Câu {Math.min(view.total, answered + 1)}/{view.total}"
+    done={answered}
+    total={view.total}
+  />
   <ExerciseCard {view} {session} />
 {:else if view.done}
-  <section class="card done">
-    {#if view.total === 0}
+  {#if view.total === 0}
+    <section class="card raised empty reveal">
+      <div class="empty-icon" aria-hidden="true">✓</div>
       <h1>Hiện chưa có gì để học</h1>
-      <p class="muted">Không có thẻ đến hạn và chưa có mục mới. Thêm một bài ở mục «Bài học».</p>
-      <a class="btn primary block" href="#/lessons">Mở Bài học</a>
-      <button class="btn block" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>Xong hôm nay</button>
-    {:else}
-      <h1>Xong 5 phút</h1>
+      <p>Không có thẻ đến hạn và chưa có mục mới. Thêm một bài ở mục «Bài học».</p>
+      <a class="btn primary" href="#/lessons">Mở Bài học</a>
+      <button class="btn link" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>Xong hôm nay</button>
+    </section>
+  {:else}
+    <StudyDone title="Xong 5 phút">
       {#if view.summary}
         <div class="stats">
-          <div><strong>{view.summary.cards_reviewed}</strong><span class="muted small">thẻ đã ôn</span></div>
-          <div><strong>{view.summary.new_items}</strong><span class="muted small">mục mới</span></div>
-          <div><strong>{view.summary.minutes}</strong><span class="muted small">phút</span></div>
+          <div class="stat"><strong>{view.summary.cards_reviewed}</strong><span>thẻ đã ôn</span></div>
+          <div class="stat"><strong>{view.summary.new_items}</strong><span>mục mới</span></div>
+          <div class="stat"><strong>{view.summary.minutes}</strong><span>phút</span></div>
         </div>
       {:else}
         <p class="muted">Đã trả lời {view.reviewed} câu.</p>
       {/if}
       {#if view.vsYesterday}
-        <p class="vs" data-testid="vs-yesterday">{view.vsYesterday.text}</p>
+        <p class="muted" data-testid="vs-yesterday">{view.vsYesterday.text}</p>
       {/if}
-      <button class="btn primary block" disabled={view.busy} onclick={() => finish(OUTCOME_MORE)}>Học thêm 5 phút</button>
-      <button class="btn block" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>Xong hôm nay</button>
-    {/if}
-  </section>
+      {#snippet actions()}
+        <button class="btn primary lg block" disabled={view.busy} onclick={() => finish(OUTCOME_MORE)}>Học thêm 5 phút</button>
+        <button class="btn block" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>Xong hôm nay</button>
+      {/snippet}
+    </StudyDone>
+  {/if}
 {/if}
 
 <style>
-  .head {
-    margin: 0 0 6px;
-    text-align: center;
-    font-weight: 600;
-  }
-  .bar {
-    height: 6px;
-    border-radius: 999px;
-    background: var(--line);
-    overflow: hidden;
-  }
-  .fill {
-    height: 100%;
-    background: var(--accent);
-    transition: width 0.2s;
-  }
-  .progress {
-    margin: 6px 0 8px;
-    text-align: right;
-  }
-  .done {
-    text-align: center;
-    display: grid;
-    gap: 12px;
-  }
-  .done h1 {
-    font-size: 1.4rem;
-    margin: 0;
-  }
   .stats {
-    display: grid;
+    width: 100%;
     grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
   }
-  .vs {
+  .stat {
+    justify-items: center;
+    padding: 14px 8px;
+  }
+  .stat strong {
+    font-size: var(--fs-2xl);
+    color: var(--theme-ink);
+  }
+  .empty h1 {
+    font-size: var(--fs-xl);
     margin: 0;
-    color: var(--muted);
   }
-  .stats strong {
-    display: block;
-    font-size: 1.8rem;
-    color: var(--theme);
+  .error,
+  .notice {
+    margin: 0 0 12px;
   }
 </style>
