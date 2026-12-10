@@ -83,6 +83,12 @@ pub const FIELD_TRANSLATION_VI: &str = "translation_vi";
 /// Mẫu ngữ pháp: chính mẫu (ví dụ `〜ので`) và nghĩa tiếng Anh từ dữ liệu gốc.
 pub const FIELD_PATTERN: &str = "pattern";
 pub const FIELD_MEANING_EN: &str = "meaning_en";
+/// Mẫu ngữ pháp: cách ghép, ghi chú và câu ví dụ (nhật, anh) của dữ liệu gốc (OpenJLPT). Bằng tiếng
+/// Anh, chỉ để AI dựa vào khi soạn giải thích tiếng Việt; không hiện như nội dung của app.
+pub const FIELD_FORMATION: &str = "formation";
+pub const FIELD_NOTES: &str = "notes";
+pub const FIELD_EXAMPLE_JA: &str = "example_ja";
+pub const FIELD_EXAMPLE_EN: &str = "example_en";
 /// Mẫu ngữ pháp: giải thích tiếng Việt (AI soạn, sếp sửa tay được) và cách giảng khác khi sai lặp.
 pub const FIELD_EXPLANATION_VI: &str = "explanation_vi";
 pub const FIELD_EXPLANATION_ALT: &str = "explanation_alt";

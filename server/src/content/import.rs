@@ -48,7 +48,8 @@ pub const META_IMPORTER: &str = "importer_revision";
 /// Bản của bộ nạp. Tăng số này khi đổi cách nạp (đối chiếu, xếp thứ tự, đánh dấu mục…) để kho
 /// tạo bằng bộ nạp cũ được nạp lại một lần, kể cả khi dữ liệu gốc không đổi.
 /// Bản 3 (Mốc 4): ghi thêm bảng tra JMdict `dict_form` (mọi mục, không chỉ từ JLPT).
-pub const IMPORTER_REVISION: u32 = 3;
+/// Bản 4 (#47): mẫu ngữ pháp từ OpenJLPT, ghi thêm trường gốc `formation`, `notes`, `example_ja`, `example_en`.
+pub const IMPORTER_REVISION: u32 = 4;
 /// Năm cấp JLPT phải có trong mỗi lần nạp (N5 … N1).
 pub const JLPT_LEVELS: [i64; 5] = [5, 4, 3, 2, 1];
 /// Báo cáo của lần nạp thất bại gần nhất (xoá khi nạp thành công).

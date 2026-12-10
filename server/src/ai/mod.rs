@@ -334,11 +334,17 @@ pub fn grammar_input(conn: &Connection, id: i64) -> Result<Option<GrammarInput>>
         id,
         grammar_content::PREREQUISITE_CANDIDATES,
     )?;
+    let mut raw = content::fields(conn, id)?;
+    let mut field = |name: &str| raw.remove(name).unwrap_or_default();
     Ok(Some(GrammarInput {
         item_id: id,
         pattern: g.pattern,
         level: g.level,
         meaning_en: g.meaning_en.unwrap_or_default(),
+        formation: field(content::FIELD_FORMATION),
+        notes: field(content::FIELD_NOTES),
+        example_ja: field(content::FIELD_EXAMPLE_JA),
+        example_en: field(content::FIELD_EXAMPLE_EN),
         candidates,
     }))
 }

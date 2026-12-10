@@ -4,6 +4,10 @@
     "pattern": "〜てもいい",
     "level": 5,
     "meaning_en": "may; it is okay to",
+    "formation": "Verb-te + もいい",
+    "notes": "Used to give or ask for permission; the negative form is 〜てはいけない.",
+    "example_ja": "ここに座ってもいいですか。",
+    "example_en": "May I sit here?",
     "candidates": [
       {
         "id": 4101,

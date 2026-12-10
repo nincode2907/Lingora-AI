@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api } from '../api.js';
+  import brand from '../../../assets/brand/brand.json';
 
   let data = $state(null);
   let error = $state('');
@@ -164,6 +165,14 @@
       JMdict từ dự án
       <a href="https://github.com/stephenmk/yomitan-jlpt-vocab" target="_blank" rel="noopener">yomitan-jlpt-vocab</a>.
       Cấp độ có thể lệch so với đề thi thật.
+    </p>
+    <p>
+      <strong>Mẫu ngữ pháp</strong> (danh sách theo cấp, nghĩa tiếng Anh, cách ghép, ghi chú và câu ví dụ gốc): từ
+      <a href="https://github.com/evanclan/OpenJLPT" target="_blank" rel="noopener">OpenJLPT</a>
+      của evanclan, giấy phép
+      <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. Lingora
+      gộp năm tệp theo cấp thành một danh sách và đổi tên cột <code>meaning</code> thành <code>meaning_en</code>; phần
+      tiếng Việt do {brand.features.coach} soạn dựa trên dữ liệu đó.
     </p>
     <p>
       <strong>Unihan</strong> (âm Hán Việt, trường kVietnamese): © Unicode, Inc., dùng theo

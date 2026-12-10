@@ -36,9 +36,10 @@ Dữ liệu gốc được ghim phiên bản ngay trong `Dockerfile` (ARG), nên
 | `JMDICT_SIMPLIFIED_TAG` | `3.6.2+20261201004531` | JMdict (`jmdict-eng`), KANJIDIC2 đủ chữ (`kanjidic2-all`), KRADFILE |
 | `JLPT_REPO` / `JLPT_COMMIT` | `stephenmk/yomitan-jlpt-vocab` @ `b062d4e38c4bdd0950ae1d4ec55f04b176182e03` | danh sách từ JLPT N5–N1 |
 | `UNIHAN_URL` | `https://www.unicode.org/Public/16.0.0/ucd/Unihan.zip` | âm Hán Việt (`kVietnamese`) |
-| `GRAMMAR_CSV_URL` / `GRAMMAR_CSV_SHA256` | **để trống** (tuỳ chọn) | danh sách mẫu ngữ pháp theo cấp JLPT: CSV có hàng tiêu đề `pattern,level,meaning_en,source` |
+| `OPENJLPT_COMMIT` | `0d1d3410bec90bd4098a7c72de820543cb4f707c` | mẫu ngữ pháp N5–N1: `data/csv/grammar-n{5..1}.csv` của [evanclan/OpenJLPT](https://github.com/evanclan/OpenJLPT) |
+| `OPENJLPT_SHA256_N5` … `N1` | mã sha256 của từng tệp (xem `Dockerfile`) | kiểm đúng bản đã ghim; sai mã thì build dừng |
 
-`scripts/fetch-sources.sh` không nhận tag trống hay tên nhánh. Script tải vào một thư mục tạm cạnh thư mục đích, kiểm từng tệp, ghi tag và commit vào `VERSIONS.txt`, rồi mới thay thư mục đích; mất mạng giữa chừng thì bộ nguồn cũ còn nguyên. Mẫu ngữ pháp: app không tự bịa danh sách hay cấp độ, nên cần một nguồn có sẵn. Chưa chọn nguồn thì để `GRAMMAR_CSV_URL` trống (app chạy bình thường, trang «Ngữ pháp» báo chưa có mẫu); chọn xong thì ghim địa chỉ có mã commit hoặc số phiên bản trong đường dẫn vào ARG cùng mã sha256 của tệp. Chạy không dùng Docker thì đặt tệp vào `data/sources/grammar/grammar.csv`. Nội dung `VERSIONS.txt` đổi thì app nạp lại. `VERSIONS.txt` hiện ở trang «Nguồn dữ liệu» cùng báo cáo nạp. Muốn lên bản mới: sửa ARG trong `Dockerfile` rồi `docker compose up --build`.
+`scripts/fetch-sources.sh` không nhận tag trống hay tên nhánh. Script tải vào một thư mục tạm cạnh thư mục đích, kiểm từng tệp, ghi tag và commit vào `VERSIONS.txt`, rồi mới thay thư mục đích; mất mạng giữa chừng thì bộ nguồn cũ còn nguyên. Mẫu ngữ pháp: app không tự bịa danh sách hay cấp độ, nên đây là nguồn bắt buộc (thiếu tệp hay sai mã sha256 thì build dừng). `scripts/merge-grammar.sh` gộp 5 tệp theo thứ tự N5 → N1 thành `grammar/grammar.csv` (cột `meaning` đổi thành `meaning_en`, thêm `source=OpenJLPT`, giữ `formation`, `notes`, `example_ja`, `example_en` làm trường gốc cho AI dựa vào khi soạn giải thích tiếng Việt); script chỉ gộp được khi mỗi bản ghi nằm trên một dòng, gặp dấu `"` lẻ thì dừng. Thử bằng `sh scripts/test-merge-grammar.sh` (không cần mạng). Chạy không dùng Docker thì đặt tệp đã gộp vào `data/sources/grammar/grammar.csv`. Nội dung `VERSIONS.txt` đổi thì app nạp lại. `VERSIONS.txt` hiện ở trang «Nguồn dữ liệu» cùng báo cáo nạp. Muốn lên bản mới: sửa ARG trong `Dockerfile` rồi `docker compose up --build`.
 
 ## Phát triển không dùng Docker
 
@@ -124,6 +125,7 @@ Trước khi chạy bản có Mốc 2 lần đầu trên kho thật, nên chép 
 | KANJIDIC2 (EDRDG) | Âm On, Kun, nghĩa, số nét, lớp, tần suất | EDRDG, như trên |
 | KRADFILE (EDRDG) | Thành phần cấu tạo kanji | EDRDG, như trên |
 | Danh sách JLPT của Jonathan Waller, bản có số mục JMdict từ [yomitan-jlpt-vocab](https://github.com/stephenmk/yomitan-jlpt-vocab) | Cấp độ từ | Không chính thức; điều khoản cần kiểm lại |
+| [OpenJLPT](https://github.com/evanclan/OpenJLPT) (evanclan), commit ghim trong `Dockerfile` | Danh sách mẫu ngữ pháp theo cấp, nghĩa tiếng Anh, cách ghép, ghi chú, câu ví dụ gốc | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | [Unihan](https://www.unicode.org/charts/unihan.html) (Unicode) | Âm Hán Việt (`kVietnamese`) | Giấy phép Unicode |
 
 Trong app, trang «Nguồn dữ liệu» ghi công các nguồn trên và hiện độ phủ Unihan.

@@ -13,11 +13,15 @@ ARG JMDICT_SIMPLIFIED_TAG=3.6.2+20261201004531
 ARG JLPT_REPO=stephenmk/yomitan-jlpt-vocab
 ARG JLPT_COMMIT=b062d4e38c4bdd0950ae1d4ec55f04b176182e03
 ARG UNIHAN_URL=https://www.unicode.org/Public/16.0.0/ucd/Unihan.zip
-# Mẫu ngữ pháp theo cấp JLPT (tuỳ chọn; để trống thì chưa có mẫu để học). Địa chỉ phải ghim phiên bản;
-# xem scripts/fetch-sources.sh về khuôn CSV.
-ARG GRAMMAR_CSV_URL=
-ARG GRAMMAR_CSV_SHA256=
-COPY scripts/fetch-sources.sh /usr/local/bin/fetch-sources.sh
+# Mẫu ngữ pháp theo cấp JLPT: OpenJLPT (CC BY-SA 4.0), 5 tệp ghim commit và sha256 (bắt buộc, sai mã
+# thì build dừng). scripts/merge-grammar.sh gộp thành grammar/grammar.csv.
+ARG OPENJLPT_COMMIT=0d1d3410bec90bd4098a7c72de820543cb4f707c
+ARG OPENJLPT_SHA256_N5=3037599cf68aae422ea1d644f84ed129984a37b2a61851ca5f9535a1f4aa7e7e
+ARG OPENJLPT_SHA256_N4=7c02c65a2f0730163b4224fec7aaf180f91c0e826104bd47593c06ad20eeba32
+ARG OPENJLPT_SHA256_N3=80e167892371136a85eb9eb8ad7c3a302f09ce53cf0cd8cf924c591684109dc3
+ARG OPENJLPT_SHA256_N2=d0a595bd1c91c78b8976f4013e2b765d0c47082fadcf95ab127fafc2b9187fe4
+ARG OPENJLPT_SHA256_N1=edfe4933ca425c229b480b09b0380c1b07fcff8495aef69b5083ec88a077ba86
+COPY scripts/fetch-sources.sh scripts/merge-grammar.sh /usr/local/bin/
 RUN sh /usr/local/bin/fetch-sources.sh /sources
 
 # --- 2. Giao diện (Svelte + Vite) ---------------------------------------------------------------
