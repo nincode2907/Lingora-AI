@@ -1,4 +1,9 @@
-/* Thiết kế cho điện thoại trước; màn hình rộng chỉ giới hạn bề ngang. */
+/* Thiết kế cho điện thoại trước.
+ *   < 768px   thanh tab ở đáy (Hôm nay, Ôn tập, Bài học, Lộ trình, Thêm), đầu trang chỉ còn tên app.
+ *   ≥ 768px   thanh điều hướng trên đầu đủ mục, thanh tab ở đáy ẩn.
+ *   ≥ 1024px  màn tổng quan (main.wide) nới bề ngang và chia 2 cột; màn đang học giữ một cột hẹp.
+ * Hiệu ứng chỉ đổi vị trí và độ mờ, không quá 250ms; máy bật «giảm chuyển động» thì tắt hết (cuối tệp).
+ */
 
 :root {
   --theme: #058261;
@@ -10,6 +15,14 @@
   --card: #ffffff;
   --danger: #b4372f;
   --radius: 14px;
+  /* Thời lượng hiệu ứng: nhanh cho phản hồi khi nhấn, vừa cho nội dung hiện ra. */
+  --dur-fast: 120ms;
+  --dur: 200ms;
+  --dur-slow: 250ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* Chiều cao thanh tab ở đáy (chưa tính thanh home của iPhone); 0 khi màn rộng. */
+  --tabbar-h: 0px;
+  --tabbar-space: 0px;
   font-family:
     system-ui,
     -apple-system,
@@ -22,6 +35,15 @@
   color: var(--text);
   background: var(--bg);
   -webkit-text-size-adjust: 100%;
+  /* Đã có phản hồi :active riêng nên bỏ ô màu xám iOS tô khi chạm. */
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 767.98px) {
+  :root {
+    --tabbar-h: 56px;
+    --tabbar-space: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+  }
 }
 
 * {
@@ -30,18 +52,30 @@
 
 body {
   margin: 0;
+  /* 100vh trên Safari iPhone tính cả phần thanh địa chỉ; dvh đúng hơn, máy cũ dùng dòng trên. */
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--bg);
+  overflow-wrap: break-word;
 }
 
 a {
   color: var(--theme);
 }
 
+/* Ô nhập dưới 16px làm iOS tự phóng to khi chạm; các màn tự đặt cỡ lớn hơn thì vẫn giữ. */
+input,
+select,
+textarea {
+  font: inherit;
+  font-size: 1rem;
+  color: inherit;
+}
+
 main {
   max-width: 640px;
   margin: 0 auto;
-  padding: 16px 16px calc(32px + env(safe-area-inset-bottom));
+  padding: 16px 16px calc(32px + env(safe-area-inset-bottom) + var(--tabbar-h));
 }
 
 .topbar {
@@ -52,7 +86,8 @@ main {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: calc(10px + env(safe-area-inset-top)) 16px 10px;
+  padding: calc(10px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px
+    max(16px, env(safe-area-inset-left));
   background: var(--card);
   border-bottom: 1px solid var(--line);
 }
@@ -61,27 +96,103 @@ main {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 24px;
   font-weight: 700;
   text-decoration: none;
   color: var(--text);
+  white-space: nowrap;
 }
 
 .topbar nav {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px 14px;
+  display: none;
+  gap: 4px;
   font-size: 0.95rem;
 }
 
 .topbar nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: 8px;
   text-decoration: none;
   color: var(--muted);
+  white-space: nowrap;
+  transition:
+    color var(--dur-fast),
+    background-color var(--dur-fast);
 }
 
 .topbar nav a.active {
   color: var(--theme);
   font-weight: 600;
+  background: var(--bg);
+}
+
+@media (min-width: 768px) {
+  .topbar nav {
+    display: flex;
+  }
+}
+
+/* Máy tính bảng (chạm) dùng thanh trên đầu: ô bấm đủ 44px. */
+@media (pointer: coarse) {
+  .topbar nav a {
+    min-height: 44px;
+  }
+}
+
+/* Màn tổng quan trên laptop: nới bề ngang, chia 2 cột. */
+@media (min-width: 1024px) {
+  main.wide {
+    max-width: 1120px;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+  /* Hai cột cố định: con thứ nhất bên trái, con thứ hai bên phải. */
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 24px;
+    align-items: start;
+  }
+  .split > :only-child {
+    grid-column: 1 / -1;
+  }
+  /* Các thẻ cao thấp khác nhau: xếp dọc cột trái rồi sang cột phải, không để hở theo hàng. */
+  .cols {
+    columns: 2;
+    column-gap: 24px;
+  }
+  .cols > .span {
+    column-span: all;
+  }
+}
+
+.split > *,
+.cols > * {
+  min-width: 0;
+  break-inside: avoid;
+}
+
+/* Màn hình mới mở hiện mờ dần lên. */
+.screen {
+  animation: lg-fade var(--dur) var(--ease) backwards;
+}
+
+/* Bảng rộng hơn màn hình thì cuộn ngang trong khung, không kéo cả trang. */
+.table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+.table-wrap > table {
+  min-width: 100%;
+}
+
+.table-wrap th {
+  white-space: nowrap;
 }
 
 h1,
@@ -100,6 +211,12 @@ h2 {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 16px;
+}
+
+/* Tiêu đề đầu thẻ không cần khoảng trống phía trên (padding của thẻ đã đủ). */
+.card > h2:first-child,
+.card > h3:first-child {
+  margin-top: 0;
 }
 
 .muted {
@@ -132,6 +249,11 @@ h2 {
   text-decoration: none;
   cursor: pointer;
   touch-action: manipulation;
+  transition:
+    transform var(--dur-fast) var(--ease),
+    background-color var(--dur-fast),
+    border-color var(--dur-fast),
+    box-shadow var(--dur-fast);
 }
 
 .btn:disabled {
@@ -153,7 +275,7 @@ h2 {
 .btn.link {
   border: none;
   background: none;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 8px;
   color: var(--muted);
   font-weight: 500;
@@ -217,4 +339,103 @@ td.num,
 th.num {
   text-align: right;
   white-space: nowrap;
+}
+
+/* ---- Phản hồi khi thao tác ---- */
+
+/* Viền focus chỉ hiện khi dùng bàn phím. */
+:focus-visible {
+  outline: 2px solid var(--theme);
+  outline-offset: 2px;
+}
+
+.btn.primary:focus-visible {
+  outline-color: var(--text);
+}
+
+/* Nhấn xuống thì nút lún nhẹ. */
+.btn:not(:disabled):active,
+.chip:active,
+.piece:not(:disabled):active,
+.cell:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.chip,
+.piece,
+.cell {
+  transition:
+    transform var(--dur-fast) var(--ease),
+    background-color var(--dur-fast),
+    border-color var(--dur-fast);
+}
+
+/* Rê chuột chỉ trên thiết bị có chuột; trên điện thoại :hover dính lại sau khi chạm nên bỏ. */
+@media (hover: hover) {
+  .btn:not(:disabled):hover,
+  .chip:hover,
+  .piece:not(:disabled):hover,
+  .cell:not(:disabled):hover {
+    border-color: var(--theme);
+  }
+  .btn.primary:not(:disabled):hover {
+    background: color-mix(in srgb, var(--theme) 88%, #000);
+  }
+  .btn.link:not(:disabled):hover {
+    color: var(--theme);
+  }
+  .topbar nav a:hover {
+    color: var(--theme);
+    background: var(--bg);
+  }
+}
+
+/* ---- Hiệu ứng dùng chung (chỉ khi xuất hiện, không có hiệu ứng khi biến mất) ---- */
+
+@keyframes lg-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Hiện ra và nhích lên một chút: thẻ ôn mới, mặt sau thẻ, kết quả. */
+@keyframes lg-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Đáp án đúng: phồng nhẹ rồi về cỡ cũ. */
+@keyframes lg-pop {
+  50% {
+    transform: scale(1.02);
+  }
+}
+
+/* Đáp án sai: lắc ngang nhẹ. */
+@keyframes lg-shake {
+  20%,
+  60% {
+    transform: translateX(-4px);
+  }
+  40%,
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+.rise {
+  animation: lg-rise var(--dur) var(--ease) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

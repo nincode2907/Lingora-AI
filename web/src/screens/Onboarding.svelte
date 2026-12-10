@@ -277,14 +277,16 @@
         Đúng <strong>{outcome.correct}/{outcome.total}</strong>. {outcome.known_marked} mục được ghi «biết từ trước»;
         {outcome.gaps} mục sai hiện thành lỗ hổng để lấp.
       </p>
-      <table>
-        <thead><tr><th>Cấp</th><th class="num">Đúng</th></tr></thead>
-        <tbody>
-          {#each outcome.by_level as l (l.level)}
-            <tr><td>{l.level ? `N${l.level}` : 'Khác'}</td><td class="num">{l.correct}/{l.total}</td></tr>
-          {/each}
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Cấp</th><th class="num">Đúng</th></tr></thead>
+          <tbody>
+            {#each outcome.by_level as l (l.level)}
+              <tr><td>{l.level ? `N${l.level}` : 'Khác'}</td><td class="num">{l.correct}/{l.total}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
       {#if outcome.suggest_bulk_levels.length}
         <h2>Đánh dấu hàng loạt</h2>
         <p class="muted small">

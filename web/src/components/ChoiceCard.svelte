@@ -79,15 +79,18 @@
   .option.right {
     border-color: var(--theme);
     background: #e7f6f1;
+    animation: lg-pop var(--dur-slow) var(--ease);
   }
   .option.wrong {
     border-color: var(--danger);
     background: #fdeceb;
+    animation: lg-shake var(--dur-slow) var(--ease);
   }
   .result {
     margin: 0;
     color: var(--danger);
     font-weight: 600;
+    animation: lg-rise var(--dur) var(--ease) backwards;
   }
   .result.ok {
     color: var(--theme);

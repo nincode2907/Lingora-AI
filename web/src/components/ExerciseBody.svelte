@@ -99,6 +99,8 @@
         placeholder="Gõ phần điền vào chỗ trống"
         aria-label="Phần điền vào chỗ trống"
         disabled={locked}
+        class:right={feedback?.correct}
+        class:wrong={feedback && !feedback.correct}
       />
       {#if !feedback}
         <button class="btn primary block" type="submit" disabled={locked || !typed.trim()}>Kiểm tra</button>
@@ -228,14 +230,33 @@
   .option.right {
     border-color: var(--theme);
     background: #e7f6f1;
+    animation: lg-pop var(--dur-slow) var(--ease);
   }
   .option.wrong {
     border-color: var(--danger);
     background: #fdeceb;
+    animation: lg-shake var(--dur-slow) var(--ease);
   }
   form {
     display: grid;
     gap: 8px;
+  }
+  form input {
+    min-height: 48px;
+    padding: 0 14px;
+    font-size: 1.2rem;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--card);
+  }
+  form input.right {
+    border-color: var(--theme);
+    background: #e7f6f1;
+  }
+  form input.wrong {
+    border-color: var(--danger);
+    background: #fdeceb;
+    animation: lg-shake var(--dur-slow) var(--ease);
   }
   .sentence,
   .bank {
@@ -253,6 +274,7 @@
     border-style: solid;
   }
   .piece {
+    animation: lg-fade var(--dur-fast) var(--ease) backwards;
     min-height: 44px;
     padding: 6px 12px;
     border: 1px solid var(--line);
@@ -310,6 +332,7 @@
     margin: 0;
     color: var(--danger);
     font-weight: 600;
+    animation: lg-rise var(--dur) var(--ease) backwards;
   }
   .result.ok {
     color: var(--theme);

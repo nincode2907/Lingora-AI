@@ -125,150 +125,159 @@
 {#if error}<p class="error">{error}</p>{/if}
 {#if queueError}<p class="error">{queueError}</p>{/if}
 
-<section class="card">
-  <h2>Kết nối</h2>
-  {#if !health}
-    <p class="muted">Đang kiểm…</p>
-  {:else if !health.configured}
-    <p><span class="dot off"></span> Chưa nối codex-server</p>
-    <p class="muted small">
-      Chưa đặt <code>CODEX_SERVER_URL</code>: việc AI chỉ xếp hàng, chạy khi nối.
-    </p>
-  {:else if health.ok}
-    <p><span class="dot on"></span> codex-server đang chạy</p>
-    <p class="muted small">
-      Đang xử lý {health.active_requests ?? 0} · đang chờ {health.queued_requests ?? 0} (của mọi app dùng chung).
-    </p>
-  {:else}
-    <p><span class="dot bad"></span> {health.error ?? 'codex-server không trả lời'}</p>
-    <p class="muted small">Việc AI giữ trong hàng đợi và tự thử lại sau 15 phút.</p>
-  {/if}
-</section>
+<!-- Laptop: kết nối, hàng đợi và cài đặt bên trái; danh sách việc bên phải. -->
+<div class="split">
+  <div>
+    <section class="card">
+      <h2>Kết nối</h2>
+      {#if !health}
+        <p class="muted">Đang kiểm…</p>
+      {:else if !health.configured}
+        <p><span class="dot off"></span> Chưa nối codex-server</p>
+        <p class="muted small">
+          Chưa đặt <code>CODEX_SERVER_URL</code>: việc AI chỉ xếp hàng, chạy khi nối.
+        </p>
+      {:else if health.ok}
+        <p><span class="dot on"></span> codex-server đang chạy</p>
+        <p class="muted small">
+          Đang xử lý {health.active_requests ?? 0} · đang chờ {health.queued_requests ?? 0} (của mọi app dùng chung).
+        </p>
+      {:else}
+        <p><span class="dot bad"></span> {health.error ?? 'codex-server không trả lời'}</p>
+        <p class="muted small">Việc AI giữ trong hàng đợi và tự thử lại sau 15 phút.</p>
+      {/if}
+    </section>
 
-<section class="card">
-  <h2>Hàng đợi</h2>
-  {#if jobs}
-    <div class="counts">
-      {#each ['pending', 'running', 'done', 'failed'] as s (s)}
-        <a class="count" class:danger={s === 'failed' && jobs.counts.failed > 0} href={s === status ? '#/ai' : `#/ai/${s}`}
-          class:active={s === status}>
-          <strong>{jobs.counts[s]}</strong>
-          <span>{STATUS_LABELS[s]}</span>
-        </a>
-      {/each}
-    </div>
-    {#if jobs.recent.length}
-      <details class="by-kind">
-        <summary>Theo loại việc ({jobs.recent.length} việc đang hiện)</summary>
-        <table>
-          <thead>
-            <tr><th>Loại việc</th><th class="num">Xong</th><th class="num">Lỗi</th><th class="num">Thời gian TB</th></tr>
-          </thead>
-          <tbody>
-            {#each groupByKind(jobs.recent) as g (g.kind)}
-              <tr>
-                <td>{kindLabel(g.kind)}</td>
-                <td class="num">{g.done}/{g.total}</td>
-                <td class="num">{g.failed}</td>
-                <td class="num">{formatDuration(g.avgMs)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </details>
-    {/if}
-  {:else}
-    <p class="muted">Đang tải…</p>
-  {/if}
-</section>
+    <section class="card">
+      <h2>Hàng đợi</h2>
+      {#if jobs}
+        <div class="counts">
+          {#each ['pending', 'running', 'done', 'failed'] as s (s)}
+            <a class="count" class:danger={s === 'failed' && jobs.counts.failed > 0} href={s === status ? '#/ai' : `#/ai/${s}`}
+              class:active={s === status}>
+              <strong>{jobs.counts[s]}</strong>
+              <span>{STATUS_LABELS[s]}</span>
+            </a>
+          {/each}
+        </div>
+        {#if jobs.recent.length}
+          <details class="by-kind">
+            <summary>Theo loại việc ({jobs.recent.length} việc đang hiện)</summary>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Loại việc</th><th class="num">Xong</th><th class="num">Lỗi</th><th class="num">Thời gian TB</th></tr>
+                </thead>
+                <tbody>
+                  {#each groupByKind(jobs.recent) as g (g.kind)}
+                    <tr>
+                      <td>{kindLabel(g.kind)}</td>
+                      <td class="num">{g.done}/{g.total}</td>
+                      <td class="num">{g.failed}</td>
+                      <td class="num">{formatDuration(g.avgMs)}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        {/if}
+      {:else}
+        <p class="muted">Đang tải…</p>
+      {/if}
+    </section>
 
-<h2>Model và effort</h2>
-{#if options}
-  <section class="card settings">
-    <label>
-      <span>Model</span>
-      <select bind:value={model}>
-        {#each options.models as m (m)}
-          <option value={m}>{m}{m === options.default.model ? ' (mặc định)' : ''}</option>
-        {/each}
-      </select>
-    </label>
-    <label>
-      <span>Effort chung</span>
-      <select bind:value={reasoning}>
-        {#each options.reasoning_levels as r (r)}
-          <option value={r}>{r} · {REASONING_HINTS[r] ?? ''}{r === options.default.reasoning ? ' (mặc định)' : ''}</option>
-        {/each}
-      </select>
-    </label>
-
-    <details class="per-kind" open={customCount > 0}>
-      <summary>Effort riêng theo loại việc{customCount ? ` (${customCount} loại)` : ''}</summary>
-      <p class="muted small">Đặt effort cao hơn cho việc dài (bài đọc, đối chiếu mẫu) nếu kết quả hay sai khuôn.</p>
-      {#each options.kinds as k (k)}
-        <label class="kind">
-          <span>{kindLabel(k)}</span>
-          <select bind:value={byKind[k]}>
-            <option value="">Theo mức chung ({reasoning})</option>
-            {#each options.reasoning_levels as r (r)}
-              <option value={r}>{r}</option>
+    <h2>Model và effort</h2>
+    {#if options}
+      <section class="card settings">
+        <label>
+          <span>Model</span>
+          <select bind:value={model}>
+            {#each options.models as m (m)}
+              <option value={m}>{m}{m === options.default.model ? ' (mặc định)' : ''}</option>
             {/each}
           </select>
         </label>
+        <label>
+          <span>Effort chung</span>
+          <select bind:value={reasoning}>
+            {#each options.reasoning_levels as r (r)}
+              <option value={r}>{r} · {REASONING_HINTS[r] ?? ''}{r === options.default.reasoning ? ' (mặc định)' : ''}</option>
+            {/each}
+          </select>
+        </label>
+
+        <details class="per-kind" open={customCount > 0}>
+          <summary>Effort riêng theo loại việc{customCount ? ` (${customCount} loại)` : ''}</summary>
+          <p class="muted small">Đặt effort cao hơn cho việc dài (bài đọc, đối chiếu mẫu) nếu kết quả hay sai khuôn.</p>
+          {#each options.kinds as k (k)}
+            <label class="kind">
+              <span>{kindLabel(k)}</span>
+              <select bind:value={byKind[k]}>
+                <option value="">Theo mức chung ({reasoning})</option>
+                {#each options.reasoning_levels as r (r)}
+                  <option value={r}>{r}</option>
+                {/each}
+              </select>
+            </label>
+          {/each}
+        </details>
+
+        <button class="btn primary block" type="button" disabled={saving} onclick={save}>
+          {saving ? 'Đang lưu…' : 'Lưu cài đặt'}
+        </button>
+        {#if notice}<p class="notice small">{notice}</p>{/if}
+      </section>
+    {:else}
+      <p class="muted">Đang tải…</p>
+    {/if}
+  </div>
+
+  <div>
+    <h2>Việc gần nhất</h2>
+    <div class="filters" role="tablist" aria-label="Lọc theo trạng thái">
+      {#each filters as [code, label] (code)}
+        <a role="tab" aria-selected={code === status} class:active={code === status} href={code ? `#/ai/${code}` : '#/ai'}>{label}</a>
       {/each}
-    </details>
+    </div>
 
-    <button class="btn primary block" type="button" disabled={saving} onclick={save}>
-      {saving ? 'Đang lưu…' : 'Lưu cài đặt'}
-    </button>
-    {#if notice}<p class="notice small">{notice}</p>{/if}
-  </section>
-{:else}
-  <p class="muted">Đang tải…</p>
-{/if}
-
-<h2>Việc gần nhất</h2>
-<div class="filters" role="tablist" aria-label="Lọc theo trạng thái">
-  {#each filters as [code, label] (code)}
-    <a role="tab" aria-selected={code === status} class:active={code === status} href={code ? `#/ai/${code}` : '#/ai'}>{label}</a>
-  {/each}
+    {#if jobs}
+      {#if jobs.recent.length === 0}
+        <p class="muted">Không có việc nào{status ? ` ở trạng thái «${STATUS_LABELS[status]}»` : ''}.</p>
+      {:else}
+        <ul class="jobs">
+          {#each jobs.recent as j (j.id)}
+            <li class="card job">
+              <div class="row">
+                <strong>{kindLabel(j.kind)}</strong>
+                <span class="badge st-{j.status}">{statusLabel(j)}</span>
+              </div>
+              <p class="muted small meta">
+                <span class="mono">{j.input_key}</span> · {when(j.updated_at)}
+                {#if j.attempts > 1}· thử {j.attempts} lần{/if}
+              </p>
+              <p class="small meta">
+                {#if modelLine(j)}<span class="mono">{modelLine(j)}</span>{:else}<span class="muted">chưa ghi model</span>{/if}
+                · {formatDuration(j.duration_ms)}
+              </p>
+              {#if j.error}
+                <details class="err">
+                  <summary>{j.error.length > 90 ? `${j.error.slice(0, 90)}…` : j.error}</summary>
+                  <p class="small">{j.error}</p>
+                </details>
+              {/if}
+              {#if canRetry(j)}
+                <button class="btn" type="button" disabled={retrying === j.id} onclick={() => retry(j.id)}>
+                  {retrying === j.id ? 'Đang đặt lại…' : 'Thử lại'}
+                </button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    {/if}
+  </div>
 </div>
-
-{#if jobs}
-  {#if jobs.recent.length === 0}
-    <p class="muted">Không có việc nào{status ? ` ở trạng thái «${STATUS_LABELS[status]}»` : ''}.</p>
-  {:else}
-    <ul class="jobs">
-      {#each jobs.recent as j (j.id)}
-        <li class="card job">
-          <div class="row">
-            <strong>{kindLabel(j.kind)}</strong>
-            <span class="badge st-{j.status}">{statusLabel(j)}</span>
-          </div>
-          <p class="muted small meta">
-            <span class="mono">{j.input_key}</span> · {when(j.updated_at)}
-            {#if j.attempts > 1}· thử {j.attempts} lần{/if}
-          </p>
-          <p class="small meta">
-            {#if modelLine(j)}<span class="mono">{modelLine(j)}</span>{:else}<span class="muted">chưa ghi model</span>{/if}
-            · {formatDuration(j.duration_ms)}
-          </p>
-          {#if j.error}
-            <details class="err">
-              <summary>{j.error.length > 90 ? `${j.error.slice(0, 90)}…` : j.error}</summary>
-              <p class="small">{j.error}</p>
-            </details>
-          {/if}
-          {#if canRetry(j)}
-            <button class="btn" type="button" disabled={retrying === j.id} onclick={() => retry(j.id)}>
-              {retrying === j.id ? 'Đang đặt lại…' : 'Thử lại'}
-            </button>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-  {/if}
-{/if}
 
 <style>
   section.card {
@@ -276,6 +285,11 @@
   }
   section.card h2 {
     margin-top: 0;
+  }
+  @media (min-width: 1024px) {
+    .split > div > h2:first-child {
+      margin-top: 0;
+    }
   }
   .dot {
     display: inline-block;
@@ -342,13 +356,23 @@
   .filters a {
     flex: none;
     padding: 8px 12px;
-    min-height: 36px;
     border-radius: 999px;
     border: 1px solid var(--line);
     background: var(--card);
     color: var(--text);
     text-decoration: none;
     font-size: 0.9rem;
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    transition:
+      border-color var(--dur-fast),
+      background-color var(--dur-fast);
+  }
+  @media (hover: hover) {
+    .filters a:not(.active):hover {
+      border-color: var(--theme);
+    }
   }
   .filters a.active {
     background: var(--theme);
@@ -400,7 +424,7 @@
   }
   .job .btn {
     margin-top: 8px;
-    min-height: 40px;
+    min-height: 44px;
   }
   .settings label {
     display: grid;

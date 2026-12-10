@@ -1,0 +1,71 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { navItems, pick, moreItems, activeKey, moreActive, isWide, TOP_KEYS, TAB_KEYS } from './nav.js';
+import { parse } from './router.js';
+
+const brand = { features: { coach: 'Lingora Coach' } };
+const items = navItems(brand);
+
+test('mỗi mục có khoá riêng, đường dẫn mở đúng màn của mục đó', () => {
+  const keys = items.map((i) => i.key);
+  assert.equal(new Set(keys).size, keys.length);
+  for (const i of items) {
+    assert.ok(i.routes.includes(parse(i.href).name), `${i.key}: ${i.href} mở màn ${parse(i.href).name}`);
+  }
+});
+
+test('một tên màn chỉ thuộc tối đa một mục', () => {
+  const all = items.flatMap((i) => i.routes);
+  assert.equal(new Set(all).size, all.length);
+});
+
+test('tên Coach lấy từ brand.json', () => {
+  assert.equal(items.find((i) => i.key === 'coach').label, 'Lingora Coach');
+});
+
+test('thanh trên đầu giữ đủ 7 mục cũ, đúng thứ tự', () => {
+  assert.deepEqual(
+    pick(items, TOP_KEYS).map((i) => i.label),
+    ['Bài học', 'Ngữ pháp', 'Lộ trình', 'Tiến bộ', 'Ôn tập', 'Tài liệu', 'Nguồn'],
+  );
+});
+
+test('thanh tab có 4 mục chính, mỗi mục có icon; «Thêm» chứa mọi mục còn lại', () => {
+  const tabs = pick(items, TAB_KEYS);
+  assert.deepEqual(
+    tabs.map((i) => i.label),
+    ['Hôm nay', 'Ôn tập', 'Bài học', 'Lộ trình'],
+  );
+  assert.ok(tabs.every((i) => i.icon));
+  const more = moreItems(items);
+  assert.equal(tabs.length + more.length, items.length);
+  assert.ok(more.every((i) => !TAB_KEYS.includes(i.key)));
+  // Mọi mục của thanh trên đầu đều tới được trên điện thoại (qua tab hoặc «Thêm»).
+  for (const k of TOP_KEYS) assert.ok([...tabs, ...more].some((i) => i.key === k), k);
+});
+
+test('mục đang sáng theo màn hiện tại, kể cả màn con', () => {
+  assert.equal(activeKey(items, parse('#/lesson/3').name), 'lessons');
+  assert.equal(activeKey(items, parse('#/grammar/12').name), 'grammar');
+  assert.equal(activeKey(items, parse('#/document/4').name), 'documents');
+  assert.equal(activeKey(items, parse('#/onboarding').name), 'roadmap');
+  assert.equal(activeKey(items, parse('#/ai/failed').name), 'coach');
+  assert.equal(activeKey(items, parse('#/quick').name), 'home');
+  assert.equal(activeKey(items, parse('').name), 'home');
+  assert.equal(activeKey(items, parse('#/kanji/学').name), null);
+});
+
+test('nút «Thêm» sáng khi màn hiện tại thuộc «Thêm», không sáng ở tab chính hay màn không thuộc mục nào', () => {
+  assert.equal(moreActive(items, 'grammar-item'), true);
+  assert.equal(moreActive(items, 'ai'), true);
+  assert.equal(moreActive(items, 'review'), false);
+  assert.equal(moreActive(items, 'home'), false);
+  assert.equal(moreActive(items, 'kanji'), false);
+});
+
+test('chỉ màn tổng quan dùng bố cục rộng; màn đang học giữ một cột', () => {
+  for (const r of ['home', 'progress', 'roadmap', 'lessons', 'grammar', 'sources', 'ai']) assert.equal(isWide(r), true, r);
+  for (const r of ['review', 'quick', 'lesson', 'grammar-item', 'kanji', 'onboarding', 'reading', 'document']) {
+    assert.equal(isWide(r), false, r);
+  }
+});

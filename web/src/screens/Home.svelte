@@ -80,148 +80,155 @@
   <p class="error">{error}</p>
 {/if}
 
-{#if today}
-  <section class="card goalbar" aria-label="Mục tiêu hôm nay">
-    <div class="row">
-      <strong>Mục tiêu hôm nay{#if today.goal_label} · {today.goal_label}{/if}</strong>
-      <span class="badge tone-{LEVELS[level].tone}">{LEVELS[level].label}</span>
-    </div>
-    <div
-      class="meter"
-      role="progressbar"
-      aria-valuemin="0"
-      aria-valuemax="100"
-      aria-valuenow={clampPercent(today.fill_percent)}
-    >
-      <div class="fill" style:width="{clampPercent(today.fill_percent)}%"></div>
-    </div>
-    <p class="muted small">{goalHint(today)}</p>
+<!-- Laptop: mục tiêu, số liệu và lối tắt bên trái; chữ Hán gợi ý và tra chữ bên phải. -->
+<div class="split">
+  <div>
+    {#if today}
+      <section class="card goalbar" aria-label="Mục tiêu hôm nay">
+        <div class="row">
+          <strong>Mục tiêu hôm nay{#if today.goal_label} · {today.goal_label}{/if}</strong>
+          <span class="badge tone-{LEVELS[level].tone}">{LEVELS[level].label}</span>
+        </div>
+        <div
+          class="meter"
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow={clampPercent(today.fill_percent)}
+        >
+          <div class="fill" style:width="{clampPercent(today.fill_percent)}%"></div>
+        </div>
+        <p class="muted small">{goalHint(today)}</p>
 
-    {#if !today.has_goal}
-      <a class="btn primary block" href="#/onboarding">Làm khảo sát để có lộ trình</a>
-    {:else if today.survey_pending}
-      <a class="btn primary block" href="#/onboarding">Làm tiếp khảo sát và bài dò để chốt lộ trình</a>
+        {#if !today.has_goal}
+          <a class="btn primary block" href="#/onboarding">Làm khảo sát để có lộ trình</a>
+        {:else if today.survey_pending}
+          <a class="btn primary block" href="#/onboarding">Làm tiếp khảo sát và bài dò để chốt lộ trình</a>
+        {/if}
+
+        {#if today.blocks.length}
+          <ul class="blocks">
+            {#each today.blocks as b (b.key)}
+              <li class:done={b.done}>
+                <a href={b.link}>
+                  <span class="title">{b.done ? '✓ ' : ''}{b.title}</span>
+                  <span class="muted small">
+                    {b.done_count}/{b.total}{#if !b.done} · khoảng {b.minutes} phút{/if}{#if !b.required} · không bắt buộc{/if}
+                  </span>
+                </a>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+
+        {#each today.warnings as w (w)}
+          <p class="warn">{w}</p>
+        {/each}
+
+        {#if today.why.length}
+          <details class="why">
+            <summary>Vì sao hôm nay học những bài này</summary>
+            <ul>
+              {#each today.why as line (line)}<li>{line}</li>{/each}
+            </ul>
+            {#if today.picks.length}
+              <ul class="picks">
+                {#each today.picks as p (p.item_id)}
+                  <li><span class="ja">{p.text}</span> <span class="muted small">· {p.reason}</span></li>
+                {/each}
+              </ul>
+            {/if}
+          </details>
+        {/if}
+
+        {#if today.has_goal && !today.survey_pending}
+          <button class="btn block" type="button" disabled={extraBusy} onclick={learnMore}>Học thêm</button>
+          {#if extraNote}<p class="muted small">{extraNote}</p>{/if}
+          <div class="two">
+            <a class="btn block" href="#/roadmap">Lộ trình</a>
+            <a class="btn block" href="#/progress">Tiến bộ</a>
+          </div>
+        {/if}
+      </section>
     {/if}
 
-    {#if today.blocks.length}
-      <ul class="blocks">
-        {#each today.blocks as b (b.key)}
-          <li class:done={b.done}>
-            <a href={b.link}>
-              <span class="title">{b.done ? '✓ ' : ''}{b.title}</span>
-              <span class="muted small">
-                {b.done_count}/{b.total}{#if !b.done} · khoảng {b.minutes} phút{/if}{#if !b.required} · không bắt buộc{/if}
-              </span>
-            </a>
+    <section class="card today">
+      {#if summary}
+        <div class="stats">
+          <div>
+            <strong>{summary.due_now}</strong>
+            <span class="muted small">thẻ đến hạn</span>
+          </div>
+          <div>
+            <strong>{summary.new_today}/{summary.new_limit}</strong>
+            <span class="muted small">từ mới hôm nay</span>
+          </div>
+          <div>
+            <strong>{summary.new_available}</strong>
+            <span class="muted small">từ N5 chưa học</span>
+          </div>
+        </div>
+        {#if summary.n5_common_total === 0}
+          <p class="muted small">
+            Kho chưa có từ N5. Xem trang <a href="#/sources">Nguồn dữ liệu</a> để biết dữ liệu gốc đã nạp chưa.
+          </p>
+        {/if}
+      {:else if !error}
+        <p class="muted">Đang tải…</p>
+      {/if}
+      <div class="two">
+        <a class="btn block" href="#/review">Ôn tập</a>
+        <a class="btn block" href="#/lessons">Bài học</a>
+        <a class="btn block" href="#/grammar">Ngữ pháp</a>
+        <a class="btn block" href="#/reading">Đọc hiểu</a>
+        <a class="btn block" href="#/documents">Tài liệu</a>
+        <a class="btn block" href="#/profile">Hồ sơ</a>
+      </div>
+    </section>
+  </div>
+
+  <div>
+    {#if suggestions.length}
+      <h2>Chữ Hán gợi ý học tiếp</h2>
+      <p class="muted small">Theo nhóm chung thành phần với chữ đã học; bấm vào chữ rồi chọn «Luyện tập chữ này».</p>
+      <ul class="sugg">
+        {#each suggestions.slice(0, 6) as g (g.ch)}
+          <li>
+            <a class="chip ja" href={href('kanji', g.ch)}>{g.ch}</a>
+            <div>
+              <div>
+                {#if g.han_viet.length}<strong class="hv">{g.han_viet.join(', ')}</strong>
+                  <OriginBadge origin={g.han_viet_origin} aiLabel="AI điền" />{/if}
+                {#if g.meaning}<span class="muted"> · {g.meaning}</span>{/if}
+              </div>
+              <div class="muted small">{g.reason}</div>
+            </div>
           </li>
         {/each}
       </ul>
     {/if}
 
-    {#each today.warnings as w (w)}
-      <p class="warn">{w}</p>
-    {/each}
+    <h2>Tra chữ Hán</h2>
+    <form class="lookup" onsubmit={openKanji}>
+      <input
+        class="ja"
+        bind:value={lookup}
+        placeholder="Nhập một chữ, ví dụ 学"
+        maxlength="4"
+        autocomplete="off"
+        aria-label="Chữ Hán cần tra"
+      />
+      <button class="btn" type="submit">Mở</button>
+    </form>
 
-    {#if today.why.length}
-      <details class="why">
-        <summary>Vì sao hôm nay học những bài này</summary>
-        <ul>
-          {#each today.why as line (line)}<li>{line}</li>{/each}
-        </ul>
-        {#if today.picks.length}
-          <ul class="picks">
-            {#each today.picks as p (p.item_id)}
-              <li><span class="ja">{p.text}</span> <span class="muted small">· {p.reason}</span></li>
-            {/each}
-          </ul>
-        {/if}
-      </details>
-    {/if}
-
-    {#if today.has_goal && !today.survey_pending}
-      <button class="btn block" type="button" disabled={extraBusy} onclick={learnMore}>Học thêm</button>
-      {#if extraNote}<p class="muted small">{extraNote}</p>{/if}
-      <div class="two">
-        <a class="btn block" href="#/roadmap">Lộ trình</a>
-        <a class="btn block" href="#/progress">Tiến bộ</a>
-      </div>
-    {/if}
-  </section>
-{/if}
-
-<section class="card today">
-  {#if summary}
-    <div class="stats">
-      <div>
-        <strong>{summary.due_now}</strong>
-        <span class="muted small">thẻ đến hạn</span>
-      </div>
-      <div>
-        <strong>{summary.new_today}/{summary.new_limit}</strong>
-        <span class="muted small">từ mới hôm nay</span>
-      </div>
-      <div>
-        <strong>{summary.new_available}</strong>
-        <span class="muted small">từ N5 chưa học</span>
-      </div>
-    </div>
-    {#if summary.n5_common_total === 0}
-      <p class="muted small">
-        Kho chưa có từ N5. Xem trang <a href="#/sources">Nguồn dữ liệu</a> để biết dữ liệu gốc đã nạp chưa.
-      </p>
-    {/if}
-  {:else if !error}
-    <p class="muted">Đang tải…</p>
-  {/if}
-  <div class="two">
-    <a class="btn block" href="#/review">Ôn tập</a>
-    <a class="btn block" href="#/lessons">Bài học</a>
-    <a class="btn block" href="#/grammar">Ngữ pháp</a>
-    <a class="btn block" href="#/reading">Đọc hiểu</a>
-    <a class="btn block" href="#/documents">Tài liệu</a>
-    <a class="btn block" href="#/profile">Hồ sơ</a>
+    <p class="small">
+      Bản đồ thành phần:
+      {#each ['木', '亻', '口', '氵'] as part (part)}
+        <a class="ja part" href={href('component', part)}>{part}</a>
+      {/each}
+    </p>
   </div>
-</section>
-
-{#if suggestions.length}
-  <h2>Chữ Hán gợi ý học tiếp</h2>
-  <p class="muted small">Theo nhóm chung thành phần với chữ đã học; bấm vào chữ rồi chọn «Luyện tập chữ này».</p>
-  <ul class="sugg">
-    {#each suggestions.slice(0, 6) as g (g.ch)}
-      <li>
-        <a class="chip ja" href={href('kanji', g.ch)}>{g.ch}</a>
-        <div>
-          <div>
-            {#if g.han_viet.length}<strong class="hv">{g.han_viet.join(', ')}</strong>
-              <OriginBadge origin={g.han_viet_origin} aiLabel="AI điền" />{/if}
-            {#if g.meaning}<span class="muted"> · {g.meaning}</span>{/if}
-          </div>
-          <div class="muted small">{g.reason}</div>
-        </div>
-      </li>
-    {/each}
-  </ul>
-{/if}
-
-<h2>Tra chữ Hán</h2>
-<form class="lookup" onsubmit={openKanji}>
-  <input
-    class="ja"
-    bind:value={lookup}
-    placeholder="Nhập một chữ, ví dụ 学"
-    maxlength="4"
-    autocomplete="off"
-    aria-label="Chữ Hán cần tra"
-  />
-  <button class="btn" type="submit">Mở</button>
-</form>
-
-<p class="small">
-  Bản đồ thành phần:
-  {#each ['木', '亻', '口', '氵'] as part (part)}
-    <a class="ja part" href={href('component', part)}>{part}</a>
-  {/each}
-</p>
+</div>
 
 <style>
   .quick {
@@ -362,9 +369,25 @@
     border-radius: 12px;
   }
   .part {
-    display: inline-block;
-    margin: 0 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
     font-size: 1.3rem;
     text-decoration: none;
+  }
+  .blocks a {
+    transition: border-color var(--dur-fast);
+  }
+  @media (hover: hover) {
+    .blocks a:hover {
+      border-color: var(--theme);
+    }
+  }
+  @media (min-width: 1024px) {
+    .split > div > h2:first-child {
+      margin-top: 0;
+    }
   }
 </style>

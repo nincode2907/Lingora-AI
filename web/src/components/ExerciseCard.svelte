@@ -69,20 +69,23 @@
 
 {#if card}
   {#key card.card_id}
-    {#if isGrammar && type !== 'flip'}
-      <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} />
-    {:else if type === 'choice'}
-      <ChoiceCard {card} feedback={view.feedback} busy={view.busy} onchoose={(o) => session.choose(o)} />
-    {:else if type === 'kana_input'}
-      <KanaInput {card} feedback={view.feedback} busy={view.busy} onsubmit={(t) => session.type(t)} />
-    {:else}
-      <FlipCard
-        {card}
-        flipped={view.flipped}
-        onflip={() => session.flip()}
-        onmeaningsaved={(v, id) => session.updateMeaning(id, v)}
-      />
-    {/if}
+    <!-- Thẻ mới hiện lên nhẹ; phím tắt vẫn nhận ngay trong lúc hiệu ứng chạy. -->
+    <div class="rise">
+      {#if isGrammar && type !== 'flip'}
+        <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} />
+      {:else if type === 'choice'}
+        <ChoiceCard {card} feedback={view.feedback} busy={view.busy} onchoose={(o) => session.choose(o)} />
+      {:else if type === 'kana_input'}
+        <KanaInput {card} feedback={view.feedback} busy={view.busy} onsubmit={(t) => session.type(t)} />
+      {:else}
+        <FlipCard
+          {card}
+          flipped={view.flipped}
+          onflip={() => session.flip()}
+          onmeaningsaved={(v, id) => session.updateMeaning(id, v)}
+        />
+      {/if}
+    </div>
   {/key}
 
   <!-- Sau khi trả lời, nghĩa sai thì sửa ngay tại đây (trước đó đáp án vẫn được giữ kín). -->
@@ -144,9 +147,11 @@
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 8px;
+    animation: lg-fade var(--dur) var(--ease) backwards;
   }
   .grade {
     padding: 0 4px;
+    min-width: 0;
   }
   .grade.again {
     color: var(--danger);

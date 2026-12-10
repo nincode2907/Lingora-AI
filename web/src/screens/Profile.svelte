@@ -42,21 +42,23 @@
   <section class="card">
     <h2>Đọc hiểu</h2>
     <p class="small muted">Lần làm gần nhất: {when(skills.reading.last_at)} · tổng {skills.reading.attempts} lượt</p>
-    <table>
-      <thead>
-        <tr><th>Khoảng</th><th class="num">Lượt</th><th class="num">Câu đúng</th><th class="num">Tỉ lệ</th></tr>
-      </thead>
-      <tbody>
-        {#each skills.reading.recent as r (r.days)}
-          <tr>
-            <td>{r.days} ngày</td>
-            <td class="num">{r.attempts}</td>
-            <td class="num">{r.correct}/{r.total}</td>
-            <td class="num">{r.percent === null ? '—' : `${r.percent}%`}</td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Khoảng</th><th class="num">Lượt</th><th class="num">Câu đúng</th><th class="num">Tỉ lệ</th></tr>
+        </thead>
+        <tbody>
+          {#each skills.reading.recent as r (r.days)}
+            <tr>
+              <td>{r.days} ngày</td>
+              <td class="num">{r.attempts}</td>
+              <td class="num">{r.correct}/{r.total}</td>
+              <td class="num">{r.percent === null ? '—' : `${r.percent}%`}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
     <p><a class="btn block" href="#/reading">Làm bài đọc</a></p>
   </section>
 {:else if !error}
