@@ -1,0 +1,516 @@
+{
+  "version": 1,
+  "project": "Lingora AI",
+  "baseUrl": "http://127.0.0.1:16200",
+  "viewports": {
+    "desktop": {
+      "width": 1440,
+      "height": 1000
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844
+    }
+  },
+  "targets": [
+    {
+      "id": "home",
+      "name": "Màn hình chính «Hôm nay»",
+      "route": "/",
+      "viewports": [
+        "desktop",
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar a.brand"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]"
+        }
+      ],
+      "settleMs": 600,
+      "pdf": true
+    },
+    {
+      "id": "onboarding",
+      "name": "Khảo sát mục tiêu",
+      "route": "/",
+      "viewports": [
+        "desktop",
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar nav a[href=\"#/roadmap\"]:visible, nav.tabbar a[href=\"#/roadmap\"]:visible"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/onboarding\"]"
+        },
+        {
+          "type": "click",
+          "selector": "main a[href=\"#/onboarding\"] >> nth=0"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/onboarding\"]",
+          "state": "detached"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "review",
+      "name": "Ôn tập",
+      "route": "/",
+      "viewports": [
+        "desktop",
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar a.brand"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]"
+        },
+        {
+          "type": "click",
+          "selector": "main a[href=\"#/review\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]",
+          "state": "hidden"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "quick",
+      "name": "Lingora Quick (buổi 5 phút)",
+      "route": "/",
+      "viewports": [
+        "desktop",
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar a.brand"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]"
+        },
+        {
+          "type": "click",
+          "selector": "main a[href=\"#/quick\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]",
+          "state": "hidden"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "lessons",
+      "name": "Bài học",
+      "route": "/",
+      "viewports": [
+        "desktop",
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar a.brand"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]"
+        },
+        {
+          "type": "click",
+          "selector": "main a[href=\"#/lessons\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]",
+          "state": "hidden"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "grammar",
+      "name": "Ngữ pháp",
+      "route": "/",
+      "viewports": [
+        "desktop",
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar a.brand"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]"
+        },
+        {
+          "type": "click",
+          "selector": "main a[href=\"#/grammar\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]",
+          "state": "hidden"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "roadmap",
+      "name": "Lộ trình",
+      "route": "/",
+      "viewports": [
+        "desktop",
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar nav a[href=\"#/roadmap\"]:visible, nav.tabbar a[href=\"#/roadmap\"]:visible"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main h1:has-text(\"Lộ trình\")"
+        }
+      ],
+      "settleMs": 600,
+      "pdf": true
+    },
+    {
+      "id": "progress",
+      "name": "Tiến bộ (máy tính)",
+      "route": "/",
+      "viewports": [
+        "desktop"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar nav a[href=\"#/progress\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "header.topbar nav a[href=\"#/progress\"].active"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "progress-mobile",
+      "name": "Tiến bộ (điện thoại)",
+      "route": "/",
+      "viewports": [
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": ".tabbar button[aria-controls=\"more-sheet\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "#more-sheet"
+        },
+        {
+          "type": "click",
+          "selector": "#more-sheet a[href=\"#/progress\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "#more-sheet",
+          "state": "detached"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "documents",
+      "name": "Tài liệu",
+      "route": "/",
+      "viewports": [
+        "desktop",
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar a.brand"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]"
+        },
+        {
+          "type": "click",
+          "selector": "main a[href=\"#/documents\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]",
+          "state": "hidden"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "reading",
+      "name": "Đọc hiểu",
+      "route": "/",
+      "viewports": [
+        "desktop",
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar a.brand"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]"
+        },
+        {
+          "type": "click",
+          "selector": "main a[href=\"#/reading\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]",
+          "state": "hidden"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "profile",
+      "name": "Hồ sơ kỹ năng",
+      "route": "/",
+      "viewports": [
+        "desktop",
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar a.brand"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]"
+        },
+        {
+          "type": "click",
+          "selector": "main a[href=\"#/profile\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main a[href=\"#/quick\"]",
+          "state": "hidden"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "sources",
+      "name": "Nguồn dữ liệu (máy tính)",
+      "route": "/",
+      "viewports": [
+        "desktop"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": "header.topbar nav a[href=\"#/sources\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "header.topbar nav a[href=\"#/sources\"].active"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "sources-mobile",
+      "name": "Nguồn dữ liệu (điện thoại)",
+      "route": "/",
+      "viewports": [
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": ".tabbar button[aria-controls=\"more-sheet\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "#more-sheet"
+        },
+        {
+          "type": "click",
+          "selector": "#more-sheet a[href=\"#/sources\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "#more-sheet",
+          "state": "detached"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "coach",
+      "name": "Lingora Coach (điện thoại)",
+      "route": "/",
+      "viewports": [
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": ".tabbar button[aria-controls=\"more-sheet\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "#more-sheet"
+        },
+        {
+          "type": "click",
+          "selector": "#more-sheet a[href=\"#/ai\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "#more-sheet",
+          "state": "detached"
+        }
+      ],
+      "settleMs": 600
+    },
+    {
+      "id": "more-sheet",
+      "name": "Bảng «Thêm» (điện thoại)",
+      "route": "/",
+      "viewports": [
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "main h1"
+        },
+        {
+          "type": "click",
+          "selector": ".tabbar button[aria-controls=\"more-sheet\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "#more-sheet"
+        }
+      ],
+      "settleMs": 600,
+      "captureMode": "viewport"
+    }
+  ],
+  "presets": {
+    "product-review": {
+      "targets": [
+        "home",
+        "review",
+        "lessons",
+        "roadmap",
+        "progress",
+        "progress-mobile",
+        "onboarding",
+        "coach",
+        "more-sheet"
+      ],
+      "viewports": [
+        "desktop",
+        "mobile"
+      ]
+    }
+  }
+}
