@@ -718,6 +718,15 @@ async fn kind_override_wins_and_changing_settings_does_not_rerun_done_jobs() {
     }
     // «Soạn lại» chạy với cài đặt mới.
     ai::enqueue_word(&db.lock().unwrap(), s.gakusei, t0(), true).unwrap();
+    {
+        // Vừa đặt lại, chưa chạy: không còn model, effort, thời gian của lần trước.
+        let c = db.lock().unwrap();
+        let job = ai::job_for_item(&c, KIND_WORD_ENRICH, s.gakusei)
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.status, "pending");
+        assert!(job.model.is_none() && job.reasoning.is_none() && job.duration_ms.is_none());
+    }
     ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
     let last = fake.requests().pop().unwrap();
     assert_eq!(

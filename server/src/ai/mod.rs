@@ -168,6 +168,9 @@ pub fn enqueue(
              status = 'pending',
              attempts = 0,
              error = NULL,
+             model = NULL,
+             reasoning = NULL,
+             duration_ms = NULL,
              next_try_at = excluded.next_try_at,
              updated_at = excluded.updated_at
          WHERE ?6 = 1 AND ai_job.status != 'running'",
