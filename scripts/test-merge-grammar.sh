@@ -36,6 +36,12 @@ printf '%s\nbad,〜bad,,b,N2,"multi\nline",f,e,e,t,n\n' "$H" > "$W/quote/grammar
 ! sh "$HERE/merge-grammar.sh" "$W/quote" "$W/quote.csv" 2> "$W/err"; check "dấu \" lẻ: script dừng" $?
 grep -q 'lẻ' "$W/err" && [ ! -e "$W/quote.csv" ]; check "dấu \" lẻ: báo lỗi, không ghi đầu ra" $?
 
+# Dòng ghi cấp khác với tên tệp → lỗi
+mk "$W/lvl"
+printf '%s\nz,〜z,,z,N4,means,f,e,e,t,n\n' "$H" > "$W/lvl/grammar-n5.csv"
+! sh "$HERE/merge-grammar.sh" "$W/lvl" "$W/lvl.csv" 2> "$W/err"; check "cấp lệch tên tệp: dừng" $?
+grep -q 'N5' "$W/err"; check "cấp lệch tên tệp: báo đúng tệp" $?
+
 # Tiêu đề khác nhau → lỗi
 mk "$W/hdr"
 sed -i.bak '1s/,notes$/,note/' "$W/hdr/grammar-n4.csv"

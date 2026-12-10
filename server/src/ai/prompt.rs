@@ -201,7 +201,7 @@ pub fn grammar_enrich(input: &GrammarInput) -> String {
         }
     ));
     if input.pattern.contains('（') {
-        out.push_str("Phần trong （…） của mẫu là ghi chú phân biệt của dữ liệu gốc, không phải một phần của mẫu.\n\n");
+        out.push_str("Phần trong （…） của mẫu là ghi chú phân biệt hoặc phần có thể lược bỏ của dữ liệu gốc, không phải phần cố định của mẫu.\n\n");
     }
     out.push_str(&source_notes(input));
     out.push_str("Các mẫu đã có trong kho mà bạn được chọn làm «cần biết trước» (chỉ chọn id trong danh sách này):\n");

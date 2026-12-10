@@ -38,6 +38,9 @@ for level in 5 4 3 2 1; do
   # Mỗi bản ghi phải trọn trên một dòng: số dấu «"» chẵn.
   bad="$(clean "$f" | awk '{ n = gsub(/"/, "\"") } n % 2 { print NR; exit }')"
   [ -z "$bad" ] || fail "grammar-n$level.csv dòng $bad có số dấu «\"» lẻ (ô trích dẫn xuống dòng?); cần bộ đọc CSV, không gộp bằng shell được"
+  # Mỗi dòng mẫu phải mang cấp của tệp (`,5,` hoặc `,N5,`); dòng ghi cấp khác thì dừng, không đoán.
+  bad="$(clean "$f" | tail -n +2 | awk -v l="$level" '$0 !~ ("," "N?" l ",") { print NR + 1; exit }')"
+  [ -z "$bad" ] || fail "grammar-n$level.csv dòng $bad không mang cấp N$level (tệp lẫn cấp?)"
 done
 
 # Tiêu đề: có đủ ba cột bắt buộc, `meaning` → `meaning_en`.
