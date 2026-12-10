@@ -178,6 +178,8 @@
         <Coach status={route.status} />
       {:else if ready}
         <Home />
+      {:else}
+        <p class="muted">Đang tải…</p>
       {/if}
     </div>
   {/key}
