@@ -19,6 +19,21 @@ export function startState(meta) {
   return { mode: MODE_CHANGE, step: 'form' };
 }
 
+/**
+ * Lần đầu mở app có nên vào thẳng khảo sát không: chỉ khi tuyến ban đầu là màn chính và chưa có mục tiêu.
+ * Mở bằng liên kết sâu (`#/sources`, `#/ai`…) thì không chuyển, để vẫn xem được nguồn dữ liệu và Coach
+ * khi kho trống. `survey_pending` (đã có mục tiêu, lộ trình chưa chốt) cũng không tự chuyển: chỉ hiện nút
+ * «Làm tiếp khảo sát» trên cùng màn chính. `meta` null (`/goal` lỗi, máy chủ chưa chạy) thì không chặn.
+ */
+export function shouldOpenSurvey(meta, routeName) {
+  return routeName === 'home' && !!meta && !meta.goal;
+}
+
+/** Khảo sát còn dở theo `/today`: chưa có mục tiêu, hoặc có mà lộ trình chưa chốt. */
+export function surveyUnfinished(today) {
+  return !!today && (!today.has_goal || today.survey_pending === true);
+}
+
 /** Ngày hôm nay theo giờ của máy, dạng 'YYYY-MM-DD' (giá trị `min` của ô ngày thi). */
 export function localToday(now = new Date()) {
   const p = (n) => String(n).padStart(2, '0');

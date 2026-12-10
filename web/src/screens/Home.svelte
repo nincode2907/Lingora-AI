@@ -4,6 +4,7 @@
   import { api } from '../api.js';
   import { href } from '../router.js';
   import OriginBadge from '../components/OriginBadge.svelte';
+  import { surveyUnfinished } from '../onboarding.js';
   import { clampPercent, dayLevel, goalHint, LEVELS } from '../daily-goal.js';
 
   let summary = $state(null);
@@ -56,6 +57,8 @@
   // đã bấm nút: bấm xong mà chưa học thẻ nào thì vẫn là «Đạt mục tiêu».
   const level = $derived(today ? dayLevel(today.levels, today.extra === true) : 'none');
 
+  const surveyOpen = $derived(surveyUnfinished(today));
+
   function openKanji(event) {
     event.preventDefault();
     const ch = [...lookup.trim()][0];
@@ -70,6 +73,12 @@
     <p class="muted">{brand.slogan}</p>
   </div>
 </section>
+
+{#if surveyOpen}
+  <a class="btn primary block survey" href="#/onboarding">
+    {today.has_goal ? 'Làm tiếp khảo sát' : 'Làm khảo sát để có lộ trình'}
+  </a>
+{/if}
 
 <a class="btn primary block quick" href="#/quick">
   <span>Bắt đầu 5 phút</span>
@@ -99,12 +108,6 @@
           <div class="fill" style:width="{clampPercent(today.fill_percent)}%"></div>
         </div>
         <p class="muted small">{goalHint(today)}</p>
-
-        {#if !today.has_goal}
-          <a class="btn primary block" href="#/onboarding">Làm khảo sát để có lộ trình</a>
-        {:else if today.survey_pending}
-          <a class="btn primary block" href="#/onboarding">Làm tiếp khảo sát và bài dò để chốt lộ trình</a>
-        {/if}
 
         {#if today.blocks.length}
           <ul class="blocks">
@@ -231,6 +234,9 @@
 </div>
 
 <style>
+  .survey {
+    margin-bottom: 12px;
+  }
   .quick {
     flex-direction: column;
     min-height: 72px;

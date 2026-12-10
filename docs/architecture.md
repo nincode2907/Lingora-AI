@@ -278,6 +278,7 @@ Máy làm ticket không có Rust toolchain: mã Rust và migration `0008` (dựn
 
 ### Giao diện
 
+- Lần đầu mở app ở màn chính, khi chưa có mục tiêu (`GET /goal` trả `goal` null) thì `App` chuyển thẳng sang `#/onboarding` bằng `location.replace` (hàm thuần `shouldOpenSurvey` trong `onboarding.js`); mở bằng liên kết sâu (`#/sources`, `#/ai`…) hay `/goal` lỗi thì không chuyển. Khảo sát còn dở thì nút «Làm tiếp khảo sát» nằm trên cùng màn chính.
 - Màn `#/onboarding` (khảo sát → bài dò → kết quả và đánh dấu hàng loạt → chờ lập lộ trình; cũng dùng để đổi mục tiêu, bắt buộc ghi lý do), `#/roadmap`, `#/progress`; `Home` dùng `/api/today`. Câu dò xen vào `Quick` và `Review` qua `ProbeBox`.
 - Logic thuần có test `node --test`: `daily-goal.js`, `calendar.js`, `probe-session.js`, `onboarding.js`. Tổng kết buổi ôn ghi số phút và «so với hôm qua».
 
