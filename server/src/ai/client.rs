@@ -130,6 +130,12 @@ impl HttpAiClient {
         self.head_for("POST", &self.path, body_len)
     }
 
+    /// Đường `/health`: cùng thư mục với đường `/chat` đã cấu hình (`/x/chat` → `/x/health`).
+    fn health_path(&self) -> String {
+        let dir = &self.path[..self.path.rfind('/').map_or(0, |i| i + 1)];
+        format!("{}/health", dir.trim_end_matches('/'))
+    }
+
     fn head_for(&self, method: &str, path: &str, body_len: usize) -> String {
         let host_header = match &self.host_header {
             Some(h) => h.clone(),
@@ -190,7 +196,7 @@ impl AiClient for HttpAiClient {
 
     fn health(&self) -> AiFuture<'_> {
         Box::pin(async move {
-            tokio::time::timeout(HEALTH_TIMEOUT, self.send("GET", "/health", ""))
+            tokio::time::timeout(HEALTH_TIMEOUT, self.send("GET", &self.health_path(), ""))
                 .await
                 .map_err(|_| anyhow!("codex-server không trả lời /health sau {HEALTH_TIMEOUT:?}"))?
         })
@@ -334,6 +340,9 @@ mod tests {
         assert_eq!(c.path, "/v1/run");
         let c = HttpAiClient::from_url("http://codex").unwrap();
         assert_eq!((c.port, c.path.as_str()), (80, "/"));
+        assert_eq!(c.health_path(), "/health");
+        let c = HttpAiClient::from_url("http://codex:1/x/chat").unwrap();
+        assert_eq!(c.health_path(), "/x/health");
         assert!(HttpAiClient::from_url("https://codex").is_err());
         assert!(HttpAiClient::from_url("http://:80").is_err());
     }

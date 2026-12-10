@@ -94,31 +94,20 @@ export function groupByKind(jobs) {
   }));
 }
 
-/**
- * Mức riêng theo loại việc từ cài đặt đã tải: `{ kind: { model, reasoning } }` (trường trống là
- * `''`, nghĩa là theo mức chung).
- */
+/** Effort riêng theo loại việc từ cài đặt đã tải: `{ kind: reasoning }`. */
 export function overridesByKind(settings) {
   const out = {};
   for (const o of settings?.overrides ?? []) {
-    out[o.kind] = { model: o.model ?? '', reasoning: o.reasoning ?? '' };
+    out[o.kind] = o.reasoning;
   }
   return out;
 }
 
-/** Thân `PUT /api/ai/settings`: bỏ loại việc không đặt gì riêng. */
+/** Thân `PUT /api/ai/settings`: bỏ loại việc để trống (`''` = theo mức chung). */
 export function settingsPayload(model, reasoning, byKind) {
   const overrides = [];
-  for (const [kind, o] of Object.entries(byKind ?? {})) {
-    const m = o?.model || null;
-    const r = o?.reasoning || null;
-    if (m || r) overrides.push({ kind, model: m, reasoning: r });
+  for (const [kind, reasoning] of Object.entries(byKind ?? {})) {
+    if (reasoning) overrides.push({ kind, reasoning });
   }
   return { model, reasoning, overrides };
-}
-
-/** Model và effort thực dùng cho một loại việc. */
-export function effectiveChoice(model, reasoning, byKind, kind) {
-  const o = byKind?.[kind];
-  return { model: o?.model || model, reasoning: o?.reasoning || reasoning };
 }

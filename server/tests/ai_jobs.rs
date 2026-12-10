@@ -670,8 +670,7 @@ async fn kind_override_wins_and_changing_settings_does_not_rerun_done_jobs() {
             reasoning: "low".into(),
             overrides: vec![ai::settings::KindOverride {
                 kind: KIND_KANJI_ENRICH.into(),
-                model: None,
-                reasoning: Some("high".into()),
+                reasoning: "high".into(),
             }],
         },
     );

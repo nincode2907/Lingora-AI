@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {
   KIND_LABELS,
   canRetry,
-  effectiveChoice,
   formatDuration,
   groupByKind,
   kindLabel,
@@ -53,23 +52,15 @@ test('gom việc theo loại: đếm xong, lỗi, thời gian trung bình của 
   assert.deepEqual(groupByKind([]), []);
 });
 
-test('thân lưu cài đặt bỏ loại việc không đặt riêng; mức riêng thắng mức chung', () => {
+test('thân lưu cài đặt bỏ loại việc không đặt riêng', () => {
   const byKind = overridesByKind({
-    overrides: [{ kind: 'reading_passage', model: null, reasoning: 'high' }],
+    overrides: [{ kind: 'reading_passage', reasoning: 'high' }],
   });
-  assert.deepEqual(byKind, { reading_passage: { model: '', reasoning: 'high' } });
-  byKind.word_enrich = { model: '', reasoning: '' };
+  assert.deepEqual(byKind, { reading_passage: 'high' });
+  byKind.word_enrich = '';
   assert.deepEqual(settingsPayload('gpt-6-luna', 'low', byKind), {
     model: 'gpt-6-luna',
     reasoning: 'low',
-    overrides: [{ kind: 'reading_passage', model: null, reasoning: 'high' }],
-  });
-  assert.deepEqual(effectiveChoice('gpt-6-luna', 'low', byKind, 'reading_passage'), {
-    model: 'gpt-6-luna',
-    reasoning: 'high',
-  });
-  assert.deepEqual(effectiveChoice('gpt-6-luna', 'low', byKind, 'word_enrich'), {
-    model: 'gpt-6-luna',
-    reasoning: 'low',
+    overrides: [{ kind: 'reading_passage', reasoning: 'high' }],
   });
 });

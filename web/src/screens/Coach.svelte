@@ -2,7 +2,7 @@
   /**
    * Lingora Coach (#/ai): trạng thái kết nối codex-server (chỉ hỏi /health, không gọi AI), số việc
    * theo trạng thái, các việc gần nhất kèm model, effort, thời gian gọi, lỗi và nút «Thử lại», và cài
-   * đặt model/effort (mức chung, mức riêng theo loại việc). Đổi cài đặt chỉ áp dụng cho việc chạy sau;
+   * đặt model/effort (model và effort chung, effort riêng theo loại việc). Đổi cài đặt chỉ áp dụng cho việc chạy sau;
    * việc đã xong giữ nguyên.
    */
   import { onMount } from 'svelte';
@@ -12,7 +12,6 @@
     REASONING_HINTS,
     STATUS_LABELS,
     canRetry,
-    effectiveChoice,
     formatDuration,
     groupByKind,
     kindLabel,
@@ -59,6 +58,7 @@
       jobs = j;
       queueError = '';
     } catch (e) {
+      if (seq !== loadSeq) return;
       queueError = e.message;
     }
   }
@@ -69,7 +69,7 @@
     reasoning = view.settings.reasoning;
     const loaded = overridesByKind(view.settings);
     const all = {};
-    for (const k of view.kinds) all[k] = loaded[k] ?? { model: '', reasoning: '' };
+    for (const k of view.kinds) all[k] = loaded[k] ?? '';
     byKind = all;
   }
 
@@ -116,7 +116,7 @@
     return ts ? new Date(ts).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' }) : '';
   }
 
-  const customCount = $derived(Object.values(byKind).filter((o) => o.model || o.reasoning).length);
+  const customCount = $derived(Object.values(byKind).filter(Boolean).length);
 </script>
 
 <h1>{brand.features.coach}</h1>
@@ -203,21 +203,18 @@
     </label>
 
     <details class="per-kind" open={customCount > 0}>
-      <summary>Mức riêng theo loại việc{customCount ? ` (${customCount} loại)` : ''}</summary>
+      <summary>Effort riêng theo loại việc{customCount ? ` (${customCount} loại)` : ''}</summary>
       <p class="muted small">Đặt effort cao hơn cho việc dài (bài đọc, đối chiếu mẫu) nếu kết quả hay sai khuôn.</p>
       {#each options.kinds as k (k)}
         <label class="kind">
           <span>{kindLabel(k)}</span>
-          <select bind:value={byKind[k].reasoning}>
+          <select bind:value={byKind[k]}>
             <option value="">Theo mức chung ({reasoning})</option>
             {#each options.reasoning_levels as r (r)}
               <option value={r}>{r}</option>
             {/each}
           </select>
         </label>
-        {#if byKind[k].model}
-          <p class="muted small">Model riêng: {effectiveChoice(model, reasoning, byKind, k).model}</p>
-        {/if}
       {/each}
     </details>
 

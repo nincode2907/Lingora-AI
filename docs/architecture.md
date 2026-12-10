@@ -200,7 +200,7 @@ Mọi kết quả qua `deny_unknown_fields` và kiểm riêng trong `server/src/
 
 ### Chọn model, theo dõi hàng đợi (mục #40, migration `0010`)
 
-- Bảng `ai_setting`: dòng `kind = '*'` là mức chung, dòng khác là mức riêng của một loại việc (cột NULL thì theo mức chung). Cài đặt đọc lại mỗi lần nhận việc nên đổi xong có hiệu lực ngay; việc đã xong không chạy lại (không đổi `schema_version`), chỉ «Soạn lại» mới chạy với cài đặt mới.
+- Bảng `ai_setting`: dòng `kind = '*'` là mức chung, dòng khác là effort riêng của một loại việc (cột `model` NULL: model luôn theo mức chung). Cài đặt đọc lại mỗi lần nhận việc nên đổi xong có hiệu lực ngay; việc đã xong không chạy lại (không đổi `schema_version`), chỉ «Soạn lại» mới chạy với cài đặt mới.
 - `ai_job` thêm `model`, `reasoning` (ghi lúc nhận việc) và `duration_ms` (thời gian chờ codex-server, ghi cả khi lỗi). Việc chạy trước migration để NULL.
 - API: `GET/PUT /api/ai/settings` (giá trị lạ → 400), `GET /api/ai/health`, `GET /api/ai/jobs[?status=&limit=]`. Route ở `server/src/http/coach.rs`.
 - `cargo run --bin ai_probe`: gọi model thật với bộ mẫu `server/tests/fixtures/ai_probe/`, dùng lại lời nhắc và phần kiểm khuôn (không mở CSDL). Kết quả đánh giá ở `docs/ai-quality.md`.

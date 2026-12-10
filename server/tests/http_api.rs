@@ -846,7 +846,6 @@ async fn ai_settings_round_trip_and_reject_unknown_values() {
     assert_eq!(out["settings"]["model"], "gpt-6-sol");
     assert_eq!(out["settings"]["overrides"][0]["kind"], "reading_passage");
     assert_eq!(out["settings"]["overrides"][0]["reasoning"], "high");
-    assert!(out["settings"]["overrides"][0]["model"].is_null());
 
     for bad in [
         r#"{"model":"gpt-6-luna","reasoning":"ultra"}"#,

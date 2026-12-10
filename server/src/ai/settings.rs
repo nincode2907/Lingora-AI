@@ -1,7 +1,7 @@
 //! Cài đặt model và mức effort (`reasoning`) gửi codex-server (bảng `ai_setting`, mục #40).
 //!
-//! Có một mức chung (dòng `kind = '*'`) và tuỳ chọn mức riêng cho từng loại việc; trường nào của
-//! mức riêng để trống thì lấy theo mức chung. Cài đặt đọc lại mỗi lần nhận việc, nên đổi xong có
+//! Có một mức chung (dòng `kind = '*'`: model và effort) và tuỳ chọn effort riêng cho từng loại
+//! việc (model luôn theo mức chung). Cài đặt đọc lại mỗi lần nhận việc, nên đổi xong có
 //! hiệu lực ngay với việc chạy sau đó; việc đã xong không chạy lại vì đổi cài đặt (chỉ «Soạn lại»
 //! mới chạy lại).
 //!
@@ -47,17 +47,14 @@ impl Default for ModelChoice {
     }
 }
 
-/// Mức riêng của một loại việc; trường `None` lấy theo mức chung.
+/// Effort riêng của một loại việc (model theo mức chung).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KindOverride {
     pub kind: String,
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default)]
-    pub reasoning: Option<String>,
+    pub reasoning: String,
 }
 
-/// Toàn bộ cài đặt: mức chung và các mức riêng.
+/// Toàn bộ cài đặt: mức chung và effort riêng theo loại việc.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiSettings {
     pub model: String,
@@ -100,12 +97,7 @@ pub fn validate(s: &AiSettings) -> Result<(), String> {
         if !seen.insert(o.kind.as_str()) {
             return Err(format!("loại việc {} bị lặp", o.kind));
         }
-        if let Some(m) = &o.model {
-            check_model(m)?;
-        }
-        if let Some(r) = &o.reasoning {
-            check_reasoning(r)?;
-        }
+        check_reasoning(&o.reasoning)?;
     }
     Ok(())
 }
@@ -126,14 +118,12 @@ pub fn load(conn: &Connection) -> Result<AiSettings> {
         .optional()?
         .unwrap_or_default();
     let mut stmt = conn.prepare(
-        "SELECT kind, model, reasoning FROM ai_setting
-         WHERE kind != ?1 AND (model IS NOT NULL OR reasoning IS NOT NULL) ORDER BY kind",
+        "SELECT kind, reasoning FROM ai_setting WHERE kind != ?1 AND reasoning IS NOT NULL",
     )?;
     let rows = stmt.query_map([ALL], |r| {
         Ok(KindOverride {
             kind: r.get(0)?,
-            model: r.get(1)?,
-            reasoning: r.get(2)?,
+            reasoning: r.get(1)?,
         })
     })?;
     let mut overrides = Vec::new();
@@ -164,30 +154,23 @@ pub fn save(conn: &mut Connection, s: &AiSettings, now: DateTime<Utc>) -> Result
         params![ALL, s.model, s.reasoning, now],
     )?;
     for o in &s.overrides {
-        if o.model.is_none() && o.reasoning.is_none() {
-            continue;
-        }
         tx.execute(
-            "INSERT INTO ai_setting (kind, model, reasoning, updated_at) VALUES (?1, ?2, ?3, ?4)",
-            params![o.kind, o.model, o.reasoning, now],
+            "INSERT INTO ai_setting (kind, model, reasoning, updated_at) VALUES (?1, NULL, ?2, ?3)",
+            params![o.kind, o.reasoning, now],
         )?;
     }
     tx.commit()?;
     Ok(())
 }
 
-/// Model và effort cho một việc thuộc loại `kind`: mức riêng của loại đó nếu có, thiếu trường nào
-/// thì lấy theo mức chung.
+/// Model và effort cho một việc thuộc loại `kind`: model theo mức chung; effort riêng của loại đó
+/// nếu có, không thì theo mức chung.
 pub fn choice_for(conn: &Connection, kind: &str) -> Result<ModelChoice> {
     let s = load(conn)?;
     let o = s.overrides.iter().find(|o| o.kind == kind);
     Ok(ModelChoice {
-        model: o
-            .and_then(|o| o.model.clone())
-            .unwrap_or_else(|| s.model.clone()),
-        reasoning: o
-            .and_then(|o| o.reasoning.clone())
-            .unwrap_or_else(|| s.reasoning.clone()),
+        model: s.model.clone(),
+        reasoning: o.map_or_else(|| s.reasoning.clone(), |o| o.reasoning.clone()),
     })
 }
 
@@ -219,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn kind_override_wins_and_missing_fields_fall_back() {
+    fn kind_override_wins_and_others_fall_back() {
         let mut conn = db::open_in_memory().unwrap();
         let s = settings(
             "gpt-6-luna",
@@ -227,13 +210,11 @@ mod tests {
             vec![
                 KindOverride {
                     kind: schema::KIND_READING_PASSAGE.into(),
-                    model: None,
-                    reasoning: Some("high".into()),
+                    reasoning: "high".into(),
                 },
                 KindOverride {
                     kind: schema::KIND_GRAMMAR_CONTRAST.into(),
-                    model: Some("gpt-6-sol".into()),
-                    reasoning: None,
+                    reasoning: "medium".into(),
                 },
             ],
         );
@@ -247,7 +228,7 @@ mod tests {
         let c = choice_for(&conn, schema::KIND_GRAMMAR_CONTRAST).unwrap();
         assert_eq!(
             (c.model.as_str(), c.reasoning.as_str()),
-            ("gpt-6-sol", "low")
+            ("gpt-6-luna", "medium")
         );
         let c = choice_for(&conn, schema::KIND_WORD_ENRICH).unwrap();
         assert_eq!(
@@ -277,8 +258,7 @@ mod tests {
         assert!(validate(&settings("gpt-4", "low", vec![])).is_err());
         let over = |kind: &str, r: &str| KindOverride {
             kind: kind.into(),
-            model: None,
-            reasoning: Some(r.into()),
+            reasoning: r.into(),
         };
         assert!(validate(&settings("gpt-6-luna", "low", vec![over("nope", "high")])).is_err());
         assert!(validate(&settings(
