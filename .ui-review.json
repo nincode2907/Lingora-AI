@@ -67,6 +67,11 @@
           "type": "waitFor",
           "selector": "main a[href=\"#/onboarding\"]",
           "state": "detached"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
+          "state": "hidden"
         }
       ],
       "settleMs": 600
@@ -99,6 +104,11 @@
         {
           "type": "waitFor",
           "selector": "main a[href=\"#/quick\"]",
+          "state": "hidden"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
           "state": "hidden"
         }
       ],
@@ -133,6 +143,11 @@
           "type": "waitFor",
           "selector": "main a[href=\"#/quick\"]",
           "state": "hidden"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
+          "state": "hidden"
         }
       ],
       "settleMs": 600
@@ -164,7 +179,11 @@
         },
         {
           "type": "waitFor",
-          "selector": "main a[href=\"#/quick\"]",
+          "selector": "main h1:has-text(\"Bài học\")"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
           "state": "hidden"
         }
       ],
@@ -197,7 +216,11 @@
         },
         {
           "type": "waitFor",
-          "selector": "main a[href=\"#/quick\"]",
+          "selector": "main h1:has-text(\"Ngữ pháp\")"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
           "state": "hidden"
         }
       ],
@@ -223,6 +246,11 @@
         {
           "type": "waitFor",
           "selector": "main h1:has-text(\"Lộ trình\")"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
+          "state": "hidden"
         }
       ],
       "settleMs": 600,
@@ -246,7 +274,12 @@
         },
         {
           "type": "waitFor",
-          "selector": "header.topbar nav a[href=\"#/progress\"].active"
+          "selector": "main h1:has-text(\"Tiến bộ\")"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
+          "state": "hidden"
         }
       ],
       "settleMs": 600
@@ -279,6 +312,15 @@
           "type": "waitFor",
           "selector": "#more-sheet",
           "state": "detached"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main h1:has-text(\"Tiến bộ\")"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
+          "state": "hidden"
         }
       ],
       "settleMs": 600
@@ -310,7 +352,11 @@
         },
         {
           "type": "waitFor",
-          "selector": "main a[href=\"#/quick\"]",
+          "selector": "main h1:has-text(\"Tài liệu\")"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
           "state": "hidden"
         }
       ],
@@ -343,7 +389,11 @@
         },
         {
           "type": "waitFor",
-          "selector": "main a[href=\"#/quick\"]",
+          "selector": "main h1:has-text(\"Đọc hiểu\")"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
           "state": "hidden"
         }
       ],
@@ -376,7 +426,11 @@
         },
         {
           "type": "waitFor",
-          "selector": "main a[href=\"#/quick\"]",
+          "selector": "main h1:has-text(\"Hồ sơ\")"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
           "state": "hidden"
         }
       ],
@@ -400,7 +454,12 @@
         },
         {
           "type": "waitFor",
-          "selector": "header.topbar nav a[href=\"#/sources\"].active"
+          "selector": "main h1:has-text(\"Nguồn dữ liệu\")"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
+          "state": "hidden"
         }
       ],
       "settleMs": 600
@@ -433,15 +492,25 @@
           "type": "waitFor",
           "selector": "#more-sheet",
           "state": "detached"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main h1:has-text(\"Nguồn dữ liệu\")"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
+          "state": "hidden"
         }
       ],
       "settleMs": 600
     },
     {
       "id": "coach",
-      "name": "Lingora Coach (điện thoại)",
+      "name": "Lingora Coach",
       "route": "/",
       "viewports": [
+        "desktop",
         "mobile"
       ],
       "actions": [
@@ -451,20 +520,32 @@
         },
         {
           "type": "click",
-          "selector": ".tabbar button[aria-controls=\"more-sheet\"]"
+          "selector": "header.topbar a.brand"
         },
         {
           "type": "waitFor",
-          "selector": "#more-sheet"
+          "selector": "main a[href=\"#/quick\"]"
         },
         {
           "type": "click",
-          "selector": "#more-sheet a[href=\"#/ai\"]"
+          "selector": "main a[href=\"#/profile\"]"
         },
         {
           "type": "waitFor",
-          "selector": "#more-sheet",
-          "state": "detached"
+          "selector": "main h1:has-text(\"Hồ sơ\")"
+        },
+        {
+          "type": "click",
+          "selector": "main a[href=\"#/ai\"]"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main h1:has-text(\"Coach\")"
+        },
+        {
+          "type": "waitFor",
+          "selector": "main p.muted:text-matches(\"^Đang (tải|soạn)\") >> nth=0",
+          "state": "hidden"
         }
       ],
       "settleMs": 600
