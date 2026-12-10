@@ -936,7 +936,8 @@ struct Claimed {
     choice: settings::ModelChoice,
 }
 
-/// Nhận việc chờ sớm nhất đã tới lượt; đánh dấu đang chạy, tăng số lần thử và ghi model, effort
+/// Nhận việc chờ sớm nhất đã tới lượt; đánh dấu đang chạy, xoá lỗi của lần gọi trước (để không hiện
+/// lỗi cũ cạnh model, effort mới), tăng số lần thử và ghi model, effort
 /// sẽ dùng (đọc cài đặt lúc này, nên đổi cài đặt có hiệu lực ngay với việc kế tiếp).
 fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> {
     let now = db::ts(now);
@@ -966,7 +967,7 @@ fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> 
     job.choice = settings::choice_for(conn, &job.kind)?;
     conn.execute(
         "UPDATE ai_job SET status = 'running', attempts = ?2, updated_at = ?3, model = ?4,
-             reasoning = ?5, duration_ms = NULL
+             reasoning = ?5, duration_ms = NULL, error = NULL
          WHERE id = ?1",
         params![
             job.id,

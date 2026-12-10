@@ -46,9 +46,14 @@
     ['failed', STATUS_LABELS.failed],
   ];
 
+  /** Chỉ nhận kết quả của lần tải mới nhất (đổi bộ lọc nhanh không để kết quả cũ đè lên). */
+  let loadSeq = 0;
+
   async function loadQueue() {
+    const seq = ++loadSeq;
     try {
       const [h, j] = await Promise.all([api.aiHealth(), api.aiJobs(status)]);
+      if (seq !== loadSeq) return;
       health = h;
       jobs = j;
     } catch (e) {
@@ -66,8 +71,13 @@
     byKind = all;
   }
 
-  onMount(() => {
+  // Đổi bộ lọc chỉ tải lại danh sách việc; màn hình giữ nguyên nên bản nháp cài đặt chưa lưu không mất.
+  $effect(() => {
+    status;
     loadQueue();
+  });
+
+  onMount(() => {
     api.aiSettings().then(applySettings, (e) => (error = e.message));
     const timer = setInterval(loadQueue, REFRESH_MS);
     return () => clearInterval(timer);

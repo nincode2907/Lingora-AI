@@ -61,9 +61,11 @@ viết tài liệu này đọc đầu ra thật; chưa có người bản ngữ 
   khuôn nhưng câu chọn đáp án «休みの日は、家で＿＿テレビを見ています。» vẫn gượng (tự nhiên hơn là
   «家でテレビばかり見ています»), và phương án nhiễu «すぎる» sai dạng ngữ pháp nên quá dễ loại.
 
-### Phân tích lỗi sai (`mistake_analysis`) — tốt ở `low`
-- Hai mẫu đều đúng nhóm lỗi và đúng nguyên nhân: nhầm 〜てはいけません với 〜てもいいです (chọn đúng
-  `confused_pattern_id`); gõ «あらたしい» → «Bạn đã đảo vị trí âm あ và ら». Một lần mất 43 giây.
+### Phân tích lỗi sai (`mistake_analysis`) — qua khuôn ở `low`, một lời giải thích kana sai
+- Cả hai mẫu qua khuôn (2/2) và đúng nhóm lỗi. Mẫu ngữ pháp: nhầm 〜てはいけません với 〜てもいいです, chọn
+  đúng `confused_pattern_id`. Mẫu kana: gõ «あらたしい» thay cho «あたらしい» (hai âm đổi chỗ là た và ら), nhưng
+  lời giải thích nói «đảo vị trí âm あ và ら» — **sai chi tiết**: あ vẫn đứng đầu, đúng ra là た và ら. Nhóm lỗi
+  đúng, lời giải thích kana sai; khuôn không bắt được kiểu sai này. Một lần mất 43 giây.
 
 ### Đối chiếu hai mẫu (`grammar_contrast`) — tốt ở `low`
 - は/が và 〜ために/〜ように: giải thích đúng trọng tâm (động từ ý chí ↔ khả năng/trạng thái), câu ví dụ chuẩn
@@ -106,7 +108,7 @@ viết tài liệu này đọc đầu ra thật; chưa có người bản ngữ 
 - **H2** (đổi cài đặt không làm việc đã xong chạy lại): đúng, có test
   `kind_override_wins_and_changing_settings_does_not_rerun_done_jobs`.
 - **H3** (`low` đủ cho việc ngắn): chưa bác bỏ. `word_enrich`, `kanji_enrich`, `topic_tag`, `mistake_analysis` qua khuôn
-  10/10; nghĩa tiếng Việt sai rõ: 0 mẫu (lệch nhỏ: 電車 «tàu hỏa», 給料 → `shopping`). Mẫu còn nhỏ.
+  10/10; nghĩa tiếng Việt sai rõ: 0 mẫu (lệch nhỏ: 電車 «tàu hỏa», 給料 → `shopping`; riêng `mistake_analysis` có một lời giải thích sai chi tiết kana: «đảo あ và ら» thay vì た và ら). Mẫu còn nhỏ.
 - **H4** (180 giây đủ cho `high`): ở `high` lời gọi lâu nhất là 39,6 giây. Nhưng ở `low` đã có một lời gọi
   `doc_item_enrich` hết 180 giây. Chỉ ghi lại để sếp quyết, không nới thời gian chờ.
 

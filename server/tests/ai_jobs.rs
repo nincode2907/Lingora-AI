@@ -604,6 +604,48 @@ async fn failed_job_records_model_too() {
     assert!(job.duration_ms.is_some());
 }
 
+/// «Thử lại» sau khi đổi effort: trong lúc chạy, dòng việc mang model/effort mới và không còn lỗi
+/// của lần gọi cũ.
+#[tokio::test]
+async fn retry_after_changing_effort_clears_old_error_while_running() {
+    let (db, s) = setup();
+    let bad = ScriptedAi::new(|_| Ok("không phải JSON".to_string()));
+    ai::enqueue_word(&db.lock().unwrap(), s.gakusei, t0(), false).unwrap();
+    ai::run_once(&db, &bad, t0()).await.unwrap().unwrap();
+    let id = {
+        let c = db.lock().unwrap();
+        let job = ai::job_for_item(&c, KIND_WORD_ENRICH, s.gakusei)
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.reasoning.as_deref(), Some("low"));
+        assert!(job.error.is_some());
+        job.id
+    };
+    save_settings(
+        &db,
+        &ai::settings::AiSettings {
+            model: "gpt-6-luna".into(),
+            reasoning: "high".into(),
+            overrides: vec![],
+        },
+    );
+    assert!(ai::retry(&db.lock().unwrap(), id, t0()).unwrap());
+
+    // Trong lúc gọi (việc đang «running»), đọc lại dòng việc từ DB.
+    let seen = Arc::new(Mutex::new(None));
+    let (db2, seen2) = (db.clone(), seen.clone());
+    let spy = ScriptedAi::new(move |_| {
+        let c = db2.lock().unwrap();
+        *seen2.lock().unwrap() = ai::job_for_item(&c, KIND_WORD_ENRICH, s.gakusei).unwrap();
+        Ok(gakusei_reply("học sinh"))
+    });
+    ai::run_once(&db, &spy, t0()).await.unwrap().unwrap();
+    let running = seen.lock().unwrap().take().unwrap();
+    assert_eq!(running.status, "running");
+    assert_eq!(running.reasoning.as_deref(), Some("high"));
+    assert_eq!(running.error, None, "không giữ lỗi của lần chạy low");
+}
+
 /// Mức riêng của loại việc thắng mức chung; đổi cài đặt có hiệu lực ngay với việc kế tiếp, không cần
 /// khởi động lại, và không làm việc đã xong chạy lại. «Soạn lại» thì dùng cài đặt mới.
 #[tokio::test]

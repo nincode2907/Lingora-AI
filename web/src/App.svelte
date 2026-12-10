@@ -119,9 +119,7 @@
   {:else if route.name === 'progress'}
     <Progress />
   {:else if route.name === 'ai'}
-    {#key route.status}
-      <Coach status={route.status} />
-    {/key}
+    <Coach status={route.status} />
   {:else}
     <Home />
   {/if}
