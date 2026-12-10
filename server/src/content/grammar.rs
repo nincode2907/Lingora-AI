@@ -5,7 +5,7 @@
 //! gốc (`import_grammar`); AI không tự soạn danh sách hay gán cấp, chỉ đề xuất liên kết trong số các
 //! mẫu đã có trong kho. Liên kết do sếp thêm hoặc gỡ thắng liên kết của AI.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use rusqlite::{params, Connection};
@@ -154,6 +154,22 @@ pub fn linked(conn: &Connection, from_id: i64, kind: &str) -> Result<Vec<LinkedP
     let mut out = Vec::new();
     for row in rows {
         out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Mẫu cần biết trước của mọi mẫu: mẫu → các mẫu nó cần (chỉ mẫu còn trong dữ liệu gốc).
+pub fn prerequisite_map(conn: &Connection) -> Result<HashMap<i64, Vec<i64>>> {
+    let mut stmt = conn.prepare(
+        "SELECT l.from_id, l.to_id FROM link l JOIN knowledge_item k ON k.id = l.to_id
+         WHERE l.kind = 'prerequisite' AND k.kind = 'grammar' AND k.retired_at IS NULL
+         ORDER BY l.from_id, l.to_id",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+    let mut out: HashMap<i64, Vec<i64>> = HashMap::new();
+    for row in rows {
+        let (from, to) = row?;
+        out.entry(from).or_default().push(to);
     }
     Ok(out)
 }

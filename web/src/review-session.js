@@ -20,6 +20,10 @@ export const EXERCISE_KANA = 'kana_input';
 export const EXERCISE_CLOZE = 'cloze';
 export const EXERCISE_ORDERING = 'ordering';
 export const EXERCISE_MATCHING = 'matching';
+/** Mỗi câu tính tối đa 60 giây khi đo thời gian học (như máy chủ). */
+export const MAX_COUNTED_MS = 60000;
+/** Số câu dò tối đa trong một lượt ôn (như `probe::PROBES_PER_SESSION` của máy chủ). */
+export const MAX_PROBES_PER_SESSION = 2;
 
 /** Dạng bài của một thẻ (thẻ cũ không có `exercise` thì là thẻ lật). */
 export function exerciseType(card) {
@@ -58,10 +62,15 @@ export class ReviewSession {
     // Báo nhẹ khi thẻ bị gỡ vì mục đã bị bỏ, đánh dấu «đã biết» hoặc không còn trong danh sách.
     this.notice = '';
     this.nextDue = null;
+    // Câu dò cho mục «đã biết» do máy chủ xen vào hàng đợi (Mốc 5). Giữ mọi câu đã nhận trong lượt
+    // (kể cả câu đã trả lời) để lần tải lô thẻ sau không chèn quá MAX_PROBES_PER_SESSION câu.
+    this.probes = [];
     this.flipped = false;
     // Kết quả câu do máy chủ chấm: { correct, expected, given }.
     this.feedback = null;
     this.reviewed = 0;
+    // Thời gian học của lượt này (mili giây, mỗi câu tối đa 60 giây), cho tổng kết cuối lượt.
+    this.countedMs = 0;
     // Lúc thẻ hiện lên: ghi kèm lượt trả lời (thời gian trả lời tính từ đây tới lúc trả lời).
     this.shownAt = '';
     this.shownPerf = 0;
@@ -69,6 +78,11 @@ export class ReviewSession {
 
   get current() {
     return this.cards[0] ?? null;
+  }
+
+  /** Số phút đã học trong lượt này, làm tròn lên (có học thì ít nhất 1 phút). */
+  get minutesStudied() {
+    return Math.ceil(this.countedMs / 60000);
   }
 
   changed() {
@@ -136,6 +150,9 @@ export class ReviewSession {
   async fetchCards() {
     const q = await this.api.queue();
     this.nextDue = q.next_due;
+    // Mỗi lần tải máy chủ cấp lại tới 2 câu chưa trả lời; cả lượt chỉ nhận tối đa 2 câu khác nhau.
+    const fresh = (q.probes ?? []).filter((p) => !this.probes.some((o) => o.id === p.id));
+    this.probes = [...this.probes, ...fresh].slice(0, MAX_PROBES_PER_SESSION);
     return q.cards;
   }
 
@@ -229,6 +246,7 @@ export class ReviewSession {
         ...this.answerExtras(),
       });
       this.reviewed += 1;
+      this.countedMs += Math.min(responseMs, MAX_COUNTED_MS);
       if (exercise === EXERCISE_FLIP) {
         await this.advance();
       } else {

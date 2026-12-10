@@ -924,6 +924,173 @@ pub fn word_candidates(
     Ok(out)
 }
 
+/// Một từ hoặc mẫu ngữ pháp có cấp JLPT, còn trong dữ liệu gốc (Mốc 5: độ phủ, chấm điểm lộ trình).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeveledItem {
+    pub id: i64,
+    pub kind: String,
+    pub key: String,
+    pub level: Option<i64>,
+    pub is_common: bool,
+    pub sort_rank: Option<i64>,
+}
+
+/// Mọi từ và mẫu ngữ pháp có cấp JLPT, còn trong dữ liệu gốc; theo loại, cấp dễ trước, thứ tự học.
+pub fn leveled_items(conn: &Connection, lang: &str) -> Result<Vec<LeveledItem>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, kind, key, jlpt_level, is_common, sort_rank FROM knowledge_item
+         WHERE lang = ?1 AND kind IN ('word', 'grammar') AND jlpt_level IS NOT NULL
+           AND retired_at IS NULL
+         ORDER BY kind, jlpt_level DESC, sort_rank IS NULL, sort_rank, id",
+    )?;
+    let rows = stmt.query_map([lang], |r| {
+        Ok(LeveledItem {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            key: r.get(2)?,
+            level: r.get(3)?,
+            is_common: r.get(4)?,
+            sort_rank: r.get(5)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Chữ Hán có trong từ có cấp JLPT (từ và chữ còn trong dữ liệu gốc), dạng [`LeveledItem`] để bộ xếp
+/// lộ trình chấm chung với từ và mẫu. Dữ liệu gốc không có cấp JLPT cho chữ Hán nên `level` là cấp dễ
+/// nhất của các từ chứa chữ (N5 là 5); `sort_rank` là hạng tần suất KANJIDIC2; `is_common` là chữ có
+/// hạng tần suất (2.500 chữ hay gặp nhất trên báo). Theo cấp dễ trước, chữ hay gặp trước.
+pub fn kanji_scope(conn: &Connection, lang: &str) -> Result<Vec<LeveledItem>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT k.id, k.key, MAX(w.jlpt_level),
+                (SELECT f.value FROM item_field f WHERE f.item_id = k.id AND f.field = 'freq')
+         FROM link l
+         JOIN knowledge_item w ON w.id = l.from_id
+         JOIN knowledge_item k ON k.id = l.to_id
+         WHERE l.kind = 'kanji_in_word' AND w.lang = ?1 AND w.kind = 'word'
+           AND w.jlpt_level IS NOT NULL AND w.retired_at IS NULL
+           AND k.kind = 'kanji' AND k.retired_at IS NULL
+         GROUP BY k.id, k.key",
+    )?;
+    let rows = stmt.query_map([lang], |r| {
+        let freq: Option<i64> = r
+            .get::<_, Option<String>>(3)?
+            .and_then(|v| v.trim().parse().ok());
+        Ok(LeveledItem {
+            id: r.get(0)?,
+            kind: KIND_KANJI.to_string(),
+            key: r.get(1)?,
+            level: r.get(2)?,
+            is_common: freq.is_some(),
+            sort_rank: freq,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    out.sort_by(|a, b| {
+        b.level
+            .cmp(&a.level)
+            .then(a.sort_rank.is_none().cmp(&b.sort_rank.is_none()))
+            .then(a.sort_rank.cmp(&b.sort_rank))
+            .then(a.id.cmp(&b.id))
+    });
+    Ok(out)
+}
+
+/// Mục (từ hoặc mẫu) nối với một tài liệu của sếp, còn trong kho; kèm cấp JLPT và thứ tự.
+pub fn document_items(conn: &Connection) -> Result<Vec<LeveledItem>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT k.id, k.kind, k.key, k.jlpt_level, k.is_common, k.sort_rank
+         FROM link l JOIN knowledge_item k ON k.id = l.from_id
+         WHERE l.kind = 'source_document' AND k.kind IN ('word', 'grammar')
+           AND k.retired_at IS NULL
+         ORDER BY k.id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(LeveledItem {
+            id: r.get(0)?,
+            kind: r.get(1)?,
+            key: r.get(2)?,
+            level: r.get(3)?,
+            is_common: r.get(4)?,
+            sort_rank: r.get(5)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Nghĩa đầu (trường `field`: `meanings_vi` hoặc `meanings_en`) của các mục cùng loại khác, làm
+/// phương án nhiễu cho câu chọn nghĩa (bài dò, câu dò). Như [`meaning_distractors`] nhưng chọn được
+/// loại mục và trường nghĩa, để phương án cùng ngôn ngữ với đáp án.
+#[allow(clippy::too_many_arguments)]
+pub fn meaning_distractors_in(
+    conn: &Connection,
+    kind: &str,
+    field: &str,
+    item_id: i64,
+    level: Option<i64>,
+    exclude: &[String],
+    count: usize,
+    seed: i64,
+) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT f.value FROM item_field f JOIN knowledge_item k ON k.id = f.item_id
+         WHERE f.field = ?4 AND k.kind = ?5 AND k.id != ?1 AND k.retired_at IS NULL
+         ORDER BY (k.jlpt_level IS ?2) DESC, ((k.id * 2654435761 + ?3) % 1000003), k.id
+         LIMIT 80",
+    )?;
+    let rows = stmt.query_map(
+        params![item_id, level, seed.rem_euclid(1_000_003), field, kind],
+        |r| r.get::<_, String>(0),
+    )?;
+    let excluded: HashSet<String> = exclude.iter().map(|e| e.trim().to_lowercase()).collect();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        let list: Vec<String> = serde_json::from_str(&row?).unwrap_or_default();
+        let Some(first) = list
+            .into_iter()
+            .map(|m| m.trim().to_string())
+            .find(|m| !m.is_empty())
+        else {
+            continue;
+        };
+        let norm = first.to_lowercase();
+        if excluded.contains(&norm) || !seen.insert(norm) {
+            continue;
+        }
+        out.push(first);
+        if out.len() == count {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Loại của nhiều mục một lần.
+pub fn item_kinds(conn: &Connection) -> Result<HashMap<i64, String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, kind FROM knowledge_item WHERE kind IN ('word', 'kanji', 'grammar')",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (id, k) = row?;
+        out.insert(id, k);
+    }
+    Ok(out)
+}
+
 // ---------------------------------------------------------------------------------------------
 // Kanji và thành phần
 

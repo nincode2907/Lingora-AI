@@ -84,7 +84,11 @@
   const schedule = () =>
     act(
       () => api.scheduleGrammar(id),
-      (o) => (o.created ? 'Đã thêm mẫu vào lịch ôn.' : 'Mẫu đã có trong lịch ôn (giữ nguyên lịch).'),
+      (o) =>
+        (o.created ? 'Đã thêm mẫu vào lịch ôn.' : 'Mẫu đã có trong lịch ôn (giữ nguyên lịch).') +
+        (o.missing_prerequisites?.length
+          ? ` Lưu ý: mẫu cần biết trước chưa vững: ${o.missing_prerequisites.join(', ')}.`
+          : ''),
     );
   const regenerate = () =>
     act(

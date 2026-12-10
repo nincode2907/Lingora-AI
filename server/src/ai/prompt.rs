@@ -529,3 +529,76 @@ pub fn reading_passage(input: &ReadingInput) -> String {
     }
     out
 }
+
+/// Rà lộ trình hằng tuần (Mốc 5): AI đọc số liệu tuần và đề xuất số phút mỗi ngày; sếp duyệt mới áp dụng.
+pub fn plan_review(input: &crate::ai::schema::PlanReviewInput) -> String {
+    let mut out = String::new();
+    out.push_str("Bạn là Lingora Coach, trợ lý học tiếng Nhật cho người Việt.\n");
+    out.push_str(RULES);
+    let errors = if input.top_errors.is_empty() {
+        "không có".to_string()
+    } else {
+        input
+            .top_errors
+            .iter()
+            .map(|(c, n)| format!("{c}: {n} lần"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    out.push_str(&format!(
+        "\n\nSố liệu tuần bắt đầu {} (app tự tính từ lịch sử học thật):\n\
+         - Mục tiêu: {}\n\
+         - Thời gian đặt mỗi ngày: {} phút; kỹ năng tạm bỏ: {}\n\
+         - Mục mới mỗi ngày theo kế hoạch: {}\n\
+         - Thời gian học thật trung bình: {:.1} phút/ngày; số ngày có học: {}/7\n\
+         - Buổi 5 phút: {} lần chọn «học thêm 5 phút», {} lần «xong hôm nay»\n\
+         - Mục mới đã học trong tuần: {}; tỉ lệ nhớ lại: {}\n\
+         - Thẻ đang đến hạn: {}\n\
+         - Nhóm lỗi nhiều nhất: {}\n\
+         - Ngày dự kiến đạt mục tiêu: {}\n\n",
+        input.week_start,
+        input.goal,
+        input.minutes_per_day,
+        if input.skipped_skills.is_empty() {
+            "không".to_string()
+        } else {
+            input.skipped_skills.join(", ")
+        },
+        input.planned_new_per_day,
+        input.avg_minutes,
+        input.days_studied,
+        input.quick_more,
+        input.quick_done,
+        input.new_items,
+        input
+            .recall_percent
+            .map(|p| format!("{p}%"))
+            .unwrap_or_else(|| "chưa có".into()),
+        input.due_backlog,
+        errors,
+        input.eta.clone().unwrap_or_else(|| "chưa ước được".into()),
+    ));
+    out.push_str(&format!(
+        "Đề xuất số phút mỗi ngày cho tuần tới (giữ nguyên nếu đang hợp lý; chỉ trong khoảng một nửa tới gấp đôi {} phút hiện tại). \
+         Người học tự duyệt đề xuất, app không tự áp dụng.\n\n\
+         Khuôn JSON:\n\
+         {{\n\
+           \"summary_vi\": \"nhận xét ngắn về tuần qua bằng tiếng Việt, trung tính, không chê (20–600 ký tự)\",\n\
+           \"minutes_per_day\": số phút đề xuất,\n\
+           \"reason_vi\": \"vì sao đề xuất con số đó (10–400 ký tự)\"\n\
+         }}\n",
+        input.minutes_per_day
+    ));
+    out
+}
+
+/// Đoạn «bằng chứng tiến bộ» hằng tuần (Mốc 5): đoạn đọc dùng các mục 7 ngày trước sếp chưa biết.
+/// Cùng khuôn với bài đọc «từ mục đã học».
+pub fn progress_evidence(input: &ReadingInput) -> String {
+    let mut out = reading_passage(input);
+    out.push_str(
+        "- Đây là đoạn «bằng chứng tiến bộ»: mọi mục trong danh sách là mục người học mới biết trong 7 ngày qua; \
+         viết sao cho người học thấy mình đọc hiểu được nhờ các mục đó.\n",
+    );
+    out
+}

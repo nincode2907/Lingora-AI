@@ -184,6 +184,125 @@ pub fn attempted_passages(conn: &Connection) -> Result<HashSet<i64>> {
     Ok(out)
 }
 
+/// Số lượt làm bài đọc trong khoảng [start, end).
+pub fn attempts_between(
+    conn: &Connection,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM reading_attempt WHERE answered_at >= ?1 AND answered_at < ?2",
+        params![db::ts(start), db::ts(end)],
+        |r| r.get(0),
+    )?)
+}
+
+/// Thời gian trung vị của một lượt làm bài đọc (để ước số phút khối «Đọc hiểu»).
+pub fn median_attempt_ms(conn: &Connection) -> Result<Option<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT response_ms FROM reading_attempt ORDER BY answered_at DESC, id DESC LIMIT 20",
+    )?;
+    let mut v: Vec<i64> = stmt
+        .query_map([], |r| r.get::<_, i64>(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if v.is_empty() {
+        return Ok(None);
+    }
+    v.sort_unstable();
+    Ok(Some(v[v.len() / 2]))
+}
+
+/// Thời gian riêng của từng câu bài đọc, của các lượt nộp trong khoảng [start, end): (lúc nộp, mili
+/// giây của câu). Giao diện gửi mỗi câu mốc giờ chọn đáp án tính từ lúc mở bài (cộng dồn), nên thời
+/// gian riêng của một câu là khoảng từ câu chọn trước đó (hoặc lúc mở bài) tới lúc chọn câu này, theo
+/// thứ tự thời gian. Thời gian chờ sau câu cuối tới lúc bấm «Nộp bài» không tính.
+pub fn question_times(
+    conn: &Connection,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<Vec<(DateTime<Utc>, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.id, t.answered_at, a.response_ms
+         FROM reading_answer a JOIN reading_attempt t ON t.id = a.attempt_id
+         WHERE t.answered_at >= ?1 AND t.answered_at < ?2
+         ORDER BY t.id, a.response_ms, a.id",
+    )?;
+    let rows = stmt.query_map(params![db::ts(start), db::ts(end)], |r| {
+        Ok((r.get::<_, i64>(0)?, db::ts_col(r, 1)?, r.get::<_, i64>(2)?))
+    })?;
+    let mut out = Vec::new();
+    let mut prev: Option<(i64, i64)> = None;
+    for row in rows {
+        let (attempt, at, ms) = row?;
+        let before = match prev {
+            Some((a, m)) if a == attempt => m,
+            _ => 0,
+        };
+        out.push((at, (ms - before).max(0)));
+        prev = Some((attempt, ms));
+    }
+    Ok(out)
+}
+
+/// Thời điểm trả lời và thời gian (ms, tính từ lúc mở bài) của từng câu bài đọc trong khoảng [start,
+/// end). Chỉ để đếm số câu đã trả lời; thời gian học lấy theo [`question_times`].
+pub fn answer_times(
+    conn: &Connection,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<Vec<(DateTime<Utc>, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.answered_at, a.response_ms
+         FROM reading_answer a JOIN reading_attempt t ON t.id = a.attempt_id
+         WHERE t.answered_at >= ?1 AND t.answered_at < ?2",
+    )?;
+    let rows = stmt.query_map(params![db::ts(start), db::ts(end)], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (at, ms) = row?;
+        out.push((db::parse_ts(&at)?, ms));
+    }
+    Ok(out)
+}
+
+/// Lần đầu làm đúng hết một bài đọc ngay lượt đầu tiên của bài đó (thành tựu «bài đọc đầu tiên đúng
+/// hết»).
+pub fn first_perfect_first_try(conn: &Connection) -> Result<Option<DateTime<Utc>>> {
+    let s: Option<String> = conn
+        .query_row(
+            "SELECT t.answered_at FROM reading_attempt t
+             WHERE t.total > 0 AND t.correct = t.total
+               AND NOT EXISTS (SELECT 1 FROM reading_attempt p
+                               WHERE p.passage_id = t.passage_id AND p.id < t.id)
+             ORDER BY t.answered_at, t.id LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    s.as_deref().map(db::parse_ts).transpose()
+}
+
+/// Kết quả các lượt làm bài đọc trong khoảng ngày [from, to] (theo `local_day`).
+pub fn tally_between_days(conn: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Tally> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(correct), 0), COALESCE(SUM(total), 0)
+         FROM reading_attempt WHERE local_day >= ?1 AND local_day <= ?2",
+        params![
+            from.format("%Y-%m-%d").to_string(),
+            to.format("%Y-%m-%d").to_string()
+        ],
+        |r| {
+            Ok(Tally {
+                attempts: r.get(0)?,
+                correct: r.get(1)?,
+                total: r.get(2)?,
+            })
+        },
+    )?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

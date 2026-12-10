@@ -143,6 +143,19 @@ pub fn of_item(conn: &Connection, item_id: i64, limit: i64) -> Result<Vec<Mistak
     Ok(out)
 }
 
+/// Mục có ít nhất một câu sai còn hiệu lực (không bị «tính là đúng»).
+pub fn items_with_mistakes(conn: &Connection) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT item_id FROM mistake WHERE status != 'cancelled' ORDER BY item_id",
+    )?;
+    let rows = stmt.query_map([], |r| r.get::<_, i64>(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
 pub fn count_by_status(conn: &Connection, status: &str) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM mistake WHERE status = ?1",

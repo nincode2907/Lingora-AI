@@ -633,6 +633,7 @@ async fn answer_reading(
         // Chuẩn bị sẵn bài sau (chỉ xếp việc, không gọi AI).
         plan_doc::ensure_reading_ready(&tx, now)?;
         tx.commit()?;
+        super::note_activity(c, now, day);
         Ok(ReadingAnswerView {
             result,
             translation_vi,

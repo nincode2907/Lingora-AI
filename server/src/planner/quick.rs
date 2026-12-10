@@ -15,8 +15,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::Connection;
 
 use super::{
-    excluded_items, picked_on, recheck_cards, record_pick, spread_by, unlock_recall_cards,
-    NEW_WORDS_PER_DAY, PICK_DAILY, PICK_QUICK, START_LEVEL, WORD_SKILLS,
+    picked_on, probe, recheck_cards, record_pick, record_pick_scored, roadmap, score, spread_by,
+    undeliverable_items, unlock_recall_cards, PICK_DAILY, PICK_QUICK, START_LEVEL, WORD_SKILLS,
 };
 use crate::content::{self, lesson, LANG_JA};
 use crate::memory::{self, CardRow, MAX_COUNTED_MS};
@@ -64,6 +64,8 @@ pub struct Pack {
     pub new_item: Option<i64>,
     /// Thời gian mỗi câu dùng để ước cỡ gói (mili giây).
     pub ms_per_card: i64,
+    /// Một câu dò cho mục «đã biết» (nếu còn mục để dò), xen vào giữa gói.
+    pub probe: Option<probe::ProbeCard>,
 }
 
 /// Dựng gói câu cho một buổi 5 phút.
@@ -72,7 +74,7 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     let recent = memory::recent_response_ms(conn, RESPONSE_SAMPLE)?;
     let ms_per_card = seconds_per_card_ms(&recent);
     let target = target_size(&recent);
-    let hidden = excluded_items(conn)?;
+    let hidden = undeliverable_items(conn)?;
     // Cả gói có tối đa một mục mới (mục chưa có thẻ nào từng được ôn), kể cả khi thẻ mới đã đến hạn sẵn
     // (ví dụ vừa thêm bài vào lịch). Thẻ mới của mục khác để dành cho lượt ôn thường.
     let mut new_item = None;
@@ -107,11 +109,17 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
             }
         }
     }
+    let probe = if cards.is_empty() {
+        None
+    } else {
+        probe::todays(conn, now, today, 1)?.into_iter().next()
+    };
     Ok(Pack {
         cards: arrange_by_ease(cards, now),
         target,
         new_item,
         ms_per_card,
+        probe,
     })
 }
 
@@ -136,8 +144,40 @@ fn pick_new_item(
             "Mục mới của buổi 5 phút: từ chưa học đầu tiên trong bài đã soạn sẵn.".to_string(),
         ),
         None => {
-            if picked_on(&tx, today)? >= NEW_WORDS_PER_DAY {
+            let quota = roadmap::daily_quota(&tx, now, today)?;
+            if picked_on(&tx, today)? >= quota.words {
                 return Ok(None);
+            }
+            match profile::goal::current_goal(&tx)? {
+                // Lộ trình chưa chốt (khảo sát còn dở): chưa tự xếp mục mới.
+                Some(_) if !roadmap::finalized(&tx)? => return Ok(None),
+                Some(g) => {
+                    let ctx = score::Context::load(&tx, &g)?;
+                    let Some(s) = ctx.candidates(content::KIND_WORD).0.into_iter().next() else {
+                        return Ok(None);
+                    };
+                    profile::start_learning(&tx, s.item.id, now)?;
+                    for skill in WORD_SKILLS {
+                        memory::ensure_card(&tx, s.item.id, skill, now)?;
+                    }
+                    let reason = format!(
+                        "Mục mới của buổi 5 phút theo lộ trình: {} Tính vào {} từ mới của ngày.",
+                        s.detail.reason(),
+                        quota.words
+                    );
+                    record_pick_scored(
+                        &tx,
+                        s.item.id,
+                        &reason,
+                        PICK_DAILY,
+                        Some(&s.detail),
+                        now,
+                        today,
+                    )?;
+                    tx.commit()?;
+                    return Ok(Some(s.item.id));
+                }
+                None => {}
             }
             let next = content::word_candidates(&tx, LANG_JA, START_LEVEL, true)?
                 .into_iter()
@@ -149,7 +189,8 @@ fn pick_new_item(
                 w.item_id,
                 PICK_DAILY,
                 format!(
-                    "Mục mới của buổi 5 phút: từ N{START_LEVEL} thông dụng kế tiếp theo thứ tự học; tính vào giới hạn {NEW_WORDS_PER_DAY} từ mới mỗi ngày."
+                    "Mục mới của buổi 5 phút: từ N{START_LEVEL} thông dụng kế tiếp theo thứ tự học; tính vào giới hạn {} từ mới mỗi ngày.",
+                    quota.words
                 ),
             )
         }

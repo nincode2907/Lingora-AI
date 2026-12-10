@@ -92,4 +92,20 @@ export const api = {
   quickStart: () => request('POST', '/quick/start'),
   quickSummary: (id) => request('GET', `/quick/${id}`),
   quickFinish: (id, outcome) => request('POST', `/quick/${id}/finish`, { outcome }),
+
+  // Mốc 5: mục tiêu, bài dò đầu vào, lộ trình, màn hình hôm nay, câu dò, tiến bộ.
+  goal: () => request('GET', '/goal'),
+  setGoal: (body) => request('POST', '/goal', body),
+  placementStart: (selfLevel) => request('POST', '/placement/start', { self_level: selfLevel ?? null }),
+  placementSubmit: (id, answers) => request('POST', `/placement/${id}/submit`, { answers }),
+  knownBulk: (level, kinds = []) => request('POST', '/profile/known-bulk', { level, kinds }),
+  roadmap: () => request('GET', '/roadmap'),
+  finalizeRoadmap: () => request('POST', '/roadmap/finalize'),
+  today: () => request('GET', '/today'),
+  planExtra: () => request('POST', '/plan/extra'),
+  probeAnswer: (id, body) => request('POST', `/probes/${id}/answer`, body),
+  approveReview: (id) => request('POST', `/plan/reviews/${id}/approve`),
+  rejectReview: (id) => request('POST', `/plan/reviews/${id}/reject`),
+  progress: () => request('GET', '/progress'),
+  evidence: () => request('GET', '/progress/evidence'),
 };

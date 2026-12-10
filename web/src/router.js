@@ -13,6 +13,9 @@
 //   #/document/4       duyệt từ và mẫu rút từ một tài liệu
 //   #/reading          đọc hiểu
 //   #/profile          hồ sơ kỹ năng
+//   #/onboarding       khảo sát mục tiêu, bài dò đầu vào (cũng dùng để đổi mục tiêu)
+//   #/roadmap          lộ trình: mục tiêu, độ phủ, lỗ hổng, chặng, cột mốc, các bản trước
+//   #/progress         tiến bộ: ba thẻ, lịch ô màu, chuỗi ngày, thành tựu, thời gian học
 
 function decode(part) {
   try {
@@ -50,6 +53,12 @@ export function parse(hash) {
       return { name: 'reading' };
     case 'profile':
       return { name: 'profile' };
+    case 'onboarding':
+      return { name: 'onboarding' };
+    case 'roadmap':
+      return { name: 'roadmap' };
+    case 'progress':
+      return { name: 'progress' };
     default:
       return { name: 'home' };
   }

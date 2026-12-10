@@ -16,13 +16,35 @@
 //!
 //! Mốc 3 thêm: bài ngữ pháp (nhóm [`GRAMMAR_PER_LESSON`] mẫu theo cấp), thẻ «dùng trong câu»
 //! (`usage`) cho mẫu ngữ pháp với dạng bài xoay vòng giữa các bài AI đã sinh, và câu kiểm tra lại
-//! hẹn sang ngày sau cho hai mẫu bị nhầm (`recheck`). Thẻ mẫu ngữ pháp chỉ vào lịch khi sếp bấm
-//! «Thêm vào lịch ôn», nên không tính vào giới hạn từ mới mỗi ngày; chưa thuộc mẫu cần biết trước
-//! chỉ hiện cảnh báo, chưa chặn (để Mốc 5).
+//! hẹn sang ngày sau cho hai mẫu bị nhầm (`recheck`). Thẻ mẫu ngữ pháp sếp bấm «Thêm vào lịch ôn»
+//! không tính vào giới hạn từ mới mỗi ngày.
+//!
+//! Mốc 5 thêm: khi sếp đã đặt mục tiêu (`profile::goal`), bài mới (từ, mẫu ngữ pháp và chữ Hán) chọn
+//! theo điểm (`score`), số thẻ mới mỗi ngày tính theo thời gian sếp có và lượng thẻ ôn (`roadmap`),
+//! «học thêm», câu dò cho mục «đã biết» (`probe`), màn hình hôm nay (`today`) và đề xuất chỉnh lộ
+//! trình hằng tuần của AI chờ sếp duyệt (`review`). Chưa có mục tiêu thì luật cũ giữ nguyên. Đã có mục
+//! tiêu mà lộ trình chưa chốt (khảo sát và bài dò còn dở) thì chưa tự xếp bài mới nào, để bài dò hỏi
+//! đúng những mục sếp chưa học.
+//!
+//! Mẫu cần biết trước (Mốc 5): bài mới app tự chọn không bao giờ đòi mẫu cần biết trước mà sếp chưa
+//! vững. Chặn ở hai chỗ: lúc chọn (`score`) và lúc giao thẻ ([`held_new_items`]), vì liên kết «cần
+//! biết trước» có thể do AI thêm sau khi mẫu đã được chọn. Bài ngữ pháp app tự lập
+//! ([`create_grammar_lesson`]) bỏ qua mẫu còn thiếu mẫu cần biết trước. Sếp tự bấm «Thêm vào lịch ôn»
+//! (một mẫu hoặc cả bài) thì vẫn thêm theo ý sếp, kèm cảnh báo các mẫu còn thiếu
+//! ([`missing_prerequisite_patterns`], ghi cả vào lý do).
+//!
+//! Đổi mục tiêu: thẻ mới chưa từng trả lời của mục app tự chọn theo mục tiêu cũ mà mục tiêu mới không
+//! còn học (tạm bỏ kỹ năng đó, hoặc ngoài phạm vi) không được giao ([`held_new_items`]); thẻ đã trả
+//! lời giữ nguyên lịch ôn. Thẻ không bị xoá: đổi lại mục tiêu thì thẻ được giao lại.
 
 pub mod document;
+pub mod probe;
 pub mod quick;
 pub mod recheck;
+pub mod review;
+pub mod roadmap;
+pub mod score;
+pub mod today;
 
 pub use document::PICK_DOCUMENT;
 
@@ -58,6 +80,8 @@ pub const PICK_KANJI: &str = "kanji";
 pub const PICK_KANJI_MANUAL: &str = "kanji_manual";
 pub const PICK_QUICK: &str = "quick";
 pub const PICK_RECALL: &str = "recall";
+/// Mẫu ngữ pháp tự chọn hằng ngày theo lộ trình (Mốc 5).
+pub const PICK_DAILY_GRAMMAR: &str = "daily_grammar";
 
 /// Ngày theo giờ địa phương (múi giờ `TZ` của máy) của một thời điểm UTC.
 pub fn local_day(t: DateTime<Utc>) -> NaiveDate {
@@ -68,12 +92,58 @@ pub(crate) fn day_key(day: NaiveDate) -> String {
     day.format("%Y-%m-%d").to_string()
 }
 
+/// Thời điểm UTC của 0 giờ ngày `day` theo giờ địa phương.
+pub fn day_start_utc(day: NaiveDate) -> DateTime<Utc> {
+    use chrono::TimeZone;
+    let naive = day.and_hms_opt(0, 0, 0).unwrap_or_default();
+    chrono::Local
+        .from_local_datetime(&naive)
+        .earliest()
+        .map(|t| t.with_timezone(&Utc))
+        .unwrap_or_else(|| Utc.from_utc_datetime(&naive))
+}
+
+/// Một lần chọn của một ngày.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PickRow {
+    pub item_id: i64,
+    pub kind: String,
+    pub reason: String,
+    pub score: Option<score::ScoreDetail>,
+}
+
+/// Mọi lần chọn của ngày `day`, theo thứ tự ghi.
+pub fn picks_on(conn: &Connection, day: NaiveDate) -> Result<Vec<PickRow>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT item_id, kind, reason, score_detail FROM plan_pick WHERE local_day = ?1 ORDER BY id",
+    )?;
+    let rows = stmt.query_map([day_key(day)], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, Option<String>>(3)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (item_id, kind, reason, detail) = row?;
+        out.push(PickRow {
+            item_id,
+            kind,
+            reason,
+            score: detail.and_then(|d| serde_json::from_str(&d).ok()),
+        });
+    }
+    Ok(out)
+}
+
 /// Số từ mới tự chọn trong ngày (chỉ tính lần chọn hằng ngày, không tính từ của bài học).
 pub fn picked_on(conn: &Connection, day: NaiveDate) -> Result<i64> {
     picked_kind_on(conn, day, PICK_DAILY)
 }
 
-fn picked_kind_on(conn: &Connection, day: NaiveDate, kind: &str) -> Result<i64> {
+pub(crate) fn picked_kind_on(conn: &Connection, day: NaiveDate, kind: &str) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM plan_pick WHERE local_day = ?1 AND kind = ?2",
         params![day_key(day), kind],
@@ -90,10 +160,31 @@ pub(crate) fn record_pick(
     now: DateTime<Utc>,
     today: NaiveDate,
 ) -> Result<()> {
+    record_pick_scored(conn, item_id, reason, kind, None, now, today)
+}
+
+/// Ghi một lần chọn kèm lý do và các thành phần điểm.
+pub(crate) fn record_pick_scored(
+    conn: &Connection,
+    item_id: i64,
+    reason: &str,
+    kind: &str,
+    detail: Option<&score::ScoreDetail>,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<()> {
+    let detail = detail.map(serde_json::to_string).transpose()?;
     conn.execute(
-        "INSERT INTO plan_pick (item_id, reason, picked_at, local_day, kind)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![item_id, reason, crate::db::ts(now), day_key(today), kind],
+        "INSERT INTO plan_pick (item_id, reason, picked_at, local_day, kind, score_detail)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            item_id,
+            reason,
+            crate::db::ts(now),
+            day_key(today),
+            kind,
+            detail
+        ],
     )?;
     Ok(())
 }
@@ -120,43 +211,178 @@ fn reason_for(word: &WordCandidate, nth: i64) -> String {
     )
 }
 
-/// Chọn thêm từ mới cho tới giới hạn của ngày; tạo thẻ ôn cho từng kỹ năng và lưu lý do.
-/// Trả về id các mục vừa chọn.
+/// Chọn thêm bài mới cho tới số thẻ mới của ngày; tạo thẻ ôn và lưu lý do. Trả về id các mục vừa
+/// chọn.
+///
+/// Chưa có mục tiêu: luật cũ, từ N5 thông dụng theo thứ tự học, [`NEW_WORDS_PER_DAY`] từ mỗi ngày
+/// (cộng các lần «học thêm»). Có mục tiêu: từ, mẫu ngữ pháp và chữ Hán điểm cao nhất (`score`), số
+/// lượng theo `roadmap::daily_quota`; mẫu có mẫu cần biết trước chưa vững thì không được chọn. Lộ
+/// trình chưa chốt (khảo sát còn dở): không chọn gì.
 pub fn top_up_new_words(
     conn: &mut Connection,
     now: DateTime<Utc>,
     today: NaiveDate,
 ) -> Result<Vec<i64>> {
     let tx = conn.transaction()?;
-    let picked = picked_on(&tx, today)?;
-    let room = NEW_WORDS_PER_DAY - picked;
+    let out = top_up_in(&tx, now, today)?;
+    tx.commit()?;
+    Ok(out)
+}
+
+/// Như [`top_up_new_words`], trong giao dịch của người gọi.
+pub(crate) fn top_up_in(tx: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Vec<i64>> {
+    Ok(match profile::goal::current_goal(tx)? {
+        None => legacy_top_up(tx, now, today)?,
+        Some(_) if !roadmap::finalized(tx)? => Vec::new(),
+        Some(g) => goal_top_up(tx, &g, now, today)?,
+    })
+}
+
+fn legacy_top_up(tx: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Vec<i64>> {
+    let picked = picked_on(tx, today)?;
+    let limit = NEW_WORDS_PER_DAY + roadmap::extra_by_kind(tx, today)?[0];
+    let room = limit - picked;
     if room <= 0 {
         return Ok(Vec::new());
     }
-    let touched = profile::touched_items(&tx)?;
-    let candidates = content::word_candidates(&tx, LANG_JA, START_LEVEL, true)?;
+    let touched = profile::touched_items(tx)?;
+    let candidates = content::word_candidates(tx, LANG_JA, START_LEVEL, true)?;
     let mut out = Vec::new();
     for word in candidates
         .into_iter()
         .filter(|w| !touched.contains(&w.item_id))
         .take(usize::try_from(room).unwrap_or(0))
     {
-        profile::start_learning(&tx, word.item_id, now)?;
+        profile::start_learning(tx, word.item_id, now)?;
         for skill in WORD_SKILLS {
-            memory::ensure_card(&tx, word.item_id, skill, now)?;
+            memory::ensure_card(tx, word.item_id, skill, now)?;
         }
         let nth = picked + out.len() as i64 + 1;
-        record_pick(
-            &tx,
-            word.item_id,
-            &reason_for(&word, nth),
+        let mut reason = reason_for(&word, nth);
+        if limit != NEW_WORDS_PER_DAY {
+            reason = reason.replace(
+                &format!("/{NEW_WORDS_PER_DAY} trong ngày"),
+                &format!("/{limit} trong ngày (gồm «học thêm»)"),
+            );
+        }
+        record_pick(tx, word.item_id, &reason, PICK_DAILY, now, today)?;
+        out.push(word.item_id);
+    }
+    Ok(out)
+}
+
+fn goal_top_up(
+    tx: &Connection,
+    g: &profile::goal::Goal,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<Vec<i64>> {
+    let quota = roadmap::daily_quota(tx, now, today)?;
+    let picked_w = picked_on(tx, today)?;
+    let picked_g = picked_kind_on(tx, today, PICK_DAILY_GRAMMAR)?;
+    let picked_k = picked_kind_on(tx, today, PICK_KANJI)?;
+    let room_w = usize::try_from(quota.words - picked_w).unwrap_or(0);
+    let room_g = usize::try_from(quota.grammar - picked_g).unwrap_or(0);
+    let room_k = usize::try_from(quota.kanji - picked_k).unwrap_or(0);
+    if room_w == 0 && room_g == 0 && room_k == 0 {
+        return Ok(Vec::new());
+    }
+    let ctx = score::Context::load(tx, g)?;
+    let mut out = Vec::new();
+    let (words, _) = ctx.candidates(content::KIND_WORD);
+    for (i, s) in words.into_iter().take(room_w).enumerate() {
+        profile::start_learning(tx, s.item.id, now)?;
+        for skill in WORD_SKILLS {
+            memory::ensure_card(tx, s.item.id, skill, now)?;
+        }
+        let reason = format!(
+            "{} Từ mới thứ {}/{} trong ngày theo lộ trình.",
+            s.detail.reason(),
+            picked_w + i as i64 + 1,
+            quota.words
+        );
+        record_pick_scored(
+            tx,
+            s.item.id,
+            &reason,
             PICK_DAILY,
+            Some(&s.detail),
             now,
             today,
         )?;
-        out.push(word.item_id);
+        out.push(s.item.id);
     }
-    tx.commit()?;
+    let (grammar, _) = ctx.candidates(content::KIND_GRAMMAR);
+    for (i, s) in grammar.into_iter().take(room_g).enumerate() {
+        profile::start_learning(tx, s.item.id, now)?;
+        memory::create_card_if_missing(tx, s.item.id, Skill::Usage, now)?;
+        let reason = format!(
+            "{} Mẫu mới thứ {}/{} trong ngày theo lộ trình; mẫu cần biết trước (nếu có) đã vững.",
+            s.detail.reason(),
+            picked_g + i as i64 + 1,
+            quota.grammar
+        );
+        record_pick_scored(
+            tx,
+            s.item.id,
+            &reason,
+            PICK_DAILY_GRAMMAR,
+            Some(&s.detail),
+            now,
+            today,
+        )?;
+        ai::enqueue_grammar(tx, s.item.id, now, false)?;
+        out.push(s.item.id);
+    }
+    out.extend(goal_pick_kanji(
+        tx,
+        &ctx,
+        quota.kanji,
+        picked_k,
+        room_k,
+        now,
+        today,
+    )?);
+    Ok(out)
+}
+
+/// Chữ Hán mới theo lộ trình: chữ điểm cao nhất (`score`), tối đa `room` chữ; mở thẻ kanji, ghi lý
+/// do kèm thành phần điểm, xếp việc AI soạn chữ ở nền.
+fn goal_pick_kanji(
+    conn: &Connection,
+    ctx: &score::Context,
+    limit: i64,
+    picked: i64,
+    room: usize,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<Vec<i64>> {
+    let mut out = Vec::new();
+    if room == 0 {
+        return Ok(out);
+    }
+    let (kanji, _) = ctx.candidates(content::KIND_KANJI);
+    for (i, s) in kanji.into_iter().take(room).enumerate() {
+        profile::start_learning(conn, s.item.id, now)?;
+        memory::create_card_if_missing(conn, s.item.id, Skill::Kanji, now)?;
+        let reason = format!(
+            "{} Chữ mới thứ {}/{} trong ngày theo lộ trình.",
+            s.detail.reason(),
+            picked + i as i64 + 1,
+            limit
+        );
+        record_pick_scored(
+            conn,
+            s.item.id,
+            &reason,
+            PICK_KANJI,
+            Some(&s.detail),
+            now,
+            today,
+        )?;
+        ai::enqueue_kanji(conn, s.item.id, now, false)?;
+        out.push(s.item.id);
+    }
     Ok(out)
 }
 
@@ -164,6 +390,143 @@ pub fn top_up_new_words(
 pub fn excluded_items(conn: &Connection) -> Result<HashSet<i64>> {
     let mut out = profile::hidden_items(conn)?;
     out.extend(content::retired_items(conn)?);
+    Ok(out)
+}
+
+/// Mục không giao thẻ lúc này: [`excluded_items`] cộng [`held_new_items`]. Dùng chung cho hàng đợi
+/// ôn, gói Lingora Quick, màn hình hôm nay và số thẻ đến hạn.
+pub fn undeliverable_items(conn: &Connection) -> Result<HashSet<i64>> {
+    let mut out = excluded_items(conn)?;
+    out.extend(held_new_items(conn)?);
+    Ok(out)
+}
+
+/// Loại lần chọn do app tự chọn theo số thẻ mới của ngày (không phải sếp tự thêm).
+const AUTO_PICK_KINDS: &[&str] = &[PICK_DAILY, PICK_DAILY_GRAMMAR, PICK_KANJI];
+
+/// Các loại lần chọn của từng mục.
+fn pick_kinds_by_item(conn: &Connection) -> Result<HashMap<i64, HashSet<String>>> {
+    let mut stmt = conn.prepare("SELECT DISTINCT item_id, kind FROM plan_pick")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+    let mut out: HashMap<i64, HashSet<String>> = HashMap::new();
+    for row in rows {
+        let (id, kind) = row?;
+        out.entry(id).or_default().insert(kind);
+    }
+    Ok(out)
+}
+
+/// Mẫu cần biết trước (chữ mẫu) mà sếp chưa vững, chưa «đã biết», chưa «đã thuộc».
+pub fn missing_prerequisite_patterns(conn: &Connection, item_id: i64) -> Result<Vec<String>> {
+    let prereq = content::grammar::prerequisite_map(conn)?;
+    let Some(reqs) = prereq.get(&item_id) else {
+        return Ok(Vec::new());
+    };
+    let ready = score::ready_items(conn)?;
+    let mut out = Vec::new();
+    for r in reqs.iter().filter(|r| !ready.contains(r)) {
+        out.push(content::item_key(conn, *r)?.unwrap_or_else(|| format!("#{r}")));
+    }
+    Ok(out)
+}
+
+/// Mục có thẻ mà chưa thẻ nào từng được trả lời, tạm chưa giao (gác lúc giao thẻ; thẻ và lịch không
+/// bị xoá, hết lý do thì giao lại):
+///
+/// - mẫu ngữ pháp app tự chọn còn mẫu cần biết trước chưa vững (kể cả liên kết AI thêm sau khi đã
+///   chọn mẫu). Mẫu sếp tự thêm vào lịch thì giao theo ý sếp (đã có cảnh báo lúc thêm);
+/// - mục app tự chọn theo mục tiêu cũ mà mục tiêu hiện hành không còn học: tạm bỏ kỹ năng của loại mục
+///   đó, hoặc mục có cấp JLPT ngoài phạm vi mà không thuộc tài liệu của sếp hay lỗ hổng.
+///
+/// Mục đã có lượt trả lời không bao giờ bị gác ở đây (giữ lịch ôn).
+pub fn held_new_items(conn: &Connection) -> Result<HashSet<i64>> {
+    let answered = memory::first_answer_by_item(conn)?;
+    let excluded = excluded_items(conn)?;
+    let fresh: Vec<i64> = memory::items_with_cards(conn)?
+        .into_iter()
+        .filter(|id| !answered.contains_key(id) && !excluded.contains(id))
+        .collect();
+    let mut out = HashSet::new();
+    if fresh.is_empty() {
+        return Ok(out);
+    }
+    let picks = pick_kinds_by_item(conn)?;
+    let auto_only = |id: &i64| {
+        picks.get(id).is_some_and(|k| {
+            !k.is_empty() && k.iter().all(|k| AUTO_PICK_KINDS.contains(&k.as_str()))
+        })
+    };
+    let prereq = content::grammar::prerequisite_map(conn)?;
+    let ready = if fresh.iter().any(|id| prereq.contains_key(id)) {
+        score::ready_items(conn)?
+    } else {
+        HashSet::new()
+    };
+    let goal = profile::goal::current_goal(conn)?;
+    let mut docs: Option<HashSet<i64>> = None;
+    let mut gaps: Option<HashSet<i64>> = None;
+    let mut kanji_levels: Option<HashMap<i64, Option<i64>>> = None;
+    for id in fresh {
+        if !auto_only(&id) {
+            continue;
+        }
+        let kind = content::item_kind(conn, id)?.unwrap_or_default();
+        if kind == content::KIND_GRAMMAR
+            && prereq
+                .get(&id)
+                .is_some_and(|reqs| reqs.iter().any(|r| !ready.contains(r)))
+        {
+            out.insert(id);
+            continue;
+        }
+        let Some(g) = &goal else { continue };
+        let skipped = match kind.as_str() {
+            content::KIND_WORD => g.skips(profile::goal::SKILL_VOCABULARY),
+            content::KIND_GRAMMAR => g.skips(profile::goal::SKILL_GRAMMAR),
+            content::KIND_KANJI => g.skips(profile::goal::SKILL_KANJI),
+            _ => false,
+        };
+        if skipped {
+            out.insert(id);
+            continue;
+        }
+        // Cùng cấp bộ xếp dùng khi chọn: từ, mẫu theo cấp JLPT; chữ Hán theo cấp dễ nhất của các từ
+        // chứa chữ (`content::kanji_scope`).
+        let level = match kind.as_str() {
+            content::KIND_WORD | content::KIND_GRAMMAR => content::jlpt_level_of(conn, id)?,
+            content::KIND_KANJI => {
+                let levels = match &kanji_levels {
+                    Some(l) => l,
+                    None => kanji_levels.insert(
+                        content::kanji_scope(conn, LANG_JA)?
+                            .into_iter()
+                            .map(|i| (i.id, i.level))
+                            .collect(),
+                    ),
+                };
+                levels.get(&id).copied().flatten()
+            }
+            _ => None,
+        };
+        if level.is_some() && !g.in_scope(level) {
+            let docs = match &docs {
+                Some(d) => d,
+                None => docs.insert(
+                    content::document_items(conn)?
+                        .into_iter()
+                        .map(|i| i.id)
+                        .collect(),
+                ),
+            };
+            let gaps = match &gaps {
+                Some(g) => g,
+                None => gaps.insert(profile::goal::gap_ids(conn)?),
+            };
+            if !docs.contains(&id) && !gaps.contains(&id) {
+                out.insert(id);
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -184,6 +547,10 @@ pub struct Queue {
     /// Hạn sớm nhất của thẻ chưa đến hạn (để báo «lần ôn kế tiếp»).
     pub next_due: Option<DateTime<Utc>>,
     pub new_today: i64,
+    /// Số từ mới của ngày (theo lộ trình, gồm «học thêm»).
+    pub new_limit: i64,
+    /// Câu dò cho mục «đã biết» xen vào lượt ôn (tối đa [`probe::PROBES_PER_SESSION`] mỗi lượt).
+    pub probes: Vec<probe::ProbeCard>,
 }
 
 /// Thẻ «dùng trong câu» của các mẫu có câu kiểm tra lại đã tới ngày `today`, kể cả khi lịch FSRS của
@@ -218,7 +585,9 @@ pub fn review_queue(
     document::ensure_reading_ready(conn, now)?;
     unlock_recall_cards(conn, now, today)?;
     top_up_kanji(conn, now, today)?;
-    let hidden = excluded_items(conn)?;
+    // Không giao thẻ mới của mẫu còn thiếu mẫu cần biết trước (kiểm lại mỗi lần, vì liên kết có thể
+    // vừa được AI thêm) hay của mục mục tiêu hiện hành không còn học.
+    let hidden = undeliverable_items(conn)?;
     let due: Vec<CardRow> = memory::due_cards(conn, now)?
         .into_iter()
         .filter(|c| !hidden.contains(&c.item_id))
@@ -236,10 +605,17 @@ pub fn review_queue(
         .into_iter()
         .find(|c| !hidden.contains(&c.item_id))
         .map(|c| c.due);
+    let probes = if cards.is_empty() {
+        Vec::new()
+    } else {
+        probe::todays(conn, now, today, probe::PROBES_PER_SESSION)?
+    };
     Ok(Queue {
         cards,
         next_due,
         new_today: picked_on(conn, today)?,
+        new_limit: roadmap::daily_quota(conn, now, today)?.words,
+        probes,
     })
 }
 
@@ -255,7 +631,7 @@ pub struct Summary {
 
 /// Số liệu cho màn hình chính. Không chọn thêm từ mới.
 pub fn summary(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Summary> {
-    let hidden = excluded_items(conn)?;
+    let hidden = undeliverable_items(conn)?;
     let touched = profile::touched_items(conn)?;
     let due_now = memory::due_cards(conn, now)?
         .iter()
@@ -269,7 +645,7 @@ pub fn summary(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
     Ok(Summary {
         due_now,
         new_today: picked_on(conn, today)?,
-        new_limit: NEW_WORDS_PER_DAY,
+        new_limit: roadmap::daily_quota(conn, now, today)?.words,
         new_available,
         n5_common_total: candidates.len(),
     })
@@ -416,6 +792,8 @@ pub fn regenerate_lesson(
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct ScheduleOutcome {
+    /// Mẫu của bài còn thiếu mẫu cần biết trước (chưa vững): vẫn thêm theo ý sếp, kèm cảnh báo.
+    pub missing_prerequisites: Vec<String>,
     /// Số từ của bài đang ở lịch ôn (bỏ từ «đã biết», «bỏ», không còn trong dữ liệu gốc).
     pub words: usize,
     /// Số thẻ vừa tạo.
@@ -450,6 +828,10 @@ pub fn schedule_lesson(
             out.words += 1;
             if schedule_grammar_item(&tx, item, &reason, now, today)? {
                 out.new_cards += 1;
+            }
+            if !missing_prerequisite_patterns(&tx, item)?.is_empty() {
+                out.missing_prerequisites
+                    .push(content::item_key(&tx, item)?.unwrap_or_default());
             }
         }
         lesson::mark_scheduled(&tx, lesson_id, &crate::db::ts(now))?;
@@ -501,10 +883,18 @@ pub fn create_grammar_lesson(
     let now_s = crate::db::ts(now);
     let touched = profile::touched_items(&tx)?;
     let in_lessons = lesson::items_in_lessons(&tx)?;
+    // Mẫu đã biết là còn thiếu mẫu cần biết trước (chưa vững) thì để bài sau.
+    let prereq = content::grammar::prerequisite_map(&tx)?;
+    let ready = score::ready_items(&tx)?;
+    let blocked = |id: &i64| {
+        prereq
+            .get(id)
+            .is_some_and(|reqs| reqs.iter().any(|r| !ready.contains(r)))
+    };
     let ids: Vec<i64> = content::grammar::list(&tx, Some(level))?
         .into_iter()
         .map(|g| g.id)
-        .filter(|id| !touched.contains(id) && !in_lessons.contains(id))
+        .filter(|id| !touched.contains(id) && !in_lessons.contains(id) && !blocked(id))
         .take(GRAMMAR_PER_LESSON)
         .collect();
     if ids.is_empty() {
@@ -536,8 +926,11 @@ pub fn create_grammar_lesson(
     Ok(Some(id))
 }
 
-/// Đưa một mẫu ngữ pháp vào lịch ôn: tạo thẻ «dùng trong câu» (thẻ đã có thì giữ lịch) và ghi lý do.
-/// Không tính vào giới hạn từ mới mỗi ngày. Trả `true` khi vừa tạo thẻ.
+/// Đưa một mẫu ngữ pháp vào lịch ôn theo ý sếp: tạo thẻ «dùng trong câu» (thẻ đã có thì giữ lịch) và
+/// ghi lý do. Không tính vào giới hạn từ mới mỗi ngày. Trả `true` khi vừa tạo thẻ.
+///
+/// Mẫu còn thiếu mẫu cần biết trước vẫn được thêm (sếp tự chọn), lý do ghi kèm cảnh báo; người gọi
+/// lấy danh sách bằng [`missing_prerequisite_patterns`] để hiện cho sếp.
 pub fn schedule_grammar_item(
     conn: &Connection,
     item_id: i64,
@@ -548,7 +941,16 @@ pub fn schedule_grammar_item(
     profile::start_learning(conn, item_id, now)?;
     let created = memory::create_card_if_missing(conn, item_id, Skill::Usage, now)?;
     if created {
-        record_pick(conn, item_id, reason, PICK_LESSON, now, today)?;
+        let missing = missing_prerequisite_patterns(conn, item_id)?;
+        let reason = if missing.is_empty() {
+            reason.to_string()
+        } else {
+            format!(
+                "{reason} Cảnh báo: mẫu cần biết trước chưa vững: {}.",
+                missing.join(", ")
+            )
+        };
+        record_pick(conn, item_id, &reason, PICK_LESSON, now, today)?;
     }
     Ok(created)
 }
@@ -598,7 +1000,7 @@ pub fn unlock_recall_cards(
 // Kanji
 
 /// Từ đang học (có trạng thái «đang học»), theo id.
-fn learning_words(conn: &Connection) -> Result<Vec<i64>> {
+pub(crate) fn learning_words(conn: &Connection) -> Result<Vec<i64>> {
     let mut ids: Vec<i64> = profile::learning_items(conn)?.into_iter().collect();
     ids.sort_unstable();
     let mut out = Vec::new();
@@ -614,7 +1016,7 @@ fn learning_words(conn: &Connection) -> Result<Vec<i64>> {
 
 /// Thành phần của các chữ đã có thẻ kanji (biết 休 thì có 亻 và 木). Chữ đã bỏ không tính: thẻ của
 /// nó không còn được ôn nên không làm thành phần của nó thành «đã biết».
-fn known_parts(conn: &Connection, carded: &HashSet<i64>) -> Result<HashSet<String>> {
+pub(crate) fn known_parts(conn: &Connection, carded: &HashSet<i64>) -> Result<HashSet<String>> {
     let mut out = HashSet::new();
     for k in carded {
         if profile::state_of(conn, *k)? == Some(profile::ItemState::Dropped) {
@@ -628,8 +1030,26 @@ fn known_parts(conn: &Connection, carded: &HashSet<i64>) -> Result<HashSet<Strin
 /// Mở thẻ kanji cho chữ có trong từ đang học, tối đa [`NEW_KANJI_PER_DAY`] chữ mỗi ngày, chữ thông
 /// dụng trước. Thành phần không bao giờ thành thẻ, và chữ là thành phần của chữ đã có thẻ (biết 休
 /// thì 木) không tự mở; sếp vẫn thêm được bằng «Luyện tập chữ này». Trả id các kanji vừa mở.
+///
+/// Có mục tiêu (Mốc 5): chữ chọn theo điểm của lộ trình (`score`, gồm cả chữ trong phạm vi mục tiêu
+/// chưa có trong từ đang học), số chữ theo `roadmap::daily_quota` (0 khi tạm bỏ chữ Hán); lộ trình
+/// chưa chốt thì chưa chọn.
 pub fn top_up_kanji(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Vec<i64>> {
-    let room = NEW_KANJI_PER_DAY - picked_kind_on(conn, today, PICK_KANJI)?;
+    if let Some(g) = profile::goal::current_goal(conn)? {
+        if !roadmap::finalized(conn)? {
+            return Ok(Vec::new());
+        }
+        let quota = roadmap::daily_quota(conn, now, today)?;
+        let picked = picked_kind_on(conn, today, PICK_KANJI)?;
+        let room = usize::try_from(quota.kanji - picked).unwrap_or(0);
+        if room == 0 {
+            return Ok(Vec::new());
+        }
+        let ctx = score::Context::load(conn, &g)?;
+        return goal_pick_kanji(conn, &ctx, quota.kanji, picked, room, now, today);
+    }
+    let limit = roadmap::daily_quota(conn, now, today)?.kanji;
+    let room = limit - picked_kind_on(conn, today, PICK_KANJI)?;
     if room <= 0 {
         return Ok(Vec::new());
     }
@@ -665,7 +1085,7 @@ pub fn top_up_kanji(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> 
             .map(|key| content::split_word_key(&key).0)
             .unwrap_or_default();
         let reason = format!(
-            "Chữ có trong từ đang học «{word}»; tự mở tối đa {NEW_KANJI_PER_DAY} chữ mỗi ngày, chữ thông dụng trước."
+            "Chữ có trong từ đang học «{word}»; tự mở tối đa {limit} chữ mỗi ngày, chữ thông dụng trước."
         );
         record_pick(conn, k, &reason, PICK_KANJI, now, today)?;
         ai::enqueue_kanji(conn, k, now, false)?;

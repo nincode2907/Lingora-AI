@@ -257,7 +257,14 @@ async fn schedule_grammar(
         ai::enqueue_grammar(&tx, id, now, false)?;
         tx.commit()?;
         let card = memory::card_of(c, id, Skill::Usage)?.map(CardBrief::from);
-        Ok(json!({ "item_id": id, "created": created, "card": card }))
+        // Sếp tự thêm: vẫn thêm, kèm cảnh báo mẫu cần biết trước chưa vững.
+        let missing = planner::missing_prerequisite_patterns(c, id)?;
+        Ok(json!({
+            "item_id": id,
+            "created": created,
+            "card": card,
+            "missing_prerequisites": missing
+        }))
     })
     .await?;
     s.ai.wake();

@@ -237,7 +237,7 @@ pub fn ensure_reading_ready(conn: &Connection, now: DateTime<Utc>) -> Result<Rea
 }
 
 /// Một mục đang học như bài đọc cần (từ hoặc mẫu).
-fn reading_item(conn: &Connection, id: i64) -> Result<Option<schema::ReadingItem>> {
+pub(crate) fn reading_item(conn: &Connection, id: i64) -> Result<Option<schema::ReadingItem>> {
     match content::item_kind(conn, id)?.as_deref() {
         Some(content::KIND_WORD) => Ok(content::word_view(conn, id)?.map(|w| {
             let meaning = w

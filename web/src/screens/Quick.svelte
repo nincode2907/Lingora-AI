@@ -8,6 +8,7 @@
   import { api } from '../api.js';
   import { QuickSession, OUTCOME_DONE, OUTCOME_MORE } from '../quick-session.js';
   import ExerciseCard from '../components/ExerciseCard.svelte';
+  import ProbeBox from '../components/ProbeBox.svelte';
 
   function snapshot(s) {
     return {
@@ -24,14 +25,20 @@
       total: s.total,
       done: s.done,
       summary: s.summary,
+      vsYesterday: s.vsYesterday,
+      probeSession: s.probeSession,
     };
   }
 
   const session = new QuickSession({ api, onChange: (s) => (view = snapshot(s)) });
   let view = $state.raw(snapshot(session));
+  // Câu dò (nếu có) hỏi trước các thẻ; xong hoặc bỏ qua thì vào gói.
+  let probeClosed = $state(false);
+  const askProbe = $derived(!probeClosed && view.probeSession?.pending);
 
   async function finish(outcome) {
     const ok = await session.finish(outcome);
+    if (ok && outcome === OUTCOME_MORE) probeClosed = false;
     if (ok && outcome === OUTCOME_DONE) location.hash = '#/';
   }
 
@@ -56,6 +63,8 @@
     <button class="btn primary block" onclick={() => session.load()} disabled={view.loading}>Thử lại</button>
     <a class="btn link" href="#/">Về màn hình chính</a>
   </section>
+{:else if askProbe}
+  <ProbeBox probeSession={view.probeSession} ondone={() => (probeClosed = true)} />
 {:else if view.current}
   <div class="bar" aria-hidden="true">
     <div class="fill" style:width="{view.total ? Math.round((100 * (view.total - view.cards.length)) / view.total) : 0}%"></div>
@@ -79,6 +88,9 @@
         </div>
       {:else}
         <p class="muted">Đã trả lời {view.reviewed} câu.</p>
+      {/if}
+      {#if view.vsYesterday}
+        <p class="vs" data-testid="vs-yesterday">{view.vsYesterday.text}</p>
       {/if}
       <button class="btn primary block" disabled={view.busy} onclick={() => finish(OUTCOME_MORE)}>Học thêm 5 phút</button>
       <button class="btn block" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>Xong hôm nay</button>
@@ -120,6 +132,10 @@
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 8px;
+  }
+  .vs {
+    margin: 0;
+    color: var(--muted);
   }
   .stats strong {
     display: block;

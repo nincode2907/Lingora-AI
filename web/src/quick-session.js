@@ -5,6 +5,7 @@
 // buổi (không tải thêm hàng đợi), mỗi lượt gửi kèm `session_id`, hết gói thì lấy tổng kết.
 
 import { ReviewSession } from './review-session.js';
+import { ProbeSession } from './probe-session.js';
 
 export const OUTCOME_MORE = 'more';
 export const OUTCOME_DONE = 'done';
@@ -16,7 +17,11 @@ export class QuickSession extends ReviewSession {
     this.target = 0;
     this.total = 0;
     this.summary = null;
+    // So với hôm qua (lấy từ /progress, không bắt buộc).
+    this.vsYesterday = null;
     this.finished = null;
+    // Câu dò cho mục «đã biết» (nếu máy chủ gửi kèm gói).
+    this.probeSession = null;
   }
 
   /** Lần tải đầu mở buổi mới; các lần sau (sau lượt bị từ chối) giữ phần còn lại của gói. */
@@ -26,6 +31,11 @@ export class QuickSession extends ReviewSession {
     this.sessionId = s.session_id;
     this.target = s.target;
     this.total = s.cards.length;
+    this.probeSession = new ProbeSession({
+      probe: s.probe ?? null,
+      api: this.api,
+      sessionId: () => this.sessionId,
+    });
     return s.cards;
   }
 
@@ -57,6 +67,11 @@ export class QuickSession extends ReviewSession {
     } catch (e) {
       this.error = e.message;
     }
+    try {
+      this.vsYesterday = (await this.api.progress()).progress.vs_yesterday ?? null;
+    } catch {
+      // Phần «so với hôm qua» không bắt buộc cho tổng kết.
+    }
   }
 
   /** Đã hết gói của buổi đang mở. */
@@ -85,7 +100,9 @@ export class QuickSession extends ReviewSession {
     if (outcome === OUTCOME_MORE) {
       this.sessionId = null;
       this.summary = null;
+      this.vsYesterday = null;
       this.finished = null;
+      this.probeSession = null;
       this.reviewed = 0;
       this.total = 0;
       await this.load();
