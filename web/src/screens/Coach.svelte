@@ -34,6 +34,7 @@
   let reasoning = $state('');
   let byKind = $state({});
   let error = $state('');
+  let queueError = $state('');
   let notice = $state('');
   let saving = $state(false);
   let retrying = $state(0);
@@ -56,8 +57,9 @@
       if (seq !== loadSeq) return;
       health = h;
       jobs = j;
+      queueError = '';
     } catch (e) {
-      error = e.message;
+      queueError = e.message;
     }
   }
 
@@ -121,6 +123,7 @@
 <p class="muted small">AI chạy ở nền qua codex-server; ôn và học nội dung đã lưu không phụ thuộc vào đây.</p>
 
 {#if error}<p class="error">{error}</p>{/if}
+{#if queueError}<p class="error">{queueError}</p>{/if}
 
 <section class="card">
   <h2>Kết nối</h2>
