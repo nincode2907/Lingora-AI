@@ -17,6 +17,9 @@
 //   #/roadmap          lộ trình: mục tiêu, độ phủ, lỗ hổng, chặng, cột mốc, các bản trước
 //   #/progress         tiến bộ: ba thẻ, lịch ô màu, chuỗi ngày, thành tựu, thời gian học
 //   #/ai               Lingora Coach: kết nối, hàng đợi việc AI, cài đặt model và effort
+//   #/coach            cùng màn Lingora Coach (đường dẫn gọn cho thẻ ở màn Hôm nay)
+//   #/science          Khoa học đằng sau Lingora (phương pháp học app áp dụng, nguồn nghiên cứu)
+//   #/science#<id>     như trên, cuộn tới thẻ phương pháp có id đó (chip «phương pháp» ở các màn)
 //   #/ai/failed        như trên, chỉ hiện việc lỗi (pending, running, done, failed)
 
 const AI_STATUSES = ['pending', 'running', 'done', 'failed'];
@@ -31,7 +34,10 @@ function decode(part) {
 
 export function parse(hash) {
   const raw = (hash || '').replace(/^#/, '');
-  const [name, arg] = raw.split('/').filter(Boolean).map(decode);
+  // Phần sau dấu # thứ hai là mỏ neo trong màn (như #/science#spaced-repetition).
+  const hashAt = raw.indexOf('#');
+  const anchor = hashAt >= 0 ? decode(raw.slice(hashAt + 1)) : '';
+  const [name, arg] = (hashAt >= 0 ? raw.slice(0, hashAt) : raw).split('/').filter(Boolean).map(decode);
   switch (name) {
     case 'review':
       return { name: 'review' };
@@ -63,6 +69,10 @@ export function parse(hash) {
       return { name: 'roadmap' };
     case 'progress':
       return { name: 'progress' };
+    case 'science':
+      return { name: 'science', anchor };
+    case 'coach':
+      return { name: 'ai', status: '' };
     case 'ai':
       return { name: 'ai', status: AI_STATUSES.includes(arg) ? arg : '' };
     default:

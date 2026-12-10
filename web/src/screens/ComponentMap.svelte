@@ -60,8 +60,13 @@
       <p class="eyebrow">Bản đồ thành phần</p>
       <h1>Các chữ có thành phần <span class="ja">{data.component}</span></h1>
       <p class="count">
-        {data.total} chữ chứa thành phần này{#if !data.showing_all}; đang hiện {data.cells.length} chữ jōyō hoặc có trong từ JLPT{/if}.
+        Cùng một mảnh thì thường gợi nhớ cho nhau: học một chữ, sếp nhận ra mảnh chung ở những chữ còn lại.
+        Dữ liệu cấu tạo lấy từ KRADFILE.
       </p>
+      <div class="facts">
+        <span class="fact"><strong>{data.total}</strong> chữ chứa mảnh này</span>
+        <span class="fact"><strong>{data.priority_total}</strong> chữ thường gặp (jōyō hoặc có trong từ JLPT)</span>
+      </div>
       {#if data.has_kanji_page}
         <a class="btn soft sm" href={href('kanji', data.component)}>
           Xem chữ <span class="ja">{data.component}</span>
@@ -69,6 +74,10 @@
       {/if}
     </div>
   </header>
+
+  {#if !data.showing_all}
+    <p class="muted small shown-note">Đang hiện {data.cells.length} chữ thường gặp trước; ô mờ hơn là chữ ít gặp.</p>
+  {/if}
 
   <div class="grid">
     {#each data.cells as c, i (c.ch)}
@@ -157,6 +166,52 @@
     margin: 0 0 6px;
     font-size: var(--fs-sm);
     color: var(--muted);
+  }
+  .facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    margin: 2px 0 8px;
+  }
+  .fact {
+    padding: 4px 12px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--card) 85%, transparent);
+    font-size: var(--fs-sm);
+    color: var(--muted);
+  }
+  .fact strong {
+    color: var(--theme-ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .shown-note {
+    margin: -8px 0 12px;
+  }
+  @media (min-width: 768px) {
+    .comp {
+      width: 150px;
+      height: 150px;
+      font-size: 6.4rem;
+    }
+    .info h1 {
+      font-size: var(--fs-2xl);
+    }
+  }
+  @media (min-width: 1024px) {
+    .hero {
+      gap: 32px;
+      padding: 28px 32px;
+      background:
+        radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 60%),
+        linear-gradient(180deg, var(--theme-soft), var(--card) 85%);
+    }
+    .comp {
+      width: 180px;
+      height: 180px;
+      font-size: 7.6rem;
+      border-radius: var(--radius-lg);
+    }
   }
   @media (max-width: 479.98px) {
     .hero {

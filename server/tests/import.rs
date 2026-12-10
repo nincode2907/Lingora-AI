@@ -376,7 +376,8 @@ fn planner_picks_only_n5_common_words_from_import() {
     let reasons = planner::reasons_for(&conn, order[3]).unwrap();
     assert!(reasons[0].contains("kana"), "{reasons:?}");
     let reasons = planner::reasons_for(&conn, order[0]).unwrap();
-    assert!(reasons[0].contains("hạng 10"), "{reasons:?}");
+    assert!(reasons[0].contains("rất hay gặp"), "{reasons:?}");
+    assert!(!reasons[0].contains("KANJIDIC2"), "{reasons:?}");
     // Mỗi từ có hai thẻ, kể cả từ chỉ có kana.
     for item in &picked {
         assert_eq!(memory::cards_of_item(&conn, *item).unwrap().len(), 2);

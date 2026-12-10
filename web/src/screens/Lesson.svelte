@@ -27,10 +27,10 @@
     pending: 'đang chờ soạn',
     running: 'đang soạn',
     done: 'đã soạn',
-    failed: 'soạn lỗi',
+    failed: 'soạn chưa được',
   };
 
-  // Còn việc AI đang chờ hoặc đang chạy (và đã nối codex-server) thì tải lại định kỳ để hiện kết quả
+  // Còn việc AI đang chờ hoặc đang chạy (và Lingora Coach đã kết nối) thì tải lại định kỳ để hiện kết quả
   // khi soạn xong; hết việc thì dừng.
   const POLL_MS = 5000;
   let timer = null;
@@ -93,7 +93,7 @@
 
   const job = (itemId) => data?.jobs?.[itemId] ?? null;
   // Kanji: âm Hán Việt rỗng kèm nguồn là «chữ không có âm Hán Việt»; rỗng không nguồn là chưa có.
-  // Việc AI đã xong mà vẫn chưa có thì báo «thiếu âm Hán Việt» để sếp bổ sung.
+  // Việc AI đã xong mà vẫn chưa có thì báo «thiếu âm Hán Việt» để bạn bổ sung.
 
   const isGrammar = $derived(data?.item_kind === 'grammar');
   const count = $derived(isGrammar ? (data?.grammar?.length ?? 0) : (data?.words?.length ?? 0));
@@ -113,6 +113,22 @@
     {data.scheduled_at ? 'Thêm lại vào lịch ôn' : 'Thêm vào lịch ôn'}
   </button>
   <button class="btn soft" disabled={busy} onclick={regenerate}><span>Soạn lại<span class="wide-only"> cả bài</span></span></button>
+{/snippet}
+
+<!-- Việc soạn lỗi: nói bằng lời thường kèm nút thử lại; thông báo lỗi gốc nằm trong «Chi tiết». -->
+{#snippet failedBox(j)}
+  {#if j?.status === 'failed'}
+    <div class="error small failed">
+      <span>{brand.features.coach} soạn chưa được phần này.</span>
+      <button class="btn link" disabled={busy} onclick={() => retry(j.id)}>Thử lại</button>
+      {#if j.error}
+        <details class="why">
+          <summary>Chi tiết lỗi</summary>
+          <p>{j.error}</p>
+        </details>
+      {/if}
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet jobBadge(j, extra = '')}
@@ -169,7 +185,7 @@
   {#if !data.ai_enabled}
     <p class="status">
       <i class="dot" aria-hidden="true"></i>
-      <span>Chưa nối codex-server: nội dung {brand.features.coach} soạn sẽ hiện khi nối. Bài vẫn thêm vào lịch ôn được.</span>
+      <span>{brand.features.coach} chưa kết nối: nội dung do Coach soạn sẽ hiện khi kết nối. Bài vẫn thêm vào lịch ôn được. <a href="#/ai">Kiểm tra kết nối</a></span>
     </p>
   {/if}
 
@@ -186,12 +202,7 @@
             </div>
             {@render jobBadge(j)}
           </div>
-          {#if j?.status === 'failed'}
-            <p class="error small">
-              {j.error}
-              <button class="btn link" disabled={busy} onclick={() => retry(j.id)}>Thử lại</button>
-            </p>
-          {/if}
+          {@render failedBox(j)}
           <p class="gloss">
             {#if g.meanings_vi?.value?.length}
               {g.meanings_vi.value.join('; ')} <OriginBadge origin={g.meanings_vi.origin} />
@@ -232,12 +243,7 @@
             </div>
             {@render jobBadge(j)}
           </div>
-          {#if j?.status === 'failed'}
-            <p class="error small">
-              {j.error}
-              <button class="btn link" disabled={busy} onclick={() => retry(j.id)}>Thử lại</button>
-            </p>
-          {/if}
+          {@render failedBox(j)}
 
           <EditableField
             itemId={w.id}
@@ -376,12 +382,7 @@
               />
             </div>
           </details>
-          {#if j?.status === 'failed'}
-            <p class="error small">
-              {j.error}
-              <button class="btn link" disabled={busy} onclick={() => retry(j.id)}>Thử lại</button>
-            </p>
-          {/if}
+          {@render failedBox(j)}
         </section>
       {/each}
     </div>
@@ -440,6 +441,27 @@
     flex-wrap: wrap;
     gap: 10px;
     margin-top: 16px;
+  }
+  .failed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+  }
+  .why {
+    flex-basis: 100%;
+  }
+  .why summary {
+    min-height: 32px;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .why p {
+    margin: 4px 0 0;
+    font-size: var(--fs-xs);
+    overflow-wrap: anywhere;
   }
   .msg {
     margin: 12px 0 0;

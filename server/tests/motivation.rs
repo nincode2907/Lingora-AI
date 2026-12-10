@@ -17,7 +17,8 @@ use lingora::ai::{self, schema, RunOutcome};
 use lingora::assessment::reading;
 use lingora::content::reading as reading_content;
 use lingora::memory::{self, Answer, Grade};
-use lingora::motivation::{self, achievement, evidence, progress, rhythm, time};
+use lingora::motivation::progress::SolidIndex;
+use lingora::motivation::{self, achievement, evidence, growth, progress, rhythm, time};
 use lingora::planner::{self, quick};
 use lingora::profile::goal;
 use lingora::{db, http};
@@ -42,11 +43,22 @@ fn grade_for(item: i64) -> Grade {
 }
 
 fn answer(conn: &mut Connection, card: i64, item: i64, at: DateTime<Utc>, session: Option<i64>) {
+    answer_as(conn, card, item, at, session, "flip");
+}
+
+fn answer_as(
+    conn: &mut Connection,
+    card: i64,
+    item: i64,
+    at: DateTime<Utc>,
+    session: Option<i64>,
+    exercise_type: &str,
+) {
     let a = Answer {
         grade: grade_for(item),
         shown_at: at - Duration::milliseconds(MS),
         response_ms: MS,
-        exercise_type: "flip".into(),
+        exercise_type: exercise_type.into(),
         session_id: session,
     };
     memory::answer(conn, card, &a, at).unwrap().unwrap();
@@ -55,6 +67,11 @@ fn answer(conn: &mut Connection, card: i64, item: i64, at: DateTime<Utc>, sessio
 /// Một ngày học thường: chọn từ mới rồi ôn tới khi hết thẻ đến hạn (thẻ vừa học lại đến hạn sau vài
 /// phút thì ôn tiếp, như hàng ôn của app). Như máy chủ, ghi mức của ngày sau mỗi lượt. Trả số lượt.
 fn study_day(conn: &mut Connection, d: i64) -> i64 {
+    study_day_as(conn, d, "flip")
+}
+
+/// Như [`study_day`], nhưng mọi lượt ghi với dạng bài `exercise_type`.
+fn study_day_as(conn: &mut Connection, d: i64, exercise_type: &str) -> i64 {
     let at = noon(d);
     let day = planner::local_day(at);
     planner::top_up_new_words(conn, at, day).unwrap();
@@ -64,7 +81,7 @@ fn study_day(conn: &mut Connection, d: i64) -> i64 {
         let due = memory::due_cards(conn, t).unwrap();
         let Some(c) = due.first() else { break };
         t += Duration::seconds(7);
-        answer(conn, c.id, c.item_id, t, None);
+        answer_as(conn, c.id, c.item_id, t, None, exercise_type);
         motivation::after_activity(conn, t, day).unwrap();
         n += 1;
     }
@@ -243,7 +260,26 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     }
     let levels: HashSet<&str> = r.calendar.iter().map(|c| c.level.as_str()).collect();
     assert!(levels.len() >= 3, "{levels:?}");
-    assert_eq!((r.regular_days, r.window_days), (13, 28));
+    // Độ đều đặn đếm từ ngày học đầu tiên (ngày 0), không phải cửa sổ cố định 28 ngày: 14 ngày, nghỉ
+    // một ngày.
+    assert_eq!((r.regular_days, r.window_days), (13, 14));
+    assert_eq!(r.first_day, Some(day_of(0)));
+    assert_eq!(r.total_days, 13);
+    assert_eq!(r.regularity_percent, Some(93));
+    // Lịch hoạt động 365 ngày; ngày nghỉ có dấu riêng, ngày chỉ giữ nhịp vẫn là ngày có học.
+    assert_eq!(r.heatmap.len(), rhythm::HEATMAP_DAYS as usize);
+    assert_eq!(r.calendar.len(), rhythm::REGULARITY_DAYS as usize);
+    let cell = |d: i64| {
+        r.heatmap
+            .iter()
+            .find(|c| c.day == day_of(d))
+            .unwrap()
+            .clone()
+    };
+    assert!(cell(REST_DAY).rest && cell(REST_DAY).activity == 0);
+    assert!(!cell(RHYTHM_DAY).rest && cell(RHYTHM_DAY).activity >= 1);
+    assert!(cell(1).activity >= 1 && !cell(1).rest);
+    assert!(r.heatmap.iter().all(|c| c.activity <= 3));
     // Chuỗi: nghỉ thứ Năm 03/12 (tuần 1) và thứ Tư 09/12 chỉ giữ nhịp (tuần 2) đều được tha.
     let today_counts = rhythm::mark_of(&conn, today).unwrap().counts();
     assert_eq!(r.streak.current, 11 + i64::from(today_counts));
@@ -627,7 +663,7 @@ async fn evidence_uses_only_items_new_last_week_and_bad_ai_output_stores_nothing
         assert_eq!(e.answers_before, 0, "mục mới của tuần: đầu tuần chưa học");
         assert!(e.answers_now > 0 && e.correct_now > 0);
         assert_eq!(e.solid, solid.contains(&e.item_id));
-        assert_eq!(e.status == "vững", e.solid);
+        assert_eq!(e.status == evidence::STATUS_STABLE, e.solid);
         assert!(e
             .first_day
             .is_some_and(|d| d >= day_of(6) && d < day_of(LAST)));
@@ -685,6 +721,12 @@ async fn evidence_uses_only_items_new_last_week_and_bad_ai_output_stores_nothing
         "số liệu tuần vẫn hiện khi chưa có đoạn văn"
     );
 
+    // Việc soạn trước nghĩa tiếng Việt cho từ đã chọn (xếp khi chọn bài mới) không thuộc phần thử này.
+    conn.execute(
+        "DELETE FROM ai_job WHERE kind != ?1",
+        [schema::KIND_PROGRESS_EVIDENCE],
+    )
+    .unwrap();
     let db = Arc::new(Mutex::new(conn));
     let bad = ScriptedAi::new(|req| {
         assert_eq!(req.kind, schema::KIND_PROGRESS_EVIDENCE);
@@ -797,6 +839,23 @@ async fn with_ai_off_survey_roadmap_today_and_progress_still_work() {
     let (s, v) = call(addr, "GET", "/api/progress", None).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["progress"]["tabs"].as_array().unwrap().len(), 3);
+    assert_eq!(v["skills"].as_array().unwrap().len(), 6);
+    assert!(v["skills"][0]["value"].is_null() && v["skills"][0]["enough"] == false);
+    assert_eq!(v["hero"].as_array().unwrap().len(), 3);
+    assert_eq!(v["first_steps"]["goal_set"], true, "{v}");
+    assert_eq!(v["rhythm"]["heatmap"].as_array().unwrap().len(), 365);
+    let today = v["rhythm"]["heatmap"][364]["day"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (s, v) = call(addr, "GET", &format!("/api/progress/day/{today}"), None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["day"], today);
+    assert_eq!(v["learned"]["total"], 0);
+    let (s, _) = call(addr, "GET", "/api/progress/day/khong-phai-ngay", None).await;
+    assert_eq!(s, 400);
+    let (s, _) = call(addr, "GET", "/api/progress/day/2999-01-01", None).await;
+    assert_eq!(s, 400, "ngày chưa tới");
     let (s, v) = call(addr, "GET", "/api/progress/evidence", None).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["status"], "not_enough");
@@ -854,4 +913,382 @@ async fn opening_the_review_queue_queues_the_weekly_plan_review() {
     let (s, v) = call(addr, "GET", "/api/review/queue", None).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(count(&shared.lock().unwrap()), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Màn Tiến bộ kiểu hành trình (Lingora Growth)
+
+#[test]
+fn regularity_counts_from_the_first_study_day_not_a_fixed_window() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 30, 100);
+    // Ngày đầu tiên: một lượt học là «1/1 ngày», chưa nêu phần trăm.
+    let n = study_day(&mut conn, 0);
+    assert!(n > 0);
+    let r = rhythm::rhythm(&conn, day_of(0)).unwrap();
+    assert_eq!((r.regular_days, r.window_days), (1, 1));
+    assert_eq!(r.first_day, Some(day_of(0)));
+    assert_eq!(r.regularity_percent, None);
+    // Ngày thứ 4, bỏ ngày 1 và 2: 2/4 ngày, kể từ ngày đầu.
+    study_day(&mut conn, 3);
+    let r = rhythm::rhythm(&conn, day_of(3)).unwrap();
+    assert_eq!((r.regular_days, r.window_days), (2, 4));
+    assert_eq!(r.regularity_percent, Some(50));
+    // Chưa học gì: cửa sổ 0.
+    let fresh = db::open_in_memory().unwrap();
+    let r = rhythm::rhythm(&fresh, day_of(3)).unwrap();
+    assert_eq!((r.regular_days, r.window_days, r.total_days), (0, 0, 0));
+    assert_eq!(r.first_day, None);
+    // Hàm thuần: cửa sổ không vượt 28 ngày.
+    let studied = vec![day_of(0), day_of(40)];
+    assert_eq!(
+        rhythm::regularity(&studied, Some(day_of(0)), day_of(40)),
+        (1, 28)
+    );
+}
+
+#[test]
+fn started_sessions_are_told_apart_from_completed_ones() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 30, 100);
+    // Hai buổi mở ra; chỉ một buổi có câu trả lời và được kết thúc.
+    let (n, _) = quick_day(&mut conn, 0, Some(1));
+    assert_eq!(n, 1);
+    let at = noon(0) + Duration::hours(1);
+    motivation::start_session(&conn, 8, &[], at, day_of(0)).unwrap();
+    let p = progress::progress(&conn, noon(0) + Duration::hours(2), day_of(0)).unwrap();
+    assert_eq!(p.sessions_started, 2);
+    assert_eq!(p.sessions, 1);
+    // Buổi bỏ dở không tính là hoàn thành dù có bấm kết thúc mà chưa trả lời câu nào.
+    let sid = motivation::start_session(&conn, 8, &[], at, day_of(0)).unwrap();
+    motivation::finish_session(&conn, sid, motivation::Outcome::Done, at).unwrap();
+    assert_eq!(motivation::sessions_completed(&conn).unwrap(), 1);
+    assert_eq!(
+        motivation::completed_sessions_on(&conn, day_of(0)).unwrap(),
+        1
+    );
+}
+
+#[test]
+fn any_study_counts_as_studied_even_when_due_cards_remain() {
+    let mut conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 30, 100);
+    let at = noon(0);
+    let day = day_of(0);
+    planner::top_up_new_words(&mut conn, at, day).unwrap();
+    let c = memory::due_cards(&conn, at).unwrap();
+    assert!(c.len() > 1, "còn thẻ đến hạn sau lượt đầu");
+    answer(
+        &mut conn,
+        c[0].id,
+        c[0].item_id,
+        at + Duration::seconds(5),
+        None,
+    );
+    motivation::after_activity(&conn, at + Duration::seconds(5), day).unwrap();
+    // Luật chuỗi chưa ghi mức nào (còn thẻ đến hạn), nhưng ngày vẫn là ngày có học.
+    let cal = rhythm::calendar(&conn, day, day).unwrap();
+    assert_eq!(cal[0].minutes, 1);
+    assert_eq!(cal[0].activity, 1);
+    assert_ne!(cal[0].level, rhythm::LEVEL_NONE);
+    assert!(!cal[0].rest);
+    let r = rhythm::rhythm(&conn, day).unwrap();
+    assert_eq!((r.regular_days, r.window_days, r.total_days), (1, 1, 1));
+}
+
+#[test]
+fn activity_has_four_levels_from_answers_or_minutes() {
+    assert_eq!(rhythm::activity_level(0, 0), 0);
+    assert_eq!(rhythm::activity_level(1, 0), 1);
+    assert_eq!(rhythm::activity_level(0, 1), 1);
+    assert_eq!(rhythm::activity_level(60, 3), 1);
+    assert_eq!(rhythm::activity_level(5 * 60, 0), 2);
+    assert_eq!(
+        rhythm::activity_level(10, rhythm::ACTIVITY_MEDIUM_ANSWERS),
+        2
+    );
+    assert_eq!(rhythm::activity_level(15 * 60, 0), 3);
+    assert_eq!(
+        rhythm::activity_level(10, rhythm::ACTIVITY_STRONG_ANSWERS),
+        3
+    );
+}
+
+#[test]
+fn identical_goal_versions_appear_once_in_the_journey() {
+    let conn = db::open_in_memory().unwrap();
+    let g = goal::NewGoal {
+        kind: "jlpt".into(),
+        target_level: Some(2),
+        self_level: None,
+        exam_date: Some("2027-12-06".into()),
+        minutes_per_day: 30,
+        skipped_skills: vec![],
+    };
+    goal::add_goal(&conn, &g, "Khảo sát đầu tiên", noon(0))
+        .unwrap()
+        .unwrap();
+    // Dữ liệu cũ có hai phiên bản mục tiêu y hệt (trước đây khảo sát gửi hai lần thì ghi hai dòng;
+    // nay `add_goal` đã chặn, nên chép thẳng một dòng để dựng lại tình huống cũ).
+    conn.execute(
+        "INSERT INTO learner_goal (goal_kind, target_level, self_level, exam_date, minutes_per_day,
+                                   skipped_skills, reason, created_at)
+         SELECT goal_kind, target_level, self_level, exam_date, minutes_per_day, skipped_skills,
+                reason, ?1 FROM learner_goal",
+        [db::ts(noon(0) + Duration::minutes(5))],
+    )
+    .unwrap();
+    assert_eq!(goal::goal_history(&conn).unwrap().len(), 2);
+    let goals = |conn: &Connection| -> Vec<motivation::achievement::JourneyEntry> {
+        achievement::journey(conn)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.kind == "goal")
+            .collect()
+    };
+    let one = goals(&conn);
+    assert_eq!(one.len(), 1, "{one:?}");
+    assert!(one[0].title.starts_with("Đặt mục tiêu"));
+    // Đổi thật (số phút) thì là một dòng mới.
+    let mut g2 = g.clone();
+    g2.minutes_per_day = 45;
+    goal::add_goal(&conn, &g2, "Có thêm thời gian", noon(1))
+        .unwrap()
+        .unwrap();
+    let two = goals(&conn);
+    assert_eq!(two.len(), 2);
+    assert!(two[0].title.starts_with("Đổi mục tiêu"));
+}
+
+#[test]
+fn achievement_copy_uses_learner_language_even_for_old_rows() {
+    let conn = db::open_in_memory().unwrap();
+    // Hàng đã ghi từ trước với lời cũ.
+    achievement::award(
+        &conn,
+        "solid_10",
+        "10 mục vững",
+        "10 mục vững…",
+        noon(0),
+        day_of(0),
+    )
+    .unwrap();
+    achievement::award(
+        &conn,
+        "kanji_solid_100",
+        "100 chữ Hán vững",
+        "x",
+        noon(0),
+        day_of(0),
+    )
+    .unwrap();
+    for a in achievement::list(&conn).unwrap() {
+        let text = format!("{} {}", a.title, a.detail);
+        assert!(
+            !text.contains("mục vững") && !text.contains("thành vững"),
+            "{text}"
+        );
+        assert!(
+            text.contains("ghi nhớ ổn định") || text.contains("nhớ chắc"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn growth_skills_hero_day_detail_and_proof_come_from_the_logs() {
+    let TwoWeeks {
+        mut conn, answers, ..
+    } = two_weeks();
+    let today = day_of(LAST);
+    let now = end();
+
+    // Bản đồ năng lực: sáu trục; trục đủ mẫu có số, trục thiếu thì null.
+    let skills = growth::skills(&conn, today).unwrap();
+    let keys: Vec<&str> = skills.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "vocab",
+            "kanji",
+            "grammar",
+            "reading",
+            "retention",
+            "comprehension"
+        ]
+    );
+    let get = |k: &str| skills.iter().find(|s| s.key == k).unwrap();
+    // Mọi lượt của bộ dữ liệu này là thẻ lật tự chấm: không vào điểm năng lực, chỉ vào Ghi nhớ.
+    assert_eq!(get("vocab").answers, 0, "thẻ lật không tính vào Từ vựng");
+    assert!(!get("vocab").enough && get("vocab").value.is_none());
+    assert!(get("retention").answers >= growth::SKILL_MIN_ANSWERS);
+    assert!(get("retention").enough && get("retention").value.is_some());
+    assert_eq!(get("retention").prev, None, "chưa có 30 ngày trước đó");
+    assert!(!get("grammar").enough && get("grammar").value.is_none());
+    assert!(!get("comprehension").enough && get("comprehension").value.is_none());
+    for s in &skills {
+        assert_eq!(s.enough, s.value.is_some(), "{s:?}");
+        assert!(s.value.is_none_or(|v| (0.0..=1.0).contains(&v)));
+    }
+
+    // Số liệu theo kỳ khớp thẻ 7 ngày / 30 ngày của tiến bộ.
+    let idx = SolidIndex::load(&conn).unwrap();
+    let hero = growth::hero(&conn, &idx, now, today).unwrap();
+    let p = progress::progress(&conn, now, today).unwrap();
+    assert_eq!(
+        hero.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(),
+        ["today", "7d", "30d"]
+    );
+    for (h, t) in hero.iter().zip(&p.tabs) {
+        assert_eq!(h.stabilised.total, t.solid_gained, "{}", h.key);
+        assert_eq!(h.minutes, t.minutes, "{}", h.key);
+        assert_eq!(h.days_studied, t.days_studied, "{}", h.key);
+        assert_eq!(h.stable_now, p.solid_now);
+        assert_eq!(h.series.first().unwrap().label, "start");
+        assert_eq!(h.series.first().unwrap().value, h.stable_start);
+        assert_eq!(h.series.last().unwrap().value, h.stable_now);
+        assert!(h.series.windows(2).all(|w| w[0].value <= w[1].value));
+        assert_eq!(
+            h.stabilised.total,
+            h.stabilised.words + h.stabilised.kanji + h.stabilised.grammar
+        );
+    }
+    assert_eq!(hero[1].series.len(), 1 + 7);
+    assert_eq!(hero[2].series.len(), 1 + 30);
+    assert_eq!(hero[2].series.last().unwrap().label, today.to_string());
+    assert!(hero[0].series.len() >= 2 && hero[0].series.last().unwrap().label == "now");
+
+    // Chi tiết ngày: ngày đầu toàn mục mới; ngày nghỉ trống và có dấu nghỉ.
+    let first = growth::day_detail(&conn, &idx, now, day_of(0), today).unwrap();
+    assert!(first.studied && first.activity >= 1);
+    assert_eq!(first.answers, answers[&0]);
+    assert!(first.learned.words > 0 && first.reviewed.total == 0);
+    assert!(!first.learned_items.is_empty() && first.learned_items.len() <= growth::DAY_SAMPLE);
+    assert!(first.correct <= first.answers);
+    let rest = growth::day_detail(&conn, &idx, now, day_of(REST_DAY), today).unwrap();
+    assert!(!rest.studied && rest.rest && rest.answers == 0 && rest.learned.total == 0);
+    assert!(rest.learned_items.is_empty());
+    let later = growth::day_detail(&conn, &idx, now, day_of(5), today).unwrap();
+    assert!(later.reviewed.total > 0, "ngày sau có ôn lại");
+    // Số ổn định trong ngày cộng lại bằng số ổn định của kỳ.
+    let sum: i64 = (0..=LAST)
+        .map(|d| {
+            growth::day_detail(&conn, &idx, now, day_of(d), today)
+                .unwrap()
+                .stabilised
+                .total
+        })
+        .sum();
+    assert_eq!(sum, p.solid_now);
+
+    // Cặp trước – sau: một mục sai rồi đúng liền ba lượt.
+    let victim = memory::answers_between(&conn, planner::day_start_utc(day_of(10)), now)
+        .unwrap()
+        .into_iter()
+        .map(|a| (a.card_id, a.item_id))
+        .next()
+        .unwrap();
+    let t = now + Duration::minutes(1);
+    let a = |grade: Grade, t| Answer {
+        grade,
+        shown_at: t - Duration::milliseconds(MS),
+        response_ms: MS,
+        exercise_type: "flip".into(),
+        session_id: None,
+    };
+    memory::answer(&mut conn, victim.0, &a(Grade::Again, t), t).unwrap();
+    let before = growth::proof(&conn, t + Duration::hours(1), today).unwrap();
+    assert!(
+        before.iter().all(|p| p.item_id != victim.1),
+        "mới sai chưa là bằng chứng"
+    );
+    // Ba lượt đúng liền: thẻ đến hạn lại sau vài phút nên đẩy thời gian.
+    let mut t2 = t;
+    for _ in 0..FIXED {
+        t2 += Duration::minutes(15);
+        if memory::get_card(&conn, victim.0).unwrap().is_some() {
+            memory::answer(&mut conn, victim.0, &a(Grade::Good, t2), t2).unwrap();
+        }
+    }
+    let after = growth::proof(&conn, t2 + Duration::hours(1), today).unwrap();
+    let hit = after
+        .iter()
+        .find(|p| p.item_id == victim.1)
+        .expect("cặp trước – sau");
+    assert!(hit.correct_since >= achievement::FIXED_AFTER_CORRECT);
+    assert!(hit.fixed_day >= hit.wrong_day);
+    assert!(!hit.text.is_empty());
+    assert!(after.len() <= growth::PROOF_MAX);
+}
+
+const FIXED: i64 = 3;
+
+#[test]
+fn checked_answers_feed_the_skill_scores_and_self_graded_flips_do_not() {
+    let today = day_of(11);
+    let skill = |conn: &Connection, key: &str| {
+        growth::skills(conn, today)
+            .unwrap()
+            .into_iter()
+            .find(|s| s.key == key)
+            .unwrap()
+    };
+
+    // Cùng một quá trình học, chỉ khác dạng bài ghi lại.
+    let mut flips = db::open_in_memory().unwrap();
+    kana_words(&flips, 5, 200, 100);
+    let mut checked = db::open_in_memory().unwrap();
+    kana_words(&checked, 5, 200, 100);
+    for d in 0..=11 {
+        study_day_as(&mut flips, d, "flip");
+        study_day_as(&mut checked, d, "choice");
+    }
+
+    let f = skill(&flips, "vocab");
+    assert_eq!(
+        (f.answers, f.enough, f.value),
+        (0, false, None),
+        "thẻ lật không tính"
+    );
+    let r = skill(&flips, "retention");
+    assert!(
+        r.answers >= growth::SKILL_MIN_ANSWERS && r.enough,
+        "thẻ lật vẫn tính vào Ghi nhớ: {r:?}"
+    );
+
+    let c = skill(&checked, "vocab");
+    assert!(
+        c.answers >= growth::SKILL_MIN_ANSWERS && c.enough && c.value.is_some(),
+        "{c:?}"
+    );
+    assert_eq!(c.prev, None, "chưa có 30 ngày trước đó");
+    // Ghi nhớ không đổi theo dạng bài: cùng lịch, cùng số lượt ôn dài hạn.
+    assert_eq!(skill(&checked, "retention").answers, r.answers);
+}
+
+#[test]
+fn a_new_learner_has_no_numbers_for_skills_and_an_honest_first_steps_list() {
+    let conn = db::open_in_memory().unwrap();
+    let skills = growth::skills(&conn, day_of(0)).unwrap();
+    assert!(skills
+        .iter()
+        .all(|s| !s.enough && s.value.is_none() && s.prev.is_none()));
+    let steps = growth::first_steps(&conn, 0, 0).unwrap();
+    assert!(!steps.goal_set && !steps.first_session && !steps.first_proof);
+    let g = goal::NewGoal {
+        kind: "general".into(),
+        target_level: None,
+        self_level: Some(5),
+        exam_date: None,
+        minutes_per_day: 15,
+        skipped_skills: vec![],
+    };
+    goal::add_goal(&conn, &g, "Khảo sát đầu tiên", noon(0))
+        .unwrap()
+        .unwrap();
+    assert!(growth::first_steps(&conn, 0, 0).unwrap().goal_set);
+    // Buổi mở rồi bỏ đó chưa là «hoàn thành buổi học đầu tiên».
+    motivation::start_session(&conn, 8, &[], noon(0), day_of(0)).unwrap();
+    assert!(!growth::first_steps(&conn, 0, 0).unwrap().first_session);
+    assert!(growth::first_steps(&conn, 1, 0).unwrap().first_proof);
 }

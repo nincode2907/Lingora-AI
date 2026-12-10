@@ -23,6 +23,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
 
+use super::prefetch;
 use super::{
     day_start_utc, picks_on, quick, roadmap, score, PICK_DAILY, PICK_DAILY_GRAMMAR, START_LEVEL,
 };
@@ -76,6 +77,53 @@ pub struct TodayPick {
     pub text: String,
     pub pick_kind: String,
     pub reason: String,
+    /// Cách đọc (từ): để phân biệt hai từ cùng chữ viết, ví dụ 一日 いちにち và 一日 ついたち.
+    pub reading: Option<String>,
+    /// Nghĩa ngắn: nghĩa tiếng Việt đầu tiên nếu có, không thì nghĩa tiếng Anh đầu tiên.
+    pub meaning: Option<String>,
+}
+
+/// Lý do hiển thị: lần chọn có điểm thì dựng lại từ điểm (lời mới); lần chọn cũ chưa có điểm mà còn
+/// lời kỹ thuật cũ (hạng KANJIDIC2, «Điểm …») thì thay bằng câu chung.
+fn display_reason(p: &super::PickRow) -> String {
+    if let Some(d) = &p.score {
+        return d.reason();
+    }
+    if p.reason.contains("KANJIDIC2") || p.reason.starts_with("Điểm ") {
+        return "Từ thông dụng N5, học theo thứ tự chữ Hán từ hay gặp đến ít gặp.".to_string();
+    }
+    p.reason.clone()
+}
+
+/// Nghĩa ngắn và cách đọc của một mục, đọc từ trường đã lưu.
+fn gloss(
+    conn: &Connection,
+    id: i64,
+    key: &str,
+    kind: &str,
+) -> Result<(Option<String>, Option<String>)> {
+    let f = content::fields(conn, id)?;
+    let first = |name: &str| -> Option<String> {
+        let v = f.get(name)?;
+        match serde_json::from_str::<Vec<String>>(v) {
+            Ok(list) => list.into_iter().find(|m| !m.trim().is_empty()),
+            Err(_) => (!v.trim().is_empty()).then(|| v.clone()),
+        }
+    };
+    let meaning = first("meanings_vi")
+        .or_else(|| first("meaning_vi"))
+        .or_else(|| first("meanings_en"))
+        .or_else(|| first("meaning_en"));
+    let reading = if kind == content::KIND_WORD {
+        let (text, reading) = content::split_word_key(key);
+        f.get("reading")
+            .cloned()
+            .or(Some(reading))
+            .filter(|r| *r != text)
+    } else {
+        None
+    };
+    Ok((reading, meaning))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -428,15 +476,22 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     let fill_percent = fill_percent(&w, &levels);
     let minutes_left = blocks.iter().filter(|b| !b.done).map(|b| b.minutes).sum();
     let scored = picks_on(conn, today)?;
+    // Mục đang hiện hôm nay mà chưa có nghĩa tiếng Việt: xếp việc soạn ở nền (rẻ, không trùng).
+    let shown: Vec<i64> = scored.iter().map(|p| p.item_id).collect();
+    prefetch::best_effort(prefetch::enqueue_shown(conn, &shown, now));
     let mut picks = Vec::new();
     for p in &scored {
         let (kind, text) = item_text(conn, p.item_id)?;
+        let key = content::item_key(conn, p.item_id)?.unwrap_or_default();
+        let (reading, meaning) = gloss(conn, p.item_id, &key, &kind)?;
         picks.push(TodayPick {
             item_id: p.item_id,
             kind,
             text,
             pick_kind: p.kind.clone(),
-            reason: p.reason.clone(),
+            reason: display_reason(p),
+            reading,
+            meaning,
         });
     }
     let why = why(conn, &picks, &scored, &w)?;

@@ -179,7 +179,8 @@
               {#if v.correct}
                 <ResultBanner ok title="Đúng rồi." />
               {:else}
-                <ResultBanner title="Chưa đúng">Đáp án: <span class="ja">{v.expected}</span></ResultBanner>
+                <!-- Phương án đúng đã được tô ✓ nên chỉ một dòng, không nhắc lại đáp án. -->
+                <ResultBanner title="Chưa đúng." />
               {/if}
             {/if}
           </li>

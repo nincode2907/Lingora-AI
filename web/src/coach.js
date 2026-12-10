@@ -1,7 +1,7 @@
 // Logic thuần của màn Lingora Coach (#/ai): tên loại việc, định dạng thời gian, gom việc theo loại,
 // dựng thân lưu cài đặt model/effort. Không gọi API ở đây để test được bằng `node --test`.
 
-/** Tên tiếng Việt của 13 loại việc AI (mã giữ nguyên ở máy chủ). */
+/** Tên tiếng Việt của 17 loại việc AI (mã giữ nguyên ở máy chủ). */
 export const KIND_LABELS = {
   word_enrich: 'Soạn từ',
   kanji_enrich: 'Soạn kanji',
@@ -11,11 +11,15 @@ export const KIND_LABELS = {
   mistake_analysis: 'Phân tích lỗi sai',
   grammar_contrast: 'Đối chiếu hai mẫu',
   grammar_reexplain: 'Giảng lại mẫu',
+  grammar_gloss: 'Dịch nhanh mẫu ngữ pháp',
   doc_extract: 'Rút từ tài liệu',
   doc_item_enrich: 'Soạn mục theo tài liệu',
   reading_passage: 'Bài đọc',
   plan_review: 'Rà lộ trình tuần',
   progress_evidence: 'Bằng chứng tiến bộ',
+  coach_session: 'Nhận định sau buổi học',
+  coach_weekly: 'Tổng kết tuần',
+  coach_goal: 'Nhận định khi đổi mục tiêu',
 };
 
 export const STATUS_LABELS = {
@@ -110,4 +114,92 @@ export function settingsPayload(model, reasoning, byKind) {
     if (reasoning) overrides.push({ kind, reasoning });
   }
   return { model, reasoning, overrides };
+}
+
+// ---- Cách nói đời thường cho phần mặc định của màn Coach (mã việc, khoá đầu vào, lỗi gốc chỉ nằm ở «Chi tiết kỹ thuật») ----
+
+/** Câu mô tả một việc bằng lời thường, ví dụ «Soạn nghĩa và mẹo nhớ cho một chữ kanji». */
+const PLAIN_TITLES = {
+  word_enrich: 'Soạn nghĩa tiếng Việt và câu ví dụ cho một từ',
+  kanji_enrich: 'Soạn nghĩa và mẹo nhớ cho một chữ kanji',
+  topic_tag: 'Gắn chủ đề cho từ',
+  grammar_enrich: 'Viết giải thích cho một mẫu ngữ pháp',
+  grammar_exercises: 'Soạn bài tập cho một mẫu ngữ pháp',
+  mistake_analysis: 'Xem lại một câu trả lời sai',
+  grammar_contrast: 'So sánh hai mẫu dễ nhầm',
+  grammar_reexplain: 'Giảng lại một mẫu hay bị sai',
+  grammar_gloss: 'Dịch nghĩa ngắn cho một lô mẫu ngữ pháp',
+  doc_extract: 'Đọc một đoạn tài liệu, rút từ và mẫu ngữ pháp',
+  doc_item_enrich: 'Soạn mục sếp chọn từ tài liệu',
+  reading_passage: 'Viết một bài đọc',
+  plan_review: 'Rà lộ trình tuần này',
+  progress_evidence: 'Tổng hợp bằng chứng tiến bộ',
+  coach_session: 'Nhìn lại buổi học vừa xong',
+  coach_weekly: 'Viết tổng kết tuần',
+  coach_goal: 'Xem lại chiến lược sau khi đổi mục tiêu',
+};
+
+/**
+ * Tóm tắt một việc thành một câu cho người dùng. Khoá đầu vào dạng «learned:1,2,3» thành «từ N từ đã học»,
+ * không để lộ danh sách mã.
+ */
+export function summarizeJob(job) {
+  const base = PLAIN_TITLES[job?.kind] ?? kindLabel(job?.kind);
+  const key = String(job?.input_key ?? '');
+  if (job?.kind === 'reading_passage') {
+    if (key.startsWith('learned:')) {
+      const n = key.slice('learned:'.length).split(',').filter(Boolean).length;
+      return n ? `Viết bài đọc từ ${n} từ đã học` : base;
+    }
+    if (key.startsWith('comeback:')) return 'Viết bài đọc chào mừng quay lại';
+  }
+  return base;
+}
+
+/**
+ * Vấn đề của lần chạy trước, nói bằng lời thường («đoạn văn quá ngắn (85/150 ký tự)»); không có lỗi thì chuỗi rỗng.
+ * Lỗi gốc của máy chủ chỉ nằm ở «Chi tiết kỹ thuật».
+ */
+export function lastProblem(job) {
+  const raw = String(job?.error ?? '');
+  const e = raw.toLowerCase();
+  if (!e) return '';
+  const m = raw.match(/cần\s*(\d+)\s*[–-]\s*(\d+)\s*ký tự,\s*có\s*(\d+)/i);
+  if (m) {
+    const [min, max, got] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    if (got < min) return `đoạn văn quá ngắn (${got}/${min} ký tự)`;
+    if (got > max) return `đoạn văn quá dài (${got}/${max} ký tự)`;
+  }
+  if (e.includes('khuôn') || e.includes('schema')) return 'kết quả chưa đúng yêu cầu nên bị bỏ';
+  if (e.includes('không trả lời') || e.includes('timeout') || e.includes('hết giờ') || e.includes('kết nối')) {
+    return 'Lingora Coach không phản hồi';
+  }
+  return 'gặp lỗi khi chạy';
+}
+
+/** Câu giải thích việc chưa xong: «Lần trước: đoạn văn quá ngắn (85/150 ký tự).» */
+export function plainReason(job) {
+  const p = lastProblem(job);
+  return p ? `Lần trước: ${p}.` : 'Việc chưa hoàn tất.';
+}
+
+/** Việc đang chờ hoặc đang chạy (chưa có lỗi): phần «Đang chuẩn bị». */
+export function isPreparing(job) {
+  return job?.status === 'running' || (job?.status === 'pending' && !job?.error);
+}
+
+/**
+ * Số liệu cho «Coach đang chuẩn bị»: số việc đang chuẩn bị (chạy hoặc chờ, chưa lỗi), số việc cần thử lại
+ * (lỗi, hoặc chờ sau một lần lỗi) và số việc khác trong hàng đợi nằm ngoài danh sách gần nhất.
+ * Việc chờ có `error` thuộc «Cần thử lại», không đếm là đang chuẩn bị. Việc `failed` không nằm trong
+ * `counts.pending/running` nên không trừ vào phần «khác».
+ */
+export function preparingSummary(jobs) {
+  const recent = jobs?.recent ?? [];
+  const preparing = recent.filter(isPreparing).length;
+  const retry = recent.filter(canRetry).length;
+  const erroredPending = recent.filter((j) => j.status === 'pending' && j.error).length;
+  const waiting = jobs ? (jobs.counts?.pending ?? 0) + (jobs.counts?.running ?? 0) : 0;
+  const others = Math.max(0, waiting - erroredPending - preparing);
+  return { preparing, retry, others };
 }

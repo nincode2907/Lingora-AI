@@ -454,3 +454,128 @@ fn goal_rejects_skipping_every_skill_and_a_past_exam_date() {
     .unwrap()
     .unwrap();
 }
+
+// ---------------------------------------------------------------------------------------------
+// Phương án nhiễu: một ngôn ngữ, không lặp lại qua các câu
+
+fn set_vi(conn: &Connection, id: i64, vi: &str) {
+    let value = serde_json::to_string(&[vi]).unwrap();
+    lingora::content::set_ai_field(conn, id, "meanings_vi", &value, &common::now_s()).unwrap();
+}
+
+/// Mọi phương án của câu cùng một ngôn ngữ: toàn `vi-…` hoặc toàn `w5-…`.
+fn language_of(options: &[String]) -> &'static str {
+    let vi = options.iter().filter(|o| o.starts_with("vi-")).count();
+    if vi == options.len() {
+        "vi"
+    } else if vi == 0 {
+        "en"
+    } else {
+        panic!("câu trộn tiếng Việt và tiếng Anh: {options:?}")
+    }
+}
+
+#[test]
+fn few_vietnamese_meanings_do_not_make_the_same_three_options_repeat() {
+    // Tái hiện lỗi: chỉ 5 từ có nghĩa tiếng Việt; bản cũ dùng tiếng Việt cho các từ đó và lấy nhiễu
+    // từ đúng 4 từ còn lại, nên cùng ba phương án lặp ở mọi câu.
+    let conn = db::open_in_memory().unwrap();
+    let ids = kana_words(&conn, 5, 100, 100);
+    for (i, id) in ids.iter().enumerate().take(5) {
+        set_vi(&conn, *id, &format!("vi-{i}"));
+    }
+    let (questions, _) = placement::build_questions(&conn, None).unwrap();
+    assert_eq!(questions.len(), placement::TARGET_QUESTIONS);
+    for q in &questions {
+        assert_eq!(language_of(&q.options), "en", "{q:?}");
+    }
+    // Phương án nhiễu không lặp lại giữa các câu (kho đủ lớn).
+    let mut seen = HashSet::new();
+    for q in &questions {
+        for o in q.options.iter().filter(|o| !q.accepted.contains(o)) {
+            assert!(seen.insert(o.clone()), "nhiễu «{o}» lặp lại ở nhiều câu");
+        }
+    }
+    assert_eq!(seen.len(), 3 * questions.len());
+}
+
+#[test]
+fn vietnamese_is_used_only_when_the_pool_is_big_and_never_mixed_with_english() {
+    let conn = db::open_in_memory().unwrap();
+    let ids = kana_words(&conn, 5, 60, 100);
+    // Vượt ngưỡng một chút có nghĩa tiếng Việt, còn lại chỉ có tiếng Anh.
+    let n_vi = placement::MIN_VI_POOL + 2;
+    for (i, id) in ids.iter().enumerate().take(n_vi) {
+        set_vi(&conn, *id, &format!("vi-{i}"));
+    }
+    let with_vi = placement::question_for(&conn, ids[0], 3).unwrap().unwrap();
+    assert_eq!(language_of(&with_vi.options), "vi");
+    assert!(with_vi.options.contains(&"vi-0".to_string()));
+    // Từ chưa có tiếng Việt thì cả câu bằng tiếng Anh, dù kho có nghĩa tiếng Việt.
+    for id in &ids[n_vi..n_vi + 6] {
+        let q = placement::question_for(&conn, *id, 7).unwrap().unwrap();
+        assert_eq!(language_of(&q.options), "en", "{q:?}");
+    }
+    // Cả bài dò: mỗi câu một ngôn ngữ.
+    let (questions, _) = placement::build_questions(&conn, None).unwrap();
+    for q in &questions {
+        language_of(&q.options);
+    }
+}
+
+#[test]
+fn small_vietnamese_pool_falls_back_to_english_for_kanji_too() {
+    let conn = db::open_in_memory().unwrap();
+    let chars = [
+        "山", "川", "田", "木", "林", "森", "火", "水", "土", "金", "日", "月", "人", "口", "目",
+        "手",
+    ];
+    let ids: Vec<i64> = chars
+        .iter()
+        .enumerate()
+        .map(|(i, c)| common::kanji(&conn, c, &[], Some(i as i64 + 1), &format!("en-{i}")))
+        .collect();
+    for id in ids.iter().take(3) {
+        set_vi(&conn, *id, "vi-x");
+    }
+    let q = placement::question_for(&conn, ids[0], 1).unwrap().unwrap();
+    assert!(q.options.iter().all(|o| o.starts_with("en-")), "{q:?}");
+    assert_eq!(q.options.len(), placement::OPTIONS);
+}
+
+#[test]
+fn used_distractors_are_avoided_but_reused_when_nothing_else_is_left() {
+    let conn = db::open_in_memory().unwrap();
+    let ids = kana_words(&conn, 5, 12, 100);
+    let first = placement::question_for(&conn, ids[0], 1).unwrap().unwrap();
+    let used: HashSet<String> = first
+        .options
+        .iter()
+        .map(|o| lingora::content::norm_meaning(o))
+        .collect();
+    // Còn đủ nghĩa chưa hiện: nhiễu của câu sau không trùng nhiễu của câu trước.
+    let next = placement::question_for_avoiding(&conn, ids[11], 1, &used)
+        .unwrap()
+        .unwrap();
+    for o in next.options.iter().filter(|o| !next.accepted.contains(o)) {
+        assert!(
+            !used.contains(o.as_str()),
+            "dùng lại «{o}» khi còn nghĩa mới"
+        );
+    }
+    // Hết nghĩa mới: vẫn dựng được câu (dùng lại) thay vì bỏ câu.
+    let all: HashSet<String> = (0..12).map(|i| format!("w5-{i}")).collect();
+    let q = placement::question_for_avoiding(&conn, ids[11], 1, &all)
+        .unwrap()
+        .unwrap();
+    assert_eq!(q.options.len(), placement::OPTIONS);
+}
+
+#[test]
+fn same_seed_gives_the_same_options() {
+    let conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 50, 100);
+    let a = placement::build_questions(&conn, None).unwrap();
+    let b = placement::build_questions(&conn, None).unwrap();
+    assert_eq!(a, b);
+}

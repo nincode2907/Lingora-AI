@@ -38,6 +38,34 @@ pub struct Achievement {
     pub created_at: String,
 }
 
+/// Lời hiển thị của thành tựu theo mã: nói bằng ngôn ngữ người học («ghi nhớ ổn định»), không dùng
+/// từ của thuật toán. Dùng cả khi hiển thị thành tựu đã ghi từ trước (lời cũ lưu trong CSDL không bị
+/// sửa, chỉ lời hiển thị đổi theo mã). `None` khi mã không có lời riêng (giữ lời đã lưu).
+pub fn copy_for(code: &str) -> Option<(String, String)> {
+    if let Some(n) = code
+        .strip_prefix("solid_")
+        .and_then(|n| n.parse::<i64>().ok())
+    {
+        return Some((
+            format!("{n} kiến thức ghi nhớ ổn định"),
+            format!(
+                "{n} mục sếp đã nhớ đủ chắc: lịch ôn giãn từ {} ngày trở lên ở mọi kỹ năng chính.",
+                memory::SOLID_DAYS
+            ),
+        ));
+    }
+    if let Some(n) = code
+        .strip_prefix("kanji_solid_")
+        .and_then(|n| n.parse::<i64>().ok())
+    {
+        return Some((
+            format!("{n} chữ Hán ghi nhớ ổn định"),
+            format!("{n} chữ Hán sếp nhớ chắc cả nghĩa và cách đọc."),
+        ));
+    }
+    None
+}
+
 /// Ghi một thành tựu nếu chưa có. Trả thành tựu khi vừa ghi.
 pub fn award(
     conn: &Connection,
@@ -90,14 +118,9 @@ pub fn check(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<
     let n_solid = solid.len() as i64;
     for step in SOLID_STEPS {
         if n_solid >= step {
-            give(
-                &format!("solid_{step}"),
-                &format!("{step} mục vững"),
-                &format!(
-                    "{step} mục có lịch ôn giãn từ {} ngày trở lên ở mọi kỹ năng chính.",
-                    memory::SOLID_DAYS
-                ),
-            )?;
+            let code = format!("solid_{step}");
+            let (title, detail) = copy_for(&code).unwrap_or_default();
+            give(&code, &title, &detail)?;
         }
     }
     let kinds = content::item_kinds(conn)?;
@@ -106,11 +129,9 @@ pub fn check(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<
         .filter(|i| kinds.get(i).map(String::as_str) == Some(content::KIND_KANJI))
         .count() as i64;
     if kanji_solid >= KANJI_SOLID_STEP {
-        give(
-            &format!("kanji_solid_{KANJI_SOLID_STEP}"),
-            &format!("{KANJI_SOLID_STEP} chữ Hán vững"),
-            &format!("{KANJI_SOLID_STEP} chữ Hán nhớ vững cả nghĩa và cách đọc."),
-        )?;
+        let code = format!("kanji_solid_{KANJI_SOLID_STEP}");
+        let (title, detail) = copy_for(&code).unwrap_or_default();
+        give(&code, &title, &detail)?;
     }
     if reading::first_perfect_first_try(conn)?.is_some() {
         give(
@@ -167,7 +188,12 @@ pub fn list(conn: &Connection) -> Result<Vec<Achievement>> {
     })?;
     let mut out = Vec::new();
     for row in rows {
-        out.push(row?);
+        let mut a = row?;
+        if let Some((title, detail)) = copy_for(&a.code) {
+            a.title = title;
+            a.detail = detail;
+        }
+        out.push(a);
     }
     Ok(out)
 }
@@ -187,15 +213,49 @@ pub struct JourneyEntry {
 }
 
 /// Nhật ký hành trình: các lần đặt hoặc đổi mục tiêu, các bản lộ trình, thành tựu; mới trước.
+///
+/// Khảo sát chưa chốt có thể được gửi lại (bấm hai lần, tải lại trang, «làm lại khảo sát») và mỗi lần
+/// gửi thêm một phiên bản mục tiêu y hệt. Nhật ký chỉ ghi lần đầu của các phiên bản liên tiếp giống
+/// nhau về nội dung (loại, cấp, ngày thi, số phút, kỹ năng bỏ qua), nên không còn hai dòng «Đặt mục
+/// tiêu» trùng nhau.
 pub fn journey(conn: &Connection) -> Result<Vec<JourneyEntry>> {
     let mut out = Vec::new();
-    for g in goal::goal_history(conn)? {
+    let mut goals = goal::goal_history(conn)?;
+    goals.reverse();
+    let mut prev: Option<goal::Goal> = None;
+    for g in goals {
+        let same = prev.as_ref().is_some_and(|p| {
+            (
+                &p.kind,
+                p.target_level,
+                p.self_level,
+                p.exam_date,
+                p.minutes_per_day,
+                &p.skipped_skills,
+            ) == (
+                &g.kind,
+                g.target_level,
+                g.self_level,
+                g.exam_date,
+                g.minutes_per_day,
+                &g.skipped_skills,
+            )
+        });
+        if same {
+            continue;
+        }
+        let verb = if prev.is_none() {
+            "Đặt mục tiêu"
+        } else {
+            "Đổi mục tiêu"
+        };
         out.push(JourneyEntry {
             at: g.created_at.clone(),
             kind: "goal".into(),
-            title: format!("Mục tiêu: {}", g.label()),
+            title: format!("{verb}: {}", g.label()),
             detail: format!("{} phút mỗi ngày. {}", g.minutes_per_day, g.reason),
         });
+        prev = Some(g);
     }
     for v in roadmap::versions(conn)? {
         let eta = v

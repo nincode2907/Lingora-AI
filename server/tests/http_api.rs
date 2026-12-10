@@ -78,6 +78,13 @@ async fn answering_a_card_logs_it_and_moves_its_due_date() {
     assert_eq!(card["word"]["written"], "学生");
     let card_id = card["card_id"].as_i64().unwrap();
     let due_before = card["due"].as_str().unwrap().to_string();
+    // Xem trước khoảng chờ cho 4 nút chấm (giây): thẻ mới, «Quên» hẹn 1 phút, mức sau lâu hơn mức trước.
+    let iv = &card["next_intervals"];
+    let secs = |k: &str| iv[k].as_i64().unwrap_or_else(|| panic!("thiếu {k}: {iv}"));
+    assert_eq!(secs("again"), 60);
+    assert!(
+        secs("again") < secs("hard") && secs("hard") < secs("good") && secs("good") < secs("easy")
+    );
 
     let shown_at = db::ts(chrono::Utc::now() - chrono::Duration::seconds(3));
     let body = format!(r#"{{"rating":"good","response_ms":3000,"shown_at":"{shown_at}"}}"#);
@@ -832,7 +839,7 @@ async fn ai_settings_round_trip_and_reject_unknown_values() {
     assert_eq!(status, 200, "{out}");
     assert_eq!(out["settings"]["model"], "gpt-6-luna");
     assert_eq!(out["settings"]["reasoning"], "low");
-    assert_eq!(out["kinds"].as_array().unwrap().len(), 13);
+    assert_eq!(out["kinds"].as_array().unwrap().len(), 17);
     assert!(out["models"]
         .as_array()
         .unwrap()

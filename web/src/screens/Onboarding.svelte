@@ -10,7 +10,7 @@
   import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
   import { MODE_CHANGE, examMin, localToday, startState } from '../onboarding.js';
-  import { ratio } from '../dash-view.js';
+  import { fullDay, goalHeadline } from '../dash-view.js';
 
   const KINDS = [
     { code: 'jlpt', label: 'Thi JLPT' },
@@ -31,6 +31,8 @@
   let hasGoal = $state(false);
   // Mở lại sau khi đã nộp bài dò (tải lại trang trước khi lập lộ trình).
   let resumed = $state(false);
+  // Làm tiếp bài dò khi mục tiêu đã lưu: hiện tóm tắt mục tiêu và nút làm bài dò, không bắt điền lại form.
+  let editing = $state(false);
 
   // Form khảo sát
   let selfLevel = $state(5);
@@ -51,7 +53,8 @@
   let warnings = $state([]);
 
   const question = $derived(test?.questions[index] ?? null);
-  const stepIndex = $derived(step === 'form' ? 0 : step === 'placement' ? 1 : 2);
+  const resumeIntro = $derived(step === 'form' && !hasGoal && !editing && Boolean(meta?.goal) && meta.survey_pending === true && !meta.placement_done);
+  const stepIndex = $derived(step === 'form' ? (resumeIntro ? 1 : 0) : step === 'placement' ? 1 : 2);
   const presets = $derived(
     PRESETS.filter((m) => m >= (meta?.min_minutes ?? 5) && m <= (meta?.max_minutes ?? 240)),
   );
@@ -114,12 +117,29 @@
         await finishToRoadmap();
         return;
       }
-      test = await api.placementStart(Number(selfLevel));
-      index = 0;
-      answers = [];
-      step = test.questions.length ? 'placement' : 'result';
-      if (!test.questions.length) outcome = null;
-      shownAt = Date.now();
+      await beginPlacement();
+    } catch (err) {
+      error = err.message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  // Dựng bài dò và vào câu đầu (dùng cả khi làm tiếp với mục tiêu đã lưu).
+  async function beginPlacement() {
+    test = await api.placementStart(Number(selfLevel));
+    index = 0;
+    answers = [];
+    step = test.questions.length ? 'placement' : 'result';
+    if (!test.questions.length) outcome = null;
+    shownAt = Date.now();
+  }
+
+  async function resumePlacement() {
+    error = '';
+    busy = true;
+    try {
+      await beginPlacement();
     } catch (err) {
       error = err.message;
     } finally {
@@ -184,12 +204,14 @@
 
 <header class="page-head">
   <div>
-    <h1>{hasGoal ? 'Đổi mục tiêu' : 'Khảo sát'}</h1>
+    <h1>{hasGoal ? 'Đổi mục tiêu' : resumeIntro ? 'Làm tiếp khảo sát' : 'Khảo sát'}</h1>
     <p>
       {#if hasGoal}
         Lộ trình tính lại; dữ liệu học và thành tựu giữ nguyên, bản trước vẫn xem lại được.
+      {:else if resumeIntro}
+        Mục tiêu của sếp đã được lưu. Còn bài dò để {brand.features.path} xếp lộ trình.
       {:else}
-        Vài câu hỏi để {brand.features.path} xếp lộ trình cho bạn.
+        Vài câu hỏi để {brand.features.path} xếp lộ trình cho sếp.
       {/if}
     </p>
   </div>
@@ -219,6 +241,21 @@
     <div class="skeleton" style="height: 48px"></div>
     <div class="skeleton" style="height: 96px"></div>
   </div>
+{:else if resumeIntro}
+  <section class="card raised resume reveal">
+    <p class="eyebrow">Mục tiêu đã lưu</p>
+    <h2 class="goal-title">{goalHeadline(meta.goal)}</h2>
+    <p class="muted goal-meta">
+      {meta.goal.minutes_per_day} phút/ngày{meta.goal.exam_date ? ` · thi ngày ${fullDay(meta.goal.exam_date)}` : ''}{meta.goal.self_level ? ` · tự đánh giá N${meta.goal.self_level}` : ''}
+    </p>
+    <p class="why">
+      Còn một bước: bài dò khoảng 20 câu chọn đáp án, để {brand.features.path} biết sếp đã nắm những gì. Không chắc thì chọn «Không biết»; kết quả chỉ để xếp lộ trình, không chấm điểm.
+    </p>
+    <div class="actions submit-row">
+      <button class="btn primary lg go" type="button" disabled={busy} onclick={resumePlacement}>Làm bài dò (~20 câu)</button>
+      <button class="btn link" type="button" disabled={busy} onclick={() => (editing = true)}>Sửa mục tiêu</button>
+    </div>
+  </section>
 {:else if step === 'form'}
   <form class="card form reveal" onsubmit={submitForm}>
     <div class="field">
@@ -232,7 +269,7 @@
 
     <div class="field">
       <span class="label" id="lb-kind">Mục tiêu</span>
-      <div class="seg" role="radiogroup" aria-labelledby="lb-kind" style="--n: {KINDS.length}; --idx: {Math.max(0, KINDS.findIndex((k) => k.code === kind))}">
+      <div class="seg" role="radiogroup" aria-labelledby="lb-kind" style="--n: {KINDS.length}; --w: {1 / KINDS.length}; --idx: {Math.max(0, KINDS.findIndex((k) => k.code === kind))}">
         {#each KINDS as k (k.code)}
           <button type="button" role="radio" aria-checked={kind === k.code} class:on={kind === k.code} onclick={() => (kind = k.code)}>{k.label}</button>
         {/each}
@@ -321,7 +358,7 @@
         <p class="ask">{question.ask}</p>
         {#if question.hint}<p class="muted small center">{question.hint}</p>{/if}
         <div class="options">
-          {#each question.options as o (o)}
+          {#each question.options as o, i (i)}
             <button class="btn opt" type="button" disabled={busy} onclick={() => choose(o)}>{o}</button>
           {/each}
         </div>
@@ -353,7 +390,7 @@
         <div class="panel bulk">
           <h3>Đánh dấu hàng loạt</h3>
           <p class="muted small">
-            Các cấp này bạn gần như đúng hết. Đánh dấu «đã biết» thì mục chưa học của cấp đó không hiện thành bài mới
+            Các cấp này sếp gần như đúng hết. Đánh dấu «đã biết» thì mục chưa học của cấp đó không hiện thành bài mới
             (vẫn được hỏi lại bằng câu dò). Mục vừa trả lời sai vẫn là lỗ hổng.
           </p>
           <div class="actions">
@@ -454,6 +491,21 @@
     display: grid;
     gap: 22px;
   }
+  .resume {
+    display: grid;
+    gap: 10px;
+  }
+  .resume > * {
+    margin: 0;
+  }
+  .goal-title {
+    font-size: var(--fs-2xl);
+    letter-spacing: -0.02em;
+  }
+  .why {
+    margin-top: 6px;
+    line-height: 1.6;
+  }
   .pair {
     display: grid;
     gap: 22px;
@@ -552,7 +604,7 @@
     top: 3px;
     bottom: 3px;
     left: 3px;
-    width: calc((100% - 6px) / var(--n));
+    width: calc((100% - 6px) * var(--w));
     border-radius: 11px;
     background: var(--card);
     box-shadow: var(--shadow-sm);

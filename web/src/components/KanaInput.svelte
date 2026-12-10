@@ -5,8 +5,9 @@
    */
   import { hasLatin } from '../kana.js';
   import ResultBanner from './ResultBanner.svelte';
+  import HintLadder from './HintLadder.svelte';
 
-  let { card, feedback = null, busy = false, onsubmit } = $props();
+  let { card, feedback = null, busy = false, onsubmit, ladder = null } = $props();
 
   let typed = $state('');
   const word = $derived(card.word);
@@ -61,14 +62,20 @@
       <button class="btn primary lg block" type="submit" disabled={busy || !typed.trim()}>Kiểm tra</button>
     {/if}
   </form>
+  {#if ladder}<HintLadder {ladder} />{/if}
+  <!-- Đúng: một dòng (ô nhập đã hiện chữ vừa gõ). Sai: cách đọc đúng hiện rõ đúng một lần. -->
   {#if feedback}
-    {#if feedback.correct}
+    {#if feedback.correct && (feedback.given ?? '').trim() === feedback.expected}
+      <ResultBanner ok title="Đúng rồi." />
+    {:else if feedback.correct}
+      <!-- Đúng nhưng viết khác (katakana, khoảng trắng): ghi cách đọc chuẩn. -->
       <ResultBanner ok title="Đúng rồi.">
         <span class="ja">{feedback.expected}</span>
       </ResultBanner>
     {:else}
-      <ResultBanner title="Chưa đúng">
-        Cách đọc: <span class="ja">{feedback.expected}</span>
+      <ResultBanner title={feedback.gaveUp ? 'Đáp án đã hiện.' : 'Chưa đúng.'}>
+        <span class="small muted">Cách đọc đúng</span><br />
+        <span class="ja">{feedback.expected}</span>
       </ResultBanner>
     {/if}
   {/if}

@@ -28,6 +28,7 @@ export function navItems(brand) {
     { key: 'reading', label: 'Đọc hiểu', href: '#/reading', routes: ['reading'] },
     { key: 'profile', label: 'Hồ sơ', href: '#/profile', routes: ['profile'] },
     { key: 'coach', label: brand?.features?.coach ?? 'Coach', href: '#/ai', routes: ['ai'] },
+    { key: 'science', label: 'Phương pháp học', href: '#/science', routes: ['science'] },
     { key: 'sources', label: 'Nguồn', href: '#/sources', routes: ['sources'] },
   ];
 }
@@ -63,9 +64,31 @@ export function moreActive(items, routeName, shown = TAB_KEYS) {
 
 // Màn tổng quan và danh sách: trên laptop nới bề ngang, chia 2 cột. Các màn khác (đang học,
 // chi tiết một mục, biểu mẫu) giữ một cột hẹp cho dễ tập trung.
-const WIDE_ROUTES = ['home', 'progress', 'roadmap', 'lessons', 'grammar', 'grammar-item', 'sources', 'ai'];
+// Ba nhóm bố cục: Dashboard (home, progress, roadmap), Library (lessons, grammar, kanji…) dùng bề ngang rộng;
+// Focus (review, quick, reading) giữ một cột hẹp. Màn biểu mẫu và chi tiết một bài giữ cột hẹp.
+const WIDE_ROUTES = [
+  'home',
+  'progress',
+  'roadmap',
+  'lessons',
+  'grammar',
+  'grammar-item',
+  'kanji',
+  'component',
+  'sources',
+  'ai',
+  'science',
+];
 
 /** Màn này có dùng bố cục rộng trên laptop không. */
 export function isWide(routeName) {
   return WIDE_ROUTES.includes(routeName);
+}
+
+// Màn đang học (Focus): trên điện thoại ẩn thanh tab ở đáy để tập trung; màn tự có nút thoát.
+const FOCUS_ROUTES = ['review', 'quick'];
+
+/** Màn này có bật chế độ tập trung (ẩn thanh tab trên điện thoại) không. */
+export function isFocus(routeName) {
+  return FOCUS_ROUTES.includes(routeName);
 }

@@ -25,10 +25,39 @@ use crate::planner::{self, today as planner_today};
 pub const RHYTHM_KEEPS_STREAK: bool = false;
 /// Số câu làm thêm sau khi đạt mục tiêu để tính «học thêm».
 pub const EXTRA_ANSWERS: i64 = 5;
-/// Cửa sổ của độ đều đặn.
+/// Cửa sổ tối đa của độ đều đặn. Cửa sổ chỉ tính từ ngày học đầu tiên: người mới học 1 ngày thì là
+/// «1/1 ngày», không phải «1/28».
 pub const REGULARITY_DAYS: i64 = 28;
+/// Số ngày của lịch hoạt động (bản đồ nhiệt).
+pub const HEATMAP_DAYS: i64 = 365;
+/// Từ ngày thứ mấy kể từ lúc bắt đầu thì mới nên nêu tỉ lệ đều đặn bằng phần trăm.
+pub const REGULARITY_MIN_WINDOW: i64 = 3;
+
+/// Bốn mức hoạt động của một ngày (theo số lượt trả lời hoặc số phút, lấy mức cao hơn):
+/// 0 chưa học; 1 có học (bất kỳ lượt nào, dù chỉ 1 phút); 2 học vừa; 3 học nhiều.
+pub const ACTIVITY_MEDIUM_MINUTES: i64 = 5;
+pub const ACTIVITY_MEDIUM_ANSWERS: i64 = 15;
+pub const ACTIVITY_STRONG_MINUTES: i64 = 15;
+pub const ACTIVITY_STRONG_ANSWERS: i64 = 45;
+
+/// Mức hoạt động 0–3 của một ngày từ số giây học và số lượt trả lời.
+pub fn activity_level(seconds: i64, answers: i64) -> u8 {
+    let minutes = time::minutes_of(seconds);
+    if minutes >= ACTIVITY_STRONG_MINUTES || answers >= ACTIVITY_STRONG_ANSWERS {
+        3
+    } else if minutes >= ACTIVITY_MEDIUM_MINUTES || answers >= ACTIVITY_MEDIUM_ANSWERS {
+        2
+    } else if seconds > 0 || answers > 0 {
+        1
+    } else {
+        0
+    }
+}
 
 pub const LEVEL_NONE: &str = "none";
+/// Ngày có học nhưng chưa đủ điều kiện của luật chuỗi (còn thẻ đến hạn chưa ôn, hoặc chỉ làm bài
+/// đọc, câu dò): vẫn là ngày có học, không bao giờ gọi là «không học».
+pub const LEVEL_LIGHT: &str = "light";
 pub const LEVEL_RHYTHM: &str = "rhythm";
 pub const LEVEL_STUDIED: &str = "studied";
 pub const LEVEL_GOAL: &str = "goal";
@@ -271,8 +300,15 @@ pub fn streak_days(
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CalendarDay {
     pub day: NaiveDate,
+    /// Mức theo luật chuỗi (`LEVEL_*`); ngày có học mà luật chuỗi chưa ghi mức thì `light`.
     pub level: String,
+    /// Mức hoạt động 0–3 (xem [`activity_level`]): dùng để tô ô lịch.
+    pub activity: u8,
     pub minutes: i64,
+    /// Số lượt trả lời trong ngày.
+    pub answers: i64,
+    /// Ngày nghỉ của tuần: không học mà chuỗi và thành tựu vẫn giữ. Dấu riêng, không phải một mức.
+    pub rest: bool,
     /// Ngày được tính vào chuỗi.
     pub counted: bool,
     /// Vai trò với chuỗi (`STREAK_*`): được tính, ngày nghỉ được tha, không học (không được tha),
@@ -293,59 +329,99 @@ fn counted_days(marks: &BTreeMap<NaiveDate, DayMark>, to: NaiveDate) -> HashSet<
 pub fn calendar(conn: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Vec<CalendarDay>> {
     let marks = marks(conn)?;
     let (_, roles) = streak_days(&counted_days(&marks, to), to);
-    let secs = time::seconds_by_day(conn, from, to)?;
-    Ok(secs
+    let acts = time::activity_by_day(conn, from, to)?;
+    Ok(acts
         .into_iter()
-        .map(|(day, s)| {
+        .map(|(day, a)| {
             let m = marks.get(&day).copied().unwrap_or_default();
+            let secs = a.seconds();
+            let activity = activity_level(secs, a.answers).max(u8::from(m.any()));
+            let level = match m.level() {
+                LEVEL_NONE if activity > 0 => LEVEL_LIGHT,
+                l => l,
+            };
+            let streak = roles.get(&day).copied().unwrap_or(STREAK_BEFORE);
             CalendarDay {
                 day,
-                level: m.level().to_string(),
-                minutes: time::minutes_of(s),
+                level: level.to_string(),
+                activity,
+                minutes: time::minutes_of(secs),
+                answers: a.answers,
+                rest: streak == STREAK_REST && activity == 0,
                 counted: m.counts(),
-                streak: roles
-                    .get(&day)
-                    .copied()
-                    .unwrap_or(STREAK_BEFORE)
-                    .to_string(),
+                streak: streak.to_string(),
             }
         })
         .collect())
 }
 
-/// Chuỗi, độ đều đặn, lịch [`REGULARITY_DAYS`] ngày gần nhất.
+/// Chuỗi, độ đều đặn và lịch hoạt động.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Rhythm {
     pub streak: Streak,
-    /// Số ngày có học (bất kỳ mức nào) trong [`REGULARITY_DAYS`] ngày gần nhất.
+    /// Số ngày có học (bất kỳ lượt nào) trong cửa sổ của độ đều đặn.
     pub regular_days: i64,
+    /// Độ dài cửa sổ: từ ngày học đầu tiên tới hôm nay, tối đa [`REGULARITY_DAYS`]; 0 khi chưa học.
     pub window_days: i64,
+    /// Phần trăm đều đặn; `None` khi cửa sổ ngắn hơn [`REGULARITY_MIN_WINDOW`] ngày (quá sớm để nói).
+    pub regularity_percent: Option<i64>,
+    /// Ngày học đầu tiên (`None` khi chưa học).
+    pub first_day: Option<NaiveDate>,
+    /// Tổng số ngày có học từ trước tới nay.
+    pub total_days: i64,
     pub rule: String,
+    /// [`REGULARITY_DAYS`] ngày gần nhất (giữ cho bên đọc cũ).
     pub calendar: Vec<CalendarDay>,
+    /// [`HEATMAP_DAYS`] ngày gần nhất, cũ trước.
+    pub heatmap: Vec<CalendarDay>,
+}
+
+/// Độ đều đặn từ ngày học đầu tiên: (số ngày có học, độ dài cửa sổ) trong khoảng
+/// [max(hôm nay − 27, ngày đầu), hôm nay].
+pub fn regularity(studied: &[NaiveDate], first: Option<NaiveDate>, today: NaiveDate) -> (i64, i64) {
+    let Some(first) = first else { return (0, 0) };
+    let from = first.max(today - Duration::days(REGULARITY_DAYS - 1));
+    if from > today {
+        return (0, 0);
+    }
+    let regular = studied
+        .iter()
+        .filter(|d| **d >= from && **d <= today)
+        .count() as i64;
+    (regular, (today - from).num_days() + 1)
 }
 
 pub fn rhythm(conn: &Connection, today: NaiveDate) -> Result<Rhythm> {
     let marks = marks(conn)?;
     let counted = counted_days(&marks, today);
-    let from = today - Duration::days(REGULARITY_DAYS - 1);
-    let calendar = calendar(conn, from, today)?;
-    let regular_days = calendar
+    let heatmap = calendar(conn, today - Duration::days(HEATMAP_DAYS - 1), today)?;
+    let calendar: Vec<CalendarDay> = heatmap
         .iter()
-        .filter(|c| c.level != LEVEL_NONE || c.minutes > 0)
-        .count() as i64;
+        .skip(heatmap.len().saturating_sub(REGULARITY_DAYS as usize))
+        .cloned()
+        .collect();
+    let studied = time::studied_days(conn, today)?;
+    let first_day = studied.first().copied();
+    let (regular_days, window_days) = regularity(&studied, first_day, today);
+    let regularity_percent = (window_days >= REGULARITY_MIN_WINDOW)
+        .then(|| (regular_days * 100 + window_days / 2) / window_days);
     let rule = if RHYTHM_KEEPS_STREAK {
         "Ngày được tính: ôn xong thẻ đến hạn, hoặc xong một buổi 5 phút."
     } else {
-        "Ngày được tính: ôn xong mọi thẻ đến hạn (ngày không có thẻ đến hạn thì xong một khối việc). Ngày chỉ xong buổi 5 phút được tô màu «giữ nhịp» nhưng chưa tính vào chuỗi."
+        "Ngày được tính vào chuỗi: ôn xong mọi thẻ đến hạn (ngày không có thẻ đến hạn thì xong một khối việc). Ngày chỉ xong buổi 5 phút vẫn là ngày có học trên lịch nhưng chưa tính vào chuỗi."
     };
     Ok(Rhythm {
         streak: streak_of(&counted, today),
         regular_days,
-        window_days: REGULARITY_DAYS,
+        window_days,
+        regularity_percent,
+        first_day,
+        total_days: studied.len() as i64,
         rule: format!(
-            "{rule} Mỗi tuần được nghỉ một ngày mà chuỗi không đứt; ngày nghỉ không cộng dồn."
+            "{rule} Mỗi tuần được nghỉ một ngày mà chuỗi không đứt; ngày nghỉ không làm mất thành tựu và không cộng dồn. Độ đều đặn đếm từ ngày học đầu tiên."
         ),
         calendar,
+        heatmap,
     })
 }
 

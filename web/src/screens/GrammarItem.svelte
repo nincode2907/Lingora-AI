@@ -1,7 +1,7 @@
 <script>
   /**
    * Một mẫu ngữ pháp: giải thích tiếng Việt (sửa tay được, bản sửa tay luôn thắng khi AI soạn lại),
-   * các mẫu «cần biết trước» (AI đề xuất, sếp thêm hoặc gỡ), các mẫu «dễ nhầm» kèm bài đối chiếu,
+   * các mẫu «cần biết trước» (AI đề xuất, bạn thêm hoặc gỡ), các mẫu «dễ nhầm» kèm bài đối chiếu,
    * bài tập làm ngay (mẫu đã trong lịch ôn; chấm không cần AI, lượt làm được ghi như lượt ôn nên có
    * phân tích lỗi và «tính là đúng»), nhóm lỗi hay mắc và các câu sai gần đây.
    */
@@ -15,6 +15,7 @@
   import OverrideBar from '../components/OverrideBar.svelte';
   import Segmented from '../components/Segmented.svelte';
   import SourceDocs from '../components/SourceDocs.svelte';
+  import { lastProblem } from '../coach.js';
 
   let { id } = $props();
 
@@ -39,6 +40,14 @@
   // Số lần «Thử lại» theo bài: đổi khoá để dựng lại bài từ đầu (xoá phần đã chọn dở).
   let attempts = $state({});
 
+  // Mẫu như «〜に（destination）»: chú thích tiếng Anh trong ngoặc tách ra dòng nhỏ, tiêu đề chỉ giữ mẫu chính.
+  function splitPattern(p) {
+    const m = String(p ?? '').match(/^(.*?)\s*[（(]([^（()）]+)[）)]\s*$/);
+    return m && m[1] ? { main: m[1], note: m[2] } : { main: p ?? '', note: '' };
+  }
+
+  const pat = $derived(splitPattern(data?.pattern));
+
   const KIND_OPTIONS = [
     { value: 'prerequisite', label: 'Cần biết trước' },
     { value: 'confusable', label: 'Dễ nhầm' },
@@ -52,10 +61,10 @@
     pending: 'đang chờ soạn',
     running: 'đang soạn',
     done: 'đã soạn',
-    failed: 'soạn lỗi',
+    failed: 'soạn chưa được',
   };
 
-  // Còn việc AI đang chờ hoặc đang chạy (và đã nối codex-server) thì tải lại định kỳ.
+  // Còn việc AI đang chờ hoặc đang chạy (và Lingora Coach đã kết nối) thì tải lại định kỳ.
   const POLL_MS = 5000;
   let timer = null;
   let closed = false;
@@ -270,10 +279,18 @@
         <span class="eyebrow">Mẫu ngữ pháp</span>
         {#if data.level}<span class="badge ok">N{data.level}</span>{/if}
       </div>
-      <h1 class="ja">{data.pattern}</h1>
+      <h1 class="ja">{pat.main}</h1>
+      {#if pat.note}
+        <p class="qual">
+          {data.label_vi?.value ?? pat.note}
+          {#if data.label_vi}<OriginBadge origin={data.label_vi.origin} />{:else}<span class="en" title="Tiếng Anh, chưa dịch">EN</span>{/if}
+        </p>
+      {/if}
       <p class="gloss">
         {#if data.meanings_vi?.value?.length}
           {data.meanings_vi.value.join('; ')} <OriginBadge origin={data.meanings_vi.origin} />
+        {:else if data.gloss_vi?.value}
+          {data.gloss_vi.value} <OriginBadge origin={data.gloss_vi.origin} />
         {:else if data.meaning_en}
           {data.meaning_en} <span class="muted small">(tiếng Anh, tạm)</span>
         {/if}
@@ -297,15 +314,15 @@
         <p class="status">
           <i class="dot" aria-hidden="true"></i>
           <span>
-            Chưa nối codex-server: giải thích và bài tập do {brand.features.coach} soạn sẽ hiện khi nối. Tự viết giải
-            thích thì dùng được ngay; thêm vào lịch ôn vẫn ôn được bằng thẻ lật.
+            {brand.features.coach} chưa kết nối: giải thích và bài tập do Coach soạn sẽ hiện khi kết nối. Sếp tự viết giải
+            thích thì dùng được ngay; thêm vào lịch ôn vẫn ôn được bằng thẻ lật. <a href="#/ai">Kiểm tra kết nối</a>
           </span>
         </p>
       {/if}
       {#each [data.enrich_job, data.exercises_job] as j, i (i)}
         {#if j?.status === 'failed'}
           <p class="error small">
-            {i === 0 ? 'Soạn giải thích' : 'Soạn bài tập'}: {j.error}
+            {brand.features.coach} chưa soạn được {i === 0 ? 'phần giải thích' : 'bài tập'}{lastProblem(j) ? ` (${lastProblem(j)})` : ''}.
             <button class="btn link" disabled={busy} onclick={() => retry(j.id)}>Thử lại</button>
           </p>
         {:else if j && (j.status === 'pending' || j.status === 'running')}
@@ -315,7 +332,7 @@
       {#each data.doc_jobs ?? [] as j (j.id)}
         {#if j.status === 'failed'}
           <p class="error small">
-            Soạn theo tài liệu: {j.error}
+            {brand.features.coach} chưa soạn được phần theo tài liệu{lastProblem(j) ? ` (${lastProblem(j)})` : ''}.
             <button class="btn link" disabled={busy} onclick={() => retry(j.id)}>Thử lại</button>
           </p>
         {:else if j.status === 'pending' || j.status === 'running'}
@@ -553,6 +570,24 @@
     margin: 0;
     font-size: var(--fs-lg);
     color: var(--text);
+  }
+  .qual {
+    margin: -2px 0 6px;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--theme-ink);
+  }
+  .qual .en {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 4px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font-size: 0.62rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    line-height: 1.4;
+    color: var(--muted);
   }
   .hero-actions {
     display: flex;

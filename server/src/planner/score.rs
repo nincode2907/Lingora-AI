@@ -64,16 +64,23 @@ impl ScoreDetail {
         self.parts.iter().any(|p| p.code == code)
     }
 
-    /// Lý do đọc được: «Điểm 87: thuộc phạm vi N4 (+40) · thông dụng (+15) …».
+    /// Lý do đọc được cho sếp: «Thuộc phạm vi mục tiêu (N5), từ thông dụng, đứng sớm trong thứ tự học.»
+    /// Điểm từng phần vẫn lưu trong `score_detail`, không đưa vào câu.
     pub fn reason(&self) -> String {
-        let parts: Vec<String> = self
-            .parts
-            .iter()
-            .map(|p| format!("{} (+{})", p.label, p.points))
-            .collect();
-        format!("Điểm {}: {}.", self.total, parts.join(" · "))
+        let parts: Vec<&str> = self.parts.iter().map(|p| p.label.as_str()).collect();
+        let mut s = parts.join(", ");
+        if let Some(first) = s.chars().next() {
+            s.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
+        }
+        if s.is_empty() {
+            s = "Theo thứ tự học".into();
+        }
+        format!("{s}.")
     }
 }
+
+/// Hạng tần suất (KANJIDIC2) coi là «rất hay gặp» khi giải thích cho sếp.
+pub const COMMON_KANJI_RANK: i64 = 500;
 
 /// Một ứng viên đã chấm.
 #[derive(Debug, Clone, PartialEq)]
@@ -241,7 +248,11 @@ impl Context {
             let rank = it.sort_rank.unwrap_or(0);
             push(
                 "common",
-                format!("chữ hay gặp (hạng {rank} theo tần suất KANJIDIC2)"),
+                if rank > 0 && rank <= COMMON_KANJI_RANK {
+                    "chữ Hán rất hay gặp".to_string()
+                } else {
+                    "chữ Hán hay gặp".to_string()
+                },
                 P_COMMON,
             );
         }
@@ -258,7 +269,7 @@ impl Context {
         }
         if it.level.is_some() && level_len > 0 {
             let p = P_ORDER - (rank_in_level as i64 * P_ORDER / level_len as i64);
-            push("order", "đứng sớm trong thứ tự học của cấp".into(), p);
+            push("order", "đứng sớm trong thứ tự học".into(), p);
         }
         if self.docs.contains_key(&it.id) {
             let p = if self.goal.kind == GOAL_DOCUMENTS {

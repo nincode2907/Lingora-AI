@@ -13,8 +13,8 @@ use serde::Serialize;
 
 use super::{
     fields_with_origin, item_by_id, sourced_list, sourced_text, Sourced, FIELD_EXPLANATION_ALT,
-    FIELD_EXPLANATION_VI, FIELD_MEANINGS_VI, FIELD_MEANING_EN, KIND_GRAMMAR, LANG_JA,
-    LINK_CONFUSABLE, LINK_PREREQUISITE, ORIGIN_AI, ORIGIN_MANUAL,
+    FIELD_EXPLANATION_VI, FIELD_GLOSS_VI, FIELD_LABEL_VI, FIELD_MEANINGS_VI, FIELD_MEANING_EN,
+    KIND_GRAMMAR, LANG_JA, LINK_CONFUSABLE, LINK_PREREQUISITE, ORIGIN_AI, ORIGIN_MANUAL,
 };
 
 /// Số mẫu tối đa đưa cho AI chọn làm «cần biết trước».
@@ -49,6 +49,41 @@ pub fn core_of(pattern: &str) -> String {
         .to_string()
 }
 
+/// Ghi chú tiếng Anh trong ngoặc ở cuối khoá mẫu, ví dụ `〜が（subject）` → `subject`. Ngoặc chỉ có
+/// chữ Nhật (`〜場合（は）`: phần có thể bỏ) hay nằm giữa mẫu (`〜(よ)うと思う`) không phải ghi chú.
+pub fn label_of(pattern: &str) -> Option<String> {
+    let t = pattern.trim_end();
+    let body = t.strip_suffix('）').or_else(|| t.strip_suffix(')'))?;
+    let open = body.rfind(['（', '('])?;
+    let inner = body[open..].chars().skip(1).collect::<String>();
+    let inner = inner.trim();
+    let main = body[..open].trim();
+    if main.is_empty() || inner.is_empty() || inner.contains(['（', '(', '）', ')']) {
+        return None;
+    }
+    inner
+        .chars()
+        .any(|c| c.is_ascii_alphabetic())
+        .then(|| inner.to_string())
+}
+
+/// Nghĩa ngắn tiếng Việt để hiện trong danh sách: `meanings_vi` (soạn kỹ hoặc sếp sửa; tối đa hai
+/// nghĩa đầu) trước, rồi `gloss_vi` (việc dịch nhanh `grammar_gloss`).
+fn short_meaning_vi(meanings_vi: Option<&str>, gloss_vi: Option<String>) -> Option<String> {
+    let from_list = meanings_vi
+        .and_then(|v| serde_json::from_str::<Vec<String>>(v).ok())
+        .map(|list| {
+            list.into_iter()
+                .map(|m| m.trim().to_string())
+                .filter(|m| !m.is_empty())
+                .take(2)
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+        .filter(|m| !m.is_empty());
+    from_list.or_else(|| gloss_vi.filter(|g| !g.trim().is_empty()))
+}
+
 /// Một dòng trong danh sách mẫu.
 #[derive(Debug, Clone, Serialize)]
 pub struct GrammarRow {
@@ -56,6 +91,12 @@ pub struct GrammarRow {
     pub pattern: String,
     pub level: Option<i64>,
     pub meaning_en: Option<String>,
+    /// Ghi chú tiếng Anh trong ngoặc ở khoá mẫu (nếu có).
+    pub label_en: Option<String>,
+    /// Nghĩa ngắn tiếng Việt (`meanings_vi` hoặc `gloss_vi`); `None` khi chưa dịch.
+    pub meaning_vi: Option<String>,
+    /// Tiếng Việt của ghi chú trong ngoặc (`label_vi`, AI dịch); `None` khi chưa dịch.
+    pub label_vi: Option<String>,
     /// Đã có giải thích tiếng Việt (AI soạn hoặc sếp sửa).
     pub has_explanation: bool,
 }
@@ -65,19 +106,112 @@ pub fn list(conn: &Connection, level: Option<i64>) -> Result<Vec<GrammarRow>> {
     let mut stmt = conn.prepare(
         "SELECT k.id, k.key, k.jlpt_level,
                 (SELECT value FROM item_field WHERE item_id = k.id AND field = 'meaning_en'),
-                EXISTS (SELECT 1 FROM item_field WHERE item_id = k.id AND field = 'explanation_vi')
+                EXISTS (SELECT 1 FROM item_field WHERE item_id = k.id AND field = 'explanation_vi'),
+                (SELECT value FROM item_field WHERE item_id = k.id AND field = 'meanings_vi'),
+                (SELECT value FROM item_field WHERE item_id = k.id AND field = 'gloss_vi'),
+                (SELECT value FROM item_field WHERE item_id = k.id AND field = 'label_vi')
          FROM knowledge_item k
          WHERE k.lang = ?1 AND k.kind = 'grammar' AND k.retired_at IS NULL
            AND (?2 IS NULL OR k.jlpt_level = ?2)
          ORDER BY k.jlpt_level IS NULL, k.jlpt_level DESC, k.sort_rank IS NULL, k.sort_rank, k.id",
     )?;
     let rows = stmt.query_map(params![LANG_JA, level], |r| {
+        let pattern: String = r.get(1)?;
+        let meanings_vi: Option<String> = r.get(5)?;
+        let label_en = label_of(&pattern);
+        let label_vi: Option<String> = r.get(7)?;
         Ok(GrammarRow {
             id: r.get(0)?,
-            pattern: r.get(1)?,
+            label_en: label_en.clone(),
+            pattern,
             level: r.get(2)?,
             meaning_en: r.get(3)?,
             has_explanation: r.get(4)?,
+            meaning_vi: short_meaning_vi(meanings_vi.as_deref(), r.get(6)?),
+            label_vi: label_en.and(label_vi).filter(|l| !l.trim().is_empty()),
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Trạng thái dịch tiếng Việt của một mẫu, để biết còn gì cần việc `grammar_gloss`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlossRow {
+    pub id: i64,
+    pub pattern: String,
+    pub level: Option<i64>,
+    /// Nghĩa tiếng Anh gốc (rỗng khi nguồn không có: không có gì để dịch).
+    pub meaning_en: String,
+    pub label_en: Option<String>,
+    /// Đã có `meanings_vi` (soạn kỹ, dữ liệu gốc hay sếp sửa) khác rỗng.
+    pub has_meaning_vi: bool,
+    pub has_gloss: bool,
+    pub has_label_vi: bool,
+}
+
+impl GlossRow {
+    /// Còn thiếu nghĩa ngắn tiếng Việt (và có nghĩa tiếng Anh để dịch).
+    pub fn needs_meaning(&self) -> bool {
+        !self.meaning_en.trim().is_empty() && !self.has_meaning_vi && !self.has_gloss
+    }
+
+    /// Khoá mẫu có ghi chú tiếng Anh mà chưa có bản tiếng Việt.
+    pub fn needs_label(&self) -> bool {
+        self.label_en.is_some() && !self.has_label_vi
+    }
+
+    /// Còn gì cần dịch.
+    pub fn pending(&self) -> bool {
+        self.needs_meaning() || self.needs_label()
+    }
+}
+
+/// Trạng thái dịch của mẫu một cấp (hoặc mọi cấp), cùng thứ tự với [`list`].
+pub fn gloss_rows(conn: &Connection, level: Option<i64>) -> Result<Vec<GlossRow>> {
+    gloss_rows_where(conn, level, None)
+}
+
+/// Trạng thái dịch của đúng các mẫu `ids` (mẫu không còn trong kho thì bỏ), cùng thứ tự với [`list`].
+pub fn gloss_rows_of(conn: &Connection, ids: &[i64]) -> Result<Vec<GlossRow>> {
+    let json = serde_json::to_string(ids)?;
+    gloss_rows_where(conn, None, Some(&json))
+}
+
+fn gloss_rows_where(
+    conn: &Connection,
+    level: Option<i64>,
+    ids_json: Option<&str>,
+) -> Result<Vec<GlossRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT k.id, k.key, k.jlpt_level,
+                COALESCE((SELECT value FROM item_field WHERE item_id = k.id AND field = 'meaning_en'), ''),
+                EXISTS (SELECT 1 FROM item_field WHERE item_id = k.id AND field = 'meanings_vi'
+                          AND TRIM(value) NOT IN ('', '[]')),
+                EXISTS (SELECT 1 FROM item_field WHERE item_id = k.id AND field = 'gloss_vi'
+                          AND TRIM(value) != ''),
+                EXISTS (SELECT 1 FROM item_field WHERE item_id = k.id AND field = 'label_vi'
+                          AND TRIM(value) != '')
+         FROM knowledge_item k
+         WHERE k.lang = ?1 AND k.kind = 'grammar' AND k.retired_at IS NULL
+           AND (?2 IS NULL OR k.jlpt_level = ?2)
+           AND (?3 IS NULL OR k.id IN (SELECT value FROM json_each(?3)))
+         ORDER BY k.jlpt_level IS NULL, k.jlpt_level DESC, k.sort_rank IS NULL, k.sort_rank, k.id",
+    )?;
+    let rows = stmt.query_map(params![LANG_JA, level, ids_json], |r| {
+        let pattern: String = r.get(1)?;
+        Ok(GlossRow {
+            id: r.get(0)?,
+            label_en: label_of(&pattern),
+            pattern,
+            level: r.get(2)?,
+            meaning_en: r.get(3)?,
+            has_meaning_vi: r.get(4)?,
+            has_gloss: r.get(5)?,
+            has_label_vi: r.get(6)?,
         })
     })?;
     let mut out = Vec::new();
@@ -113,6 +247,10 @@ pub struct GrammarBrief {
     /// Nghĩa tiếng Anh tạm (dữ liệu gốc).
     pub meaning_en: Option<String>,
     pub meanings_vi: Option<Sourced<Vec<String>>>,
+    /// Nghĩa ngắn tiếng Việt do việc dịch nhanh `grammar_gloss` (AI), dùng khi chưa có `meanings_vi`.
+    pub gloss_vi: Option<Sourced<String>>,
+    /// Tiếng Việt của ghi chú trong ngoặc ở khoá mẫu (AI dịch).
+    pub label_vi: Option<Sourced<String>>,
     /// Giải thích tiếng Việt (AI soạn, sếp sửa tay được; bản sửa tay luôn thắng).
     pub explanation_vi: Option<Sourced<String>>,
     /// Cách giảng khác, AI soạn khi sếp sai cùng một nhóm lỗi nhiều lần (không ghi đè giải thích gốc).
@@ -133,6 +271,8 @@ pub fn brief(conn: &Connection, id: i64) -> Result<Option<GrammarBrief>> {
         level: item.jlpt_level,
         meaning_en: fo.get(FIELD_MEANING_EN).map(|(v, _)| v.clone()),
         meanings_vi: sourced_list(&fo, FIELD_MEANINGS_VI),
+        gloss_vi: sourced_text(&fo, FIELD_GLOSS_VI),
+        label_vi: sourced_text(&fo, FIELD_LABEL_VI),
         explanation_vi: sourced_text(&fo, FIELD_EXPLANATION_VI),
         explanation_alt: sourced_text(&fo, FIELD_EXPLANATION_ALT),
     }))

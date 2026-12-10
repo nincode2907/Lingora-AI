@@ -2,7 +2,7 @@
   /**
    * Duyệt từ và mẫu rút ra từ một tài liệu. App đã đối chiếu từng từ với JMdict:
    *   - Khớp từ điển: thêm được.
-   *   - Cách đọc khác từ điển: thêm theo dạng từ điển (sếp xem lại cách đọc trước khi chọn).
+   *   - Cách đọc khác từ điển: thêm theo dạng từ điển (bạn xem lại cách đọc trước khi chọn).
    *   - Không có trong từ điển: chỉ hiện, không thêm được.
    *   - Đã có trong kho (kể cả từ chưa học): chọn thì chỉ nối với tài liệu, không đổi lịch ôn.
    * Mẫu ngữ pháp chỉ thêm được khi có trong danh sách mẫu của kho.
@@ -12,6 +12,7 @@
   import { api, peek } from '../api.js';
   import { href } from '../router.js';
   import SourceDocs from '../components/SourceDocs.svelte';
+  import { lastProblem } from '../coach.js';
 
   let { id } = $props();
 
@@ -27,7 +28,7 @@
   let selected = $state(new Set());
   let opened = $state(new Set());
   // Ứng viên đã hiện ít nhất một lần: chỉ ứng viên mới xuất hiện mới được chọn theo mặc định,
-  // lựa chọn sếp đã thao tác giữ nguyên khi danh sách cập nhật.
+  // lựa chọn bạn đã thao tác giữ nguyên khi danh sách cập nhật.
   const seen = new Set();
 
   const GROUPS = [
@@ -174,6 +175,20 @@
     </p>
   </header>
 
+  <!-- Ba bước, tô bước đang ở: 1 đã xong (tài liệu đã lưu); 2 là Coach rút ở nền; 3 là bạn chọn. -->
+  {@const step2Done = page.progress.pending === 0}
+  <ol class="steps" aria-label="Các bước xử lý tài liệu">
+    <li class="done"><span class="n" aria-hidden="true">✓</span><span>Đã lưu tài liệu</span></li>
+    <li class:done={step2Done} class:now={!step2Done}>
+      <span class="n" aria-hidden="true">{step2Done ? '✓' : '2'}</span>
+      <span>{brand.features.coach} rút từ và mẫu{#if !step2Done}{page.ai_enabled ? ' (đang chạy)' : ' (chờ kết nối)'}{/if}</span>
+    </li>
+    <li class:now={step2Done && page.candidates.length > 0 && !page.items.length} class:done={page.items.length > 0}>
+      <span class="n" aria-hidden="true">{page.items.length ? '✓' : '3'}</span>
+      <span>Sếp chọn mục vào ôn</span>
+    </li>
+  </ol>
+
   {#if page.progress.pending > 0}
     <div class="card flat progress-box">
       <div class="row between">
@@ -181,7 +196,7 @@
           {#if page.ai_enabled}
             {brand.features.coach} đang rút từ: xong {page.progress.done}/{page.progress.chunks} đoạn.
           {:else}
-            Chưa nối codex-server: việc rút từ nằm chờ ({page.progress.pending} đoạn); tài liệu đã lưu.
+            {brand.features.coach} chưa kết nối: tài liệu đã lưu, {page.progress.pending} đoạn đang chờ và sẽ được rút ngay khi kết nối. <a href="#/ai">Kiểm tra kết nối</a>
           {/if}
         </span>
         <span class="badge warn">{page.ai_enabled ? 'Đang rút' : 'Đang chờ'}</span>
@@ -195,7 +210,7 @@
       <p class="error small">{page.failed_jobs.length} đoạn rút từ bị lỗi sau nhiều lần thử.</p>
       {#each page.failed_jobs as j (j.id)}
         <div class="small failed">
-          <span class="muted">{j.error ?? 'lỗi không rõ'}</span>
+          <span class="muted">{lastProblem(j) ? `Lần trước: ${lastProblem(j)}.` : 'Đoạn này chưa rút được.'}</span>
           <button class="btn sm" type="button" onclick={() => retry(j.id)}>Thử lại</button>
         </div>
       {/each}
@@ -375,6 +390,52 @@
     height: 200px;
   }
 
+  .steps {
+    list-style: none;
+    margin: 0 0 14px;
+    padding: 0;
+    display: grid;
+    gap: 6px;
+    font-size: var(--fs-sm);
+  }
+  .steps li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+  }
+  .steps .n {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 1px solid var(--line-strong);
+    font-size: var(--fs-xs);
+    font-weight: 750;
+  }
+  .steps li.done .n {
+    background: var(--theme-soft);
+    border-color: transparent;
+    color: var(--theme-ink);
+  }
+  .steps li.now {
+    color: var(--text);
+    font-weight: 650;
+  }
+  .steps li.now .n {
+    background: var(--theme);
+    border-color: var(--theme);
+    color: #fff;
+  }
+  @media (min-width: 640px) {
+    .steps {
+      grid-template-columns: repeat(3, auto);
+      justify-content: start;
+      gap: 24px;
+    }
+  }
   .progress-box {
     display: grid;
     gap: 10px;

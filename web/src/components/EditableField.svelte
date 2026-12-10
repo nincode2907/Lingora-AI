@@ -1,10 +1,11 @@
 <script>
   /**
-   * Một trường sửa tay được ngay tại chỗ. Lưu thì máy chủ ghi bản «sếp sửa»; AI soạn lại cũng không
+   * Một trường sửa tay được ngay tại chỗ. Lưu thì máy chủ ghi bản «bạn sửa»; AI soạn lại cũng không
    * ghi đè bản này.
    *
    * Props: itemId, field, value (chuỗi, hoặc mảng chuỗi khi `list`), origin, label, placeholder,
-   * multiline, aiLabel, sourceLabel, ja, onsaved(newValue, itemId lúc bấm lưu).
+   * multiline, aiLabel, sourceLabel, ja, quiet (không hiện nhãn nguồn: thẻ tự có một dòng «do Lingora
+   * Coach soạn» chung, xem AiNote), onsaved(newValue, itemId lúc bấm lưu).
    */
   import { api } from '../api.js';
   import OriginBadge from './OriginBadge.svelte';
@@ -21,6 +22,7 @@
     aiLabel = '',
     sourceLabel = '',
     ja = false,
+    quiet = false,
     onsaved = () => {},
   } = $props();
 
@@ -53,7 +55,7 @@
     e?.stopPropagation();
     busy = true;
     error = '';
-    // Gắn kết quả với từ đã sửa: sếp có thể đã sang thẻ khác khi máy chủ lưu xong.
+    // Gắn kết quả với từ đã sửa: bạn có thể đã sang thẻ khác khi máy chủ lưu xong.
     const savedItemId = itemId;
     try {
       const out = await api.editField(savedItemId, field, draft);
@@ -90,7 +92,10 @@
 
 <div class="field ef">
   {#if label}
-    <div class="label"><span>{label}</span> <OriginBadge origin={shownOrigin} {aiLabel} {sourceLabel} /></div>
+    <div class="label">
+      <span>{label}</span>
+      {#if !quiet}<OriginBadge origin={shownOrigin} {aiLabel} {sourceLabel} />{/if}
+    </div>
   {/if}
   {#if editing}
     <form onsubmit={save} onkeydown={keydown}>
@@ -110,7 +115,7 @@
     <div class="view">
       <div class="val">
         <span class="value" class:ja class:blank={!display}>{display || placeholder}</span>
-        {#if !label}<OriginBadge origin={shownOrigin} {aiLabel} {sourceLabel} />{/if}
+        {#if !label && !quiet}<OriginBadge origin={shownOrigin} {aiLabel} {sourceLabel} />{/if}
       </div>
       <button class="edit" type="button" onclick={start} aria-label="Sửa {label || field}">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

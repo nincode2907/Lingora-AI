@@ -1,8 +1,8 @@
 <script>
   /**
-   * Tài liệu của sếp: nhập bằng cách dán chữ, chọn tệp chữ (giải mã ngay ở trình duyệt: UTF-8,
+   * Tài liệu của bạn: nhập bằng cách dán chữ, chọn tệp chữ (giải mã ngay ở trình duyệt: UTF-8,
    * Shift_JIS, EUC-JP) hoặc chọn PDF (máy chủ đọc lớp chữ). Lingora Coach rút từ và mẫu ở nền;
-   * sếp duyệt rồi mới thêm vào kho.
+   * bạn duyệt rồi mới thêm vào kho.
    */
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
@@ -22,7 +22,7 @@
   let notice = $state('');
   let busy = $state(false);
 
-  // Khu nhập mở sẵn khi chưa có tài liệu nào (trừ khi sếp đã tự đóng/mở).
+  // Khu nhập mở sẵn khi chưa có tài liệu nào (trừ khi bạn đã tự đóng/mở).
   let importOpen = $state(cached ? cached.items.length === 0 : false);
   let touched = false;
   let mode = $state('paste');
@@ -167,15 +167,32 @@
   </button>
 </header>
 
-<p class="lead">
-  Nhập tài liệu tiếng Nhật của sếp; {brand.features.coach} rút từ và mẫu ngữ pháp ở nền, app đối chiếu với từ điển
-  JMdict. Sếp duyệt rồi mới thêm vào kho.
-</p>
+<!-- Quy trình ba bước: nói rõ ai làm gì (bạn dán, Coach rút ở nền, bạn chọn). -->
+<ol class="steps" aria-label="Cách tài liệu hoạt động">
+  <li>
+    <span class="n" aria-hidden="true">1</span>
+    <span class="t"><strong>Sếp đưa tài liệu vào</strong><span class="muted small">Dán chữ, tải tệp chữ hoặc PDF có lớp chữ.</span></span>
+  </li>
+  <li class:wait={items && !aiEnabled}>
+    <span class="n" aria-hidden="true">2</span>
+    <span class="t">
+      <strong>{brand.features.coach} rút từ và mẫu</strong>
+      <span class="muted small">Chạy ở nền, rồi đối chiếu với từ điển JMdict.{#if items && !aiEnabled}{' '}Đang chờ kết nối.{/if}</span>
+    </span>
+  </li>
+  <li>
+    <span class="n" aria-hidden="true">3</span>
+    <span class="t"><strong>Sếp chọn mục nào vào ôn</strong><span class="muted small">Không có gì tự thêm vào kho khi sếp chưa duyệt.</span></span>
+  </li>
+</ol>
 
 {#if items && !aiEnabled}
   <p class="status">
     <i class="dot" aria-hidden="true"></i>
-    <span>Chưa nối codex-server: tài liệu vẫn lưu được, việc rút từ nằm chờ tới khi nối.</span>
+    <span>
+      {brand.features.coach} chưa kết nối: tài liệu vẫn lưu được, sẽ chờ và được xử lý ngay khi kết nối.
+      <a href="#/ai">Kiểm tra kết nối</a>
+    </span>
   </p>
 {/if}
 
@@ -254,7 +271,7 @@
   <div class="card empty">
     <span class="empty-icon ja" aria-hidden="true">文</span>
     <h3>Chưa có tài liệu nào</h3>
-    <p>Dán một đoạn chữ hoặc chọn tệp ở khung phía trên; từ và mẫu rút ra sẽ hiện ở đây để sếp duyệt.</p>
+    <p>Dán một đoạn chữ hoặc chọn tệp ở khung phía trên. Từ và mẫu ngữ pháp Coach rút ra sẽ hiện ở đây để sếp duyệt.</p>
   </div>
 {:else}
   <ul class="docs">
@@ -302,10 +319,47 @@
   .plus.x {
     transform: rotate(45deg);
   }
-  .lead {
-    margin: 0 0 12px;
-    color: var(--muted);
+  .steps {
+    list-style: none;
+    margin: 0 0 16px;
+    padding: 0;
+    display: grid;
+    gap: 10px;
+  }
+  .steps li {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--card);
+  }
+  .steps .n {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+    font-weight: 750;
     font-size: var(--fs-sm);
+  }
+  .steps li.wait .n {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .steps .t {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+  }
+  @media (min-width: 640px) {
+    .steps {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
   .status {
     display: flex;

@@ -254,7 +254,8 @@ fn kanji_are_scored_into_the_roadmap_even_when_vocabulary_is_skipped() {
             .as_ref()
             .expect("chữ chọn theo lộ trình có thành phần điểm");
         assert!(d.has("scope") && d.has("common"), "{}", p.reason);
-        assert!(p.reason.contains("Chữ mới thứ"), "{}", p.reason);
+        assert!(p.reason.contains("chữ Hán"), "{}", p.reason);
+        assert!(!p.reason.contains("KANJIDIC2"), "{}", p.reason);
     }
     assert_eq!(kanji_picks[0].item_id, s.k_hon, "chữ hay gặp nhất trước");
 
@@ -528,7 +529,7 @@ fn next_items_after_learn_more_keep_each_kinds_nearest_days() {
     let day = planner::local_day(now);
     set_goal(
         &conn,
-        &new_goal(goal::GOAL_GENERAL, None, 5, &[]),
+        &new_goal(goal::GOAL_GENERAL, None, 15, &[]),
         "Khảo sát đầu tiên",
         now,
     );
@@ -575,7 +576,7 @@ fn next_items_after_today_follow_each_kinds_daily_quota() {
     let day = planner::local_day(now);
     set_goal(
         &conn,
-        &new_goal(goal::GOAL_GENERAL, None, 5, &[]),
+        &new_goal(goal::GOAL_GENERAL, None, 15, &[]),
         "Khảo sát đầu tiên",
         now,
     );
@@ -797,7 +798,9 @@ fn learn_more_with_nothing_left_records_nothing_even_after_repeated_clicks() {
 #[test]
 fn learn_more_moves_to_grammar_when_vocabulary_is_exhausted() {
     let mut conn = db::open_in_memory().unwrap();
-    kana_words(&conn, 5, 3, 100);
+    // Suất chia theo phần còn lại của từng loại (1 từ, 12 mẫu): mỗi ngày vẫn có 1 từ, nên từ duy nhất
+    // này được xếp hết trong ngày.
+    kana_words(&conn, 5, 1, 100);
     for i in 0..12 {
         pattern(&conn, &format!("〜ぱ{i}"), 5, i);
     }
@@ -979,7 +982,7 @@ fn changing_the_goal_hides_unanswered_auto_picked_cards_but_keeps_answered_ones(
     let day = planner::local_day(now);
     set_goal(
         &conn,
-        &new_goal(goal::GOAL_GENERAL, None, 20, &[]),
+        &new_goal(goal::GOAL_GENERAL, None, 60, &[]),
         "Khảo sát đầu tiên",
         now,
     );
@@ -1007,7 +1010,7 @@ fn changing_the_goal_hides_unanswered_auto_picked_cards_but_keeps_answered_ones(
     let later = now + Duration::hours(1);
     set_goal(
         &conn,
-        &new_goal(goal::GOAL_GENERAL, None, 20, &[goal::SKILL_VOCABULARY]),
+        &new_goal(goal::GOAL_GENERAL, None, 60, &[goal::SKILL_VOCABULARY]),
         "Tạm bỏ từ vựng",
         later,
     );
@@ -1036,7 +1039,7 @@ fn changing_the_goal_hides_unanswered_auto_picked_cards_but_keeps_answered_ones(
     // Đổi lại mục tiêu: thẻ được giao lại.
     set_goal(
         &conn,
-        &new_goal(goal::GOAL_GENERAL, None, 20, &[]),
+        &new_goal(goal::GOAL_GENERAL, None, 60, &[]),
         "Học lại từ vựng",
         later + Duration::minutes(1),
     );
@@ -1171,4 +1174,386 @@ async fn a_weekly_proposal_based_on_an_old_goal_is_outdated_on_approval() {
         review::decide(&c, list[0].id, true, now + Duration::minutes(4), day).unwrap(),
         Err(review::DecideError::AlreadyDecided)
     );
+}
+
+/// Ngày thi, cấp cao nhất N3: phạm vi nhiều cấp, đủ từ, mẫu và chữ Hán để các chương có nhiều loại.
+fn multi_level_setup(minutes: i64, exam: Option<chrono::NaiveDate>) -> Connection {
+    let conn = db::open_in_memory().unwrap();
+    common::seed(&conn);
+    kana_words(&conn, 5, 260, 100);
+    kana_words(&conn, 4, 200, 1_000);
+    kana_words(&conn, 3, 120, 2_000);
+    for i in 0..24 {
+        pattern(&conn, &format!("〜ご{i}"), 5, i);
+    }
+    for i in 0..20 {
+        pattern(&conn, &format!("〜よ{i}"), 4, i);
+    }
+    let mut g = new_goal(goal::GOAL_JLPT, Some(3), minutes, &[]);
+    g.exam_date = exam.map(|d| d.format("%Y-%m-%d").to_string());
+    set_goal(&conn, &g, "Thi N3", noon(0));
+    conn
+}
+
+/// Một lịch cho cả ngày dự kiến, chặng và chương: «học hết» là ngày cuối của chặng cuối và của chương
+/// cuối; ngày dự kiến đạt mục tiêu là «học hết» cộng 14 ngày.
+#[test]
+fn eta_stages_and_path_share_one_schedule() {
+    let conn = multi_level_setup(30, None);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    let done = r.eta.intro_done.expect("ước được");
+    assert_eq!(
+        r.eta.date,
+        Some(done + Duration::days(roadmap::SOLID_LAG_DAYS))
+    );
+    assert_eq!(r.eta.solid_lag_days, roadmap::SOLID_LAG_DAYS);
+    let last = r.stages.last().unwrap();
+    assert_eq!(last.end, done, "chặng cuối kết thúc đúng ngày học hết");
+    let path_end = r.path.chapters.iter().filter_map(|c| c.end).max().unwrap();
+    assert_eq!(path_end, done, "chương cuối trên đường đi cũng vậy");
+    // Các chặng liền nhau, không chồng ngày.
+    for w in r.stages.windows(2) {
+        assert_eq!(w[0].end + Duration::days(1), w[1].start, "{:?}", r.stages);
+    }
+    assert_eq!(r.stages[0].start, day);
+}
+
+/// Nhịp thật khác kế hoạch (đã học 7 ngày) thì chặng vẫn kết thúc đúng ngày dự kiến hiện hành, không
+/// theo bản lưu cũ.
+#[test]
+fn stages_follow_the_live_eta_after_the_pace_changes() {
+    let mut conn = multi_level_setup(30, None);
+    for d in 0..=8 {
+        let at = noon(d);
+        planner::top_up_new_words(&mut conn, at, planner::local_day(at)).unwrap();
+        answer_new_cards(&mut conn, at);
+    }
+    let now = noon(8);
+    let day = planner::local_day(now);
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    assert_eq!(r.pace.basis, "observed");
+    let done = r.eta.intro_done.expect("ước được");
+    assert_eq!(r.stages.last().unwrap().end, done);
+}
+
+/// Tên chặng và số mục đúng với nội dung: mục từng cấp được ghi rõ, tên chỉ nêu cấp thật sự có mặt.
+#[test]
+fn stage_names_and_level_counts_are_honest() {
+    let conn = multi_level_setup(30, None);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    assert!(!r.stages.is_empty());
+    let mut mixed = 0;
+    for s in &r.stages {
+        let sum = |f: fn(&roadmap::StageLevel) -> usize| s.levels.iter().map(f).sum::<usize>();
+        assert_eq!(sum(|l| l.words), s.words_total, "{s:?}");
+        assert_eq!(sum(|l| l.grammar), s.grammar_total, "{s:?}");
+        assert_eq!(sum(|l| l.kanji), s.kanji_total, "{s:?}");
+        let total = s.words_total + s.grammar_total + s.kanji_total;
+        // Mọi cấp được gọi tên trong tên chặng chiếm từ 20% số mục của chặng.
+        for l in 2..=5 {
+            if s.name.contains(&format!("N{l}")) {
+                let n: usize = s
+                    .levels
+                    .iter()
+                    .filter(|x| x.level == l)
+                    .map(|x| x.words + x.grammar + x.kanji)
+                    .sum();
+                assert!(n * 5 >= total, "{} có {n}/{total} mục N{l}", s.name);
+            }
+        }
+        if s.levels.len() > 1 {
+            mixed += 1;
+        }
+    }
+    // Từ, mẫu, chữ Hán đi theo suất riêng nên có chặng trộn nhiều cấp: lúc đó tên nêu cả các cấp.
+    assert!(mixed > 0, "{:?}", r.stages);
+    for s in r.stages.iter().filter(|s| {
+        let total = (s.words_total + s.grammar_total + s.kanji_total) as f64;
+        s.levels
+            .iter()
+            .filter(|l| (l.words + l.grammar + l.kanji) as f64 >= total * 0.2)
+            .count()
+            > 1
+    }) {
+        assert!(s.name.contains(" và "), "{}", s.name);
+    }
+}
+
+/// Mẫu N5 của một chặng không vượt tổng mẫu N5 trong kho (không còn «162 mẫu» khi tổng là 81).
+#[test]
+fn grammar_counts_per_level_never_exceed_the_level_total() {
+    let conn = multi_level_setup(30, None);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    for c in &r.coverage {
+        let from_stages: usize = r
+            .stages
+            .iter()
+            .flat_map(|s| s.levels.iter())
+            .filter(|l| l.level == c.base.level)
+            .map(|l| l.grammar)
+            .sum();
+        assert!(
+            from_stages <= c.base.grammar.total,
+            "N{}: {from_stages} > {}",
+            c.base.level,
+            c.base.grammar.total
+        );
+    }
+}
+
+/// 30 phút mỗi ngày với người mới: số mục mới mỗi ngày vừa sức (không phải ~22).
+#[test]
+fn a_new_learner_at_30_minutes_has_about_ten_new_items_a_day() {
+    let conn = multi_level_setup(30, None);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let q = roadmap::daily_quota(&conn, now, day).unwrap();
+    assert_eq!(q.due_reviews, 0);
+    assert_eq!(q.new_cards, 15, "{q:?}");
+    assert!((8..=12).contains(&q.planned_items()), "{q:?}");
+}
+
+#[test]
+fn path_has_one_chapter_per_level_with_small_nodes_and_one_current_node() {
+    let conn = multi_level_setup(30, None);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    let p = &r.path;
+    assert_eq!(
+        p.chapters.iter().map(|c| c.level).collect::<Vec<_>>(),
+        vec![5, 4, 3]
+    );
+    assert_eq!(p.chapters[0].title, "Nền tảng N5");
+    assert_eq!(p.chapters[1].title, "Mở rộng N4");
+    assert_eq!(p.chapters[2].title, "Chinh phục N3");
+    assert_eq!(p.chapters[0].index, 1);
+    assert_eq!(p.current_chapter, Some(0));
+    assert_eq!(p.chapters[0].status, "current");
+    assert_eq!(p.chapters[1].status, "upcoming");
+
+    let mut ids = std::collections::HashSet::new();
+    let mut currents = 0;
+    for c in &p.chapters {
+        let learning: Vec<_> = c.nodes.iter().filter(|n| !n.star).collect();
+        assert_eq!(c.node_count, learning.len());
+        // Nút nhỏ: không quá NODE_MAX_ITEMS mục, nút đầu tiên khoảng một nhịp 3–5 ngày.
+        for n in &learning {
+            assert!(n.total > 0 && n.total <= 60, "{n:?}");
+            assert_eq!(n.total, n.words + n.grammar + n.kanji);
+            assert!(!n.samples.is_empty() && n.samples.len() <= 4, "{n:?}");
+            assert!(ids.insert(n.id.clone()), "id trùng {}", n.id);
+        }
+        // Tổng mục của các nút học bằng tổng của chương (chưa có mục nào biết sẵn).
+        assert_eq!(c.known, 0);
+        let sum: usize = learning.iter().map(|n| n.total).sum();
+        assert_eq!(sum, c.words_total + c.grammar_total + c.kanji_total);
+        // Cột mốc: cứ tối đa 4 nút học có một ngôi sao; hết chương có cột mốc cuối.
+        let mut run = 0;
+        for n in &c.nodes {
+            if n.star {
+                assert!(run <= 4, "{} nút liền không có cột mốc", run);
+                run = 0;
+                assert!(ids.insert(n.id.clone()));
+            } else {
+                run += 1;
+            }
+        }
+        let last = c.nodes.last().unwrap();
+        assert!(last.star && last.chapter_end, "{last:?}");
+        assert_eq!(last.id, format!("c{}-end", c.level));
+        currents += c.nodes.iter().filter(|n| n.status == "current").count();
+    }
+    assert_eq!(currents, 1);
+    let first = &p.chapters[0].nodes[0];
+    assert_eq!(first.status, "current");
+    assert_eq!(p.current_node.as_deref(), Some(first.id.as_str()));
+    // Nút gần nhất nhỏ (30–50 mục), không phải cả trăm mục.
+    assert!((24..=60).contains(&first.total), "{first:?}");
+    // Mỗi chương có tổng khớp độ phủ của cấp đó (từ và mẫu).
+    for c in &p.chapters {
+        let cov = r.coverage.iter().find(|x| x.base.level == c.level).unwrap();
+        assert_eq!(c.words_total, cov.base.words.total, "N{} từ", c.level);
+        assert_eq!(c.grammar_total, cov.base.grammar.total, "N{} mẫu", c.level);
+    }
+    // Cột mốc của chương hiện tại do máy chủ nêu khớp nút hiện tại.
+    let ms = r.milestone.as_ref().unwrap();
+    assert!(ms.title.contains(&first.label), "{}", ms.title);
+    assert!((3..=7).contains(&ms.days));
+}
+
+/// Học xong các mục của nút đầu thì nút đó chuyển sang «đã xong», nút kế thành nút hiện tại; không
+/// khoá nút nào (nút sắp tới vẫn có mục để xem).
+#[test]
+fn finishing_items_moves_the_current_node_forward_and_nothing_is_locked() {
+    let mut conn = multi_level_setup(30, None);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let before = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    let first_total = before.path.chapters[0].nodes[0].total;
+    // Học các bài của nhiều ngày liền.
+    let mut learned = 0;
+    for d in 0..6 {
+        let at = noon(d);
+        planner::top_up_new_words(&mut conn, at, planner::local_day(at)).unwrap();
+        answer_new_cards(&mut conn, at);
+        let r = roadmap::roadmap(&conn, at, planner::local_day(at))
+            .unwrap()
+            .unwrap();
+        learned = r.path.chapters[0]
+            .nodes
+            .iter()
+            .filter(|n| !n.star)
+            .map(|n| n.done)
+            .sum::<usize>();
+    }
+    assert!(
+        learned >= first_total,
+        "đã học {learned}, nút đầu {first_total}"
+    );
+    let at = noon(5);
+    let r = roadmap::roadmap(&conn, at, planner::local_day(at))
+        .unwrap()
+        .unwrap();
+    let nodes = &r.path.chapters[0].nodes;
+    assert_eq!(nodes[0].status, "done");
+    assert_eq!(nodes[0].done, nodes[0].total);
+    assert_ne!(r.path.current_node.as_deref(), Some(nodes[0].id.as_str()));
+    let cur = nodes
+        .iter()
+        .find(|n| Some(&n.id) == r.path.current_node.as_ref())
+        .unwrap();
+    assert_eq!(cur.status, "current");
+    assert!(cur.done < cur.total);
+    // Mọi nút còn lại đều có mục để xem trước (không bị khoá).
+    for c in &r.path.chapters {
+        for n in c.nodes.iter().filter(|n| !n.star && n.status != "done") {
+            assert!(!n.samples.is_empty(), "{n:?}");
+        }
+    }
+    // Tổng của chương không đổi khi học (mục đã học vẫn tính vào chương).
+    assert_eq!(
+        r.path.chapters[0].words_total,
+        before.path.chapters[0].words_total
+    );
+}
+
+/// Bảng «nếu học N phút»: dòng của số phút mục tiêu trùng ngày dự kiến thật; nhiều phút hơn thì không
+/// muộn hơn; khoảng sớm/chậm so với ngày thi do máy chủ tính.
+#[test]
+fn simulator_matches_the_real_eta_and_more_minutes_never_finish_later() {
+    let exam = noon(0).date_naive() + Duration::days(400);
+    let conn = multi_level_setup(30, Some(exam));
+    let now = noon(0);
+    let day = planner::local_day(now);
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    let sim = &r.simulator;
+    assert_eq!(sim.exam_date, Some(exam));
+    assert_eq!(
+        sim.options.iter().map(|o| o.minutes).collect::<Vec<_>>(),
+        vec![15, 30, 45, 60, 90]
+    );
+    let cur = sim.options.iter().find(|o| o.current).unwrap();
+    assert_eq!(cur.minutes, 30);
+    assert_eq!(cur.date, r.eta.date);
+    assert_eq!(cur.intro_done, r.eta.intro_done);
+    assert_eq!(cur.per_day, (r.pace.per_day * 10.0).round() / 10.0);
+    assert_eq!(
+        [cur.words, cur.grammar, cur.kanji],
+        r.quota.planned_by_kind()
+    );
+    let mut prev = None;
+    for o in &sim.options {
+        let d = o.date.expect("ước được");
+        if let Some(p) = prev {
+            assert!(d <= p, "{} phút muộn hơn mức ít phút hơn", o.minutes);
+        }
+        prev = Some(d);
+        assert_eq!(o.slack_days, Some((exam - d).num_days()));
+        assert_eq!(
+            o.intro_done,
+            Some(d - Duration::days(roadmap::SOLID_LAG_DAYS))
+        );
+    }
+    // Chỉ xem thử: mục tiêu không đổi.
+    assert_eq!(
+        goal::current_goal(&conn).unwrap().unwrap().minutes_per_day,
+        30
+    );
+}
+
+/// Số phút mục tiêu không nằm trong các mốc chuẩn thì vẫn có dòng riêng; không có ngày thi thì không có
+/// khoảng sớm/chậm.
+#[test]
+fn simulator_adds_the_goal_minutes_and_has_no_slack_without_an_exam() {
+    let conn = multi_level_setup(20, None);
+    let now = noon(0);
+    let r = roadmap::roadmap(&conn, now, planner::local_day(now))
+        .unwrap()
+        .unwrap();
+    let minutes: Vec<i64> = r.simulator.options.iter().map(|o| o.minutes).collect();
+    assert_eq!(minutes, vec![15, 20, 30, 45, 60, 90]);
+    assert!(r.simulator.options.iter().all(|o| o.slack_days.is_none()));
+    assert!(
+        r.simulator
+            .options
+            .iter()
+            .find(|o| o.minutes == 20)
+            .unwrap()
+            .current
+    );
+}
+
+/// Độ phủ có chữ Hán theo cấp.
+#[test]
+fn coverage_includes_kanji_per_level() {
+    let conn = multi_level_setup(30, None);
+    let now = noon(0);
+    let r = roadmap::roadmap(&conn, now, planner::local_day(now))
+        .unwrap()
+        .unwrap();
+    let n5 = r.coverage.iter().find(|c| c.base.level == 5).unwrap();
+    assert!(n5.kanji.total > 0, "{n5:?}");
+    assert_eq!(n5.kanji_percent, n5.kanji.percent());
+    let json = serde_json::to_value(&r.coverage[0]).unwrap();
+    assert!(json["kanji"]["total"].is_number());
+    assert!(
+        json["words"]["total"].is_number(),
+        "phần của từ giữ nguyên chỗ cũ"
+    );
+}
+
+/// Gửi lại đúng mục tiêu hiện hành (bấm hai lần, làm lại khảo sát): không thêm phiên bản trùng.
+#[test]
+fn resubmitting_the_same_goal_keeps_one_version() {
+    let conn = db::open_in_memory().unwrap();
+    let g = new_goal(goal::GOAL_JLPT, Some(2), 30, &[]);
+    let first = goal::add_goal(&conn, &g, "Khảo sát đầu tiên", noon(0))
+        .unwrap()
+        .unwrap();
+    let again = goal::add_goal(
+        &conn,
+        &g,
+        "Khảo sát đầu tiên",
+        noon(0) + Duration::minutes(5),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(first, again);
+    let n: i64 = conn
+        .query_row("SELECT COUNT(*) FROM learner_goal", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 1);
+    // Đổi số phút thì là phiên bản mới.
+    let g2 = new_goal(goal::GOAL_JLPT, Some(2), 45, &[]);
+    let changed = goal::add_goal(&conn, &g2, "Có thêm thời gian", noon(1))
+        .unwrap()
+        .unwrap();
+    assert_ne!(first, changed);
 }

@@ -1,7 +1,7 @@
-//! Tiến bộ (Mốc 5): ba thẻ Hôm nay / 7 ngày / 30 ngày, đường «mục vững» theo ngày, tiến bộ từng tuần
+//! Tiến bộ (Mốc 5): ba thẻ Hôm nay / 7 ngày / 30 ngày, đường «kiến thức ghi nhớ ổn định» theo ngày, tiến bộ từng tuần
 //! và so với hôm qua. Toàn bộ do app tính từ nhật ký trả lời; không có điểm hay cấp.
 //!
-//! «Vững»: mọi thẻ kỹ năng chính của mục có lịch ôn giãn từ 7 ngày (dựng lại từ nhật ký nên tính được
+//! «Ghi nhớ ổn định» (mã `solid`): mọi thẻ kỹ năng chính của mục có lịch ôn giãn từ 7 ngày (dựng lại từ nhật ký nên tính được
 //! cho bất kỳ ngày nào trong quá khứ).
 
 use std::collections::{HashMap, HashSet};
@@ -71,7 +71,7 @@ impl SolidIndex {
         Ok(SolidIndex { by_item, need })
     }
 
-    /// Mục vững vào lúc `t`.
+    /// Mục ghi nhớ ổn định vào lúc `t`.
     pub fn solid_at(&self, t: DateTime<Utc>) -> HashSet<i64> {
         self.by_item
             .iter()
@@ -83,7 +83,7 @@ impl SolidIndex {
             .collect()
     }
 
-    /// Số mục thành vững trong khoảng (start, end].
+    /// Số mục thành ghi nhớ ổn định trong khoảng (start, end].
     pub fn gained(&self, start: DateTime<Utc>, end: DateTime<Utc>) -> i64 {
         let before = self.solid_at(start);
         self.solid_at(end).difference(&before).count() as i64
@@ -104,7 +104,7 @@ pub struct Period {
     pub answers: i64,
     /// Mục lần đầu được học trong khoảng.
     pub new_items: i64,
-    /// Mục thành vững trong khoảng.
+    /// Mục thành ghi nhớ ổn định trong khoảng.
     pub solid_gained: i64,
     /// Tỷ lệ nhớ được ở các lượt ôn lại (không tính lượt đầu của thẻ mới); `None` khi chưa có lượt.
     pub recall_percent: Option<i64>,
@@ -194,7 +194,7 @@ pub fn week_stats(conn: &Connection, week: NaiveDate) -> Result<WeekStats> {
     Ok(p.into())
 }
 
-/// Một điểm của đường «mục vững».
+/// Một điểm của đường «ghi nhớ ổn định».
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SolidPoint {
     pub day: NaiveDate,
@@ -254,7 +254,10 @@ pub struct Progress {
     pub timeline: Vec<SolidPoint>,
     pub solid_now: i64,
     pub total_minutes: i64,
+    /// Số buổi học đã hoàn thành (có kết thúc và có ít nhất một câu trả lời).
     pub sessions: i64,
+    /// Số buổi đã mở, kể cả buổi bỏ dở.
+    pub sessions_started: i64,
     pub vs_yesterday: VsYesterday,
 }
 
@@ -328,7 +331,8 @@ pub fn progress(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resu
         timeline,
         solid_now,
         total_minutes: time::minutes_of(total_seconds),
-        sessions: super::sessions_started(conn)?,
+        sessions: super::sessions_completed(conn)?,
+        sessions_started: super::sessions_started(conn)?,
         vs_yesterday: vs_yesterday(conn, today)?,
     })
 }

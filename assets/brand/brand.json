@@ -5,7 +5,8 @@
   "features": {
     "coach": "Lingora Coach",
     "path": "Lingora Path",
-    "quick": "Lingora Quick"
+    "quick": "Lingora Quick",
+    "growth": "Lingora Growth"
   },
   "colors": {
     "theme": "#058261",

@@ -22,7 +22,7 @@
   class="seg"
   role="radiogroup"
   aria-label={label}
-  style="--n: {options.length}; --i: {idx}; --min: {minItem}px"
+  style="--n: {options.length}; --w: {1 / options.length}; --i: {idx}; --min: {minItem}px"
 >
   <span class="thumb" aria-hidden="true"></span>
   {#each options as o, i (o.value)}
@@ -60,7 +60,8 @@
     top: 4px;
     bottom: 4px;
     left: 4px;
-    width: calc((100% - 8px) / var(--n));
+    /* Nhân với --w (= 1/n) thay vì chia cho --n: chia cho biến số trả về 0 ở một số bản Chrome, ô trắng biến mất. */
+    width: calc((100% - 8px) * var(--w));
     border-radius: 10px;
     background: var(--card);
     box-shadow: var(--shadow);

@@ -208,6 +208,24 @@ pub fn add_goal(
             "lý do không được trống và dài tối đa {MAX_REASON_CHARS} ký tự"
         )));
     }
+    // Gửi lại đúng mục tiêu hiện hành (bấm hai lần, làm lại khảo sát chưa xong): không thêm phiên bản
+    // trùng, trả lại phiên bản đang có.
+    if let Some(c) = current_goal(conn)? {
+        let mut old_skips = c.skipped_skills.clone();
+        let mut new_skips = g.skipped_skills.clone();
+        old_skips.sort();
+        new_skips.sort();
+        if c.kind == g.kind
+            && c.target_level == g.target_level
+            && c.self_level == g.self_level
+            && c.exam_date == exam
+            && c.minutes_per_day == g.minutes_per_day
+            && old_skips == new_skips
+            && c.reason == reason
+        {
+            return Ok(Ok(c.id));
+        }
+    }
     conn.execute(
         &format!(
             "INSERT INTO learner_goal ({}) VALUES (NULL, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",

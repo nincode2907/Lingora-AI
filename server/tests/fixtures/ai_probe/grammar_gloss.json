@@ -1,0 +1,54 @@
+[
+  {
+    "patterns": [
+      {
+        "id": 101,
+        "pattern": "〜が（subject）",
+        "level": 5,
+        "meaning_en": "subject marker",
+        "need_meaning": true,
+        "label_en": "subject"
+      },
+      {
+        "id": 102,
+        "pattern": "〜に（destination）",
+        "level": 5,
+        "meaning_en": "to; toward (destination)",
+        "need_meaning": true,
+        "label_en": "destination"
+      },
+      {
+        "id": 103,
+        "pattern": "〜に（place of existence）",
+        "level": 5,
+        "meaning_en": "at; in (place where something exists)",
+        "need_meaning": true,
+        "label_en": "place of existence"
+      },
+      {
+        "id": 104,
+        "pattern": "〜から",
+        "level": 5,
+        "meaning_en": "because; since (subjective reason)",
+        "need_meaning": true,
+        "label_en": null
+      },
+      {
+        "id": 105,
+        "pattern": "〜ので",
+        "level": 4,
+        "meaning_en": "because (objective reason)",
+        "need_meaning": true,
+        "label_en": null
+      },
+      {
+        "id": 106,
+        "pattern": "〜場合（は）",
+        "level": 3,
+        "meaning_en": "in the case of",
+        "need_meaning": true,
+        "label_en": null
+      }
+    ]
+  }
+]

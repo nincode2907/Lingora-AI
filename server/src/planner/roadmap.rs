@@ -16,6 +16,11 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+mod path;
+
+pub use path::{Path, PathChapter, PathNode};
+
+use super::prefetch;
 use super::score::{Blocked, Context, Scored};
 use super::{
     day_key, day_start_utc, excluded_items, local_day, quick, NEW_KANJI_PER_DAY, NEW_WORDS_PER_DAY,
@@ -23,11 +28,15 @@ use super::{
 use crate::content::{self, KIND_GRAMMAR, KIND_KANJI, KIND_WORD};
 use crate::memory;
 use crate::profile;
-use crate::profile::goal::{self, Gap, Goal, LevelCoverage};
+use crate::profile::goal::{self, Gap, Goal, KindCoverage, LevelCoverage};
 use crate::{db, motivation};
 
-/// Mỗi thẻ mới tốn khoảng chừng này lượt trả lời (ngày đầu vài lượt, cộng phần ôn những ngày sau).
+/// Hôm nay một thẻ mới tốn khoảng chừng này lượt trả lời (ngày đầu vài lượt, cộng vài lượt ôn sát).
 pub const ANSWERS_PER_NEW_CARD: i64 = 4;
+/// Cả đời một thẻ (tới ngày thi, chừng một năm) tốn khoảng chừng này lượt trả lời: ~3 lượt những ngày
+/// đầu (học, nhắc lại) và ~6 lượt ôn giãn dần (khoảng 1, 3, 7, 16, 35, 80 ngày, mức nhớ 90% của FSRS).
+/// Dùng để ước lượng lượt ôn khi học đều, xem [`budget_cards`].
+pub const STEADY_ANSWERS_PER_CARD: i64 = 9;
 /// Ngày đủ thời gian (từ 15 phút) thì để dành chừng này cho một bài đọc hiểu.
 pub const READING_RESERVE_MS: i64 = 180_000;
 pub const READING_MIN_MINUTES: i64 = 15;
@@ -93,7 +102,15 @@ pub struct DailyQuota {
     #[serde(default)]
     pub extra_by_kind: [i64; 3],
     pub note: Option<String>,
+    /// Phiên bản công thức tính suất lúc lưu ([`QUOTA_FORMULA`]). Suất đã lưu theo công thức cũ thì
+    /// tính lại, không dùng tiếp.
+    #[serde(default)]
+    pub formula: i64,
 }
+
+/// Phiên bản công thức suất mỗi ngày. Tăng khi đổi cách tính để suất đã lưu của hôm nay được tính lại
+/// (2: ngân sách bền vững và chia thẻ theo phần còn lại của từng loại).
+pub const QUOTA_FORMULA: i64 = 2;
 
 impl DailyQuota {
     /// Mục mới (từ + mẫu + chữ Hán) của ngày, gồm «học thêm».
@@ -131,6 +148,7 @@ fn legacy_quota(ms_per_card: i64) -> DailyQuota {
         extra: 0,
         extra_by_kind: [0; 3],
         note: None,
+        formula: QUOTA_FORMULA,
     }
 }
 
@@ -162,37 +180,140 @@ pub fn review_load(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> R
     Ok(cards.len() as i64)
 }
 
-fn compute_quota(
-    conn: &Connection,
-    g: &Goal,
-    now: DateTime<Utc>,
-    today: NaiveDate,
-) -> Result<DailyQuota> {
+/// Ba loại mục theo thứ tự cố định [từ, mẫu ngữ pháp, chữ Hán] (cùng thứ tự `planned_by_kind`).
+const KINDS: [&str; 3] = [KIND_WORD, KIND_GRAMMAR, KIND_KANJI];
+
+/// Tham số tính số thẻ mới của một ngày (một nơi, để ngày thật và bảng «nếu học N phút» dùng chung).
+#[derive(Debug, Clone)]
+struct QuotaParams {
+    /// Thời gian mỗi câu (mili giây).
+    spc: i64,
+    /// Loại nào có suất: [từ, mẫu, chữ Hán] (không bị tạm bỏ, và kho có mục loại đó).
+    on: [bool; 3],
+    /// Có để dành thời gian cho bài đọc hiểu (khi đủ phút).
+    reading_on: bool,
+    /// Tỉ lệ chia thẻ giữa các loại do chỗ khác đặt (xem [`mix_override`]); `None` thì chia mặc định.
+    mix: Option<[i64; 3]>,
+}
+
+/// Tỉ lệ từ : mẫu : chữ Hán do chiến lược của Coach đặt (đề xuất sếp đã duyệt, còn hạn). Không có thì
+/// `None` (chia mặc định). Có thì cả suất mỗi ngày, ngày dự kiến và bảng «nếu học N phút» đổi theo.
+fn mix_override(conn: &Connection, _g: &Goal) -> Result<Option<[i64; 3]>> {
+    Ok(super::strategy::active_mix(conn, local_day(Utc::now()))?.map(|m| m.as_array()))
+}
+
+/// Tỉ lệ mặc định khi Coach không đặt: chia thẻ theo số thẻ còn phải học của từng loại trong phạm vi
+/// mục tiêu (một từ hai thẻ), để các loại học hết gần cùng lúc. Chia cứng «mỗi loại một phần năm» làm
+/// ngữ pháp và chữ Hán chạy trước từ vựng rất xa (học mẫu N2 khi từ còn ở N5). Không còn gì để học
+/// thì `None`.
+fn balanced_mix(conn: &Connection, g: &Goal) -> Result<Option<[i64; 3]>> {
+    let ctx = Context::load(conn, g)?;
+    let m = [
+        ctx.remaining(KIND_WORD) as i64 * 2,
+        ctx.remaining(KIND_GRAMMAR) as i64,
+        ctx.remaining(KIND_KANJI) as i64,
+    ];
+    Ok((m.iter().sum::<i64>() > 0).then_some(m))
+}
+
+fn quota_params(conn: &Connection, g: &Goal) -> Result<QuotaParams> {
     let recent = memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?;
-    let spc = quick::seconds_per_card_ms(&recent);
-    let due = review_load(conn, now, today)?;
-    let budget = g.minutes_per_day * 60_000;
+    Ok(QuotaParams {
+        spc: quick::seconds_per_card_ms(&recent),
+        on: [
+            !g.skips(goal::SKILL_VOCABULARY),
+            // Chữ Hán có suất riêng, không phụ thuộc từ vựng (mục tiêu tập trung chữ Hán vẫn có chữ mới).
+            !g.skips(goal::SKILL_GRAMMAR) && content::count_items(conn, KIND_GRAMMAR)? > 0,
+            !g.skips(goal::SKILL_KANJI) && content::count_items(conn, KIND_KANJI)? > 0,
+        ],
+        reading_on: !g.skips(goal::SKILL_READING),
+        mix: match mix_override(conn, g)? {
+            Some(m) => Some(m),
+            None => balanced_mix(conn, g)?,
+        },
+    })
+}
+
+/// Ngân sách thẻ mới của một ngày.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CardBudget {
+    cards: i64,
+    review_ms: i64,
+    reading_ms: i64,
+    /// Thời gian còn lại sau thẻ ôn của hôm nay và bài đọc.
+    left_ms: i64,
+    backlog: bool,
+}
+
+/// Số thẻ mới mỗi ngày, lấy số nhỏ hơn của hai ngân sách:
+/// - hôm nay: thời gian còn sau thẻ ôn đang đến hạn và bài đọc, mỗi thẻ mới tốn
+///   [`ANSWERS_PER_NEW_CARD`] lượt (ngày đầu và vài lượt ôn sát);
+/// - bền vững: mỗi thẻ mới còn kéo theo các lượt ôn những ngày sau, tổng cả đời thẻ chừng
+///   [`STEADY_ANSWERS_PER_CARD`] lượt. Học đều `n` thẻ mới mỗi ngày thì sau vài tuần mỗi ngày có
+///   chừng `n × STEADY_ANSWERS_PER_CARD` lượt trả lời, nên phải có
+///   `n × STEADY × spc ≤ (phút mỗi ngày − bài đọc)`. Người mới chưa có thẻ ôn nào thì ngân sách
+///   «hôm nay» rộng giả tạo; ngân sách bền vững chặn lại để lượt ôn không dồn lên sau này.
+///
+/// Thẻ ôn đang dồn (quá gấp đôi thời gian có): hôm nay không thêm bài mới.
+fn budget_cards(minutes: i64, reading_on: bool, spc: i64, due: i64) -> CardBudget {
+    let budget = minutes * 60_000;
     let review_ms = due * spc;
-    let reading_ms = if !g.skips(goal::SKILL_READING) && g.minutes_per_day >= READING_MIN_MINUTES {
+    let reading_ms = if reading_on && minutes >= READING_MIN_MINUTES {
         READING_RESERVE_MS
     } else {
         0
     };
-    let left = budget - review_ms - reading_ms;
+    let left_ms = budget - review_ms - reading_ms;
     let backlog = review_ms > 2 * budget;
-    let mut cards = if left > 0 {
-        left / (spc * ANSWERS_PER_NEW_CARD)
+    let today = if left_ms > 0 {
+        left_ms / (spc * ANSWERS_PER_NEW_CARD)
     } else {
         0
     };
+    let steady = ((budget - reading_ms).max(0)) / (spc * STEADY_ANSWERS_PER_CARD);
+    let mut cards = today.min(steady);
     if !backlog {
         cards = cards.max(MIN_NEW_CARDS);
     }
-    cards = cards.min(MAX_NEW_CARDS);
-    let vocab = !g.skips(goal::SKILL_VOCABULARY);
-    // Chữ Hán có suất riêng, không phụ thuộc từ vựng (mục tiêu tập trung chữ Hán vẫn có chữ mới).
-    let kanji_on = !g.skips(goal::SKILL_KANJI) && content::count_items(conn, KIND_KANJI)? > 0;
-    let grammar_on = !g.skips(goal::SKILL_GRAMMAR) && content::count_items(conn, KIND_GRAMMAR)? > 0;
+    CardBudget {
+        cards: cards.min(MAX_NEW_CARDS),
+        review_ms,
+        reading_ms,
+        left_ms,
+        backlog,
+    }
+}
+
+/// Chia `cards` thẻ mới cho các loại thành số mục mỗi loại [từ, mẫu, chữ Hán]. Một từ có hai thẻ
+/// (nghĩa, cách đọc), mẫu và chữ Hán một thẻ. Mặc định: chữ Hán và mẫu mỗi loại một phần năm số thẻ
+/// (chữ Hán không quá [`NEW_KANJI_PER_DAY`]), còn lại cho từ; loại không có suất thì phần của nó chia
+/// cho các loại còn lại. `mix` (từ : mẫu : chữ Hán) đặt thì chia theo tỉ lệ đó.
+fn split_cards(cards: i64, on: [bool; 3], mix: Option<[i64; 3]>) -> [i64; 3] {
+    if let Some(m) = mix {
+        let w: [i64; 3] = std::array::from_fn(|i| if on[i] { m[i].max(0) } else { 0 });
+        let sum: i64 = w.iter().sum();
+        if sum > 0 {
+            // Mẫu và chữ Hán làm tròn lên (khi ngày có từ 3 thẻ): làm tròn xuống thì loại ít mục bị kẹt ở
+            // 0–1 mục mỗi ngày và thành loại học xong sau cùng, kéo lùi ngày dự kiến dù thêm phút.
+            let share = |i: usize| {
+                if cards >= 3 {
+                    (cards * w[i] + sum - 1) / sum
+                } else {
+                    cards * w[i] / sum
+                }
+            };
+            let grammar = share(1);
+            let kanji = share(2).min(NEW_KANJI_PER_DAY);
+            // Từ nhận phần thẻ còn lại (kể cả phần chữ Hán bị chặn trần), hai thẻ một từ.
+            let words = if w[0] > 0 {
+                ((cards - grammar - kanji).max(0) / 2).max(i64::from(cards > 0))
+            } else {
+                0
+            };
+            return [words, grammar, kanji];
+        }
+    }
+    let [vocab, grammar_on, kanji_on] = on;
     let mut kanji = if kanji_on {
         (cards / 5).min(NEW_KANJI_PER_DAY)
     } else {
@@ -220,13 +341,26 @@ fn compute_quota(
         }
         0
     };
-    let note = if backlog {
+    [words, grammar, kanji]
+}
+
+fn compute_quota(
+    conn: &Connection,
+    g: &Goal,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<DailyQuota> {
+    let p = quota_params(conn, g)?;
+    let due = review_load(conn, now, today)?;
+    let b = budget_cards(g.minutes_per_day, p.reading_on, p.spc, due);
+    let [words, grammar, kanji] = split_cards(b.cards, p.on, p.mix);
+    let note = if b.backlog {
         Some(format!(
             "Thẻ ôn đang dồn (khoảng {} phút, quá gấp đôi {} phút mỗi ngày): hôm nay không thêm bài mới để kịp ôn.",
-            minutes_of(review_ms),
+            minutes_of(b.review_ms),
             g.minutes_per_day
         ))
-    } else if left <= 0 {
+    } else if b.left_ms <= 0 {
         Some("Thẻ ôn chiếm gần hết thời gian hôm nay: chỉ thêm ít bài mới.".to_string())
     } else {
         None
@@ -234,17 +368,18 @@ fn compute_quota(
     Ok(DailyQuota {
         has_goal: true,
         minutes: Some(g.minutes_per_day),
-        ms_per_card: spc,
+        ms_per_card: p.spc,
         due_reviews: due,
-        review_minutes: minutes_of(review_ms),
-        reading_minutes: minutes_of(reading_ms),
-        new_cards: cards,
+        review_minutes: minutes_of(b.review_ms),
+        reading_minutes: minutes_of(b.reading_ms),
+        new_cards: b.cards,
         words,
         grammar,
         kanji,
         extra: 0,
         extra_by_kind: [0; 3],
         note,
+        formula: QUOTA_FORMULA,
     })
 }
 
@@ -283,6 +418,7 @@ pub fn daily_quota(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> R
             match stored
                 .filter(|(gid, _)| *gid == g.id)
                 .and_then(|(_, q)| serde_json::from_str::<DailyQuota>(&q).ok())
+                .filter(|q| q.formula == QUOTA_FORMULA)
             {
                 Some(q) => q,
                 None => {
@@ -642,10 +778,13 @@ pub struct Eta {
     pub remaining_words: usize,
     pub remaining_grammar: usize,
     pub remaining_kanji: usize,
-    /// Ngày học hết mục mới trong phạm vi.
+    /// Ngày học hết mục mới trong phạm vi: cũng là ngày kết thúc của chặng cuối và của chương cuối
+    /// trên lộ trình (cùng một lịch, xem [`Schedule`]).
     pub intro_done: Option<NaiveDate>,
-    /// Ngày dự kiến đạt mục tiêu (học hết + khoảng [`SOLID_LAG_DAYS`] ngày để vững).
+    /// Ngày dự kiến đạt mục tiêu: `intro_done` cộng [`Eta::solid_lag_days`] ngày để các mục vững.
     pub date: Option<NaiveDate>,
+    /// Số ngày cộng thêm từ lúc học hết tới lúc vững ([`SOLID_LAG_DAYS`]).
+    pub solid_lag_days: i64,
     pub note: String,
     /// Có ngày thi: có kịp không.
     pub fits_exam: Option<bool>,
@@ -661,42 +800,132 @@ fn today_rooms(conn: &Connection, quota: &DailyQuota, today: NaiveDate) -> Resul
     Ok(out)
 }
 
-fn eta(
-    conn: &Connection,
-    g: &Goal,
-    ctx: &Context,
-    quota: &DailyQuota,
-    pace: &Pace,
-    today: NaiveDate,
-) -> Result<Eta> {
-    let rw = ctx.remaining(KIND_WORD);
-    let rg = ctx.remaining(KIND_GRAMMAR);
-    let rk = ctx.remaining(KIND_KANJI);
-    let remaining = (rw + rg + rk) as i64;
-    // Bộ xếp giao theo suất từng loại, nên mỗi loại học hết theo nhịp riêng: nhịp chung chia theo tỉ
-    // lệ suất kế hoạch của loại. Loại còn mục mà không có suất thì không bao giờ học hết.
-    let rooms = today_rooms(conn, quota, today)?;
-    let planned = quota.planned_by_kind();
-    let planned_sum: i64 = planned.iter().sum();
-    let kind_names = ["từ", "mẫu", "chữ Hán"];
-    let mut days_needed = 0i64;
-    let mut no_quota = Vec::new();
-    for (i, left) in [rw, rg, rk].into_iter().enumerate() {
-        let after = (left as i64 - rooms[i]).max(0);
-        if after == 0 {
-            continue;
-        }
-        let rate = if planned_sum > 0 {
-            pace.per_day * planned[i] as f64 / planned_sum as f64
-        } else {
-            0.0
+/// Mục chưa học trong phạm vi.
+#[derive(Debug, Clone)]
+struct PoolItem {
+    id: i64,
+    level: Option<i64>,
+    /// Chữ hiển thị (chữ viết của từ, mẫu, chữ Hán).
+    text: String,
+    gap: bool,
+    doc: bool,
+}
+
+/// Mục chưa học, theo từng loại [từ, mẫu, chữ Hán], đúng thứ tự bộ xếp sẽ giao. Mẫu đang chờ mẫu cần
+/// biết trước xếp sau mẫu đã mở (mở dần khi mẫu kia vững).
+struct Pool {
+    order: [Vec<PoolItem>; 3],
+}
+
+impl Pool {
+    fn load(ctx: &Context) -> Self {
+        let item = |s: Scored| PoolItem {
+            id: s.item.id,
+            level: s.item.level,
+            gap: ctx.is_gap(s.item.id),
+            doc: ctx.is_document(s.item.id),
+            text: s.text(),
         };
-        if rate <= 0.0 {
-            no_quota.push(format!("{left} {}", kind_names[i]));
-        } else {
-            days_needed = days_needed.max((after as f64 / rate).ceil() as i64);
+        let (words, _) = ctx.candidates(KIND_WORD);
+        let (grammar, blocked) = ctx.candidates(KIND_GRAMMAR);
+        let (kanji, _) = ctx.candidates(KIND_KANJI);
+        let mut grammar: Vec<PoolItem> = grammar.into_iter().map(item).collect();
+        grammar.extend(blocked.into_iter().map(|b| PoolItem {
+            id: b.item_id,
+            level: b.level,
+            gap: ctx.is_gap(b.item_id),
+            doc: ctx.is_document(b.item_id),
+            text: b.pattern,
+        }));
+        Self {
+            order: [
+                words.into_iter().map(item).collect(),
+                grammar,
+                kanji.into_iter().map(item).collect(),
+            ],
         }
     }
+
+    fn counts(&self) -> [usize; 3] {
+        [
+            self.order[0].len(),
+            self.order[1].len(),
+            self.order[2].len(),
+        ]
+    }
+}
+
+/// Nhịp từng loại (mục mỗi ngày): nhịp chung chia theo tỉ lệ suất kế hoạch của loại. Bộ xếp giao theo
+/// suất từng loại và loại học hết rồi cũng không dồn suất sang loại khác, nên mỗi loại có nhịp riêng.
+fn kind_rates(planned: [i64; 3], per_day: f64) -> [f64; 3] {
+    let sum: i64 = planned.iter().sum();
+    std::array::from_fn(|i| {
+        if sum > 0 {
+            per_day * planned[i] as f64 / sum as f64
+        } else {
+            0.0
+        }
+    })
+}
+
+/// Ngày (từ hôm nay, 0 là hôm nay) học mục thứ `index` (từ 0) của một loại: `room` mục đầu học hôm
+/// nay (chỗ còn lại của suất hôm nay), các mục sau theo nhịp `rate` của loại; `None` khi loại không
+/// có nhịp.
+fn day_of(index: usize, room: i64, rate: f64) -> Option<i64> {
+    let after = index as i64 + 1 - room;
+    if after <= 0 {
+        Some(0)
+    } else if rate <= 0.0 {
+        None
+    } else {
+        Some((after as f64 / rate).ceil() as i64)
+    }
+}
+
+/// Lịch học dự kiến: ngày học của từng mục chưa học. Một lịch duy nhất cho ngày dự kiến, chặng và
+/// chương trên lộ trình: ngày học hết là ngày của mục cuối cùng, và cũng là ngày kết thúc của chặng
+/// cuối.
+struct Schedule {
+    /// Theo từng loại, cùng thứ tự với [`Pool::order`]; `None` khi loại không có suất mỗi ngày.
+    days: [Vec<Option<i64>>; 3],
+}
+
+impl Schedule {
+    fn new(counts: [usize; 3], rooms: [i64; 3], planned: [i64; 3], per_day: f64) -> Self {
+        let rates = kind_rates(planned, per_day);
+        Self {
+            days: std::array::from_fn(|k| {
+                (0..counts[k])
+                    .map(|j| day_of(j, rooms[k], rates[k]))
+                    .collect()
+            }),
+        }
+    }
+
+    /// Ngày của mục cuối cùng (muộn nhất); `None` khi không có mục nào.
+    fn last(&self) -> Option<i64> {
+        self.days.iter().flatten().flatten().copied().max()
+    }
+
+    /// Số mục mỗi loại không có ngày (loại không có suất mỗi ngày).
+    fn unscheduled(&self) -> [usize; 3] {
+        std::array::from_fn(|k| self.days[k].iter().filter(|d| d.is_none()).count())
+    }
+}
+
+fn eta(g: &Goal, pool: &Pool, sched: &Schedule, pace: &Pace, today: NaiveDate) -> Eta {
+    let counts = pool.counts();
+    let [rw, rg, rk] = counts;
+    let remaining = rw + rg + rk;
+    let kind_names = ["từ", "mẫu", "chữ Hán"];
+    let no_quota: Vec<String> = sched
+        .unscheduled()
+        .iter()
+        .zip(counts)
+        .zip(kind_names)
+        .filter(|((miss, _), _)| **miss > 0)
+        .map(|((_, left), name)| format!("{left} {name}"))
+        .collect();
     let (intro_done, date, note) = if remaining == 0 {
         (
             Some(today),
@@ -720,7 +949,7 @@ fn eta(
             ),
         )
     } else {
-        let done = today + Duration::days(days_needed);
+        let done = today + Duration::days(sched.last().unwrap_or(0));
         let basis = if pace.basis == "observed" {
             format!(
                 "nhịp thật 7 ngày gần nhất ({:.1} mục mới mỗi ngày)",
@@ -746,15 +975,38 @@ fn eta(
         (Some(_), None) => Some(false),
         _ => None,
     };
-    Ok(Eta {
+    Eta {
         remaining_words: rw,
         remaining_grammar: rg,
         remaining_kanji: rk,
         intro_done,
         date,
+        solid_lag_days: SOLID_LAG_DAYS,
         note,
         fits_exam,
-    })
+    }
+}
+
+/// Mọi thứ phụ thuộc lịch học, tính một lần từ một bộ xếp: mục chưa học, chỗ hôm nay, lịch.
+struct Plan {
+    pool: Pool,
+    rooms: [i64; 3],
+    sched: Schedule,
+}
+
+impl Plan {
+    fn load(
+        conn: &Connection,
+        ctx: &Context,
+        quota: &DailyQuota,
+        pace: &Pace,
+        today: NaiveDate,
+    ) -> Result<Self> {
+        let pool = Pool::load(ctx);
+        let rooms = today_rooms(conn, quota, today)?;
+        let sched = Schedule::new(pool.counts(), rooms, quota.planned_by_kind(), pace.per_day);
+        Ok(Self { pool, rooms, sched })
+    }
 }
 
 /// Ngày dự kiến đạt mục tiêu hiện hành (cho lần rà hằng tuần); `None` khi chưa có mục tiêu hoặc chưa
@@ -770,7 +1022,99 @@ pub fn roadmap_eta(
     let quota = daily_quota(conn, now, today)?;
     let ctx = Context::load(conn, &g)?;
     let pace = pace(conn, &g, &quota, today)?;
-    Ok(eta(conn, &g, &ctx, &quota, &pace, today)?.date)
+    let plan = Plan::load(conn, &ctx, &quota, &pace, today)?;
+    Ok(eta(&g, &plan.pool, &plan.sched, &pace, today).date)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bảng «nếu học N phút mỗi ngày»
+
+/// Mốc phút mỗi ngày của bảng.
+pub const SIM_MINUTES: [i64; 5] = [15, 30, 45, 60, 90];
+
+/// Một dòng của bảng «nếu học N phút mỗi ngày».
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SimOption {
+    pub minutes: i64,
+    /// Số mục mới mỗi ngày theo kế hoạch: từ, mẫu, chữ Hán.
+    pub words: i64,
+    pub grammar: i64,
+    pub kanji: i64,
+    pub per_day: f64,
+    /// Ngày học hết và ngày dự kiến đạt mục tiêu (cộng [`SOLID_LAG_DAYS`]); `None` khi chưa ước được.
+    pub intro_done: Option<NaiveDate>,
+    pub date: Option<NaiveDate>,
+    /// Có ngày thi: số ngày dự kiến đạt mục tiêu sớm hơn ngày thi (âm: muộn hơn).
+    pub slack_days: Option<i64>,
+    /// Là số phút mục tiêu hiện hành.
+    pub current: bool,
+}
+
+/// Bảng ước ngày đạt mục tiêu theo số phút mỗi ngày, máy chủ tính bằng đúng công thức của suất mỗi
+/// ngày ([`budget_cards`], [`split_cards`]) và lịch ([`Schedule`]) để giao diện chỉ hiển thị, không tự
+/// tính lại. Không đổi mục tiêu.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Simulator {
+    pub options: Vec<SimOption>,
+    pub exam_date: Option<NaiveDate>,
+}
+
+fn simulator(
+    g: &Goal,
+    params: &QuotaParams,
+    quota: &DailyQuota,
+    pace: &Pace,
+    plan: &Plan,
+    today: NaiveDate,
+) -> Simulator {
+    let counts = plan.pool.counts();
+    // Nhịp thật khác kế hoạch thì mọi dòng nhân cùng tỉ lệ (người học đang đạt bao nhiêu phần kế hoạch).
+    let adherence = pace.per_day / quota.planned_items().max(1) as f64;
+    let mut minutes: Vec<i64> = SIM_MINUTES.to_vec();
+    if !minutes.contains(&g.minutes_per_day) {
+        minutes.push(g.minutes_per_day);
+        minutes.sort_unstable();
+    }
+    let options = minutes
+        .into_iter()
+        .map(|m| {
+            let current = m == g.minutes_per_day;
+            // Dòng của mục tiêu hiện hành dùng đúng suất đã lưu và nhịp của ngày, nên trùng ngày dự kiến.
+            let (planned, per_day) = if current {
+                (quota.planned_by_kind(), pace.per_day)
+            } else {
+                let b = budget_cards(m, params.reading_on, params.spc, quota.due_reviews);
+                let planned = split_cards(b.cards, params.on, params.mix);
+                let items: i64 = planned.iter().sum();
+                (planned, items.max(1) as f64 * adherence)
+            };
+            let sched = Schedule::new(counts, plan.rooms, planned, per_day);
+            let remaining: usize = counts.iter().sum();
+            let intro_done = if remaining == 0 {
+                Some(today)
+            } else if per_day <= 0.0 || sched.unscheduled().iter().any(|n| *n > 0) {
+                None
+            } else {
+                Some(today + Duration::days(sched.last().unwrap_or(0)))
+            };
+            let date = intro_done.map(|d| d + Duration::days(SOLID_LAG_DAYS));
+            SimOption {
+                minutes: m,
+                words: planned[0],
+                grammar: planned[1],
+                kanji: planned[2],
+                per_day: (per_day * 10.0).round() / 10.0,
+                intro_done,
+                date,
+                slack_days: g.exam_date.zip(date).map(|(exam, d)| (exam - d).num_days()),
+                current,
+            }
+        })
+        .collect();
+    Simulator {
+        options,
+        exam_date: g.exam_date,
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -814,23 +1158,12 @@ fn merge_order(lists: &[(Vec<i64>, i64)]) -> Vec<i64> {
     out
 }
 
-/// Thứ tự học dự kiến của mọi mục mới trong phạm vi: từ, mẫu (mẫu đang chờ mẫu cần biết trước xếp
-/// sau, mở khi mẫu kia vững) và chữ Hán, ghép theo số mục mới mỗi ngày của từng loại.
-fn learning_order(ctx: &Context, quota: &DailyQuota) -> Vec<i64> {
-    let ids = |v: Vec<Scored>| -> Vec<i64> { v.into_iter().map(|s| s.item.id).collect() };
-    let (words, _) = ctx.candidates(KIND_WORD);
-    let (grammar, blocked) = ctx.candidates(KIND_GRAMMAR);
-    let (kanji, _) = ctx.candidates(KIND_KANJI);
-    let mut grammar_ids = ids(grammar);
-    grammar_ids.extend(blocked.iter().map(|b| b.item_id));
-    merge_order(&[
-        (ids(words), quota.words),
-        (grammar_ids, quota.grammar),
-        (ids(kanji), quota.kanji),
-    ])
-}
+/// Cấp chiếm từ 20% số mục của chặng trở lên được nêu trong tên chặng.
+const STAGE_LEVEL_SHARE_PCT: usize = 20;
 
-fn stage_name(ctx: &Context, items: &[i64], floor: i64) -> String {
+/// Tên chặng đúng với nội dung: một cấp chiếm gần hết thì gọi theo cấp đó; chặng trộn nhiều cấp
+/// (các loại mục tiến theo nhịp riêng nên hay xảy ra) thì nêu các cấp đang có, không gọi theo cấp đa số.
+fn stage_name(ctx: &Context, pool: &HashMap<i64, &PoolItem>, items: &[i64], floor: i64) -> String {
     if items.is_empty() {
         return "Ôn và củng cố".to_string();
     }
@@ -839,59 +1172,106 @@ fn stage_name(ctx: &Context, items: &[i64], floor: i64) -> String {
     let docs = items.iter().filter(|i| ctx.is_document(**i)).count();
     let mut levels: BTreeMap<i64, usize> = BTreeMap::new();
     for i in items {
-        if let Some(l) = ctx.level_of(*i) {
+        if let Some(l) = pool
+            .get(i)
+            .and_then(|p| p.level)
+            .or_else(|| ctx.level_of(*i))
+        {
             *levels.entry(l).or_default() += 1;
         }
     }
-    let level = levels
+    // Cấp dễ trước (N5 trước N4).
+    let shown: Vec<i64> = levels
         .iter()
-        .max_by_key(|(l, c)| (**c, **l))
-        .map(|(l, _)| *l);
+        .rev()
+        .filter(|(_, c)| **c * 100 >= STAGE_LEVEL_SHARE_PCT * n)
+        .map(|(l, _)| *l)
+        .collect();
+    let list = match shown.as_slice() {
+        [] => None,
+        [a] => Some(format!("N{a}")),
+        [init @ .., last] => Some(format!(
+            "{} và N{last}",
+            init.iter()
+                .map(|l| format!("N{l}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    };
     if gaps * 2 >= n {
-        format!("Lấp lỗ hổng N{}", level.unwrap_or(floor))
+        format!(
+            "Lấp lỗ hổng {}",
+            list.unwrap_or_else(|| format!("N{floor}"))
+        )
     } else if docs * 2 >= n {
         "Từ và mẫu trong tài liệu của sếp".to_string()
     } else {
-        match level {
-            Some(5) if floor < 5 => "Củng cố nền tảng N5".to_string(),
-            Some(l) if l == floor => format!("Trọng tâm N{l}"),
-            Some(l) => format!("Mở rộng N{l}"),
-            None => "Mục ngoài danh sách JLPT".to_string(),
+        match (shown.as_slice(), list) {
+            ([5], _) if floor < 5 => "Củng cố nền tảng N5".to_string(),
+            ([l], _) if *l == floor => format!("Trọng tâm N{l}"),
+            ([l], _) => format!("Mở rộng N{l}"),
+            (_, Some(list)) => format!("Học {list}"),
+            (_, None) => "Mục ngoài danh sách JLPT".to_string(),
         }
     }
 }
 
-/// Dựng chặng cho phần còn lại của lộ trình, từ hôm nay: thứ tự học dự kiến chia theo nhịp, mỗi chặng
-/// 14–28 ngày.
-fn build_stages(order: &[i64], ctx: &Context, pace: &Pace, today: NaiveDate) -> Vec<StagePlan> {
-    if order.is_empty() || pace.per_day <= 0.0 {
+/// Dựng chặng cho phần còn lại của lộ trình, từ hôm nay, theo đúng [`Schedule`] mà ngày dự kiến dùng:
+/// mỗi chặng 14–28 ngày, mục vào chặng theo ngày học của nó, nên chặng cuối kết thúc đúng ngày học hết.
+fn build_stages(plan: &Plan, ctx: &Context, today: NaiveDate) -> Vec<StagePlan> {
+    let Some(last) = plan.sched.last() else {
         return Vec::new();
-    }
-    let per_day = pace.per_day.max(0.1);
-    let total_days = ((order.len() as f64) / per_day).ceil().max(1.0) as i64;
+    };
+    let total_days = last + 1;
     let n = ((total_days + STAGE_MAX_DAYS - 1) / STAGE_MAX_DAYS).max(1);
     let len = ((total_days + n - 1) / n).max(STAGE_MIN_DAYS);
-    let mut stages = Vec::new();
+    let end_cap = today + Duration::days(last);
+    let info: HashMap<i64, &PoolItem> = plan
+        .pool
+        .order
+        .iter()
+        .flatten()
+        .map(|p| (p.id, p))
+        .collect();
+    // Mục có ngày, theo (ngày, loại, thứ tự trong loại).
+    let mut dated: Vec<(i64, usize, usize, i64)> = Vec::new();
+    for (k, list) in plan.pool.order.iter().enumerate() {
+        for (j, item) in list.iter().enumerate() {
+            if let Some(d) = plan.sched.days[k][j] {
+                dated.push((d, k, j, item.id));
+            }
+        }
+    }
+    dated.sort_unstable();
     let floor = ctx.goal.floor_level();
+    let mut stages = Vec::new();
     let mut idx = 0usize;
     let mut s = 0i64;
-    while idx < order.len() {
-        let end_day = (s + 1) * len;
+    while idx < dated.len() {
         let mut items = Vec::new();
-        while idx < order.len() && (((idx as f64) / per_day).floor() as i64) < end_day {
-            items.push(order[idx]);
+        while idx < dated.len() && dated[idx].0 < (s + 1) * len {
+            items.push(dated[idx].3);
             idx += 1;
         }
         let start = today + Duration::days(s * len);
         stages.push(StagePlan {
-            name: stage_name(ctx, &items, floor),
+            name: stage_name(ctx, &info, &items, floor),
             start,
-            end: start + Duration::days(len - 1),
+            end: (start + Duration::days(len - 1)).min(end_cap),
             items,
         });
         s += 1;
     }
     stages
+}
+
+/// Số mục của một chặng theo cấp JLPT.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StageLevel {
+    pub level: i64,
+    pub words: usize,
+    pub grammar: usize,
+    pub kanji: usize,
 }
 
 /// Một chặng như màn hình cần: tên, ngày, tiến độ (số mục của chặng đã học thật — có lượt trả lời —
@@ -908,6 +1288,8 @@ pub struct StageView {
     pub grammar_done: usize,
     pub kanji_total: usize,
     pub kanji_done: usize,
+    /// Số mục theo cấp JLPT (cấp dễ trước): chặng trộn nhiều cấp thì ở đây nói rõ từng cấp.
+    pub levels: Vec<StageLevel>,
     pub current: bool,
     pub done: bool,
 }
@@ -935,31 +1317,55 @@ fn resolved_items(conn: &Connection) -> Result<HashSet<i64>> {
     Ok(out)
 }
 
-fn stage_views(conn: &Connection, stages: &[StagePlan]) -> Result<(Vec<StageView>, Vec<Vec<i64>>)> {
+/// Chặng của bản lộ trình đã lưu kèm tiến độ hiện tại. Ngày của các chặng còn mục chưa học lấy lại
+/// từ lịch hiện hành (cùng lịch với ngày dự kiến), nên chặng cuối kết thúc đúng ngày học hết kể cả khi
+/// nhịp học đã đổi từ lúc lưu bản.
+fn stage_views(
+    conn: &Connection,
+    ctx: &Context,
+    stages: &[StagePlan],
+    plan: &Plan,
+    today: NaiveDate,
+) -> Result<Vec<StageView>> {
     let touched = resolved_items(conn)?;
     let kinds = content::item_kinds(conn)?;
+    let mut day_of_item: HashMap<i64, i64> = HashMap::new();
+    for (k, list) in plan.pool.order.iter().enumerate() {
+        for (j, item) in list.iter().enumerate() {
+            if let Some(d) = plan.sched.days[k][j] {
+                day_of_item.insert(item.id, d);
+            }
+        }
+    }
+    let intro_done = plan.sched.last();
     let mut views = Vec::new();
-    let mut rest = Vec::new();
     let mut current_set = false;
     for (i, s) in stages.iter().enumerate() {
         let (mut wt, mut wd, mut gt, mut gd, mut kt, mut kd) = (0, 0, 0, 0, 0, 0);
         let mut left = Vec::new();
+        let mut levels: BTreeMap<i64, [usize; 3]> = BTreeMap::new();
         for id in &s.items {
             let done = touched.contains(id);
-            match kinds.get(id).map(String::as_str) {
+            let slot = match kinds.get(id).map(String::as_str) {
                 Some(KIND_WORD) => {
                     wt += 1;
                     wd += usize::from(done);
+                    0
                 }
                 Some(KIND_GRAMMAR) => {
                     gt += 1;
                     gd += usize::from(done);
+                    1
                 }
                 Some(KIND_KANJI) => {
                     kt += 1;
                     kd += usize::from(done);
+                    2
                 }
                 _ => continue,
+            };
+            if let Some(l) = ctx.level_of(*id) {
+                levels.entry(l).or_default()[slot] += 1;
             }
             if !done {
                 left.push(*id);
@@ -968,49 +1374,60 @@ fn stage_views(conn: &Connection, stages: &[StagePlan]) -> Result<(Vec<StageView
         let done = left.is_empty();
         let current = !done && !current_set;
         current_set |= current;
+        let (mut start, mut end) = (s.start, s.end);
+        let ahead: Vec<i64> = left
+            .iter()
+            .filter_map(|id| day_of_item.get(id).copied())
+            .collect();
+        if let (Some(lo), Some(hi)) = (ahead.iter().min(), ahead.iter().max()) {
+            if wd + gd + kd == 0 {
+                start = today + Duration::days(*lo);
+            }
+            end = today + Duration::days(*hi);
+        }
+        if !done && i + 1 == stages.len() {
+            if let Some(d) = intro_done {
+                end = end.max(today + Duration::days(d));
+            }
+        }
         views.push(StageView {
             index: i,
             name: s.name.clone(),
-            start: s.start,
-            end: s.end,
+            start,
+            end: end.max(start),
             words_total: wt,
             words_done: wd,
             grammar_total: gt,
             grammar_done: gd,
             kanji_total: kt,
             kanji_done: kd,
+            levels: levels
+                .into_iter()
+                .rev()
+                .map(|(level, [words, grammar, kanji])| StageLevel {
+                    level,
+                    words,
+                    grammar,
+                    kanji,
+                })
+                .collect(),
             current,
             done,
         });
-        rest.push(left);
     }
-    Ok((views, rest))
+    Ok(views)
 }
 
-fn milestone(
-    conn: &Connection,
-    views: &[StageView],
-    rest: &[Vec<i64>],
-    pace: &Pace,
-    today: NaiveDate,
-) -> Result<Option<Milestone>> {
-    let Some(cur) = views.iter().position(|v| v.current) else {
-        return Ok(None);
-    };
-    let left = &rest[cur];
-    let per_day = pace.per_day.max(0.1);
-    let days = ((left.len() as f64) / per_day)
-        .ceil()
-        .clamp(MILESTONE_MIN_DAYS as f64, MILESTONE_MAX_DAYS as f64) as i64;
-    let take = ((per_day * days as f64).ceil() as usize).min(left.len());
-    let kinds = content::item_kinds(conn)?;
-    let count = |kind: &str| {
-        left[..take]
-            .iter()
-            .filter(|i| kinds.get(i).map(String::as_str) == Some(kind))
-            .count()
-    };
-    let (words, grammar, kanji) = (count(KIND_WORD), count(KIND_GRAMMAR), count(KIND_KANJI));
+/// Cột mốc gần nhất: nút học đang ở trên đường (3–7 ngày).
+fn milestone(path: &Path, today: NaiveDate) -> Option<Milestone> {
+    let ch = path.chapters.get(path.current_chapter?)?;
+    let node = ch
+        .nodes
+        .iter()
+        .find(|n| Some(&n.id) == path.current_node.as_ref())?;
+    let due = node.end.unwrap_or(today).max(today);
+    let days = ((due - today).num_days() + 1).clamp(MILESTONE_MIN_DAYS, MILESTONE_MAX_DAYS);
+    let (words, grammar, kanji) = (node.words, node.grammar, node.kanji);
     let mut parts = Vec::new();
     if words > 0 {
         parts.push(format!("{words} từ"));
@@ -1029,21 +1446,15 @@ fn milestone(
             format!("{} và {last}", parts.join(", "))
         }
     };
-    let name = &views[cur].name;
-    let title = if take == left.len() {
-        format!("Còn {what} để xong chặng «{name}»")
-    } else {
-        format!("Học thêm {what} của chặng «{name}»")
-    };
-    Ok(Some(Milestone {
-        title,
-        stage: name.clone(),
+    Some(Milestone {
+        title: format!("Học {what} của «{}»", node.label),
+        stage: ch.title.clone(),
         days,
         due: today + Duration::days(days),
         words,
         grammar,
         kanji,
-    }))
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1159,9 +1570,10 @@ pub fn save_version(
     let quota = daily_quota(conn, now, today)?;
     let ctx = Context::load(conn, &g)?;
     let pace = pace(conn, &g, &quota, today)?;
-    let eta = eta(conn, &g, &ctx, &quota, &pace, today)?;
-    let stages = build_stages(&learning_order(&ctx, &quota), &ctx, &pace, today);
-    let next = next_items(&ctx, &quota, today_rooms(conn, &quota, today)?, today);
+    let plan = Plan::load(conn, &ctx, &quota, &pace, today)?;
+    let eta = eta(&g, &plan.pool, &plan.sched, &pace, today);
+    let stages = build_stages(&plan, &ctx, today);
+    let next = next_items(&ctx, &quota, plan.rooms, today);
     let snap = Snapshot {
         goal_id: g.id,
         goal_label: g.label(),
@@ -1292,6 +1704,46 @@ pub struct NextItem {
     pub day: NaiveDate,
 }
 
+/// Độ phủ một cấp: từ, mẫu ngữ pháp (như [`LevelCoverage`]) và chữ Hán. Chữ Hán không có cấp JLPT
+/// riêng trong dữ liệu gốc: cấp của chữ là cấp dễ nhất của các từ chứa chữ (`content::kanji_scope`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CoverageView {
+    #[serde(flatten)]
+    pub base: LevelCoverage,
+    pub kanji: KindCoverage,
+    pub kanji_percent: i64,
+}
+
+/// Độ phủ từng cấp (mọi cấp có dữ liệu), kèm chữ Hán theo cấp.
+fn coverage_view(conn: &Connection) -> Result<Vec<CoverageView>> {
+    let states = goal::all_states(conn)?;
+    let solid = goal::solid_items(conn)?;
+    let mut kanji: HashMap<i64, KindCoverage> = HashMap::new();
+    for it in content::kanji_scope(conn, content::LANG_JA)? {
+        let Some(level) = it.level else { continue };
+        let cov = kanji.entry(level).or_default();
+        cov.total += 1;
+        match states.get(&it.id) {
+            Some(profile::ItemState::KnownBefore) => cov.known += 1,
+            Some(profile::ItemState::Mastered) => cov.solid += 1,
+            Some(profile::ItemState::Learning) if solid.contains(&it.id) => cov.solid += 1,
+            Some(profile::ItemState::Learning) => cov.learning += 1,
+            _ => {}
+        }
+    }
+    Ok(goal::coverage(conn)?
+        .into_iter()
+        .map(|base| {
+            let kanji = kanji.remove(&base.level).unwrap_or_default();
+            CoverageView {
+                kanji_percent: kanji.percent(),
+                kanji,
+                base,
+            }
+        })
+        .collect())
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Roadmap {
     pub goal: Goal,
@@ -1302,11 +1754,15 @@ pub struct Roadmap {
     pub quota: DailyQuota,
     pub pace: Pace,
     pub eta: Eta,
-    pub coverage: Vec<LevelCoverage>,
+    pub coverage: Vec<CoverageView>,
     pub kanji_solid: usize,
     pub gaps: Vec<Gap>,
     pub stages: Vec<StageView>,
     pub milestone: Option<Milestone>,
+    /// Đường đi: chương theo cấp, nút nhỏ trong chương (xem [`path`]).
+    pub path: Path,
+    /// Bảng «nếu học N phút mỗi ngày».
+    pub simulator: Simulator,
     pub next_items: Vec<NextItem>,
     pub blocked: Vec<Blocked>,
     pub versions: Vec<VersionView>,
@@ -1344,9 +1800,11 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
     };
     let quota = daily_quota(conn, now, today)?;
     let ctx = Context::load(conn, &g)?;
+    let params = quota_params(conn, &g)?;
     let pace = pace(conn, &g, &quota, today)?;
-    let eta = eta(conn, &g, &ctx, &quota, &pace, today)?;
-    let (views, rest) = stage_views(conn, &snap.stages)?;
+    let plan = Plan::load(conn, &ctx, &quota, &pace, today)?;
+    let eta = eta(&g, &plan.pool, &plan.sched, &pace, today);
+    let views = stage_views(conn, &ctx, &snap.stages, &plan, today)?;
     for v in views
         .iter()
         .filter(|v| v.done && v.words_total + v.grammar_total + v.kanji_total > 0)
@@ -1363,9 +1821,11 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
             today,
         )?;
     }
-    let ms = milestone(conn, &views, &rest, &pace, today)?;
+    let path = path::build(conn, &ctx, &plan, pace.per_day, today)?;
+    let ms = milestone(&path, today);
+    let simulator = simulator(&g, &params, &quota, &pace, &plan, today);
     // Ngày dự kiến học từng bài: mục còn chỗ hôm nay của đúng loại đó, rồi theo suất mỗi ngày của loại.
-    let next = next_items(&ctx, &quota, today_rooms(conn, &quota, today)?, today)
+    let next: Vec<NextItem> = next_items(&ctx, &quota, plan.rooms, today)
         .into_iter()
         .map(|(s, day)| NextItem {
             item_id: s.item.id,
@@ -1377,6 +1837,9 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
             day,
         })
         .collect();
+    // Mục kế tiếp của lộ trình: soạn nghĩa tiếng Việt ở nền trước khi tới lượt (chỉ xếp việc).
+    let upcoming: Vec<i64> = next.iter().map(|n| n.item_id).collect();
+    prefetch::best_effort(prefetch::enqueue_lookahead(conn, &upcoming, now));
     let (_, blocked) = ctx.candidates(KIND_GRAMMAR);
     let grammar_available = content::count_items(conn, KIND_GRAMMAR)? > 0;
     let mut notes = skill_notes(&g);
@@ -1415,15 +1878,165 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
         quota,
         pace,
         eta,
-        coverage: goal::coverage(conn)?,
+        coverage: coverage_view(conn)?,
         kanji_solid,
         gaps: goal::gaps(conn)?,
         stages: views,
         milestone: ms,
+        path,
+        simulator,
         next_items: next,
         blocked,
         versions: versions(conn)?,
         grammar_available,
         goal: g,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SPC: i64 = 12_000;
+
+    fn items(cards: i64) -> i64 {
+        split_cards(cards, [true; 3], None).iter().sum()
+    }
+
+    /// Người mới (chưa có thẻ ôn nào): ngân sách «hôm nay» cho 33 thẻ, nhưng lượt ôn những ngày sau
+    /// sẽ dồn lên nên ngân sách bền vững chặn ở 15 thẻ, tức 10 mục mới mỗi ngày với 30 phút.
+    #[test]
+    fn a_new_learner_at_30_minutes_gets_a_sustainable_number_of_new_items() {
+        let b = budget_cards(30, true, SPC, 0);
+        // Công thức cũ (chỉ nhìn thẻ ôn hôm nay): (30 phút − 3 phút đọc) / (12 giây × 4 lượt).
+        assert_eq!(b.left_ms / (SPC * ANSWERS_PER_NEW_CARD), 33);
+        assert_eq!(b.cards, 15);
+        assert_eq!(split_cards(b.cards, [true; 3], None), [4, 3, 3]);
+        let n = items(b.cards);
+        assert!((8..=12).contains(&n), "{n} mục mới mỗi ngày");
+        assert!(!b.backlog);
+    }
+
+    /// Học đều số thẻ đó mỗi ngày thì mỗi ngày có chừng `cards × 9` lượt trả lời: vẫn nằm trong ngân sách.
+    #[test]
+    fn steady_state_load_fits_the_daily_budget() {
+        for minutes in [15, 20, 30, 45, 60, 90] {
+            let b = budget_cards(minutes, true, SPC, 0);
+            let steady_ms = b.cards * STEADY_ANSWERS_PER_CARD * SPC;
+            let room = minutes * 60_000 - b.reading_ms;
+            assert!(
+                steady_ms <= room || b.cards == MIN_NEW_CARDS,
+                "{minutes} phút: {steady_ms} > {room}"
+            );
+        }
+    }
+
+    #[test]
+    fn more_minutes_never_means_fewer_new_cards() {
+        let mut prev = 0;
+        for minutes in [5, 10, 15, 30, 45, 60, 90, 120] {
+            let c = budget_cards(minutes, true, SPC, 0).cards;
+            assert!(c >= prev, "{minutes} phút: {c} < {prev}");
+            prev = c;
+        }
+    }
+
+    /// Thẻ ôn hôm nay nhiều thì ngân sách «hôm nay» nhỏ hơn mức bền vững và quyết định; dồn quá gấp
+    /// đôi thời gian có thì không thêm bài mới (giữ như trước).
+    #[test]
+    fn todays_reviews_and_backlog_still_limit_new_cards() {
+        // 100 thẻ ôn × 12 giây = 20 phút: còn 30 − 20 − 3 = 7 phút, 7 × 60 / (12 × 4) = 8 thẻ.
+        let b = budget_cards(30, true, SPC, 100);
+        assert_eq!(b.cards, 8);
+        assert!(!b.backlog);
+        let b = budget_cards(30, true, SPC, 400);
+        assert!(b.backlog);
+        assert_eq!(b.cards, 0);
+        // Chỉ còn vài phút: tối thiểu vẫn có vài thẻ.
+        assert_eq!(budget_cards(30, true, SPC, 135).cards, MIN_NEW_CARDS);
+    }
+
+    #[test]
+    fn reading_time_is_reserved_only_from_15_minutes_and_when_not_skipped() {
+        assert_eq!(budget_cards(10, true, SPC, 0).reading_ms, 0);
+        assert_eq!(
+            budget_cards(15, true, SPC, 0).reading_ms,
+            READING_RESERVE_MS
+        );
+        assert_eq!(budget_cards(30, false, SPC, 0).reading_ms, 0);
+    }
+
+    #[test]
+    fn card_split_follows_kinds_that_are_on() {
+        // Mặc định: chữ Hán và mẫu mỗi loại một phần năm số thẻ, còn lại cho từ (hai thẻ một từ).
+        assert_eq!(split_cards(30, [true; 3], None), [9, 6, 5]);
+        // Chữ Hán không quá NEW_KANJI_PER_DAY mỗi ngày.
+        assert_eq!(split_cards(60, [true; 3], None)[2], NEW_KANJI_PER_DAY);
+        // Tạm bỏ từ vựng: phần của từ chia cho mẫu và chữ Hán.
+        let [w, g, k] = split_cards(15, [false, true, true], None);
+        assert_eq!(w, 0);
+        assert_eq!(g + k, 15);
+        // Không có loại nào ngoài từ.
+        assert_eq!(split_cards(15, [true, false, false], None), [7, 0, 0]);
+        // Có tối thiểu một từ khi có thẻ.
+        assert_eq!(split_cards(2, [true; 3], None)[0], 1);
+    }
+
+    /// Điểm cắm cho chiến lược của Coach: tỉ lệ từ : mẫu : chữ Hán đặt thì chia theo tỉ lệ đó, bỏ qua loại
+    /// đang tắt.
+    #[test]
+    fn a_mix_override_splits_cards_by_the_given_shares() {
+        let [w, g, k] = split_cards(20, [true; 3], Some([2, 1, 1]));
+        assert_eq!([w, g, k], [5, 5, 5]);
+        let [w, g, k] = split_cards(20, [true, true, false], Some([1, 1, 5]));
+        assert_eq!([w, g, k], [5, 10, 0]);
+        // Tỉ lệ toàn 0: chia mặc định.
+        assert_eq!(split_cards(30, [true; 3], Some([0, 0, 0])), [9, 6, 5]);
+    }
+
+    #[test]
+    fn a_kinds_days_follow_its_room_today_then_its_own_rate() {
+        // 3 mục chỗ hôm nay, sau đó 2 mục mỗi ngày.
+        let days: Vec<_> = (0..8).map(|j| day_of(j, 3, 2.0)).collect();
+        assert_eq!(
+            days,
+            [0, 0, 0, 1, 1, 2, 2, 3].map(Some).to_vec(),
+            "mục thứ 4 và 5 ngày mai"
+        );
+        // Không có nhịp: chỉ các mục có chỗ hôm nay có ngày.
+        assert_eq!(day_of(2, 3, 0.0), Some(0));
+        assert_eq!(day_of(3, 3, 0.0), None);
+    }
+
+    /// Ngày học hết là ngày của mục cuối: bằng công thức «còn lại chia nhịp» của loại chậm nhất.
+    #[test]
+    fn schedule_ends_on_the_slowest_kinds_last_item() {
+        let planned = [4, 3, 3];
+        let counts = [100usize, 20, 30];
+        let rooms = [1, 0, 2];
+        let s = Schedule::new(counts, rooms, planned, 10.0);
+        let rates = kind_rates(planned, 10.0);
+        let slowest = (0..3)
+            .map(|k| ((counts[k] as i64 - rooms[k]).max(0) as f64 / rates[k]).ceil() as i64)
+            .max()
+            .unwrap();
+        assert_eq!(s.last(), Some(slowest));
+        assert_eq!(s.unscheduled(), [0, 0, 0]);
+        // Nhịp thật chậm hơn kế hoạch thì lịch dài ra.
+        let slow = Schedule::new(counts, rooms, planned, 5.0);
+        assert!(slow.last() > s.last());
+    }
+
+    #[test]
+    fn a_kind_without_a_rate_leaves_its_items_unscheduled() {
+        let s = Schedule::new([5, 4, 0], [1, 0, 0], [3, 0, 0], 3.0);
+        assert_eq!(s.unscheduled(), [0, 4, 0]);
+        assert_eq!(s.last(), Some(2));
+    }
+
+    #[test]
+    fn nothing_to_learn_has_no_last_day() {
+        let s = Schedule::new([0, 0, 0], [0, 0, 0], [4, 3, 3], 10.0);
+        assert_eq!(s.last(), None);
+    }
 }

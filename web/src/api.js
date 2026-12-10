@@ -54,6 +54,13 @@ export const api = {
   summary: () => request('GET', '/summary'),
   queue: () => request('GET', '/review/queue'),
   answer: (cardId, body) => request('POST', `/cards/${cardId}/answer`, body),
+  // Thang gợi ý: bước 1 hoặc 2 (chỉ đọc dữ liệu đã lưu, không gọi AI).
+  hint: (cardId, { step, exercise_id, contrast_with }) => {
+    const q = new URLSearchParams({ step: String(step) });
+    if (exercise_id != null) q.set('exercise_id', String(exercise_id));
+    if (contrast_with != null) q.set('contrast_with', String(contrast_with));
+    return request('GET', `/cards/${cardId}/hint?${q}`);
+  },
   known: (itemId) => request('POST', `/items/${itemId}/known`),
   drop: (itemId) => request('POST', `/items/${itemId}/drop`),
   kanji: (ch) => request('GET', `/kanji/${enc(ch)}`),
@@ -79,8 +86,22 @@ export const api = {
   saveAiSettings: (body) => request('PUT', '/ai/settings', body),
   aiHealth: () => request('GET', '/ai/health'),
 
+  // Lingora Coach «người đồng hành»: mọi lệnh GET chỉ đọc kết quả đã lưu (không gọi AI); POST accept/reject
+  // và seen chỉ ghi quyết định của sếp, cũng không gọi AI.
+  coachBrief: () => request('GET', '/coach/brief'),
+  coachInsights: (limit = 20) => request('GET', `/coach/insights?limit=${limit}`),
+  coachInsightsSeen: () => request('POST', '/coach/insights/seen'),
+  coachWeekly: () => request('GET', '/coach/weekly'),
+  coachProposals: () => request('GET', '/coach/proposals'),
+  coachAccept: (id) => request('POST', `/coach/proposals/${id}/accept`),
+  coachReject: (id) => request('POST', `/coach/proposals/${id}/reject`),
+  coachMemory: () => request('GET', '/coach/memory'),
+
   // Ngữ pháp: danh sách theo cấp, trang mẫu, liên kết sửa tay, thử bài, «tính là đúng», câu sai.
   grammar: (level) => request('GET', `/grammar${level ? `?level=${level}` : ''}`),
+  // Dịch nhanh nghĩa ngắn và ghi chú của danh sách (chỉ xếp việc nền, không gọi AI); GET là tiến độ.
+  translateGrammar: (level) => request('POST', '/grammar/translate', { level: level ?? null }),
+  grammarTranslation: () => request('GET', '/grammar/translate'),
   grammarPage: (id) => request('GET', `/grammar/${id}`),
   scheduleGrammar: (id) => request('POST', `/grammar/${id}/schedule`),
   regenerateGrammar: (id) => request('POST', `/grammar/${id}/regenerate`),
@@ -128,4 +149,5 @@ export const api = {
   rejectReview: (id) => request('POST', `/plan/reviews/${id}/reject`),
   progress: () => request('GET', '/progress'),
   evidence: () => request('GET', '/progress/evidence'),
+  progressDay: (day) => request('GET', `/progress/day/${enc(day)}`),
 };

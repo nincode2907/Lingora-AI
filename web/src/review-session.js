@@ -30,12 +30,34 @@ export function exerciseType(card) {
   return card?.exercise?.type ?? EXERCISE_FLIP;
 }
 
-/** Trường gửi kèm với bài ngữ pháp: id bài đã lưu và (nếu có) id câu kiểm tra lại. */
+/**
+ * Trường gửi kèm với bài ngữ pháp: id bài đã lưu, id câu kiểm tra lại và (nếu là bước đối chiếu cặp
+ * dễ nhầm) id mẫu kia.
+ */
 export function grammarExtras(card) {
   const ex = card?.exercise;
   const out = {};
   if (ex?.exercise_id != null) out.exercise_id = ex.exercise_id;
   if (ex?.recheck_id != null) out.recheck_id = ex.recheck_id;
+  if (card?.contrast_with?.item_id != null) out.contrast_with = card.contrast_with.item_id;
+  return out;
+}
+
+/** Số gợi ý tối đa của một câu (như `memory::MAX_HINT_STEPS` của máy chủ). */
+export const MAX_HINT_STEPS = 2;
+
+/** Số gợi ý máy chủ có cho thẻ này (thẻ lật không có thang gợi ý). */
+export function hintStepsOf(card) {
+  if (!card || exerciseType(card) === EXERCISE_FLIP) return 0;
+  return Math.min(MAX_HINT_STEPS, Math.max(0, Number(card.exercise?.hint_steps) || 0));
+}
+
+/** Tham số hỏi gợi ý của một thẻ (bài đã lưu hoặc mẫu kia của bước đối chiếu). */
+export function hintParams(card, step) {
+  const out = { step };
+  const ex = card?.exercise;
+  if (ex?.exercise_id != null) out.exercise_id = ex.exercise_id;
+  if (card?.contrast_with?.item_id != null) out.contrast_with = card.contrast_with.item_id;
   return out;
 }
 
@@ -68,6 +90,8 @@ export class ReviewSession {
     this.flipped = false;
     // Kết quả câu do máy chủ chấm: { correct, expected, given }.
     this.feedback = null;
+    // Thang gợi ý của thẻ đang hiện: các gợi ý đã mở (theo thứ tự), đang hỏi máy chủ, lỗi.
+    this.hints = { shown: [], loading: false, error: '' };
     this.reviewed = 0;
     // Thời gian học của lượt này (mili giây, mỗi câu tối đa 60 giây), cho tổng kết cuối lượt.
     this.countedMs = 0;
@@ -93,6 +117,7 @@ export class ReviewSession {
   startCard() {
     this.flipped = false;
     this.feedback = null;
+    this.hints = { shown: [], loading: false, error: '' };
     this.shownAt = this.now().toISOString();
     this.shownPerf = this.perf();
   }
@@ -138,6 +163,40 @@ export class ReviewSession {
       return next;
     });
     this.changed();
+  }
+
+  /** Còn gợi ý chưa mở cho thẻ đang hiện. */
+  get hintsRemaining() {
+    return Math.max(0, hintStepsOf(this.current) - this.hints.shown.length);
+  }
+
+  /**
+   * Xin gợi ý kế tiếp (bước 1, rồi bước 2): máy chủ trả từ dữ liệu đã lưu hoặc do code tính, không
+   * gọi AI. Mở gợi ý nào thì lượt trả lời sau đó mang `hints_used` và chỉ được «Khó» (máy chủ chấm).
+   */
+  async requestHint() {
+    const card = this.current;
+    if (!card || this.feedback || this.busy || this.hints.loading || this.hintsRemaining === 0) return;
+    this.hints = { ...this.hints, loading: true, error: '' };
+    this.changed();
+    try {
+      const h = await this.api.hint(card.card_id, hintParams(card, this.hints.shown.length + 1));
+      // Thẻ đã đổi trong lúc chờ: bỏ kết quả này.
+      if (this.current !== card) return;
+      this.hints = { shown: [...this.hints.shown, h], loading: false, error: '' };
+    } catch (e) {
+      if (this.current !== card) return;
+      this.hints = { ...this.hints, loading: false, error: e.message };
+    } finally {
+      this.changed();
+    }
+  }
+
+  /** «Xem đáp án»: tính là «Quên». Chỉ với câu có thang gợi ý (không phải thẻ lật). */
+  async revealAnswer() {
+    const card = this.current;
+    if (!card || this.feedback || exerciseType(card) === EXERCISE_FLIP) return;
+    await this.submit(card, { gave_up: true }, exerciseType(card));
   }
 
   flip() {
@@ -237,8 +296,10 @@ export class ReviewSession {
     this.changed();
     const responseMs = Math.max(0, Math.round(this.perf() - this.shownPerf));
     try {
+      const hinted = exercise === EXERCISE_FLIP ? {} : { hints_used: this.hints.shown.length };
       const out = await this.api.answer(card.card_id, {
         ...payload,
+        ...hinted,
         response_ms: responseMs,
         shown_at: this.shownAt,
         exercise_type: exercise,
@@ -254,6 +315,13 @@ export class ReviewSession {
           correct: Boolean(out?.correct),
           expected: out?.expected ?? '',
           given: payload.choice ?? payload.typed ?? '',
+          // Dùng gợi ý thì đúng chỉ được «Khó»; xem đáp án là «Quên» (máy chủ chấm).
+          hintsUsed: hinted.hints_used ?? 0,
+          gaveUp: Boolean(payload.gave_up),
+          rating: out?.rating ?? null,
+          // Gợi ý tiếng Việt đã lưu (không đi kèm bài lúc hỏi) và ghi chú đối chiếu đã lưu.
+          hintVi: out?.hint_vi ?? '',
+          contrastNote: out?.contrast_note ?? '',
           // Chấm sai thì máy chủ đã ghi «câu sai» (AI phân tích ở nền); `logId` để «tính là đúng».
           logId: out?.log_id ?? null,
           mistakeId: out?.mistake_id ?? null,

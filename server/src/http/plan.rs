@@ -75,7 +75,9 @@ async fn set_goal(
 ) -> Result<Json<Value>, ApiError> {
     let now = Utc::now();
     let day = today();
-    with_db(&s, move |c| {
+    let coach_queued = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let coach_flag = coach_queued.clone();
+    let out = with_db(&s, move |c| {
         // Khảo sát lần đầu (kể cả làm lại khi khảo sát còn dở): lý do không bắt buộc.
         let first = goal::current_goal(c)?.is_none() || !roadmap::finalized(c)?;
         let reason = match body.reason.as_deref().map(str::trim) {
@@ -91,10 +93,18 @@ async fn set_goal(
         let version = roadmap::change_goal(&tx, &body.goal, &reason, now, day)?
             .map_err(ApiError::BadRequest)?;
         tx.commit()?;
+        // Lingora Coach: đổi mục tiêu thì xếp việc cập nhật trí nhớ và chiến lược (chỉ xếp việc).
+        match crate::coach::trigger::on_goal_changed(c, now, day) {
+            Ok(q) => coach_flag.store(q, std::sync::atomic::Ordering::Relaxed),
+            Err(e) => tracing::warn!("không xếp được việc đổi mục tiêu của Coach: {e:#}"),
+        }
         Ok(json!({ "goal": goal::current_goal(c)?, "version_id": version }))
     })
-    .await
-    .map(Json)
+    .await?;
+    if coach_queued.load(std::sync::atomic::Ordering::Relaxed) {
+        s.ai.wake();
+    }
+    Ok(Json(out))
 }
 
 #[derive(Deserialize)]
@@ -115,6 +125,9 @@ async fn placement_start(
     let now = Utc::now();
     with_db(&s, move |c| {
         let goal_id = goal::current_goal(c)?.map(|g| g.id);
+        // Mở bài dò: soạn trước nghĩa tiếng Việt cho các mục bộ xếp sẽ đề xuất đầu tiên (chỉ xếp
+        // việc ở nền; lỗi không làm hỏng bài dò).
+        planner::prefetch::best_effort(planner::prefetch::for_goal(c, now));
         Ok(placement::start(c, goal_id, body.self_level, now)?)
     })
     .await

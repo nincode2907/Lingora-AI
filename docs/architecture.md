@@ -27,7 +27,7 @@ Dockerfile              tải dữ liệu gốc, build web, build server, ảnh 
 compose.yaml
 ```
 
-## Sáu phần của máy chủ
+## Các phần của máy chủ
 
 | Module | Lo việc gì | Có gọi AI không |
 | --- | --- | --- |
@@ -37,6 +37,7 @@ compose.yaml
 | `content` | Nạp dữ liệu gốc, đơn vị kiến thức, bảng liên kết, bài học và bài tập đã lưu | Có, ở nền, để soạn nội dung |
 | `assessment` | Chấm theo danh sách đáp án, bài dò, phân tích nguyên nhân sai | Chấm: không. Phân tích lỗi: có, ở nền |
 | `motivation` | Tiến bộ, thành tựu, lịch ô màu, chuỗi ngày, thời gian học | Không (trừ bằng chứng tiến bộ hằng tuần) |
+| `coach` | Lingora Coach: bằng chứng, nhận định, trí nhớ người học, tổng kết tuần, đề xuất chiến lược | Có, ở nền, sau sự kiện; GET và nút bấm không gọi |
 
 Chỉ module `ai` nói chuyện với codex-server. Các module khác gọi `ai` qua hàm có kiểu rõ ràng, không tự tạo lời gọi HTTP.
 
@@ -171,8 +172,20 @@ Phần gọi nằm gọn trong `server/src/ai/client.rs`; đổi giao thức ch�
 | `mistake_analysis` | câu hỏi, đáp án đúng, câu đã trả lời, tối đa 20 mẫu ứng viên | nhóm lỗi, nguyên nhân tiếng Việt, mẫu bị nhầm (chỉ khi nhóm «nhầm hai mẫu») |
 | `grammar_contrast` | hai mẫu (id nhỏ trước) và giải thích của hai mẫu | giải thích so sánh, 2–4 bài đối chiếu có bài cho cả hai mẫu |
 | `grammar_reexplain` | mẫu, giải thích cũ, nhóm lỗi, nguyên nhân 3 lần sai gần nhất | `explanation_alt` |
+| `grammar_gloss` | lô tối đa 25 mẫu (`id`, mẫu, cấp, nghĩa tiếng Anh, cờ `need_meaning`, ghi chú tiếng Anh trong ngoặc nếu có) | `{"glosses": [{id, meaning_vi, label_vi}]}`: mỗi id trả lời đúng một lần, không id lạ; `meaning_vi` (≤ 80 ký tự, không rỗng) khi mẫu cần nghĩa; `label_vi` (≤ 40 ký tự, không rỗng) khi khoá có ghi chú chưa dịch, ngược lại phải `null`; sai một mẫu thì bỏ cả lô |
 
-Mọi kết quả qua `deny_unknown_fields` và kiểm riêng trong `server/src/ai/schema.rs`; sai thì bỏ cả kết quả, không lưu nửa vời. Khoá chống gọi lại: `(loại, phiên bản, input_key)` với `input_key` = `item:{id}`, `mistake:{id}`, `pair:{nhỏ}:{lớn}`, `item:{id}:{nhóm lỗi}`.
+Mọi kết quả qua `deny_unknown_fields` và kiểm riêng trong `server/src/ai/schema.rs`; sai thì bỏ cả kết quả, không lưu nửa vời. Khoá chống gọi lại: `(loại, phiên bản, input_key)` với `input_key` = `item:{id}`, `mistake:{id}`, `pair:{nhỏ}:{lớn}`, `item:{id}:{nhóm lỗi}`, và `ids:{id,id,…}` (id tăng dần) cho `grammar_gloss`.
+
+### Dịch nhanh danh sách ngữ pháp (`grammar_gloss`, `server/src/ai/gloss.rs`)
+
+- Danh sách «Ngữ pháp» (526 mẫu) ban đầu chỉ có chữ tiếng Anh của OpenJLPT: nghĩa ngắn `meaning_en` và ghi chú trong ngoặc của khoá (`〜が（subject）`). Việc `grammar_gloss` dịch **chỉ hai thứ đó** theo lô (`BATCH` = 25 mẫu một việc, rẻ hơn `grammar_enrich` rất nhiều). Giải thích đầy đủ và bài tập vẫn soạn lười (`grammar_enrich`, `grammar_exercises`) khi mẫu được đề xuất hoặc mở ra.
+- Trường mới, luôn origin `ai`, ghi bằng `set_ai_field` (không ghi đè dữ liệu gốc hay bản sếp sửa tay): `gloss_vi` (nghĩa ngắn) và `label_vi` (tiếng Việt của ghi chú trong ngoặc). Không dùng `meanings_vi` để `prefetch` không tưởng mẫu đã soạn xong mà bỏ qua `grammar_enrich`. Mẫu đã có `meanings_vi` (AI soạn kỹ, dữ liệu gốc hay sếp sửa) thì không ghi `gloss_vi`. Không có migration: `item_field` đã đủ. `gloss_vi` và `label_vi` không nằm trong `EDITABLE_FIELDS`; sếp sửa nghĩa bằng `meanings_vi` ở trang mẫu và bản đó thắng trong danh sách.
+- «Ghi chú» (`content::grammar::label_of`) là đoạn trong ngoặc ở **cuối** khoá có chữ cái Latin (`subject`, `place of existence`); ngoặc chỉ có chữ Nhật (`〜場合（は）`) hay nằm giữa mẫu không phải ghi chú.
+- Một mẫu «cần dịch» khi (có `meaning_en` mà chưa có `meanings_vi` lẫn `gloss_vi`) hoặc (có ghi chú mà chưa có `label_vi`). Mẫu không có `meaning_en` thì không có gì để dịch.
+- Xếp việc chỉ ghi hàng đợi, không gọi AI: `POST /api/grammar/translate` thân `{level: 1..5 | null}` (`null` là «Tất cả»; cấp ngoài 1–5 → 400) xếp lô cho mẫu của bộ lọc còn cần dịch và chưa nằm trong việc đang chờ hoặc chạy (việc đã xong thì mẫu đã có trường nên không xếp lại; việc dừng ở `failed` cùng lô được đặt về chờ). Trả `{queued, already, total, remaining, ai_enabled, translation}`: `queued` mẫu vừa xếp, `already` mẫu còn cần dịch nhưng đã nằm trong việc đang mở, `total` số mẫu của bộ lọc, `remaining` mẫu chưa xếp được vì chạm giới hạn (`MAX_JOBS_PER_REQUEST` = 24 việc mỗi lần, tổng việc đang mở `MAX_OPEN_JOBS` = 60). Lỗi và thử lại như mọi việc khác (15 phút, tối đa 20 lần).
+- Tiến độ: `GET /api/grammar` thêm cho từng mẫu `meaning_vi` (`meanings_vi` tối đa hai nghĩa đầu, không thì `gloss_vi`), `label_en`, `label_vi`, và `translation: {all, levels: [{level, ...}], open_jobs}` với mỗi nhóm `{total, translated, pending, in_flight, failed}` (đếm theo cả kho, không theo `?level=`); `GET /api/grammar/translate` trả riêng phần tiến độ (kèm `ai_enabled`) cho giao diện hỏi nhẹ tay khi còn việc đang chạy. `GET /api/grammar/{id}` thêm `gloss_vi`, `label_vi` (kèm origin).
+- Soạn trước (`planner::prefetch`): mẫu sắp đề xuất còn cần dịch được xếp thêm một lô `grammar_gloss` (không tính vào `MAX_OPEN` của việc soạn kỹ), để sếp ít khi thấy tiếng Anh.
+- Giao diện: hiện tiếng Việt khi có, tiếng Anh kèm dấu «EN» khi chưa dịch; một dòng chú thích chung với nhãn «Lingora Coach soạn» thay cho nhãn trên từng thẻ.
 
 ### Dạng bài cố định (`content::exercise`, bảng `exercise`)
 
@@ -275,6 +288,7 @@ Máy làm ticket không có Rust toolchain: mã Rust và migration `0008` (dựn
 - Thời gian học = tổng `min(response_ms, 60 s)` trên `review_log`, `reading_answer`, câu dò và bài dò đầu vào, nhóm theo ngày địa phương; tổng tích luỹ cộng từ cùng nguồn theo ngày.
 - Mức ngày trên lịch và thanh «hôm nay» dùng chung `planner::today` (khối bắt buộc: ôn, lỗ hổng, thẻ mới): thanh đầy 100% đúng khi ngày «đạt mục tiêu». Đạt rồi thì giữ mức đó cả ngày như lịch: phần thêm sau đó (bấm «Học thêm», thẻ vừa đến hạn) là việc không bắt buộc.
 - Chuỗi ngày học cho nghỉ 1 ngày mỗi tuần, ngày nghỉ không cộng dồn. Ngày chỉ học 5 phút có giữ chuỗi hay không là hằng `RHYTHM_KEEPS_STREAK` (đang `false`, câu hỏi còn mở trong `plan.md`); lịch ô màu vẫn tô riêng ngày «giữ nhịp».
+- Màn Tiến bộ kiểu «hành trình» (Lingora Growth, `motivation::growth`, `GET /api/progress` thêm `skills`, `hero`, `proof`, `first_steps`, `rhythm.heatmap`; `GET /api/progress/day/{ngày}`): không gọi AI. Lịch có bốn mức hoạt động 0–3 theo số câu hoặc số phút (`rhythm::activity_level`) và dấu `rest` riêng cho ngày nghỉ của tuần; độ đều đặn đếm từ ngày học đầu tiên; `sessions` là số buổi hoàn thành, `sessions_started` là số buổi đã mở; `skills` chỉ có số khi đủ `SKILL_MIN_ANSWERS` lượt trong 30 ngày; điểm năng lực (Từ vựng, Kanji, Ngữ pháp, Cách đọc) chỉ tính lượt có chấm đúng sai (`review_log.exercise_type` khác `flip`: chọn đáp án, gõ kana, điền chỗ trống, sắp xếp, ghép cặp), còn thẻ lật tự chấm chỉ tính vào trục Ghi nhớ (`growth::is_checked_exercise`, `tally_skills`; `memory::AnswerRow.exercise_type`); nhật ký hành trình chỉ ghi lần đầu của các phiên bản mục tiêu liên tiếp giống nhau (khảo sát gửi lại). Giao diện: `web/src/growth-view.js` quyết phần nào hiện theo dữ liệu thật (ngưỡng ghi đầu tệp). Màn «Khoa học đằng sau Lingora» (`#/science`, mục «Phương pháp học» trong «Thêm») là dữ liệu tĩnh `web/src/science.js` (phương pháp app đang làm thật, mức bằng chứng thuộc bộ nhãn cố định, trích dẫn đã tra bằng Crossref kèm `verified` và ngày tra; không do AI viết); chip `MethodChip` ở nơi dùng liên kết tới `#/science#<id>`.
 
 ### Giao diện
 
@@ -285,3 +299,70 @@ Máy làm ticket không có Rust toolchain: mã Rust và migration `0008` (dựn
 ### Chưa kiểm được ở ticket #34
 
 Máy làm ticket không có Rust toolchain: toàn bộ mã Rust và migration `0009` chưa biên dịch, `cargo test` chưa chạy (kể cả `server/tests/{placement,roadmap,probe,motivation}.rs`). Phần giao diện chạy `npm test` (45 test qua) và `npm run build`, nhưng chưa mở trên trình duyệt thật với máy chủ thật. Ngữ pháp và thông tin phần thi JLPT (điểm sàn) viết cứng cần sếp xem lại. Mục «sếp dùng thật 7 ngày» là việc của sếp, chưa tick.
+
+## Lingora Coach (`coach`, `planner::strategy`, `ai::coach_schema`, migration `0011`)
+
+Phần thứ bảy của máy chủ, tách riêng vì Coach cắt ngang `memory` (lịch sử trả lời), `profile` (mục tiêu), `planner` (lộ trình) và `content` (liên kết «dễ nhầm»), rồi lưu nhận định của riêng nó. Coach chỉ đọc các phần kia qua hàm công khai; không sửa dữ liệu học, không tính lịch ôn. Coach xưng «em», gọi người học là «sếp».
+
+### Bảng (chỉ `coach::apply` ghi, trong cùng giao dịch với việc AI; `coach_strategy` do `planner::strategy` ghi)
+
+- `coach_insight`: nhận định (loại `strength/weakness/habit/method/progress`, sự kiện `session/weekly/milestone/goal`), kèm `evidence` (JSON nhãn + con số do code tính) và `seen_at` (rỗng = chưa xem).
+- `coach_brief`: thẻ «Hôm nay» (tiêu đề, lời, căn cứ, việc gợi ý).
+- `coach_report`: tổng kết tuần (một dòng mỗi tuần, khoá theo thứ Hai), gồm `metrics` do code tính và `review_of_previous` (kết luận của code + lời giải thích của AI).
+- `coach_proposal`: đề xuất (`mix` hoặc `method`, `level` auto/bounded/approval mặc định `approval`, `duration_days` 7–14 do CSDL chặn, trạng thái `pending/accepted/rejected/expired/evaluated`, `starts_on/ends_on`, `evaluation`).
+- `coach_memory`: hồ sơ người học (điểm mạnh, điểm yếu, thói quen, cách đã hiệu quả/không hiệu quả, chiến lược hiện tại); chữ do AI diễn đạt, căn cứ do code viết.
+- `coach_strategy`: tỉ lệ thẻ mới đang áp dụng (từ, ngữ pháp, chữ Hán, tổng đúng 100) với ngày bắt đầu/kết thúc. Là cầu nối duy nhất tới lộ trình: `planner::strategy::active_mix(conn, today) -> Result<Option<Mix>>`. Chưa nối vào `compute_quota` (việc của `roadmap`); chưa duyệt hoặc hết hạn thì `None`, lộ trình chạy như cũ.
+
+### Việc AI (hàng đợi `ai_job` có sẵn, khuôn cố định v1 trong `ai/coach_schema.rs`, lời nhắc trong `ai/prompt.rs`)
+
+| Loại | Khoá đầu vào | Xếp khi nào |
+| --- | --- | --- |
+| `coach_session` | `session:{tổng lượt trả lời}` | Xong buổi 5 phút có ≥ 8 lượt mới kể từ lần Coach xem trước; hoặc ôn ngoài buổi 5 phút đủ ≥ 20 lượt mới. Hai việc cách nhau ≥ 3 giờ; đang có việc chờ/chạy thì không xếp |
+| `coach_weekly` | `week:{thứ Hai}` | Lười, khi mở màn/GET của Coach: tuần trọn vẹn vừa qua (Hai–CN) có ≥ 3 ngày học hoặc ≥ 60 lượt. Mỗi tuần một việc |
+| `coach_goal` | `goal:{id mục tiêu}` | Ngay sau khi đổi mục tiêu hoặc số phút (không tính mục tiêu đầu tiên) |
+
+Cùng khoá thì chỉ một việc (dedupe của `ai_job`). Kết quả sai khuôn (thừa/thiếu trường, căn cứ không có trong số liệu đã gửi, nhắc chủ đề chưa đủ dữ liệu, gọi người học là «bạn», đề xuất vượt giới hạn, AI tự đặt kết luận) thì bỏ, ghi lỗi, không lưu gì. `/api/ai/jobs` hiện ba loại này kèm `summary` tiếng Việt (`coach::job_summary`).
+
+### Cổng dữ liệu và ngưỡng (`coach/mod.rs`, một chỗ duy nhất)
+
+- Code tính bằng chứng (`coach::evidence`, không AI), mỗi sự kiện có cỡ mẫu `n` và cờ `enough`. AI chỉ thấy các con số này, không thấy lịch sử thô, và chỉ được nhắc chủ đề đủ dữ liệu.
+- Toàn cục: ≥ 20 lượt trong 14 ngày (`MIN_TOTAL_ANSWERS`). Mỗi nhóm (từ vựng, chữ Hán, ngữ pháp, từng kỹ năng): ≥ 20 lượt trong 7 ngày (`MIN_CATEGORY_ANSWERS`), cũng là cỡ mẫu tối thiểu mỗi bên khi so trước/sau. «Đúng» = đánh giá ≥ 3, cùng cách tính với màn Tiến bộ (đã áp «tính là đúng»).
+- Mạnh ≥ 85%, yếu ≤ 70% (`STRONG_PERCENT`, `WEAK_PERCENT`). Quên lại nhiều: ≥ 5 thẻ (`MIN_LAPSES`). Sai lặp lại: cùng một mục sai ở ≥ 2 ngày học KHÁC NHAU trong 14 ngày (`REPEAT_WRONG_DAYS`); sai hai lần trong cùng một buổi hay một ngày chưa tính. Quãng nghỉ: ≥ 3 ngày. Chênh tính là «khác» khi ≥ 3 điểm phần trăm. Tổng kết tuần: ≥ 3 ngày học hoặc ≥ 60 lượt.
+- Thiếu dữ liệu thì thẻ/báo cáo/hồ sơ trả `needs` (câu tiếng Việt nói còn thiếu gì, ví dụ «Cần thêm khoảng 15 lượt trả lời…»), không bịa. Mọi nhận định lưu kèm căn cứ (`evidence`).
+
+### Ba mức quyền (`coach::Permission`, `permission_of`)
+
+1. `auto`: tự làm (thẻ «Hôm nay», nhận định, trí nhớ, báo cáo, đổi ví dụ/cách giải thích/dạng bài).
+2. `bounded`: điều chỉnh trong giới hạn sếp cho phép, có ghi lịch sử. Mức này đã có kiểu và cột nhưng chưa hành động nào dùng vì chưa có giới hạn nào để sếp đặt.
+3. `approval`: chờ sếp duyệt. Đổi tỉ lệ kỹ năng và đổi phương pháp luôn ở mức này; mục tiêu, số phút, cấu trúc lộ trình Coach không tự đổi.
+
+### Vòng đời đề xuất
+
+- Tỉ lệ đề xuất (`planner::strategy::Mix::check_proposed`): tổng 100, số nguyên, mỗi phần 10–70, lệch tối đa 20 điểm so với tỉ lệ hiện tại, chỉ đổi phần của loại đủ dữ liệu; thời gian áp dụng 7–14 ngày. Chỉ một đề xuất chờ duyệt hoặc đang áp dụng mỗi lúc.
+- `POST /coach/proposals/{id}/accept` đặt `starts_on` = hôm nay, `ends_on` = + số ngày, và với `mix` ghi `coach_strategy`; từ chối thì không đổi gì. Id lạ → 404; đề xuất không còn chờ → 409 `proposal_not_pending`.
+- Hết hạn: đề xuất đã duyệt qua `ends_on` thành `expired`; đề xuất chờ duyệt quá 14 ngày cũng `expired` (dọn lười ở các GET của Coach).
+- Đánh giá lại: ở tổng kết tuần kế tiếp, **code** so số liệu trước/sau cùng độ dài và đưa kết luận (`worked/mixed/no_effect/too_early`); AI chỉ viết lời giải thích (`review_text`, bắt buộc khi có đề xuất cũ). Đề xuất thành `evaluated`; cách hiệu quả/không hiệu quả đi vào `coach_memory`.
+
+### Thẻ «Hôm nay» và trạng thái
+
+`GET /api/coach/brief` không bao giờ gọi AI. Thẻ AI còn mới (≤ 30 giờ) hiện nguyên (`source: "ai"`); nếu không, code viết thẻ luật (`source: "rule"`: nghỉ lâu, thẻ đến hạn, hoặc chưa đủ dữ liệu). `state`: `analyzing` (đang có việc), `needs_data`, `ready`, `offline` (AI tắt hoặc chưa nối mà chỉ có thẻ luật), `idle`.
+
+### API
+
+`GET /api/coach/brief`, `GET /api/coach/insights[?limit]`, `POST /api/coach/insights/seen`, `GET /api/coach/weekly`, `GET /api/coach/proposals`, `POST /api/coach/proposals/{id}/accept|reject`, `GET /api/coach/memory`. Chỉ tổng kết tuần được xếp lười trong GET; mọi việc khác xếp ở sự kiện (trả lời, xong buổi 5 phút, đổi mục tiêu). Chat với Coach chưa làm.
+
+## Thang gợi ý và luyện đan xen cặp dễ nhầm (`planner::hint`, `planner::contrast`, migration `0012`)
+
+Không gọi AI theo lần bấm: gợi ý chỉ lấy từ dữ liệu đã lưu hoặc do code tính; câu đối chiếu do code dựng từ nghĩa tiếng Việt đã lưu.
+
+### Thang gợi ý
+
+- Áp cho câu chọn nghĩa, gõ cách đọc và bốn dạng bài ngữ pháp (thẻ lật tự chấm nên không có). Bước 1 (nếu có): `hint_vi` đã lưu của bài, hoặc âm Hán Việt đã lưu của từ. Bước 2: gợi ý cấu trúc do code tính (gõ kana: số âm và âm đầu; điền chỗ trống: chữ đầu và số chữ của đáp án mẫu; chọn đáp án hoặc chọn nghĩa: loại một phương án sai; sắp xếp câu: đặt sẵn mảnh đầu; ghép cặp: cho sẵn một cặp; câu đối chiếu: loại một phương án sai). Bước 3 là «Xem đáp án».
+- `GET /api/cards/{id}/hint?step=1|2[&exercise_id=][&contrast_with=]` trả `{step, kind: stored|structure, text, eliminate?, place?, pair?, has_more}`; 404 khi không có bước đó. Gợi ý chọn cố định theo thẻ và bài (cùng câu cùng gợi ý). Thẻ trong hàng đợi mang `exercise.hint_steps` (số gợi ý có, 0 nếu chỉ có «Xem đáp án»); bài ngữ pháp trong hàng đợi gửi `hint_vi` rỗng, hiện lại trong kết quả trả lời (`hint_vi`).
+- Ghi nhận: `POST /cards/{id}/answer` nhận `hints_used` (0–2) và `gave_up`; `review_log.hints_used`, `review_log.gave_up` (migration `0012`, dòng cũ mặc định 0). **Chấm (`assessment::grade_with_hints`)**: xem đáp án → «Quên» (câu bị ghi là sai, câu trả lời ghi «(xem đáp án)», có dòng `mistake` như câu sai thường); sai → «Quên»; đúng sau ≥ 1 gợi ý → «Khó»; đúng không gợi ý → «Được». «Tính là đúng» cho câu đã dùng gợi ý chỉ nâng tới «Khó»; xem đáp án không sửa được.
+
+### Luyện đan xen cặp dễ nhầm
+
+- Sai một mẫu ngữ pháp (thẻ «dùng trong câu») mà mẫu «dễ nhầm» (liên kết `confusable`, hai chiều; lấy mẫu có id nhỏ nhất thoả điều kiện) đã được ôn ít nhất một lần, không bị ẩn hay gỡ, và cả hai mẫu có nghĩa tiếng Việt khác nhau đã lưu → `contrast::schedule_after_wrong` xếp một dòng `recheck` có `source = 'drill'` (dùng lại bảng hẹn kiểm tra lại: «đã làm», một lần hẹn mỗi cặp, huỷ khi «tính là đúng»), đến hạn ngay hôm nay. Không xếp khi cặp đã hẹn hoặc đã làm trong ngày, và câu sai ngay trong bước đối chiếu hay câu kiểm tra lại không xếp thêm. Khi AI phân tích xong và kết luận nhầm hai mẫu, lần hẹn `drill` của câu sai đó được đổi thành lần hẹn `analysis` của ngày kế tiếp (kiểm tra lại bằng bài đối chiếu AI đã soạn, như trước); ba lần sai cùng nhóm lỗi vẫn xếp việc `grammar_reexplain`.
+- Hàng đợi Ôn tập và gói Lingora Quick: tối đa 2 cặp (`contrast::MAX_PAIRS_PER_SESSION`), thứ tự theo ngày hẹn rồi id, hẹn quá 7 ngày bỏ; mỗi cặp hai thẻ liền nhau ở đầu hàng (mẫu vừa sai trước), kể cả khi lịch FSRS chưa đến hạn (như câu kiểm tra lại). Mỗi thẻ là câu «chọn đáp án» «Mẫu nào có nghĩa «…»?» với phương án gồm cả hai mẫu và tối đa hai mẫu dễ nhầm khác; thứ tự phương án cố định theo cặp.
+- Thẻ trong hàng đợi có `contrast_with: {item_id, text}` (giao diện hiện «Phân biệt với 〜で»), `exercise.data.purpose = "contrast"`, `exercise.recheck_id` ở thẻ đầu của cặp. Trả lời gửi `contrast_with` (= `item_id` đó) với `exercise_type = choice`; kết quả có `contrast_note` (ghi chú `contrast_note` đã lưu của hai mẫu, nếu có; không có trong hàng đợi để khỏi lộ đáp án).

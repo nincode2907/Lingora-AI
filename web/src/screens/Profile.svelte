@@ -29,7 +29,7 @@
 <header class="page-head">
   <div>
     <h1>Hồ sơ</h1>
-    <p>Mục tiêu, lộ trình và kỹ năng của bạn.</p>
+    <p>Mục tiêu, lộ trình và kỹ năng của sếp.</p>
   </div>
 </header>
 
@@ -54,7 +54,7 @@
       <span class="ic" aria-hidden="true">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3" /><rect x="7" y="7" width="10" height="10" rx="3" /></svg>
       </span>
-      <span class="tx"><strong>{brand.features.coach}</strong><span class="muted small">Việc AI ở nền, kết nối, model và effort</span></span>
+      <span class="tx"><strong>{brand.features.coach}</strong><span class="muted small">Việc AI ở nền, kết nối, mô hình AI và mức suy luận</span></span>
       <span class="go" aria-hidden="true">›</span>
     </a>
   </nav>

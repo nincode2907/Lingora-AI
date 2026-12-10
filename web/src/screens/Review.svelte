@@ -25,6 +25,7 @@
       reviewed: s.reviewed,
       minutes: s.minutesStudied,
       probes: s.probes,
+      hints: s.hints,
     };
   }
 
@@ -87,7 +88,8 @@
 {:else if view.current}
   <StudyHead
     label="Ôn tập"
-    count={view.reviewed ? `Đã ôn ${view.reviewed} · còn ${remaining}` : `Còn ${remaining} thẻ`}
+    methods
+    count="{Math.min(total, view.reviewed + (view.feedback ? 0 : 1))}/{total}"
     done={view.reviewed}
     {total}
   />

@@ -9,14 +9,16 @@
 //! - Thứ tự «buổi học có đà» theo độ nhớ FSRS: dễ trước, khó giữa, nhẹ cuối.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::Connection;
 
 use super::{
-    picked_on, probe, recheck_cards, record_pick, record_pick_scored, roadmap, score, spread_by,
-    undeliverable_items, unlock_recall_cards, PICK_DAILY, PICK_QUICK, START_LEVEL, WORD_SKILLS,
+    contrast, contrast_front, picked_on, probe, recheck_cards, record_pick, record_pick_scored,
+    roadmap, score, spread_by, undeliverable_items, unlock_recall_cards, PICK_DAILY, PICK_QUICK,
+    START_LEVEL, WORD_SKILLS,
 };
 use crate::content::{self, lesson, LANG_JA};
 use crate::memory::{self, CardRow, MAX_COUNTED_MS};
@@ -66,6 +68,9 @@ pub struct Pack {
     pub ms_per_card: i64,
     /// Một câu dò cho mục «đã biết» (nếu còn mục để dò), xen vào giữa gói.
     pub probe: Option<probe::ProbeCard>,
+    /// Bước đối chiếu cặp dễ nhầm theo id thẻ (xem [`contrast`]); các thẻ này đứng đầu gói, mỗi cặp
+    /// hai thẻ liền nhau.
+    pub contrast: HashMap<i64, contrast::Step>,
 }
 
 /// Dựng gói câu cho một buổi 5 phút.
@@ -80,12 +85,19 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     let mut new_item = None;
     // Câu kiểm tra lại đã tới ngày vào gói trước (kể cả thẻ chưa đến hạn FSRS), cùng quy tắc với Ôn tập.
     let mut cards: Vec<CardRow> = recheck_cards(conn, today, &hidden)?;
+    // Bước đối chiếu cặp dễ nhầm đứng đầu gói (tối đa 2 cặp, ngoài cỡ gói); hai thẻ của một cặp luôn
+    // liền nhau, không qua xếp theo độ dễ.
+    let (steps, contrast_cards) = contrast_front(conn, today, &hidden)?;
+    cards.retain(|c| !steps.contains_key(&c.id));
     cards.truncate(target);
     for c in memory::due_cards(conn, now)? {
         if cards.len() >= target {
             break;
         }
-        if hidden.contains(&c.item_id) || cards.iter().any(|x| x.id == c.id) {
+        if hidden.contains(&c.item_id)
+            || cards.iter().any(|x| x.id == c.id)
+            || steps.contains_key(&c.id)
+        {
             continue;
         }
         // «Mới» tính theo cả mục: thẻ vừa mở của từ đã học (nhìn nghĩa nhớ từ) không chiếm suất.
@@ -114,12 +126,15 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     } else {
         probe::todays(conn, now, today, 1)?.into_iter().next()
     };
+    let mut ordered = contrast_cards;
+    ordered.extend(arrange_by_ease(cards, now));
     Ok(Pack {
-        cards: arrange_by_ease(cards, now),
+        cards: ordered,
         target,
         new_item,
         ms_per_card,
         probe,
+        contrast: steps,
     })
 }
 

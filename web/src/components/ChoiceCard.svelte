@@ -5,12 +5,19 @@
    */
   import AnswerOption from './AnswerOption.svelte';
   import ResultBanner from './ResultBanner.svelte';
+  import AiNote from './AiNote.svelte';
+  import HintLadder from './HintLadder.svelte';
 
-  let { card, feedback = null, busy = false, onchoose } = $props();
+  let { card, feedback = null, busy = false, onchoose, ladder = null } = $props();
+
+  // Phương án đã loại bằng gợi ý.
+  const eliminated = $derived(new Set((ladder?.shown ?? []).map((h) => h.eliminate).filter(Boolean)));
 
   const word = $derived(card.word);
   const kanaOnly = $derived(word.written === word.reading);
   const long = $derived([...word.written].length > 4);
+  // Ghi chú đã lưu của từ (cảnh báo Hán Việt dễ nhầm): chỉ hiện khi trả lời sai và thật sự có nội dung.
+  const note = $derived(word.han_viet_warning?.value ? word.han_viet_warning : null);
   const correctSet = $derived(new Set((feedback?.expected ?? '').split('; ').filter(Boolean)));
 </script>
 
@@ -30,6 +37,7 @@
         right={!!feedback && correctSet.has(opt)}
         wrong={!!feedback && !feedback.correct && feedback.given === opt}
         dim={!!feedback && !correctSet.has(opt) && feedback.given !== opt}
+        eliminated={!feedback && eliminated.has(opt)}
         disabled={busy || !!feedback}
         onclick={() => onchoose(opt)}
       >
@@ -37,11 +45,20 @@
       </AnswerOption>
     {/each}
   </div>
+  {#if ladder}<HintLadder {ladder} />{/if}
+  <!-- Phương án đã có ✓ / ✕ nên chỉ một dòng kết quả, không nhắc lại đáp án. -->
   {#if feedback}
     {#if feedback.correct}
       <ResultBanner ok title="Đúng rồi." />
     {:else}
-      <ResultBanner title="Chưa đúng">Nghĩa: {feedback.expected}</ResultBanner>
+      <ResultBanner title={feedback.gaveUp ? 'Đáp án đã hiện.' : 'Chưa đúng.'} />
+      {#if note}
+        <div class="note">
+          <span class="ic" aria-hidden="true">⚠</span>
+          <span class="txt">{note.value}</span>
+        </div>
+        <AiNote fields={note.origin === 'ai' ? ['cảnh báo Hán Việt'] : []} />
+      {/if}
     {/if}
   {/if}
 </div>
@@ -91,5 +108,21 @@
   .options {
     display: grid;
     gap: 8px;
+  }
+  .note .ic {
+    flex: none;
+  }
+  .note .txt {
+    min-width: 0;
+  }
+  .note {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: var(--fs-sm);
   }
 </style>

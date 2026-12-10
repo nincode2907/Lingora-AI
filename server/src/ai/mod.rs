@@ -12,6 +12,8 @@
 //! nội dung đã lưu vẫn chạy: không đường nào khác trong app gọi tới đây.
 
 pub mod client;
+pub mod coach_schema;
+pub mod gloss;
 pub mod prompt;
 pub mod schema;
 pub mod settings;
@@ -37,10 +39,11 @@ use client::{AiClient, AiRequest};
 use schema::{
     ContrastInput, ContrastSide, DocExtractInput, DocItemInput, DocItemResult,
     GrammarExercisesInput, GrammarInput, KanjiInput, MistakeInput, ReadingInput, ReexplainInput,
-    TopicInput, TopicWord, WordInput, KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH,
-    KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH, KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_REEXPLAIN,
-    KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE,
-    KIND_READING_PASSAGE, KIND_TOPIC_TAG, KIND_WORD_ENRICH,
+    TopicInput, TopicWord, WordInput, KIND_COACH_GOAL, KIND_COACH_SESSION, KIND_COACH_WEEKLY,
+    KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH, KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH,
+    KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS, KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH,
+    KIND_MISTAKE_ANALYSIS, KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE, KIND_READING_PASSAGE,
+    KIND_TOPIC_TAG, KIND_WORD_ENRICH,
 };
 
 /// Số lần thử tối đa cho một việc trước khi dừng hẳn ở «lỗi» chờ sếp kiểm (giao diện hiện toast,
@@ -122,16 +125,21 @@ pub struct JobBrief {
     pub reasoning: Option<String>,
     /// Thời gian chờ codex-server của lần chạy gần nhất (ms).
     pub duration_ms: Option<i64>,
+    /// Câu tóm tắt tiếng Việt cho việc của Lingora Coach (`coach_*`); các loại việc khác là `None`.
+    pub summary: Option<String>,
 }
 
 const JOB_COLUMNS: &str = "id, kind, input_key, status, attempts, error, updated_at, finished_at, \
                            model, reasoning, duration_ms";
 
 fn read_job(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobBrief> {
+    let kind: String = r.get(1)?;
+    let input_key: String = r.get(2)?;
     Ok(JobBrief {
+        summary: crate::coach::job_summary(&kind, &input_key),
         id: r.get(0)?,
-        kind: r.get(1)?,
-        input_key: r.get(2)?,
+        kind,
+        input_key,
         status: r.get(3)?,
         attempts: r.get(4)?,
         error: r.get(5)?,
@@ -369,6 +377,20 @@ pub fn grammar_exercises_input(
         meaning_en: g.meaning_en.unwrap_or_default(),
         similar,
     }))
+}
+
+/// Chỉ xếp việc soạn nghĩa tiếng Việt và giải thích (`grammar_enrich`) cho một mẫu, không xếp việc
+/// soạn bài tập (việc đó xếp khi mẫu được chọn học). Dùng cho soạn trước.
+pub fn enqueue_grammar_enrich(
+    conn: &Connection,
+    id: i64,
+    now: DateTime<Utc>,
+) -> Result<Option<i64>> {
+    let Some(input) = grammar_input(conn, id)? else {
+        return Ok(None);
+    };
+    let value = serde_json::to_value(&input)?;
+    enqueue(conn, KIND_GRAMMAR_ENRICH, &item_key(id), &value, now, false).map(Some)
 }
 
 /// Xếp việc soạn giải thích (kèm mẫu cần biết trước) và việc soạn bài tập cho một mẫu ngữ pháp.
@@ -783,6 +805,18 @@ pub fn open_jobs(conn: &Connection, kind: &str) -> Result<i64> {
     )?)
 }
 
+/// Số việc soạn nội dung tiếng Việt cho từ, chữ Hán, mẫu (`word_enrich`, `kanji_enrich`,
+/// `grammar_enrich`) còn đang chờ hoặc đang chạy: các mục «đang chuẩn bị trước».
+pub fn open_enrich_jobs(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM ai_job
+         WHERE kind IN ('word_enrich', 'kanji_enrich', 'grammar_enrich')
+           AND status IN ('pending', 'running')",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 /// Một việc theo (loại, khoá) với phiên bản khuôn hiện hành.
 pub fn job_by_key(conn: &Connection, kind: &str, key: &str) -> Result<Option<JobBrief>> {
     let Some(version) = schema::version_of(kind) else {
@@ -941,6 +975,9 @@ struct Claimed {
     input_key: String,
     input: String,
     attempts: i64,
+    /// Lỗi lần chạy trước (đọc trước khi xoá lúc nhận việc): lần thử lại nói cho AI biết vì sao
+    /// kết quả trước bị bỏ.
+    prev_error: Option<String>,
     /// Model, effort đọc từ cài đặt lúc nhận việc.
     choice: settings::ModelChoice,
 }
@@ -952,7 +989,7 @@ fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> 
     let now = db::ts(now);
     let job = conn
         .query_row(
-            "SELECT id, kind, schema_version, input_key, input, attempts FROM ai_job
+            "SELECT id, kind, schema_version, input_key, input, attempts, error FROM ai_job
              WHERE status = 'pending' AND next_try_at <= ?1
              ORDER BY next_try_at, id LIMIT 1",
             [&now],
@@ -964,6 +1001,7 @@ fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> 
                     input_key: r.get(3)?,
                     input: r.get(4)?,
                     attempts: r.get(5)?,
+                    prev_error: r.get(6)?,
                     choice: settings::ModelChoice::default(),
                 })
             },
@@ -1003,11 +1041,15 @@ pub fn prompt_for(kind: &str, input: &str) -> Result<String, String> {
         KIND_MISTAKE_ANALYSIS => prompt::mistake_analysis(&parse_input::<MistakeInput>(input)?),
         KIND_GRAMMAR_CONTRAST => prompt::grammar_contrast(&parse_input::<ContrastInput>(input)?),
         KIND_GRAMMAR_REEXPLAIN => prompt::grammar_reexplain(&parse_input::<ReexplainInput>(input)?),
+        KIND_GRAMMAR_GLOSS => gloss::prompt(&parse_input::<gloss::GlossInput>(input)?),
         KIND_DOC_EXTRACT => prompt::doc_extract(&parse_input::<DocExtractInput>(input)?),
         KIND_DOC_ITEM_ENRICH => prompt::doc_item_enrich(&parse_input::<DocItemInput>(input)?),
         KIND_READING_PASSAGE => prompt::reading_passage(&parse_input::<ReadingInput>(input)?),
         KIND_PLAN_REVIEW => prompt::plan_review(&parse_input::<schema::PlanReviewInput>(input)?),
         KIND_PROGRESS_EVIDENCE => prompt::progress_evidence(&parse_input::<ReadingInput>(input)?),
+        KIND_COACH_SESSION => prompt::coach_session(&parse_input(input)?),
+        KIND_COACH_WEEKLY => prompt::coach_weekly(&parse_input(input)?),
+        KIND_COACH_GOAL => prompt::coach_goal(&parse_input(input)?),
         other => return Err(format!("loại việc AI lạ: {other}")),
     })
 }
@@ -1032,11 +1074,15 @@ pub fn check_shape(kind: &str, input: &str, text: &str) -> Result<Value, String>
         KIND_MISTAKE_ANALYSIS => out(schema::validate_mistake(&parse_input(input)?, value)?),
         KIND_GRAMMAR_CONTRAST => out(schema::validate_contrast(&parse_input(input)?, value)?),
         KIND_GRAMMAR_REEXPLAIN => out(schema::validate_reexplain(&parse_input(input)?, value)?),
+        KIND_GRAMMAR_GLOSS => out(gloss::validate(&parse_input(input)?, value)?),
         KIND_DOC_EXTRACT => out(schema::validate_doc_extract(&parse_input(input)?, value)?),
         KIND_DOC_ITEM_ENRICH => out(schema::validate_doc_item(&parse_input(input)?, value)?),
         KIND_READING_PASSAGE => out(schema::validate_reading(&parse_input(input)?, value)?),
         KIND_PLAN_REVIEW => out(schema::validate_plan_review(&parse_input(input)?, value)?),
         KIND_PROGRESS_EVIDENCE => out(schema::validate_reading(&parse_input(input)?, value)?),
+        KIND_COACH_SESSION => out(coach_schema::validate_session(&parse_input(input)?, value)?),
+        KIND_COACH_WEEKLY => out(coach_schema::validate_weekly(&parse_input(input)?, value)?),
+        KIND_COACH_GOAL => out(coach_schema::validate_goal(&parse_input(input)?, value)?),
         other => Err(format!("loại việc AI lạ: {other}")),
     }
 }
@@ -1051,10 +1097,25 @@ fn build_request(job: &Claimed) -> Result<AiRequest, String> {
     Ok(AiRequest {
         kind: job.kind.clone(),
         schema_version: job.version,
-        prompt: prompt_for(&job.kind, &job.input)?,
+        prompt: with_retry_note(
+            prompt_for(&job.kind, &job.input)?,
+            job.prev_error.as_deref(),
+        ),
         model: job.choice.model.clone(),
         reasoning: job.choice.reasoning.clone(),
     })
+}
+
+/// Tiền tố lỗi khi kết quả AI bị bỏ vì sai khuôn hay không qua phần kiểm.
+const SHAPE_ERROR_PREFIX: &str = "kết quả sai khuôn, đã bỏ: ";
+
+/// Lần thử lại sau khi kết quả trước bị bỏ vì sai khuôn: đính lý do vào lời nhắc để AI sửa đúng
+/// chỗ đó, thay vì lặp lại y nguyên yêu cầu. Lỗi khác (codex-server tắt, quá giờ) thì giữ nguyên.
+fn with_retry_note(prompt: String, prev_error: Option<&str>) -> String {
+    match prev_error.and_then(|e| e.strip_prefix(SHAPE_ERROR_PREFIX)) {
+        Some(reason) => prompt::with_retry_note(prompt, reason),
+        None => prompt,
+    }
 }
 
 fn parse_input<T: serde::de::DeserializeOwned>(input: &str) -> Result<T, String> {
@@ -1305,6 +1366,18 @@ fn apply_result(
             )?;
             Ok(Ok(serde_json::to_value(&checked)?))
         }
+        KIND_GRAMMAR_GLOSS => {
+            let input: gloss::GlossInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let checked = match gloss::validate(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            gloss::apply(conn, &checked, now)?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
         KIND_DOC_EXTRACT => {
             let input: DocExtractInput = match parse_input(&job.input) {
                 Ok(i) => i,
@@ -1410,6 +1483,43 @@ fn apply_result(
             let mut out = serde_json::to_value(&checked)?;
             out["passage_id"] = Value::from(id);
             Ok(Ok(out))
+        }
+        KIND_COACH_SESSION => {
+            let input: coach_schema::SessionInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let checked = match coach_schema::validate_session(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            // Chỉ ghi các bảng `coach_*`; không đụng dữ liệu học.
+            crate::coach::apply::session(conn, job.id, &input, &checked, now)?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_COACH_WEEKLY => {
+            let input: coach_schema::WeeklyInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let checked = match coach_schema::validate_weekly(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            crate::coach::apply::weekly(conn, job.id, &input, &checked, now)?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_COACH_GOAL => {
+            let input: coach_schema::GoalInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let checked = match coach_schema::validate_goal(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            crate::coach::apply::goal(conn, job.id, &input, &checked, now)?;
+            Ok(Ok(serde_json::to_value(&checked)?))
         }
         other => Ok(Err(format!("loại việc AI lạ: {other}"))),
     }
@@ -1625,7 +1735,7 @@ fn finish(
             record_failure(
                 conn,
                 job,
-                &format!("kết quả sai khuôn, đã bỏ: {e}"),
+                &format!("{SHAPE_ERROR_PREFIX}{e}"),
                 duration_ms,
                 now,
             )

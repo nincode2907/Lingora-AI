@@ -5,7 +5,7 @@
 //!
 //! Danh sách mục là danh sách đã gắn với đoạn văn (lưu cùng đoạn, hoặc trong đầu vào việc AI khi đoạn
 //! còn chờ), không tính lại lúc mở màn hình. Mỗi mục kèm số liệu trước–sau lấy từ nhật ký: đầu tuần
-//! chưa học; nay bao nhiêu lượt, đúng bao nhiêu, lịch giãn bao nhiêu ngày. Chỉ gọi là «vững» khi đúng
+//! chưa học; nay bao nhiêu lượt, đúng bao nhiêu, lịch giãn bao nhiêu ngày. Chỉ gọi là «ghi nhớ ổn định» khi đúng
 //! tiêu chí vững của app (mọi thẻ kỹ năng chính có lịch giãn từ [`memory::SOLID_DAYS`] ngày); mục mới
 //! nhớ được thì ghi «đang nhớ».
 
@@ -25,6 +25,8 @@ use crate::profile::goal;
 
 pub const EVIDENCE_MIN_ITEMS: usize = schema::READING_MIN_ITEMS;
 pub const EVIDENCE_MAX_ITEMS: usize = 5;
+/// Nhãn của mục đúng tiêu chí «ghi nhớ ổn định» trong bằng chứng.
+pub const STATUS_STABLE: &str = "ghi nhớ ổn định";
 
 pub fn evidence_key(week: NaiveDate) -> String {
     format!("evidence:{}", week.format("%Y-%m-%d"))
@@ -89,7 +91,7 @@ pub struct ItemEvidence {
     pub interval_days: i64,
     /// Đúng tiêu chí «vững» của app.
     pub solid: bool,
-    /// «vững» hoặc «đang nhớ».
+    /// «ghi nhớ ổn định» hoặc «đang nhớ».
     pub status: String,
 }
 
@@ -121,7 +123,7 @@ fn item_evidence(conn: &Connection, id: i64, week_start: DateTime<Utc>) -> Resul
         correct_now: ratings.iter().filter(|r| **r >= 3).count() as i64,
         interval_days: interval.unwrap_or(0),
         solid,
-        status: if solid { "vững" } else { "đang nhớ" }.to_string(),
+        status: if solid { STATUS_STABLE } else { "đang nhớ" }.to_string(),
     })
 }
 
@@ -164,7 +166,7 @@ pub struct Evidence {
     pub items: Vec<String>,
     /// Số liệu trước–sau từng mục (cùng thứ tự với `items`).
     pub item_evidence: Vec<ItemEvidence>,
-    /// Số mục đã vững theo tiêu chí của app.
+    /// Số mục đã ghi nhớ ổn định theo tiêu chí của app.
     pub solid_count: usize,
     pub passage: Option<reading_content::PassageRow>,
     pub stats: WeekStats,
@@ -193,7 +195,7 @@ pub fn latest(conn: &Connection, today: NaiveDate) -> Result<Evidence> {
         (
             "ready",
             format!(
-                "Đoạn văn chỉ dùng mục sếp mới học tuần trước mà vẫn nhớ: {solid_count}/{} mục đã vững (lịch giãn từ {} ngày), các mục còn lại đang nhớ nhưng chưa vững.",
+                "Đoạn văn chỉ dùng mục sếp mới học tuần trước mà vẫn nhớ: {solid_count}/{} mục đã ghi nhớ ổn định (lịch ôn giãn từ {} ngày), các mục còn lại đang nhớ nhưng chưa ổn định.",
                 item_evidence.len(),
                 memory::SOLID_DAYS
             ),

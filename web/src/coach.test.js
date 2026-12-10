@@ -10,10 +10,16 @@ import {
   overridesByKind,
   settingsPayload,
   statusLabel,
+  summarizeJob,
+  plainReason,
+  lastProblem,
+  isPreparing,
+  preparingSummary,
 } from './coach.js';
 
-test('đủ tên tiếng Việt cho 13 loại việc; mã lạ giữ nguyên', () => {
-  assert.equal(Object.keys(KIND_LABELS).length, 13);
+test('đủ tên tiếng Việt cho 17 loại việc; mã lạ giữ nguyên', () => {
+  assert.equal(Object.keys(KIND_LABELS).length, 17);
+  assert.equal(kindLabel('coach_weekly'), 'Tổng kết tuần');
   assert.equal(kindLabel('word_enrich'), 'Soạn từ');
   assert.equal(kindLabel('la_lam'), 'la_lam');
 });
@@ -63,4 +69,45 @@ test('thân lưu cài đặt bỏ loại việc không đặt riêng', () => {
     reasoning: 'low',
     overrides: [{ kind: 'reading_passage', reasoning: 'high' }],
   });
+});
+
+test('tóm tắt việc bằng lời thường, không lộ danh sách mã', () => {
+  const j = { kind: 'reading_passage', input_key: 'learned:13362,13374,13377,13417,13418' };
+  assert.equal(summarizeJob(j), 'Viết bài đọc từ 5 từ đã học');
+  assert.ok(!summarizeJob(j).includes('13362'));
+  assert.equal(summarizeJob({ kind: 'kanji_enrich', input_key: 'item:5' }), 'Soạn nghĩa và mẹo nhớ cho một chữ kanji');
+  assert.equal(summarizeJob({ kind: 'la_lam', input_key: '' }), 'la_lam');
+});
+
+test('lý do và nhóm «đang chuẩn bị»', () => {
+  const e = 'kết quả sai khuôn, đã bỏ: đoạn văn cần 150–400 ký tự, có 85';
+  assert.equal(lastProblem({ error: e }), 'đoạn văn quá ngắn (85/150 ký tự)');
+  assert.equal(plainReason({ error: e }), 'Lần trước: đoạn văn quá ngắn (85/150 ký tự).');
+  assert.equal(lastProblem({ error: 'đoạn văn cần 150–400 ký tự, có 450' }), 'đoạn văn quá dài (450/400 ký tự)');
+  assert.equal(lastProblem({ error: 'kết quả sai khuôn' }), 'kết quả chưa đúng yêu cầu nên bị bỏ');
+  assert.equal(plainReason({ error: null }), 'Việc chưa hoàn tất.');
+  assert.equal(isPreparing({ status: 'pending', error: null }), true);
+  assert.equal(isPreparing({ status: 'pending', error: 'x' }), false);
+  assert.equal(isPreparing({ status: 'running' }), true);
+  assert.equal(isPreparing({ status: 'done' }), false);
+});
+
+test('«đang chuẩn bị» và «cần thử lại» nhất quán: việc chờ có lỗi không đếm là đang chuẩn bị', () => {
+  const jobs = {
+    counts: { pending: 3, running: 1, done: 9, failed: 1 },
+    recent: [
+      { id: 1, kind: 'word_enrich', status: 'running', error: null },
+      { id: 2, kind: 'word_enrich', status: 'pending', error: null },
+      { id: 3, kind: 'reading_passage', status: 'pending', error: 'sai khuôn' },
+      { id: 4, kind: 'kanji_enrich', status: 'failed', error: 'hết giờ' },
+      { id: 5, kind: 'word_enrich', status: 'done', error: null },
+    ],
+  };
+  const s = preparingSummary(jobs);
+  assert.equal(s.preparing, 2);
+  assert.equal(s.retry, 2);
+  assert.equal(jobs.recent.filter(isPreparing).length, s.preparing);
+  // 3 chờ + 1 chạy = 4; trừ 1 chờ có lỗi và 2 đang chuẩn bị còn 1 việc ngoài danh sách gần nhất.
+  assert.equal(s.others, 1);
+  assert.deepEqual(preparingSummary(null), { preparing: 0, retry: 0, others: 0 });
 });

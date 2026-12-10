@@ -29,6 +29,10 @@ Trạng thái: đang làm Mốc 1 trong `docs/plan.md`. Đã có khung máy ch�
 ## Luật về AI (bất biến)
 
 - Không gọi AI theo từng lần bấm nút. Chấm bài, lịch ôn, thống kê, chọn bài kế tiếp do app tự tính; AI chạy ở nền.
+- Lingora Coach (đổi ngày 10/12/2026, sếp duyệt): AI được chạy nền theo sự kiện có ý nghĩa (xong buổi học, tổng kết tuần, đạt cột mốc, đổi mục tiêu) để nhận định, ghi trí nhớ người học và đề xuất chiến lược (tỉ lệ kỹ năng, phương pháp, nhóm bài). Coach xưng «em», gọi người học là «sếp».
+- Cổng dữ liệu: Coach chỉ nói khi code đã tính ra căn cứ đủ lớn; mỗi nhận định lưu kèm con số làm căn cứ. Không khen ngẫu nhiên, không gán điểm yếu chưa được kiểm tra.
+- Quyền của Coach chia ba mức: tự làm (đổi ví dụ, cách giải thích, chọn dạng bài); điều chỉnh trong giới hạn sếp cho phép, có ghi lịch sử; chờ sếp duyệt (đổi chiến lược lớn, mục tiêu, số phút, cấu trúc lộ trình). Coach không sửa dữ liệu học, không tính lịch ôn.
+- Coach nhớ các đề xuất trước của mình và đánh giá lại chúng sau thời gian áp dụng. Chat với Coach chưa mở (vẫn theo luật không gọi AI mỗi lần bấm).
 - Kết quả AI phải đúng khuôn cố định, được kiểm tra rồi mới lưu, và lưu để dùng lại (không sinh lại).
 - AI không được ghi đè nội dung sếp đã sửa tay, cũng không ghi đè dữ liệu học.
 - Từ, cách đọc, cấp độ, dữ liệu kanji lấy từ dữ liệu gốc (JMdict, danh sách JLPT, KANJIDIC2, KRADFILE/KanjiVG, Unihan). AI không tự bịa từ; chỗ AI điền phải đánh dấu.
@@ -47,6 +51,7 @@ Tên và logo đã chốt (ticket #35). Giao diện lấy chữ từ `assets/bra
 | Trợ lý AI | Lingora Coach |
 | Lộ trình | Lingora Path |
 | Chế độ 5 phút | Lingora Quick |
+| Tiến bộ | Lingora Growth |
 
 - Các tên trên là tên riêng, giữ nguyên tiếng Anh; chữ giao diện khác vẫn bằng tiếng Việt.
 - Logo trong `assets/brand/`: `lingora-icon.png` (icon gốc 1254×1254), `lingora-brand-sheet.png` (icon kèm chữ «Lingora AI» và slogan). Cỡ dùng sẵn trong `assets/brand/icons/`: `favicon.ico` (16/32/48), `favicon-32.png`, `apple-touch-icon.png` (180), `icon-192.png`, `icon-512.png`.

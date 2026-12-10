@@ -28,8 +28,11 @@
   } from '../matching.js';
   import AnswerOption from './AnswerOption.svelte';
   import ResultBanner from './ResultBanner.svelte';
+  import HintLadder from './HintLadder.svelte';
 
-  let { data, feedback = null, busy = false, onanswer } = $props();
+  // `ladder`: thang gợi ý của thẻ ôn (trang mẫu không có). Gợi ý loại phương án, đặt sẵn mảnh đầu
+  // câu hay ghép sẵn một cặp thì áp vào đây.
+  let { data, feedback = null, busy = false, onanswer, ladder = null } = $props();
 
   const BLANK = '＿＿';
   const locked = $derived(busy || !!feedback);
@@ -42,6 +45,30 @@
   const stemParts = $derived(
     data.type === 'cloze' && typeof data.stem === 'string' ? data.stem.split(BLANK) : [],
   );
+  // Đáp án ghép cặp máy chủ gửi dạng «犬 → con chó; 猫 → con mèo».
+  const expectedPairs = $derived(
+    String(feedback?.expected ?? '')
+      .split('; ')
+      .filter(Boolean),
+  );
+  const eliminated = $derived(new Set((ladder?.shown ?? []).map((h) => h.eliminate).filter(Boolean)));
+
+  // Áp từng gợi ý mới (mỗi gợi ý một lần).
+  let applied = 0;
+  function applyCue(h) {
+    if (h.place != null) ord = pick(reset(ord), h.place);
+    if (h.pair) {
+      const [l, r] = h.pair;
+      const pairs = Object.fromEntries(Object.entries(mat.pairs).filter(([k, v]) => k !== l && v !== r));
+      mat = { ...mat, pairs: { ...pairs, [l]: r }, selected: null };
+    }
+  }
+  $effect(() => {
+    const shown = ladder?.shown ?? [];
+    untrack(() => {
+      while (applied < shown.length) applyCue(shown[applied++]);
+    });
+  });
   const bank = $derived(bankOf(ord));
   const sentence = $derived(sentenceOf(ord));
   // Số thứ tự của cặp đã ghép (theo thứ tự vế trái), hiện ở cả hai vế để nhìn ra cặp nào đi với nhau.
@@ -69,9 +96,14 @@
   {#if data.hint_vi}
     <p class="hint"><span class="muted small">Gợi ý:</span> {data.hint_vi}</p>
   {/if}
+  <!-- Thẻ ôn không đưa sẵn gợi ý tiếng Việt: hiện lại sau khi trả lời (trước đó sếp phải xin ở thang gợi ý). -->
+  {#if feedback?.hintVi && !data.hint_vi}
+    <p class="hint"><span class="muted small">Gợi ý của bài:</span> {feedback.hintVi}</p>
+  {/if}
 
   {#if data.type === 'choice'}
-    <p class="stem ja">{data.stem}</p>
+    <!-- Câu đối chiếu (code dựng) hỏi bằng tiếng Việt: không ép phông tiếng Nhật (dấu tiếng Việt xấu). -->
+    <p class="stem" class:ja={data.purpose !== 'contrast'}>{data.stem}</p>
     <div class="options">
       {#each data.options ?? [] as opt, i (i)}
         <AnswerOption
@@ -79,6 +111,7 @@
           right={!!feedback && opt === feedback.expected}
           wrong={!!feedback && !feedback.correct && feedback.given === opt}
           dim={!!feedback && opt !== feedback.expected && feedback.given !== opt}
+          eliminated={!feedback && eliminated.has(opt)}
           disabled={locked}
           onclick={() => onanswer({ choice: opt })}
         >
@@ -137,7 +170,16 @@
     {/if}
     {#if !feedback}
       <div class="row">
-        <button class="btn" type="button" disabled={locked || sentence.length === 0} onclick={() => (ord = reset(ord))}>
+        <button
+          class="btn"
+          type="button"
+          disabled={locked || sentence.length === 0}
+          onclick={() => {
+            ord = reset(ord);
+            // Gợi ý «đặt sẵn mảnh đầu» vẫn còn hiệu lực sau khi xếp lại.
+            for (const h of ladder?.shown ?? []) if (h.place != null) ord = pick(ord, h.place);
+          }}
+        >
           Xếp lại
         </button>
         <button class="btn primary" type="button" disabled={locked || !orderComplete(ord)} onclick={submitOrder}>
@@ -188,14 +230,30 @@
     <p class="muted">Dạng bài này chưa hỗ trợ trên giao diện.</p>
   {/if}
 
+  {#if ladder}<HintLadder {ladder} />{/if}
+
+  <!-- Một dòng kết quả. Chọn đáp án: phương án đã có ✓ / ✕ nên không nhắc lại. Điền, sắp xếp, ghép
+       cặp không có phương án để tô nên đáp án đúng hiện rõ đúng một lần khi sai. -->
   {#if feedback}
     {#if feedback.correct}
-      <ResultBanner ok title="Đúng rồi.">
-        {#if feedback.overridden}<span class="small">Đã tính là đúng theo ý sếp.</span>{/if}
+      <ResultBanner ok title={feedback.overridden ? 'Đã tính là đúng theo ý sếp.' : 'Đúng rồi.'} />
+    {:else if feedback.gaveUp && data.type === 'choice'}
+      <ResultBanner title="Đáp án đã hiện." />
+    {:else if data.type === 'choice'}
+      <ResultBanner title="Chưa đúng." />
+    {:else if data.type === 'matching'}
+      <ResultBanner title={feedback.gaveUp ? 'Đáp án đã hiện. Các cặp đúng:' : 'Chưa đúng. Các cặp đúng:'}>
+        <ul class="pairs-answer">
+          {#each expectedPairs as line, i (i)}<li class="ja">{line}</li>{/each}
+        </ul>
       </ResultBanner>
     {:else}
-      <ResultBanner title="Chưa đúng">
-        Đáp án: <span class="ja">{feedback.expected}</span>
+      <ResultBanner
+        title={feedback.gaveUp
+          ? data.type === 'ordering' ? 'Đáp án đã hiện. Câu đúng:' : 'Đáp án đã hiện:'
+          : data.type === 'ordering' ? 'Chưa đúng. Câu đúng:' : 'Chưa đúng. Đáp án:'}
+      >
+        <span class="ja">{feedback.expected}</span>
       </ResultBanner>
     {/if}
   {/if}
@@ -208,6 +266,14 @@
   }
   .hint {
     margin: 0;
+  }
+  .pairs-answer {
+    margin: 2px 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 2px;
+    font-size: var(--fs-lg);
   }
   .stem {
     margin: 0;

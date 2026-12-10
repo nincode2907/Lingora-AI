@@ -1,14 +1,33 @@
 <script>
   /**
-   * Lộ trình (Lingora Path): mục tiêu, ngày dự kiến, độ phủ từng cấp, lỗ hổng, chặng, cột mốc gần
-   * nhất, bài kế tiếp kèm lý do, đề xuất rà hằng tuần chờ duyệt và các bản lộ trình trước.
-   * Mọi số do máy chủ tính bằng luật; màn hình chỉ hiển thị.
+   * Lộ trình (Lingora Path) kể như một hành trình có đường đi, không phải bản kế hoạch dự án.
+   *   Trên cùng: mục tiêu làm tiêu đề, chương đang ở (tiến độ riêng) và nút «Bắt đầu».
+   *   Giữa: đường đi uốn lượn qua các chương (cấp JLPT), mỗi chương gồm các nút nhỏ chừng 3–5 ngày học;
+   *   cột bên (màn rộng) là chi tiết nút đang xem, trên điện thoại chi tiết hiện ở tấm trượt.
+   *   Dưới: bảng «nếu học N phút mỗi ngày» (chỉ xem thử), bài kế tiếp, và khối gập «Dự báo, độ phủ và
+   *   cách tính».
+   * Ba trạng thái: chưa có mục tiêu; có mục tiêu mà bài dò chưa xong (đường mờ mời làm bài dò); đã chốt.
+   * Mọi số do máy chủ tính bằng luật (kể cả bảng mô phỏng, nên màn hình không có công thức riêng);
+   * màn hình chỉ hiển thị và không tự đưa ra kết luận khi máy chủ chưa ước được ngày.
    */
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
   import { localToday } from '../onboarding.js';
-  import { countdownText, daysUntil, fullDay, ratio, stageRatio } from '../dash-view.js';
+  import { daysUntil, examCountdown, fullDay, goalHeadline, ratio, shortDay } from '../dash-view.js';
+  import {
+    chapterTotals,
+    currentNode,
+    doneRatio,
+    findNode,
+    ghostPath,
+    scopeCoverage,
+    simVerdict,
+  } from '../path-view.js';
+  import PathMap from '../components/PathMap.svelte';
+  import PathNodeDetail from '../components/PathNodeDetail.svelte';
+  import Segmented from '../components/Segmented.svelte';
+  import MethodChip from '../components/MethodChip.svelte';
 
   // Có số cũ trong bộ nhớ thì hiện ngay, không phát lại hiệu ứng vào màn.
   const cached = peek('/roadmap');
@@ -21,6 +40,17 @@
   let loaded = $state(Boolean(cached));
   // Có mục tiêu mà lộ trình chưa chốt (khảo sát và bài dò còn dở).
   let surveyPending = $state(Boolean(cached?.survey_pending));
+  // Mục tiêu và tiến độ khảo sát, chỉ cần khi lộ trình chưa chốt (/roadmap khi đó không kèm mục tiêu).
+  let meta = $state(peek('/goal') ?? null);
+  // Khối «Dự báo, độ phủ và cách tính»: mở sẵn trên màn rộng, gập trên điện thoại.
+  const wideQuery = typeof matchMedia === 'function' ? matchMedia('(min-width: 1024px)') : null;
+  let wide = $state(wideQuery?.matches ?? false);
+  let moreOpen = $state(wideQuery?.matches ?? false);
+  // Nút đang xem (mặc định nút hiện tại) và tấm trượt chi tiết trên điện thoại.
+  let selectedId = $state(null);
+  let sheetOpen = $state(false);
+  // Số phút mỗi ngày đang xem thử trong bảng mô phỏng (null: số phút mục tiêu).
+  let simMinutes = $state(null);
 
   async function load() {
     try {
@@ -28,18 +58,53 @@
       data = r.roadmap;
       reviews = r.reviews ?? [];
       surveyPending = Boolean(r.survey_pending);
+      if (surveyPending) {
+        try {
+          meta = await api.goal();
+        } catch {
+          // Không có mục tiêu thì màn vẫn mời làm khảo sát.
+        }
+      }
     } catch (e) {
       error = e.message;
     } finally {
       loaded = true;
     }
   }
-  onMount(load);
+  onMount(() => {
+    load();
+    const onWide = () => (wide = wideQuery.matches);
+    wideQuery?.addEventListener('change', onWide);
+    return () => wideQuery?.removeEventListener('change', onWide);
+  });
 
   const pending = $derived(reviews.filter((r) => r.status === 'pending'));
-  const examDays = $derived(data?.goal?.exam_date ? daysUntil(data.goal.exam_date, localToday()) : null);
-  // Độ phủ của cấp đang nhắm tới (chỉ khi mục tiêu là thi JLPT).
-  const target = $derived(data?.goal?.target_level ? data.coverage.find((c) => c.level === data.goal.target_level) : null);
+  const goal = $derived(data?.goal ?? meta?.goal ?? null);
+  const examDays = $derived(goal?.exam_date ? daysUntil(goal.exam_date, localToday()) : null);
+  const path = $derived(data?.path ?? { chapters: [], current_chapter: null, current_node: null });
+  const chapters = $derived(path.chapters);
+  const curCh = $derived(path.current_chapter !== null ? (chapters[path.current_chapter] ?? null) : null);
+  const curTotals = $derived(curCh ? chapterTotals(curCh) : { total: 0, done: 0 });
+  const viewing = $derived(
+    (selectedId && findNode(path, selectedId)) || currentNode(path) || null,
+  );
+  // Chỉ kết luận «không kịp thi» khi máy chủ đã ước được ngày; chưa ước được thì không phán.
+  const missesExam = $derived(Boolean(data?.eta.date) && data.eta.fits_exam === false);
+  const today = localToday();
+  const sim = $derived(data?.simulator ?? null);
+  const simOptions = $derived((sim?.options ?? []).map((o) => ({ value: o.minutes, label: String(o.minutes), sub: 'phút' })));
+  const simNow = $derived(sim?.options.find((o) => o.current) ?? null);
+  const simPick = $derived(sim?.options.find((o) => o.minutes === (simMinutes ?? simNow?.minutes)) ?? simNow);
+  const verdict = $derived(simVerdict(simPick));
+
+  function pick(id) {
+    selectedId = id;
+    if (!wide) sheetOpen = true;
+  }
+
+  function onSheetKey(e) {
+    if (e.key === 'Escape') sheetOpen = false;
+  }
 
   async function decide(id, approve) {
     busyReview = id;
@@ -66,307 +131,499 @@
   function when(ts) {
     return new Date(ts).toLocaleString('vi-VN', { dateStyle: 'medium', timeStyle: 'short' });
   }
+
+  /** Tên đích đến ở cuối hành trình. */
+  function destination(g) {
+    return g?.kind === 'jlpt' && g.target_level ? `Kỳ thi JLPT N${g.target_level}` : goalHeadline(g);
+  }
 </script>
 
-<header class="page-head">
-  <div>
-    <h1>Lộ trình</h1>
-    <p>{brand.features.path}: chặng, cột mốc và ngày dự kiến tính từ mục tiêu của bạn.</p>
-  </div>
-  {#if data}
-    <a class="btn sm" href="#/onboarding">Đổi mục tiêu</a>
+<!-- Phần đầu của hành trình: nhãn Lingora Path, mục tiêu làm tiêu đề, nhịp học và đếm ngược kỳ thi. -->
+{#snippet heading(g, canChange = false)}
+  <p class="eyebrow path">{brand.features.path}</p>
+  <h1>{goalHeadline(g)}</h1>
+  <p class="method-chip"><MethodChip id="goal-chunking" /></p>
+  <p class="meta">
+    <span>{g.minutes_per_day} phút/ngày</span>
+    {#if examDays !== null}<span class="dotsep" aria-hidden="true">·</span><strong class="exam-left" class:past={examDays < 0}>{examCountdown(examDays)}</strong>{/if}
+  </p>
+  {#if g.exam_date || canChange}
+    <p class="faint small exam-date">
+      {#if g.exam_date}Ngày thi {fullDay(g.exam_date)}{/if}
+      {#if g.exam_date && canChange}<span aria-hidden="true"> · </span>{/if}
+      {#if canChange}<a href="#/onboarding">Đổi mục tiêu</a>{/if}
+    </p>
   {/if}
-</header>
+{/snippet}
+
+{#snippet flag()}
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M5 21V4" /><path d="M5 4h11l-2 4 2 4H5" />
+  </svg>
+{/snippet}
+
+{#snippet tick()}
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 6.2 5 8.6l4.5-5" /></svg>
+{/snippet}
+
+{#snippet steps(goalDone, placementDone)}
+  <ol class="mini-steps" aria-label="Tiến độ khảo sát">
+    <li class:done={goalDone} class:on={!goalDone}><span class="n">{#if goalDone}{@render tick()}{:else}1{/if}</span>Mục tiêu</li>
+    <li class:done={placementDone} class:on={goalDone && !placementDone}><span class="n">{#if placementDone}{@render tick()}{:else}2{/if}</span>Bài dò</li>
+    <li class:on={placementDone}><span class="n">3</span>Lộ trình</li>
+  </ol>
+{/snippet}
+
+<!-- Đích đến ở cuối đường. -->
+{#snippet goalEnd(g)}
+  <div class="goal-end">
+    <span class="flag-ico" aria-hidden="true">{@render flag()}</span>
+    <div>
+      <span class="eyebrow">Đích đến</span>
+      <strong>{destination(g)}</strong>
+      {#if g.exam_date}
+        <span class="muted small">{fullDay(g.exam_date)}{examDays !== null ? ` · ${examCountdown(examDays).toLowerCase()}` : ''}</span>
+      {/if}
+    </div>
+  </div>
+{/snippet}
+
+<svelte:window onkeydown={onSheetKey} />
 
 {#if error}<p class="error">{error}</p>{/if}
 
 {#if !loaded}
   <div class="stack-lg" aria-busy="true" aria-label="Đang tải">
-    <div class="skeleton sk-block" style="height: 190px"></div>
+    <div class="skeleton sk-block" style="height: 300px"></div>
     <div class="layout-main-side">
-      <div class="skeleton sk-block" style="height: 380px"></div>
-      <div class="stack-lg">
-        <div class="skeleton sk-block" style="height: 130px"></div>
-        <div class="skeleton sk-block" style="height: 200px"></div>
-      </div>
+      <div class="skeleton sk-block" style="height: 360px"></div>
+      <div class="skeleton sk-block" style="height: 240px"></div>
     </div>
   </div>
-{:else if !data && !error}
-  <section class="card empty raised {rv}">
-    <span class="empty-icon" aria-hidden="true">
-      <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="6" cy="18" r="2.2" /><circle cx="18" cy="6" r="2.2" />
-        <path d="M8.2 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.8" />
-      </svg>
-    </span>
-    {#if surveyPending}
-      <h2>Khảo sát chưa xong</h2>
-      <p>Lộ trình được lập sau bài dò. Làm tiếp để có chặng và ngày dự kiến.</p>
-      <a class="btn primary" href="#/onboarding">Làm tiếp khảo sát và bài dò</a>
-    {:else}
-      <h2>Chưa có lộ trình</h2>
-      <p>Cho {brand.features.path} biết mục tiêu và thời gian mỗi ngày, lộ trình sẽ được tính ngay trên máy.</p>
-      <a class="btn primary" href="#/onboarding">Làm khảo sát</a>
-    {/if}
-  </section>
-{:else if data}
+{:else if !data && !error && !goal}
+  <!-- Chưa có mục tiêu: lời mời bắt đầu khảo sát, kèm đường mờ để thấy hành trình sẽ ra sao. -->
   <div class="stack-lg">
-    <!-- Tóm tắt mục tiêu: mục tiêu, ngày dự kiến, độ phủ cấp đang nhắm tới. -->
+    <section class="card raised hero start {rv}">
+      <p class="eyebrow path">{brand.features.path}</p>
+      <h1 class="start-title">Hành trình bắt đầu từ một mục tiêu</h1>
+      <p class="muted lead">
+        Cho {brand.features.path} biết sếp muốn đạt gì và mỗi ngày học được bao lâu. Lộ trình, cột mốc và ngày dự kiến sẽ được tính ngay trên máy của sếp.
+      </p>
+      {@render steps(false, false)}
+      <a class="btn primary lg" href="#/onboarding">Bắt đầu khảo sát</a>
+    </section>
+    <section class="card {rv}" style="--i: 1" aria-label="Hành trình sẽ xếp sau bài dò">
+      <div class="row between head-row">
+        <h2>Hành trình của sếp</h2>
+        <span class="badge">sẽ xếp sau bài dò</span>
+      </div>
+      <PathMap path={ghostPath(null)} ghost />
+    </section>
+  </div>
+{:else if !data && !error && goal}
+  <!-- Có mục tiêu, bài dò chưa xong: khung hành trình mời làm bài dò. -->
+  {@const placementDone = Boolean(meta?.placement_done)}
+  <div class="stack-lg">
     <section class="card raised hero {rv}">
       <div class="hero-grid">
-        <div class="goal">
-          <p class="eyebrow">Mục tiêu</p>
-          <h2>{data.goal_label}</h2>
-          <div class="chips-line">
-            <span class="badge ok">{data.goal.minutes_per_day} phút/ngày</span>
-            {#if data.skipped_labels.length}<span class="badge">Tạm bỏ: {data.skipped_labels.join(', ')}</span>{/if}
-          </div>
+        <div class="head">
+          {@render heading(goal)}
+          {@render steps(true, placementDone)}
         </div>
-        <div class="eta">
-          <p class="eyebrow">Dự kiến đạt mục tiêu</p>
-          {#if data.eta.date}
-            <p class="num-xl">{fullDay(data.eta.date)}</p>
+        <div class="stage-panel next-step">
+          <p class="eyebrow">Bước tiếp theo</p>
+          {#if placementDone}
+            <h2>Bài dò đã nộp</h2>
+            <p class="muted">Kết quả đã được ghi. Bước cuối là lập lộ trình: chương, cột mốc và ngày dự kiến.</p>
+            <a class="btn primary lg block" href="#/onboarding">Lập lộ trình</a>
           {:else}
-            <p class="num-xl unknown">Chưa ước được</p>
-            <p class="muted small why-none">Xem lý do ở «Cách ước tính» bên dưới.</p>
+            <h2>Làm bài dò đầu vào</h2>
+            <p class="muted">Bài dò cho {brand.features.path} biết sếp đã nắm những gì, để lộ trình không bắt sếp học lại phần đã biết và nút đầu tiên bắt đầu đúng chỗ.</p>
+            <a class="btn primary lg block" href="#/onboarding">Làm tiếp bài dò (~20 câu)</a>
+            <p class="faint small fine">Chọn đáp án, hoặc «Không biết» khi không chắc. Kết quả chỉ để xếp lộ trình, không chấm điểm.</p>
           {/if}
-          <div class="chips-line">
-            {#if examDays !== null}
-              <span class="badge {examDays < 0 ? '' : data.eta.fits_exam === false ? 'warn' : 'ok'}">Ngày thi {fullDay(data.goal.exam_date)} · {countdownText(examDays)}</span>
-            {/if}
-          </div>
         </div>
       </div>
-
-      {#if target}
-        <div class="cover">
-          <div class="row between">
-            <span class="small"><strong>Độ phủ từ vựng N{target.level}</strong></span>
-            <span class="small muted">{target.words_percent}% · {target.words.known + target.words.solid}/{target.words.total} từ</span>
-          </div>
-          <div class="progress" style="--p: {ratio(target.words_percent)}"></div>
-        </div>
-      {/if}
-
-      {#if data.eta.fits_exam === false && !data.warnings.length}
-        <p class="notice small">Theo nhịp hiện tại, chưa kịp đến ngày thi.</p>
-      {/if}
-      {#each data.warnings as w (w)}<p class="notice small">{w}</p>{/each}
-
-      <details class="how" open={!data.eta.date}>
-        <summary>Cách ước tính</summary>
-        <p class="muted small">{data.eta.note}</p>
-        <p class="muted small">
-          Nhịp: {data.pace.per_day.toFixed(1)} mục mới/ngày ({data.pace.basis === 'observed'
-            ? 'theo 7 ngày học gần nhất'
-            : 'theo kế hoạch, chưa đủ 7 ngày học thật'}). Danh sách JLPT là của cộng đồng nên tổng số mục «đáng học» có
-          thể lệch; ngày này là ước tính.
-        </p>
-        {#each data.notes as n (n)}<p class="muted small">{n}</p>{/each}
-      </details>
     </section>
 
     <div class="layout-main-side">
-      <div class="stack-lg">
-        {#if pending.length}
-          <section class="card review-card {rv}" style="--i: 1">
-            <div class="row between head-row">
-              <h2>Đề xuất rà hằng tuần</h2>
-              <span class="badge warn">{pending.length} chờ duyệt</span>
+      <section class="card {rv}" style="--i: 1" aria-label="Hành trình sẽ xếp sau bài dò">
+        <div class="row between head-row">
+          <h2>Hành trình của sếp</h2>
+          <span class="badge">sẽ xếp sau bài dò</span>
+        </div>
+        <PathMap path={ghostPath(goal)} ghost />
+        {@render goalEnd(goal)}
+      </section>
+
+      <section class="card {rv}" style="--i: 2">
+        <h2>Sau bài dò sếp sẽ có</h2>
+        <ul class="gains">
+          <li>
+            <span class="g-ico" aria-hidden="true">1</span>
+            <div><strong>Các chương theo cấp JLPT</strong><span class="muted small">Mỗi chương chia thành những chặng nhỏ chừng 3–5 ngày học.</span></div>
+          </li>
+          <li>
+            <span class="g-ico" aria-hidden="true">2</span>
+            <div><strong>Chặng gần nhất vừa sức</strong><span class="muted small">Chỉ vài chục mục, biết rõ là những mục nào.</span></div>
+          </li>
+          <li>
+            <span class="g-ico" aria-hidden="true">3</span>
+            <div><strong>Ngày dự kiến đạt mục tiêu</strong><span class="muted small">Tính từ nhịp học thật của sếp, kèm bảng thử số phút mỗi ngày.</span></div>
+          </li>
+        </ul>
+        <a class="btn link sm change" href="#/onboarding">Mục tiêu chưa đúng? Chỉnh lại</a>
+      </section>
+    </div>
+  </div>
+{:else if data}
+  <div class="stack-lg">
+    <!-- Mục tiêu, chương đang ở và một hành động. -->
+    <section class="card raised hero {rv}">
+      <div class="hero-grid">
+        <div class="head">
+          {@render heading(data.goal, true)}
+          {#if data.skipped_labels.length}<p class="muted small skipped">Tạm bỏ: {data.skipped_labels.join(', ')}</p>{/if}
+        </div>
+
+        <div class="stage-panel">
+          {#if curCh}
+            <p class="eyebrow">Đang ở chương {curCh.index}/{chapters.length} · N{curCh.level}</p>
+            <h2>{curCh.title}</h2>
+            <div class="pct-row">
+              <span class="num-xl">{Math.round(doneRatio(curTotals.done, curTotals.total) * 100)}%</span>
+              <span class="muted small">{curTotals.done}/{curTotals.total} mục của chương</span>
             </div>
-            <p class="muted small">AI chỉ đề xuất; chỉ khi bạn duyệt thì mới áp dụng.</p>
-            <ul class="list">
-              {#each pending as r (r.id)}
-                <li class="review">
-                  <p><strong>{r.summary_vi}</strong></p>
-                  <p class="muted small">
-                    {#if r.current_minutes !== null}{r.current_minutes} → {/if}{r.minutes_per_day} phút/ngày · {r.reason_vi}
-                  </p>
-                  <div class="actions">
-                    <button class="btn primary sm" type="button" disabled={busyReview === r.id} onclick={() => decide(r.id, true)}>Duyệt</button>
-                    <button class="btn sm" type="button" disabled={busyReview === r.id} onclick={() => decide(r.id, false)}>Từ chối</button>
-                  </div>
-                </li>
-              {/each}
-            </ul>
-          </section>
-        {/if}
-
-        <section class="card {rv}" style="--i: 2">
-          <div class="row between head-row">
-            <h2>Các chặng</h2>
-            {#if data.stages.length}<span class="muted small">{data.stages.length} chặng</span>{/if}
-          </div>
-          {#if data.stages.length}
-            <ol class="tl">
-              {#each data.stages as s (s.index)}
-                <li class:current={s.current} class:done={s.done}>
-                  <span class="dot" aria-hidden="true">
-                    {#if s.done}
-                      <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2 5 8.6l4.5-5" /></svg>
-                    {/if}
-                  </span>
-                  <div class="body">
-                    <div class="row between">
-                      <span class="eyebrow">Chặng {s.index + 1}</span>
-                      {#if s.current}<span class="badge ok">đang ở đây</span>{/if}
-                    </div>
-                    <strong>{s.name}</strong>
-                    <div class="muted small">{fullDay(s.start)} → {fullDay(s.end)}</div>
-                    {#if s.current || stageRatio(s) > 0}
-                      <div class="progress thin" style="--p: {stageRatio(s)}"></div>
-                      <div class="muted small counts">
-                        <span>Từ {s.words_done}/{s.words_total}</span>
-                        {#if s.grammar_total}<span>Mẫu {s.grammar_done}/{s.grammar_total}</span>{/if}
-                        <span>Chữ Hán {s.kanji_done}/{s.kanji_total}</span>
-                      </div>
-                    {/if}
-                  </div>
-                </li>
-              {/each}
-            </ol>
+            <div class="progress" style="--p: {doneRatio(curTotals.done, curTotals.total)}"></div>
+            <div class="muted small counts">
+              <span>Từ {curCh.words_done}/{curCh.words_total}</span>
+              {#if curCh.grammar_total}<span>Mẫu {curCh.grammar_done}/{curCh.grammar_total}</span>{/if}
+              {#if curCh.kanji_total}<span>Chữ Hán {curCh.kanji_done}/{curCh.kanji_total}</span>{/if}
+            </div>
+          {:else if chapters.length}
+            <p class="eyebrow">Hành trình</p>
+            <h2>Sếp đã đi hết các chương</h2>
+            <p class="muted small">Mọi mục trong phạm vi mục tiêu đã được học. Giữ nhịp ôn để chúng vững.</p>
           {:else}
-            <p class="muted">Chưa có chặng: không còn mục mới trong phạm vi mục tiêu.</p>
+            <p class="eyebrow">Hành trình</p>
+            <h2>Chưa có chương mới</h2>
+            <p class="muted small">Không còn mục mới trong phạm vi mục tiêu. Sếp vẫn có thể ôn và học thêm mỗi ngày.</p>
           {/if}
-        </section>
 
-        <section class="card {rv}" style="--i: 3">
-          <div class="row between head-row">
-            <h2>Bài kế tiếp</h2>
-            <span class="muted small">{data.quota.words} từ · {data.quota.grammar} mẫu · {data.quota.kanji} chữ Hán mỗi ngày</span>
-          </div>
-          {#if data.next_items.length}
-            <ul class="list next">
-              {#each data.next_items.slice(0, 6) as n (n.item_id)}
-                <li>
-                  <details class="why">
-                    <summary>
-                      <span class="ja word">{n.text}</span>
-                      <span class="row tags">
-                        <span class="badge">{KIND_LABELS[n.kind] ?? n.kind}</span>
-                        {#if n.level}<span class="badge">N{n.level}</span>{/if}
-                        <span class="muted small">{fullDay(n.day).slice(0, 5)}</span>
-                      </span>
-                    </summary>
-                    <p class="muted small">{n.reason}</p>
-                  </details>
-                </li>
-              {/each}
-            </ul>
-            {#if data.next_items.length > 6}<p class="muted small foot">…và {data.next_items.length - 6} mục nữa trong những ngày tới. Chạm một mục để xem vì sao nó được chọn.</p>{:else}<p class="muted small foot">Chạm một mục để xem vì sao nó được chọn.</p>{/if}
-          {:else}
-            <p class="muted">Chưa có bài mới phù hợp.</p>
+          {#if data.milestone}
+            <div class="ms">
+              <span class="ms-ico" aria-hidden="true">{@render flag()}</span>
+              <div>
+                <span class="eyebrow">Chặng gần nhất</span>
+                <strong>{data.milestone.title}</strong>
+                <span class="muted small">trong {data.milestone.days} ngày · hạn {fullDay(data.milestone.due).slice(0, 5)}</span>
+              </div>
+            </div>
           {/if}
-          {#if data.blocked.length}
-            <h3 class="sub">Chưa học được vì thiếu mẫu cần biết trước</h3>
-            <ul class="list">
-              {#each data.blocked.slice(0, 10) as b (b.item_id)}
-                <li>
-                  <span class="ja">{b.pattern}</span>
-                  <span class="muted small">cần trước: {b.missing.join(', ')}</span>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </section>
+
+          <a class="btn primary lg block" href="#/">Bắt đầu</a>
+        </div>
       </div>
 
-      <div class="stack-lg">
-        {#if data.milestone}
-          <section class="card milestone {rv}" style="--i: 1">
-            <p class="eyebrow">Cột mốc gần nhất</p>
-            <p class="m-title"><strong>{data.milestone.title}</strong></p>
-            <div class="chips-line">
-              <span class="badge ok">còn {data.milestone.days} ngày · {fullDay(data.milestone.due).slice(0, 5)}</span>
-              <span class="badge">{data.milestone.stage}</span>
-            </div>
-            <p class="muted small m-sum">{data.milestone.words} từ · {data.milestone.grammar} mẫu · {data.milestone.kanji} chữ Hán</p>
+      {#if missesExam}
+        <p class="notice small">Theo nhịp hiện tại, ngày dự kiến ({fullDay(data.eta.date)}) đang sau ngày thi. Thử số phút khác ở bảng bên dưới để xem ngày này đổi ra sao; mục tiêu chỉ đổi khi sếp bấm «Đổi số phút mỗi ngày».</p>
+      {/if}
+    </section>
+
+    {#if pending.length}
+      <section class="card review-card {rv}" style="--i: 1">
+        <div class="row between head-row">
+          <h2>Đề xuất rà hằng tuần</h2>
+          <span class="badge warn">{pending.length} chờ duyệt</span>
+        </div>
+        <p class="muted small">AI chỉ đề xuất; chỉ khi sếp duyệt thì mới áp dụng.</p>
+        <ul class="list">
+          {#each pending as r (r.id)}
+            <li class="review">
+              <p><strong>{r.summary_vi}</strong></p>
+              <p class="muted small">
+                {#if r.current_minutes !== null}{r.current_minutes} → {/if}{r.minutes_per_day} phút/ngày · {r.reason_vi}
+              </p>
+              <div class="actions">
+                <button class="btn primary sm" type="button" disabled={busyReview === r.id} onclick={() => decide(r.id, true)}>Duyệt</button>
+                <button class="btn sm" type="button" disabled={busyReview === r.id} onclick={() => decide(r.id, false)}>Từ chối</button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
+
+    <!-- Đường đi (trái) và chi tiết nút, dự báo gọn (phải, dính khi cuộn trên màn rộng). -->
+    <div class="path-grid">
+      <section class="card path-card {rv}" style="--i: 2" aria-label="Đường đi">
+        <div class="row between head-row">
+          <h2>Hành trình</h2>
+          {#if chapters.length}<span class="muted small">{chapters.length} chương</span>{/if}
+        </div>
+        {#if chapters.length}
+          <PathMap {path} selected={viewing?.node.id ?? null} onselect={pick} />
+          {@render goalEnd(data.goal)}
+        {:else}
+          <p class="muted">Chưa có chương: không còn mục mới trong phạm vi mục tiêu.</p>
+        {/if}
+      </section>
+
+      <aside class="side sticky-side {rv}" style="--i: 3">
+        {#if viewing}
+          <section class="card detail-card" aria-label="Chi tiết chặng">
+            {#key viewing.node.id}
+              <PathNodeDetail node={viewing.node} chapter={viewing.chapter} perDay={data.pace.per_day} />
+            {/key}
           </section>
         {/if}
+        <section class="card forecast-mini" aria-label="Dự báo theo nhịp hiện tại">
+          <p class="eyebrow">Theo nhịp hiện tại</p>
+          {#if data.eta.date}
+            <p class="fc-line">
+              <span>Học hết <strong>{fullDay(data.eta.intro_done)}</strong></span>
+              {#if data.goal.exam_date}<span class="sep" aria-hidden="true">·</span><span>thi <strong>{fullDay(data.goal.exam_date)}</strong></span>{/if}
+            </p>
+            <p class="muted small">Dự kiến vững {fullDay(data.eta.date)} (học hết cộng khoảng {data.eta.solid_lag_days} ngày để vững){data.eta.fits_exam === true ? ', trước ngày thi.' : data.eta.fits_exam === false ? ', sau ngày thi.' : '.'}</p>
+          {:else}
+            <p class="fc-line">Cần thêm dữ liệu học</p>
+            <p class="muted small">{data.eta.note}</p>
+          {/if}
+        </section>
+      </aside>
+    </div>
 
-        <section class="card {rv}" style="--i: 2">
-          <h2>Độ phủ từng cấp</h2>
-          <ul class="cov">
-            {#each data.coverage as c (c.level)}
+    <div class="layout-main-side">
+      <!-- Bảng «nếu học N phút mỗi ngày»: số do máy chủ tính, không đổi mục tiêu. -->
+      {#if sim && simPick}
+        <section class="card sim {rv}" style="--i: 4" aria-label="Thử số phút học mỗi ngày">
+          <h2>{data.goal.exam_date ? 'Sếp có kịp đến ngày thi không?' : 'Sếp học xong khi nào?'}</h2>
+          <p class="muted small lead-s">Chọn số phút học mỗi ngày để xem ngày dự kiến đổi ra sao. Chỉ để xem thử, mục tiêu của sếp không đổi.</p>
+          <Segmented
+            label="Số phút học mỗi ngày"
+            options={simOptions}
+            value={simPick.minutes}
+            onchange={(v) => (simMinutes = v)}
+            minItem={64}
+          />
+          <div class="sim-out" aria-live="polite">
+            {#if simPick.date}
+              <div>
+                <p class="eyebrow">Dự kiến đạt mục tiêu</p>
+                <p class="num-xl sim-date" class:late={verdict.tone === 'late'}>{fullDay(simPick.date)}</p>
+              </div>
+              {#if verdict.text}<p class="verdict {verdict.tone}">{verdict.text}</p>{/if}
+              <p class="muted small">
+                Học hết {fullDay(simPick.intro_done)}, cộng khoảng {data.eta.solid_lag_days} ngày để vững.
+                Mỗi ngày chừng {simPick.per_day} mục mới ({simPick.words} từ · {simPick.grammar} mẫu · {simPick.kanji} chữ Hán).
+              </p>
+            {:else}
+              <p class="eta-none">Chưa ước được</p>
+              <p class="muted small">Với {simPick.minutes} phút mỗi ngày, có loại mục chưa có chỗ nào trong ngày nên chưa tính được ngày học hết.</p>
+            {/if}
+            {#if simPick.current}
+              <p class="faint small">Đây là số phút trong mục tiêu hiện tại.</p>
+            {:else}
+              <a class="btn link sm change" href="#/onboarding">Đổi số phút mỗi ngày</a>
+            {/if}
+          </div>
+        </section>
+      {/if}
+
+      <!-- Bài kế tiếp: việc cụ thể sắp học. -->
+      <section class="card {rv}" style="--i: 5">
+        <div class="head-row">
+          <h2>Bài kế tiếp</h2>
+          <p class="muted small quota">Mỗi ngày {data.quota.words} từ · {data.quota.grammar} mẫu · {data.quota.kanji} chữ Hán</p>
+        </div>
+        {#if data.next_items.length}
+          <ul class="list next">
+            {#each data.next_items.slice(0, 5) as n (n.item_id)}
               <li>
-                <div class="row between">
-                  <strong>N{c.level}</strong>
-                  <span class="muted small">{c.words_percent}% · {c.words.known + c.words.solid}/{c.words.total} từ</span>
-                </div>
-                <div class="progress" style="--p: {ratio(c.words_percent)}"></div>
-                {#if c.grammar.total > 0}
-                  <div class="row between g">
-                    <span class="muted small">Ngữ pháp</span>
-                    <span class="muted small">{c.grammar_percent}% · {c.grammar.known + c.grammar.solid}/{c.grammar.total}</span>
-                  </div>
-                  <div class="progress" style="--p: {ratio(c.grammar_percent)}"></div>
-                {/if}
+                <details class="why">
+                  <summary>
+                    <span class="ja word">{n.text}</span>
+                    <span class="row tags">
+                      <span class="badge">{KIND_LABELS[n.kind] ?? n.kind}</span>
+                      {#if n.level}<span class="badge">N{n.level}</span>{/if}
+                      <span class="muted small day">{n.day === today ? 'Hôm nay' : shortDay(n.day)}</span>
+                    </span>
+                  </summary>
+                  <p class="muted small">{n.reason}</p>
+                </details>
               </li>
             {/each}
           </ul>
-          <p class="muted small foot">Chữ Hán vững: {data.kanji_solid}.{#if !data.grammar_available} Chưa có mẫu ngữ pháp trong kho nên phần ngữ pháp để trống.{/if}</p>
-        </section>
+          <p class="muted small foot">Chạm một mục để xem vì sao nó được chọn.</p>
+        {:else}
+          <p class="muted">Chưa có bài mới phù hợp.</p>
+        {/if}
+      </section>
+    </div>
 
-        <section class="card {rv}" style="--i: 3">
-          <div class="row between head-row">
-            <h2>Lỗ hổng</h2>
-            {#if data.gaps.length}<span class="badge warn">{data.gaps.length}</span>{/if}
-          </div>
-          {#if data.gaps.length}
-            <ul class="list gaps">
-              {#each data.gaps.slice(0, 20) as g (g.item_id)}
+    <!-- Tầng hai: lưu ý, cách tính, độ phủ, lỗ hổng và các bản lộ trình. -->
+    <details class="card more {rv}" style="--i: 6" bind:open={moreOpen}>
+      <summary>
+        <span>
+          <strong>Dự báo, độ phủ và cách tính</strong>
+          <span class="muted small sub-sum">Cách ước tính, độ phủ từng cấp, lỗ hổng, các bản lộ trình</span>
+        </span>
+        {#if data.warnings.length}<span class="badge warn">{data.warnings.length} lưu ý</span>{/if}
+        <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+      </summary>
+
+      <div class="more-grid">
+        <div class="stack-lg">
+          <section class="forecast">
+            <p class="eyebrow">Dự báo</p>
+            {#if data.eta.date}
+              <p class="num-xl eta-date">{fullDay(data.eta.date)}</p>
+              <p class="muted small">Ngày dự kiến đạt mục tiêu = ngày học hết ({fullDay(data.eta.intro_done)}) cộng khoảng {data.eta.solid_lag_days} ngày để các mục vững{data.eta.fits_exam === true ? '; trước ngày thi.' : data.eta.fits_exam === false ? '; sau ngày thi.' : '.'}</p>
+            {:else}
+              <p class="eta-none">Cần thêm dữ liệu học</p>
+              <p class="muted small">Ngày dự kiến được tính từ nhịp học thật. Sau vài ngày học, Lingora Path sẽ ước được.</p>
+            {/if}
+            {#each data.warnings as w (w)}
+              <p class="notice small warn-line"><strong>Lưu ý nếu sếp thi:</strong> {w}</p>
+            {/each}
+            <details class="how">
+              <summary>Cách ước tính</summary>
+              <p class="muted small">{data.eta.note}</p>
+              <p class="muted small">
+                Nhịp: {data.pace.per_day.toFixed(1)} mục mới/ngày ({data.pace.basis === 'observed'
+                  ? 'theo 7 ngày học gần nhất'
+                  : 'theo kế hoạch, chưa đủ 7 ngày học thật'}). Số mục mới mỗi ngày tính từ số phút: trừ thời gian ôn và bài đọc, mỗi thẻ mới còn kéo theo các lượt ôn những ngày sau nên số mục được giữ ở mức học đều được lâu dài. Danh sách JLPT là của cộng đồng nên tổng số mục «đáng học» có
+                thể lệch; ngày này là ước tính.
+              </p>
+              {#each data.notes as n (n)}<p class="muted small">{n}</p>{/each}
+            </details>
+          </section>
+
+          <section>
+            <h3>Độ phủ từng cấp</h3>
+            <ul class="cov">
+              {#each scopeCoverage(data.coverage, data.goal) as c (c.level)}
                 <li>
-                  <span class="ja word">{g.text}</span>
-                  <span class="muted small">
-                    {g.level ? `N${g.level}` : ''} · {g.source === 'placement' ? 'bài dò đầu vào' : 'câu dò'} ·
-                    {g.status === 'learning' ? 'đang lấp' : 'chưa học'}
-                  </span>
+                  <strong>N{c.level}</strong>
+                  <div class="cov-row">
+                    <div class="row between">
+                      <span class="muted small">Từ vựng</span>
+                      <span class="muted small">{c.words_percent}% · {c.words.known + c.words.solid}/{c.words.total}</span>
+                    </div>
+                    <div class="progress" style="--p: {ratio(c.words_percent)}"></div>
+                  </div>
+                  {#if c.grammar.total > 0}
+                    <div class="cov-row">
+                      <div class="row between">
+                        <span class="muted small">Ngữ pháp</span>
+                        <span class="muted small">{c.grammar_percent}% · {c.grammar.known + c.grammar.solid}/{c.grammar.total}</span>
+                      </div>
+                      <div class="progress" style="--p: {ratio(c.grammar_percent)}"></div>
+                    </div>
+                  {/if}
+                  {#if c.kanji.total > 0}
+                    <div class="cov-row">
+                      <div class="row between">
+                        <span class="muted small">Chữ Hán</span>
+                        <span class="muted small">{c.kanji_percent}% · {c.kanji.known + c.kanji.solid}/{c.kanji.total}</span>
+                      </div>
+                      <div class="progress" style="--p: {ratio(c.kanji_percent)}"></div>
+                    </div>
+                  {/if}
                 </li>
               {/each}
             </ul>
-            {#if data.gaps.length > 20}<p class="muted small foot">…và {data.gaps.length - 20} mục nữa.</p>{/if}
-          {:else}
-            <p class="muted small">Chưa có lỗ hổng. Mục trả lời sai trong bài dò và câu dò sẽ hiện ở đây.</p>
-          {/if}
-        </section>
+            <p class="muted small foot">Chữ Hán tính theo cấp dễ nhất của các từ chứa chữ. Chữ Hán vững: {data.kanji_solid}.{#if !data.grammar_available} Chưa có mẫu ngữ pháp trong kho nên phần ngữ pháp để trống.{/if}</p>
+          </section>
+        </div>
 
-        <section class="card {rv}" style="--i: 4">
-          <h2>Các bản lộ trình</h2>
-          <ol class="ver">
-            {#each data.versions.slice(0, 3) as v, i (v.id)}
-              <li>
-                <div class="row between">
-                  <strong>{i === 0 ? 'Hiện hành' : when(v.created_at)}</strong>
-                  {#if i === 0}<span class="muted small">{when(v.created_at)}</span>{/if}
-                </div>
-                <div class="small">{v.goal_label} · {v.minutes_per_day} phút/ngày · dự kiến {fullDay(v.eta)}</div>
-                <div class="muted small">Lý do: {v.reason}</div>
-              </li>
-            {/each}
-          </ol>
-          {#if data.versions.length > 3}
-            <details class="how">
-              <summary>Xem thêm {data.versions.length - 3} bản trước</summary>
-              <ol class="ver">
-                {#each data.versions.slice(3) as v (v.id)}
+        <div class="stack-lg">
+          <section>
+            <div class="row between sub-head">
+              <h3>Lỗ hổng</h3>
+              {#if data.gaps.length}<span class="badge warn">{data.gaps.length}</span>{/if}
+            </div>
+            {#if data.gaps.length}
+              <ul class="list gaps">
+                {#each data.gaps.slice(0, 10) as g (g.item_id)}
                   <li>
-                    <strong>{when(v.created_at)}</strong>
-                    <div class="small">{v.goal_label} · {v.minutes_per_day} phút/ngày · dự kiến {fullDay(v.eta)}</div>
-                    <div class="muted small">Lý do: {v.reason}</div>
+                    <span class="ja word">{g.text}</span>
+                    <span class="muted small">
+                      {g.level ? `N${g.level}` : ''} · {g.source === 'placement' ? 'bài dò đầu vào' : 'câu dò'} ·
+                      {g.status === 'learning' ? 'đang lấp' : 'chưa học'}
+                    </span>
                   </li>
                 {/each}
-              </ol>
-            </details>
+              </ul>
+              {#if data.gaps.length > 10}<p class="muted small foot">…và {data.gaps.length - 10} mục nữa.</p>{/if}
+            {:else}
+              <p class="muted small">Chưa có lỗ hổng. Mục trả lời sai trong bài dò và câu dò sẽ hiện ở đây.</p>
+            {/if}
+          </section>
+
+          {#if data.blocked.length}
+            <section>
+              <h3>Chưa học được vì thiếu mẫu cần biết trước</h3>
+              <ul class="list">
+                {#each data.blocked.slice(0, 8) as b (b.item_id)}
+                  <li>
+                    <span class="ja">{b.pattern}</span>
+                    <span class="muted small">cần trước: {b.missing.join(', ')}</span>
+                  </li>
+                {/each}
+              </ul>
+            </section>
           {/if}
-          <p class="muted small foot">Mỗi lần đổi mục tiêu hoặc thời gian học có một bản mới; bản trước vẫn ở đây.</p>
-        </section>
+
+          <section>
+            <h3>Các bản lộ trình</h3>
+            <ol class="ver">
+              {#each data.versions.slice(0, 3) as v, i (v.id)}
+                <li>
+                  <div class="row between">
+                    <strong>{i === 0 ? 'Hiện hành' : when(v.created_at)}</strong>
+                    {#if i === 0}<span class="muted small">{when(v.created_at)}</span>{/if}
+                  </div>
+                  <div class="small">{v.goal_label} · {v.minutes_per_day} phút/ngày{v.eta ? ` · dự kiến ${fullDay(v.eta)}` : ''}</div>
+                  <div class="muted small">Lý do: {v.reason}</div>
+                </li>
+              {/each}
+            </ol>
+            {#if data.versions.length > 3}
+              <details class="how">
+                <summary>Xem thêm {data.versions.length - 3} bản trước</summary>
+                <ol class="ver">
+                  {#each data.versions.slice(3) as v (v.id)}
+                    <li>
+                      <strong>{when(v.created_at)}</strong>
+                      <div class="small">{v.goal_label} · {v.minutes_per_day} phút/ngày{v.eta ? ` · dự kiến ${fullDay(v.eta)}` : ''}</div>
+                      <div class="muted small">Lý do: {v.reason}</div>
+                    </li>
+                  {/each}
+                </ol>
+              </details>
+            {/if}
+            <p class="muted small foot">Mỗi lần đổi mục tiêu hoặc thời gian học có một bản mới; bản trước vẫn ở đây.</p>
+          </section>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  {#if sheetOpen && viewing && !wide}
+    <div class="sheet-wrap">
+      <button class="backdrop" type="button" aria-label="Đóng chi tiết" onclick={() => (sheetOpen = false)}></button>
+      <div class="sheet" role="dialog" aria-modal="true" aria-label={viewing.node.label}>
+        <span class="grip" aria-hidden="true"></span>
+        <button class="btn sm soft close" type="button" onclick={() => (sheetOpen = false)}>Đóng</button>
+        <PathNodeDetail node={viewing.node} chapter={viewing.chapter} perDay={data.pace.per_day} />
       </div>
     </div>
-  </div>
+  {/if}
 {/if}
 
 <style>
-  /* Ô lưới không co hẹp hơn nội dung (bảng rộng): bảng tự cuộn ngang trong .table-wrap. */
+  /* Ô lưới không co hẹp hơn nội dung: bảng/chuỗi dài tự xuống dòng thay vì đẩy trang. */
   .stack-lg > :global(*),
   .stack > :global(*) {
     min-width: 0;
@@ -378,72 +635,269 @@
   .head-row h2 {
     margin: 0;
   }
-  .chips-line {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 10px;
-  }
   .foot {
     margin: 12px 0 0;
   }
 
-  /* Khối tóm tắt. */
+  /* ---- Khối đầu hành trình ---- */
+  .hero {
+    background: linear-gradient(135deg, color-mix(in srgb, var(--theme) 10%, #fff), var(--card) 62%);
+  }
   .hero-grid {
     display: grid;
-    gap: 20px;
+    gap: 22px;
   }
-  .goal h2 {
-    margin: 0;
-    font-size: var(--fs-xl);
-  }
-  .eta .num-xl {
-    margin: 0;
+  .path {
     color: var(--theme);
   }
-  .eta .num-xl.unknown {
-    font-size: var(--fs-2xl);
+  .head h1 {
+    margin: 0;
+    font-size: clamp(1.75rem, 6.4vw, 2.5rem);
+    font-weight: 750;
+    line-height: 1.12;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+  }
+  .method-chip {
+    margin: 8px 0 0;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    margin: 10px 0 0;
+    font-size: var(--fs-md);
     color: var(--muted);
   }
-  .why-none {
-    margin: 6px 0 0;
+  .exam-left {
+    color: var(--theme-ink);
   }
-  @media (min-width: 768px) {
-    .hero-grid {
-      grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-      gap: 32px;
-      align-items: start;
-    }
-    .eta {
-      padding-left: 32px;
-      border-left: 1px solid var(--line);
-    }
+  .exam-left.past {
+    color: var(--muted);
+  }
+  .exam-date {
+    margin: 4px 0 0;
+  }
+  .skipped {
+    margin: 8px 0 0;
   }
   .cover {
     display: grid;
-    gap: 8px;
-    margin-top: 20px;
-    padding-top: 18px;
-    border-top: 1px solid var(--line);
+    gap: 6px;
+    margin-top: 18px;
+    max-width: 380px;
   }
-  .hero .notice {
-    margin: 14px 0 0;
+  .change {
+    margin-top: 6px;
+    margin-left: -8px;
   }
-  .how {
-    margin-top: 14px;
-  }
-  .how summary {
-    cursor: pointer;
-    min-height: 32px;
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    color: var(--muted);
-  }
-  .how p {
-    margin: 6px 0 0;
+  .hero > .notice {
+    margin: 16px 0 0;
   }
 
-  /* Đề xuất chờ duyệt. */
+  /* Ô «chặng đang ở» / «bước tiếp theo»: nổi trên nền bạc hà. */
+  .stage-panel {
+    display: grid;
+    gap: 10px;
+    align-content: start;
+    padding: 18px;
+    border-radius: var(--radius);
+    background: var(--card);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-sm);
+  }
+  .stage-panel > * {
+    margin: 0;
+  }
+  .stage-panel h2 {
+    font-size: var(--fs-xl);
+    line-height: 1.25;
+  }
+  .stage-panel .eyebrow {
+    color: var(--theme);
+  }
+  .pct-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+  }
+  .pct-row .num-xl {
+    color: var(--theme);
+  }
+  .counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 14px;
+  }
+  .stage-panel .btn.block {
+    margin-top: 6px;
+    font-size: var(--fs-md);
+    padding: 0 16px;
+  }
+  @media (max-width: 479.98px) {
+    .dotsep {
+      display: none;
+    }
+    .meta {
+      flex-direction: column;
+      gap: 2px;
+    }
+  }
+  .next-step p.muted {
+    line-height: 1.55;
+  }
+  .fine {
+    line-height: 1.45;
+  }
+
+  /* Cột mốc gần nhất trong ô chặng. */
+  .ms {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+    padding: 12px;
+    border-radius: var(--radius-sm);
+    background: var(--theme-soft);
+  }
+  .ms > div {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .ms .eyebrow {
+    margin: 0;
+  }
+  .ms strong {
+    line-height: 1.35;
+  }
+  .ms-ico {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: var(--theme);
+    color: #fff;
+  }
+
+  @media (min-width: 768px) {
+    .hero-grid {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 36px;
+      align-items: center;
+    }
+    .stage-panel {
+      padding: 22px;
+    }
+    .head h1 {
+      font-size: 2.5rem;
+    }
+  }
+
+  /* ---- Khởi đầu: chưa có mục tiêu ---- */
+  .start {
+    display: grid;
+    justify-items: start;
+    gap: 14px;
+    padding: 24px;
+  }
+  .start > * {
+    margin: 0;
+  }
+  .start-title {
+    font-size: clamp(1.5rem, 5.5vw, 2rem);
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+  .lead {
+    max-width: 52ch;
+  }
+  @media (min-width: 768px) {
+    .start {
+      padding: 36px;
+    }
+  }
+
+  /* Ba bước khảo sát nhỏ. */
+  .mini-steps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 18px;
+    list-style: none;
+    margin: 18px 0 0;
+    padding: 0;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--faint);
+  }
+  .start .mini-steps {
+    margin: 4px 0 6px;
+  }
+  .mini-steps li {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .mini-steps .n {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 2px solid var(--line-strong);
+    background: var(--card);
+    font-size: var(--fs-xs);
+  }
+  .mini-steps li.on {
+    color: var(--theme-ink);
+  }
+  .mini-steps li.on .n {
+    border-color: var(--theme);
+    color: var(--theme);
+  }
+  .mini-steps li.done {
+    color: var(--muted);
+  }
+  .mini-steps li.done .n {
+    background: var(--theme);
+    border-color: var(--theme);
+    color: #fff;
+  }
+
+  /* Điều sếp nhận được sau bài dò. */
+  .gains {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 14px;
+  }
+  .gains li {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  .gains li > div {
+    display: grid;
+    gap: 1px;
+  }
+  .g-ico {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+    font-size: var(--fs-sm);
+    font-weight: 700;
+  }
+
+  /* ---- Đề xuất chờ duyệt ---- */
   .review-card {
     border-color: color-mix(in srgb, var(--warn) 35%, var(--line));
     background: linear-gradient(180deg, var(--warn-soft), var(--card) 90px);
@@ -455,91 +909,10 @@
     margin-top: 10px;
   }
 
-  /* Các chặng: trục dọc, mỗi chặng một chấm. */
-  .tl {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    gap: 6px;
-    position: relative;
+  /* ---- Bài kế tiếp ---- */
+  .quota {
+    margin: 4px 0 0;
   }
-  .tl li {
-    position: relative;
-    display: grid;
-    grid-template-columns: 24px minmax(0, 1fr);
-    gap: 12px;
-    padding: 6px 0 12px;
-    border-radius: var(--radius-sm);
-  }
-  .tl li::before {
-    content: '';
-    position: absolute;
-    left: 11px;
-    top: 28px;
-    bottom: -12px;
-    width: 2px;
-    background: var(--line);
-  }
-  .tl li:last-child::before {
-    display: none;
-  }
-  .tl li.done::before {
-    background: var(--theme);
-  }
-  .dot {
-    position: relative;
-    z-index: 1;
-    display: grid;
-    place-items: center;
-    width: 24px;
-    height: 24px;
-    margin-top: 2px;
-    border-radius: 50%;
-    border: 2px solid var(--line-strong);
-    background: var(--card);
-  }
-  li.done .dot {
-    background: var(--theme);
-    border-color: var(--theme);
-  }
-  li.current .dot {
-    border-color: var(--theme);
-    background: var(--theme);
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--theme) 16%, transparent);
-  }
-  li.current .dot::after {
-    content: '';
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #fff;
-  }
-  .tl .body {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-  .tl .body .eyebrow {
-    margin: 0;
-  }
-  .tl .body strong {
-    font-size: var(--fs-md);
-  }
-  .tl li.done .body strong {
-    color: var(--muted);
-  }
-  .progress.thin {
-    height: 6px;
-    margin: 8px 0 4px;
-  }
-  .counts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px 14px;
-  }
-
-  /* Bài kế tiếp, lỗ hổng. */
   .word {
     font-size: var(--fs-lg);
     font-weight: 600;
@@ -547,12 +920,16 @@
   .tags {
     gap: 6px;
   }
+  .day {
+    min-width: 54px;
+    text-align: right;
+  }
   .why summary {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    min-height: 32px;
+    min-height: 36px;
     cursor: pointer;
     list-style: none;
   }
@@ -562,10 +939,98 @@
   .why p {
     margin: 6px 0 0;
   }
-  .sub {
-    margin: 20px 0 10px;
-    font-size: var(--fs-sm);
+
+  /* ---- Tầng hai ---- */
+  .more {
+    padding: 0;
+    background: var(--surface-2);
+    box-shadow: none;
+  }
+  .more > summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 60px;
+    padding: 12px 18px;
+    cursor: pointer;
+    list-style: none;
+  }
+  .more > summary::-webkit-details-marker {
+    display: none;
+  }
+  .more > summary > span:first-child {
+    flex: 1;
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+  }
+  .more > summary strong {
+    font-size: var(--fs-md);
+  }
+  .chev {
+    flex: none;
     color: var(--muted);
+    transition: transform var(--dur) var(--ease);
+  }
+  .more[open] > summary .chev {
+    transform: rotate(180deg);
+  }
+  .more-grid {
+    display: grid;
+    gap: 24px;
+    padding: 18px 18px 20px;
+    border-top: 1px solid var(--line);
+  }
+  @media (min-width: 768px) {
+    .more > summary {
+      padding: 14px 22px;
+    }
+    .more-grid {
+      padding: 20px 22px 24px;
+    }
+  }
+  @media (min-width: 1024px) {
+    .more-grid {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 36px;
+      align-items: start;
+    }
+  }
+  .more h3 {
+    margin: 0 0 10px;
+    font-size: var(--fs-md);
+  }
+  .sub-head {
+    margin-bottom: 10px;
+  }
+  .sub-head h3 {
+    margin: 0;
+  }
+  .eta-date {
+    margin: 0 0 4px;
+    color: var(--theme);
+  }
+  .eta-none {
+    margin: 0 0 4px;
+    font-size: var(--fs-xl);
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .warn-line {
+    margin: 12px 0 0;
+  }
+  .how {
+    margin-top: 12px;
+  }
+  .how summary {
+    cursor: pointer;
+    min-height: 32px;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .how p {
+    margin: 6px 0 0;
   }
   .gaps li {
     display: flex;
@@ -573,20 +1038,6 @@
     align-items: baseline;
     justify-content: space-between;
     gap: 2px 12px;
-  }
-
-  /* Cột phụ. */
-  .milestone {
-    background: var(--theme-soft);
-    border-color: color-mix(in srgb, var(--theme) 22%, var(--line));
-  }
-  .m-title {
-    margin: 0;
-    font-size: var(--fs-lg);
-    line-height: 1.35;
-  }
-  .m-sum {
-    margin: 10px 0 0;
   }
   .cov {
     list-style: none;
@@ -597,10 +1048,11 @@
   }
   .cov li {
     display: grid;
-    gap: 6px;
+    gap: 8px;
   }
-  .cov .g {
-    margin-top: 4px;
+  .cov-row {
+    display: grid;
+    gap: 4px;
   }
   .ver {
     list-style: none;
@@ -620,5 +1072,186 @@
   }
   .how .ver {
     margin-top: 12px;
+  }
+
+  /* ---- Đường đi ---- */
+  .path-grid {
+    display: grid;
+    gap: 20px;
+    align-items: start;
+  }
+  .path-card {
+    padding: 16px;
+  }
+  .side {
+    display: grid;
+    gap: 16px;
+    min-width: 0;
+  }
+  /* Màn hẹp: chi tiết nút nằm ở tấm trượt, không chiếm chỗ. */
+  .detail-card {
+    display: none;
+  }
+  @media (min-width: 1024px) {
+    .path-grid {
+      grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr);
+      gap: 24px;
+    }
+    .detail-card {
+      display: block;
+    }
+    .path-card {
+      padding: 20px 24px;
+    }
+  }
+  .goal-end {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+    max-width: 440px;
+    margin: 14px auto 0;
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--theme-soft);
+    border: 1px solid color-mix(in srgb, var(--theme) 22%, var(--line));
+  }
+  .goal-end > div {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+  }
+  .goal-end .eyebrow {
+    margin: 0;
+    color: var(--theme);
+  }
+  .flag-ico {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    background: var(--theme);
+    color: #fff;
+  }
+
+  /* Dự báo gọn trong cột bên. */
+  .forecast-mini > * {
+    margin: 0;
+  }
+  .forecast-mini {
+    display: grid;
+    gap: 6px;
+  }
+  .fc-line {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    font-size: var(--fs-lg);
+    font-variant-numeric: tabular-nums;
+  }
+  .fc-line strong {
+    color: var(--theme-ink);
+  }
+
+  /* ---- Bảng «nếu học N phút» ---- */
+  .sim {
+    display: grid;
+    gap: 14px;
+    align-content: start;
+  }
+  .sim > * {
+    margin: 0;
+  }
+  .lead-s {
+    line-height: 1.5;
+  }
+  .sim-out {
+    display: grid;
+    gap: 10px;
+    padding: 14px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+  }
+  .sim-out > * {
+    margin: 0;
+  }
+  .sim-date {
+    color: var(--theme);
+  }
+  .sim-date.late {
+    color: var(--warn);
+  }
+  .verdict {
+    justify-self: start;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: var(--fs-sm);
+    font-weight: 700;
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .verdict.early {
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+  }
+  .verdict.late {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .sim .change {
+    justify-self: start;
+    margin: 0 0 0 -8px;
+  }
+  .sim-out > .eta-none {
+    margin: 0;
+  }
+
+  /* ---- Tấm trượt chi tiết nút (điện thoại) ---- */
+  .sheet-wrap {
+    position: fixed;
+    inset: 0;
+    z-index: 70;
+    display: grid;
+    align-items: end;
+  }
+  .backdrop {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    background: rgba(20, 43, 37, 0.42);
+    animation: lg-fade var(--dur) var(--ease) backwards;
+    cursor: pointer;
+  }
+  .sheet {
+    position: relative;
+    max-height: 86dvh;
+    overflow-y: auto;
+    padding: 22px 18px calc(22px + env(safe-area-inset-bottom, 0px));
+    border-radius: 22px 22px 0 0;
+    background: var(--card);
+    box-shadow: var(--shadow-lg);
+    animation: sheet-up var(--dur-slow) var(--ease-out) backwards;
+  }
+  .grip {
+    position: absolute;
+    left: 50%;
+    top: 8px;
+    width: 40px;
+    height: 4px;
+    margin-left: -20px;
+    border-radius: 2px;
+    background: var(--line-strong);
+  }
+  .close {
+    display: block;
+    margin: -8px -4px 6px auto;
+  }
+  @keyframes sheet-up {
+    from {
+      transform: translateY(40px);
+      opacity: 0;
+    }
   }
 </style>

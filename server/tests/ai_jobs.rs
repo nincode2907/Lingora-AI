@@ -778,3 +778,86 @@ fn probe_helpers_reuse_prompt_and_shape_check() {
     assert!(!err.is_empty());
     assert!(ai::prompt_for("nope", "{}").is_err());
 }
+
+fn reading_input() -> lingora::ai::schema::ReadingInput {
+    use lingora::ai::schema::{ReadingInput, ReadingItem};
+    ReadingInput {
+        mode: "learned".into(),
+        level: Some(5),
+        items: ["学校", "先生", "本"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| ReadingItem {
+                id: i as i64 + 1,
+                kind: "word".into(),
+                text: (*t).into(),
+                reading: String::new(),
+                meaning: "x".into(),
+            })
+            .collect(),
+        document_id: None,
+        excerpt: None,
+    }
+}
+
+#[tokio::test]
+async fn retry_after_a_rejected_passage_tells_the_model_what_was_wrong() {
+    let (db, _) = setup();
+    let short = json!({
+        "title": "bài",
+        "passage": "あ".repeat(85),
+        "translation_vi": "dịch",
+        "questions": [],
+    })
+    .to_string();
+    let fake = ScriptedAi::new(move |_| Ok(short.clone()));
+    ai::enqueue_reading(&db.lock().unwrap(), "learned:1,2,3", &reading_input(), t0()).unwrap();
+    let out = ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
+    assert!(
+        matches!(
+            out,
+            RunOutcome::Failed {
+                will_retry: true,
+                ..
+            }
+        ),
+        "{out:?}"
+    );
+    ai::run_once(&db, &fake, t0() + Duration::minutes(15))
+        .await
+        .unwrap()
+        .unwrap();
+    let reqs = fake.requests();
+    assert!(!reqs[0].prompt.contains("LƯU Ý"), "lần đầu chưa có lỗi cũ");
+    assert!(reqs[0].prompt.contains("150 đến 400 ký tự"));
+    assert!(reqs[1].prompt.starts_with(&reqs[0].prompt[..200]));
+    assert!(
+        reqs[1].prompt.contains("LƯU Ý") && reqs[1].prompt.contains("có 85"),
+        "lần thử lại phải nêu lỗi lần trước: {}",
+        reqs[1].prompt
+    );
+}
+
+#[tokio::test]
+async fn retry_after_a_connection_error_repeats_the_same_request() {
+    let (db, s) = setup();
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    let fake = ScriptedAi::new(move |_| {
+        if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            Err(anyhow::anyhow!("không nối được"))
+        } else {
+            Ok(r#"{"meanings_vi": "x"}"#.to_string())
+        }
+    });
+    ai::enqueue_word(&db.lock().unwrap(), s.gakusei, t0(), false).unwrap();
+    ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
+    ai::run_once(&db, &fake, t0() + Duration::minutes(15))
+        .await
+        .unwrap()
+        .unwrap();
+    let reqs = fake.requests();
+    assert_eq!(
+        reqs[0].prompt, reqs[1].prompt,
+        "lỗi kết nối không đính lý do"
+    );
+}

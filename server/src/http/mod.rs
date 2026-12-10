@@ -74,6 +74,7 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/summary", get(summary))
         .route("/review/queue", get(review_queue))
         .route("/cards/{id}/answer", post(answer))
+        .route("/cards/{id}/hint", get(card_hint))
         .route("/items/{id}/known", post(mark_known))
         .route("/items/{id}/drop", post(mark_dropped))
         .route("/items/{id}/fields/{field}", put(edit_field))
@@ -227,6 +228,8 @@ fn queue_weekly_ai(c: &Connection, now: chrono::DateTime<Utc>, day: NaiveDate) -
         Ok(q) => queued |= q,
         Err(e) => tracing::warn!("không xếp được việc bằng chứng tiến bộ: {e:#}"),
     }
+    // Lingora Coach: tổng kết tuần mới và việc đổi mục tiêu (chỉ xếp việc, có cổng dữ liệu).
+    queued |= crate::coach::trigger::lazy(c, now, day);
     queued
 }
 
@@ -265,6 +268,8 @@ struct QueueCard {
     state: String,
     reps: i64,
     due: String,
+    /// Xem trước khoảng chờ tới lần ôn kế (giây) cho từng nút chấm; chỉ hiển thị, không đổi lịch.
+    next_intervals: memory::NextIntervals,
     /// Dạng bài máy chủ chọn cho lượt này.
     exercise: planner::Exercise,
     /// Từ (thẻ «hiểu nghĩa», «đọc được», «nhìn nghĩa nhớ từ»).
@@ -276,10 +281,25 @@ struct QueueCard {
     /// Mẫu ngữ pháp (thẻ «dùng trong câu»).
     #[serde(skip_serializing_if = "Option::is_none")]
     grammar: Option<content::grammar::GrammarBrief>,
+    /// Bước đối chiếu cặp dễ nhầm: mẫu kia (giao diện hiện «Phân biệt với …» và gửi lại `item_id`
+    /// làm `contrast_with` khi trả lời). Ghi chú đối chiếu chỉ có trong kết quả trả lời, không có ở đây.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    contrast_with: Option<ContrastWith>,
 }
 
-/// Dựng một câu từ thẻ: dạng bài và nội dung đã lưu (không gọi AI).
-fn present_card(c: &Connection, card: memory::CardRow) -> anyhow::Result<Option<QueueCard>> {
+#[derive(Serialize)]
+struct ContrastWith {
+    item_id: i64,
+    text: String,
+}
+
+/// Dựng một câu từ thẻ: dạng bài và nội dung đã lưu (không gọi AI). `step` là bước đối chiếu cặp dễ
+/// nhầm của thẻ này (nếu có).
+fn present_card(
+    c: &Connection,
+    card: memory::CardRow,
+    step: Option<&planner::contrast::Step>,
+) -> anyhow::Result<Option<QueueCard>> {
     let is_kanji = card.skill == memory::Skill::Kanji.as_str();
     let is_usage = card.skill == memory::Skill::Usage.as_str();
     let (mut word, mut kanji, mut grammar) = (None, None, None);
@@ -299,7 +319,15 @@ fn present_card(c: &Connection, card: memory::CardRow) -> anyhow::Result<Option<
             None => return Ok(None),
         }
     }
-    let exercise = planner::exercise_for_on(c, &card, today())?;
+    let mut exercise = match step {
+        Some(s) => planner::Exercise::contrast(s),
+        None => planner::exercise_for_on(c, &card, today())?,
+    };
+    if exercise.kind != assessment::EXERCISE_FLIP {
+        exercise.hint_steps =
+            planner::hint::cues(c, &card, exercise.exercise_id, step.map(|s| s.partner_id))?.len();
+    }
+    let next_intervals = memory::next_intervals(&card, Utc::now())?;
     Ok(Some(QueueCard {
         card_id: card.id,
         item_id: card.item_id,
@@ -307,10 +335,15 @@ fn present_card(c: &Connection, card: memory::CardRow) -> anyhow::Result<Option<
         state: card.state,
         reps: card.reps,
         due: db::ts(card.due),
+        next_intervals,
         exercise,
         word,
         kanji,
         grammar,
+        contrast_with: step.map(|s| ContrastWith {
+            item_id: s.partner_id,
+            text: s.partner_text.clone(),
+        }),
     }))
 }
 
@@ -331,7 +364,8 @@ async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, 
         let q = planner::review_queue(c, now, day, QUEUE_LIMIT)?;
         let mut cards = Vec::with_capacity(q.cards.len());
         for card in q.cards {
-            if let Some(qc) = present_card(c, card)? {
+            let step = q.contrast.get(&card.id);
+            if let Some(qc) = present_card(c, card, step)? {
                 cards.push(qc);
             }
         }
@@ -386,6 +420,44 @@ struct AnswerBody {
     /// «Ghép cặp»: các cặp [vế trái, vế phải] sếp ghép.
     #[serde(default)]
     pairs: Option<Vec<(String, String)>>,
+    /// Số gợi ý đã mở trước khi trả lời (0–2). Đúng sau gợi ý thì chỉ được «Khó».
+    #[serde(default)]
+    hints_used: i64,
+    /// Đã bấm «Xem đáp án»: tính là «Quên»; không cần gửi câu trả lời.
+    #[serde(default)]
+    gave_up: bool,
+    /// Bước đối chiếu cặp dễ nhầm: id mẫu kia (thẻ «dùng trong câu», dạng `choice`).
+    #[serde(default)]
+    contrast_with: Option<i64>,
+}
+
+/// Câu ghi vào dòng lỗi khi sếp xem đáp án thay vì trả lời.
+const GAVE_UP_GIVEN: &str = "(xem đáp án)";
+
+/// Gợi ý theo bước: `GET /cards/{id}/hint?step=1[&exercise_id=][&contrast_with=]`. Chỉ đọc dữ liệu
+/// đã lưu và do code tính; việc ghi nhận «đã dùng gợi ý» là của lượt trả lời (`hints_used`).
+#[derive(Deserialize)]
+struct HintQuery {
+    step: usize,
+    #[serde(default)]
+    exercise_id: Option<i64>,
+    #[serde(default)]
+    contrast_with: Option<i64>,
+}
+
+async fn card_hint(
+    State(s): State<AppState>,
+    Path(card_id): Path<i64>,
+    Query(q): Query<HintQuery>,
+) -> Result<Json<planner::hint::Hint>, ApiError> {
+    with_db(&s, move |c| {
+        let card = memory::get_card(c, card_id)?
+            .ok_or_else(|| ApiError::NotFound(format!("Không có thẻ {card_id}")))?;
+        planner::hint::hint(c, &card, q.exercise_id, q.contrast_with, q.step)?
+            .ok_or_else(|| ApiError::NotFound("Không còn gợi ý nào ở bước này".to_string()))
+    })
+    .await
+    .map(Json)
 }
 
 #[derive(Serialize)]
@@ -406,6 +478,14 @@ struct AnswerResponse {
     /// Câu sai đã ghi (AI phân tích nhóm lỗi ở nền). Có thể sửa bằng «tính là đúng» qua `log_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     mistake_id: Option<i64>,
+    /// Bài ngữ pháp: gợi ý tiếng Việt đã lưu (không đi kèm bài lúc hỏi, hiện lại sau khi trả lời).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hint_vi: Option<String>,
+    /// Bước đối chiếu: ghi chú đối chiếu đã lưu của hai mẫu, nếu có.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    contrast_note: Option<String>,
+    /// Xem đáp án (không phải câu sai oan nên không có «tính là đúng»).
+    gave_up: bool,
 }
 
 fn rating_name(g: memory::Grade) -> &'static str {
@@ -450,6 +530,25 @@ fn grade_answer(
     exercise_type: &str,
 ) -> Result<Graded, ApiError> {
     let is_usage = card.skill == memory::Skill::Usage.as_str();
+    if body.gave_up {
+        return gave_up_graded(c, card, body, exercise_type);
+    }
+    if is_usage {
+        if let Some(partner) = body.contrast_with {
+            if exercise_type != assessment::EXERCISE_CHOICE {
+                return Err(ApiError::BadRequest(
+                    "bước đối chiếu chỉ dùng dạng «chọn đáp án»".to_string(),
+                ));
+            }
+            let chosen = body
+                .choice
+                .as_deref()
+                .ok_or_else(|| ApiError::BadRequest("thiếu choice".to_string()))?;
+            let (ok, expected) = planner::contrast::check(c, card.item_id, partner, chosen)?
+                .ok_or_else(|| ApiError::NotFound("Không dựng được câu đối chiếu".to_string()))?;
+            return Ok(Graded::auto(ok, expected, chosen.to_string()));
+        }
+    }
     match exercise_type {
         assessment::EXERCISE_FLIP => {
             let rating = body.rating.as_deref().unwrap_or("");
@@ -507,6 +606,58 @@ fn grade_answer(
             "dạng bài chưa hỗ trợ: {other}"
         ))),
     }
+}
+
+/// «Xem đáp án»: câu bị chấm sai, đáp án đúng lấy từ dữ liệu đã lưu như lúc chấm thường.
+fn gave_up_graded(
+    c: &Connection,
+    card: &memory::CardRow,
+    body: &AnswerBody,
+    exercise_type: &str,
+) -> Result<Graded, ApiError> {
+    if exercise_type == assessment::EXERCISE_FLIP {
+        return Err(ApiError::BadRequest(
+            "thẻ lật không có thang gợi ý".to_string(),
+        ));
+    }
+    let (expected, exercise_id) = if card.skill == memory::Skill::Usage.as_str() {
+        if let Some(partner) = body.contrast_with {
+            let q = planner::contrast::question(c, card.item_id, partner)?
+                .ok_or_else(|| ApiError::NotFound("Không dựng được câu đối chiếu".to_string()))?;
+            (q.correct, None)
+        } else {
+            let ex_id = body
+                .exercise_id
+                .ok_or_else(|| ApiError::BadRequest("thiếu exercise_id".to_string()))?;
+            let row = exercise::exercise(c, ex_id)?
+                .ok_or_else(|| ApiError::NotFound(format!("Không có bài {ex_id}")))?;
+            if row.item_id != card.item_id || row.payload.kind() != exercise_type {
+                return Err(ApiError::BadRequest(
+                    "bài này không khớp thẻ hoặc dạng bài".to_string(),
+                ));
+            }
+            (exercise::expected_text(&row), Some(ex_id))
+        }
+    } else {
+        let word = content::word_view(c, card.item_id)?
+            .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
+        match exercise_type {
+            assessment::EXERCISE_CHOICE => (word.display_meanings().join("; "), None),
+            assessment::EXERCISE_KANA_INPUT => (word.reading, None),
+            other => {
+                return Err(ApiError::BadRequest(format!(
+                    "dạng bài chưa hỗ trợ: {other}"
+                )))
+            }
+        }
+    };
+    Ok(Graded {
+        grade: assessment::grade_for(false),
+        correct: Some(false),
+        expected: Some(expected),
+        given: Some(GAVE_UP_GIVEN.to_string()),
+        exercise_id,
+    })
 }
 
 /// Câu trả lời của body cho một bài ngữ pháp, theo dạng bài.
@@ -589,6 +740,17 @@ async fn answer(
             "rating phải là again, hard, good hoặc easy".to_string(),
         ));
     }
+    if !(0..=memory::MAX_HINT_STEPS).contains(&body.hints_used) {
+        return Err(ApiError::BadRequest(format!(
+            "hints_used phải từ 0 tới {}",
+            memory::MAX_HINT_STEPS
+        )));
+    }
+    if exercise_type == assessment::EXERCISE_FLIP && (body.hints_used > 0 || body.gave_up) {
+        return Err(ApiError::BadRequest(
+            "thẻ lật không có thang gợi ý".to_string(),
+        ));
+    }
     if !(0..=MAX_RESPONSE_MS).contains(&body.response_ms) {
         return Err(ApiError::BadRequest(
             "response_ms phải từ 0 tới 86400000".to_string(),
@@ -597,7 +759,10 @@ async fn answer(
     let shown_at = db::parse_ts(&body.shown_at)
         .map_err(|_| ApiError::BadRequest("shown_at phải theo RFC 3339".to_string()))?;
     let now = Utc::now();
+    let coach_queued = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let coach_flag = coach_queued.clone();
     let resp = with_db(&s, move |c| {
+        let coach_queued = coach_flag;
         // Kiểm trạng thái của mục ngay trước khi ghi, trong cùng khoá CSDL: thẻ lấy từ danh sách
         // cũ (ví dụ máy tính còn giữ thẻ của từ vừa bị bỏ trên điện thoại) không được đổi lịch
         // và không được ghi nhật ký.
@@ -637,8 +802,17 @@ async fn answer(
             }
         }
         let graded = grade_answer(c, &card, &body, &exercise_type)?;
+        // Đã dùng gợi ý thì đúng chỉ được «Khó»; xem đáp án là «Quên».
+        let hints = memory::HintUse {
+            steps: body.hints_used,
+            gave_up: body.gave_up,
+        };
+        let grade = match graded.correct {
+            Some(ok) => assessment::grade_with_hints(ok, &hints),
+            None => graded.grade,
+        };
         let ans = memory::Answer {
-            grade: graded.grade,
+            grade,
             shown_at,
             response_ms: body.response_ms,
             exercise_type: exercise_type.clone(),
@@ -646,7 +820,7 @@ async fn answer(
         };
         // Lượt trả lời, dòng «câu sai» và việc phân tích lỗi cùng một giao dịch.
         let tx = c.transaction()?;
-        let out = memory::answer_in(&tx, card_id, &ans, now)?
+        let out = memory::answer_hinted_in(&tx, card_id, &ans, hints, now)?
             .ok_or_else(|| ApiError::NotFound(format!("Không có thẻ {card_id}")))?;
         let mut mistake_id = None;
         if graded.correct == Some(false) {
@@ -667,22 +841,58 @@ async fn answer(
         if let Some(rid) = body.recheck_id {
             planner::recheck::mark_done(&tx, rid, card.item_id, now)?;
         }
+        // Sai một mẫu có mẫu dễ nhầm đã học: lượt ôn kế có bước đối chiếu. Câu sai ngay trong
+        // bước đối chiếu hay câu kiểm tra lại thì không xếp thêm.
+        if let Some(mid) = mistake_id {
+            if card.skill == memory::Skill::Usage.as_str()
+                && body.recheck_id.is_none()
+                && body.contrast_with.is_none()
+            {
+                planner::contrast::schedule_after_wrong(
+                    &tx,
+                    card.item_id,
+                    mid,
+                    now,
+                    planner::local_day(now),
+                )?;
+            }
+        }
+        // Chỉ hiện lại sau khi đã trả lời.
+        let hint_vi = match graded.exercise_id {
+            Some(id) => exercise::exercise(&tx, id)?
+                .map(|r| r.payload.hint_vi().trim().to_string())
+                .filter(|h| !h.is_empty()),
+            None => None,
+        };
+        let contrast_note = match body.contrast_with {
+            Some(p) => planner::contrast::note(&tx, card.item_id, p)?,
+            None => None,
+        };
         tx.commit()?;
-        note_activity(c, now, planner::local_day(now));
+        let day = planner::local_day(now);
+        note_activity(c, now, day);
+        // Lingora Coach: đủ lượt mới thì xếp việc xem lại (chỉ xếp việc, không gọi AI).
+        match crate::coach::trigger::on_answers(c, now, day) {
+            Ok(q) => coach_queued.store(q, std::sync::atomic::Ordering::Relaxed),
+            Err(e) => tracing::warn!("không xếp được việc xem lại của Coach: {e:#}"),
+        }
         Ok(AnswerResponse {
             card_id: out.card_id,
             log_id: out.log_id,
             due: db::ts(out.due),
             state: out.state,
             scheduled_days: out.scheduled_days,
-            rating: rating_name(graded.grade),
+            rating: rating_name(grade),
             correct: graded.correct,
             expected: graded.expected,
             mistake_id,
+            hint_vi,
+            contrast_note,
+            gave_up: body.gave_up,
         })
     })
     .await?;
-    if resp.mistake_id.is_some() {
+    if resp.mistake_id.is_some() || coach_queued.load(std::sync::atomic::Ordering::Relaxed) {
         s.ai.wake();
     }
     Ok(Json(resp))
@@ -1115,7 +1325,8 @@ async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiE
         let pack = planner::quick::build_pack(c, now, day)?;
         let mut cards = Vec::with_capacity(pack.cards.len());
         for card in pack.cards {
-            if let Some(qc) = present_card(c, card)? {
+            let step = pack.contrast.get(&card.id);
+            if let Some(qc) = present_card(c, card, step)? {
                 cards.push(qc);
             }
         }
@@ -1176,10 +1387,17 @@ async fn quick_finish(
     let outcome = motivation::Outcome::parse(&body.outcome)
         .ok_or_else(|| ApiError::BadRequest("outcome phải là more hoặc done".to_string()))?;
     let now = Utc::now();
-    with_db(&s, move |c| {
+    let coach_queued = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let coach_flag = coach_queued.clone();
+    let view = with_db(&s, move |c| {
         let summary = motivation::finish_session(c, id, outcome, now)?
             .ok_or_else(|| ApiError::NotFound(format!("Không có buổi học {id}")))?;
         let day = planner::local_day(now);
+        // Lingora Coach: xong buổi 5 phút thì xếp việc xem lại (chỉ xếp việc, không gọi AI).
+        match crate::coach::trigger::on_quick_finished(c, now, day) {
+            Ok(q) => coach_flag.store(q, std::sync::atomic::Ordering::Relaxed),
+            Err(e) => tracing::warn!("không xếp được việc xem lại của Coach: {e:#}"),
+        }
         let achievements = motivation::after_activity(c, now, day).unwrap_or_else(|e| {
             tracing::warn!("không ghi được mức của ngày: {e:#}");
             Vec::new()
@@ -1193,6 +1411,9 @@ async fn quick_finish(
             achievements,
         })
     })
-    .await
-    .map(Json)
+    .await?;
+    if coach_queued.load(std::sync::atomic::Ordering::Relaxed) {
+        s.ai.wake();
+    }
+    Ok(Json(view))
 }

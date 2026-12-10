@@ -92,6 +92,12 @@ pub const FIELD_EXAMPLE_EN: &str = "example_en";
 /// Mẫu ngữ pháp: giải thích tiếng Việt (AI soạn, sếp sửa tay được) và cách giảng khác khi sai lặp.
 pub const FIELD_EXPLANATION_VI: &str = "explanation_vi";
 pub const FIELD_EXPLANATION_ALT: &str = "explanation_alt";
+/// Mẫu ngữ pháp: nghĩa ngắn tiếng Việt cho danh sách (`grammar_gloss`, AI soạn, chỉ origin `ai`) và
+/// tiếng Việt của ghi chú trong ngoặc ở khoá mẫu (`〜が（subject）` → «chủ ngữ»). Tách khỏi
+/// `meanings_vi` để việc dịch nhanh không làm soạn trước bỏ qua `grammar_enrich`; danh sách ưu tiên
+/// `meanings_vi` (soạn kỹ hoặc sếp sửa) rồi mới tới `gloss_vi`.
+pub const FIELD_GLOSS_VI: &str = "gloss_vi";
+pub const FIELD_LABEL_VI: &str = "label_vi";
 
 /// Hạng gán cho chữ Hán không có hạng tần suất (KANJIDIC2 chỉ xếp hạng khoảng 2.500 chữ).
 pub const NO_FREQ_RANK: i64 = 3000;
@@ -1049,19 +1055,55 @@ pub fn meaning_distractors_in(
     count: usize,
     seed: i64,
 ) -> Result<Vec<String>> {
+    meaning_distractors_avoiding(
+        conn,
+        kind,
+        field,
+        item_id,
+        level,
+        exclude,
+        &HashSet::new(),
+        false,
+        count,
+        seed,
+    )
+}
+
+/// Chuẩn hoá một nghĩa để so trùng (bỏ khoảng trắng hai đầu, chữ thường).
+pub fn norm_meaning(m: &str) -> String {
+    m.trim().to_lowercase()
+}
+
+/// Như [`meaning_distractors_in`], thêm tập `avoid` (nghĩa đã chuẩn hoá bằng [`norm_meaning`] đã
+/// hiện ở câu khác của cùng một bài): nghĩa chưa hiện được lấy trước. `reuse = false` thì chỉ lấy
+/// nghĩa chưa hiện (có thể trả ít hơn `count`); `reuse = true` thì thiếu mới lấp bằng nghĩa đã hiện.
+#[allow(clippy::too_many_arguments)]
+pub fn meaning_distractors_avoiding(
+    conn: &Connection,
+    kind: &str,
+    field: &str,
+    item_id: i64,
+    level: Option<i64>,
+    exclude: &[String],
+    avoid: &HashSet<String>,
+    reuse: bool,
+    count: usize,
+    seed: i64,
+) -> Result<Vec<String>> {
     let mut stmt = conn.prepare_cached(
         "SELECT f.value FROM item_field f JOIN knowledge_item k ON k.id = f.item_id
          WHERE f.field = ?4 AND k.kind = ?5 AND k.id != ?1 AND k.retired_at IS NULL
          ORDER BY (k.jlpt_level IS ?2) DESC, ((k.id * 2654435761 + ?3) % 1000003), k.id
-         LIMIT 80",
+         LIMIT 120",
     )?;
     let rows = stmt.query_map(
         params![item_id, level, seed.rem_euclid(1_000_003), field, kind],
         |r| r.get::<_, String>(0),
     )?;
-    let excluded: HashSet<String> = exclude.iter().map(|e| e.trim().to_lowercase()).collect();
+    let excluded: HashSet<String> = exclude.iter().map(|e| norm_meaning(e)).collect();
     let mut seen = HashSet::new();
-    let mut out = Vec::new();
+    let mut fresh = Vec::new();
+    let mut reused = Vec::new();
     for row in rows {
         let list: Vec<String> = serde_json::from_str(&row?).unwrap_or_default();
         let Some(first) = list
@@ -1071,16 +1113,61 @@ pub fn meaning_distractors_in(
         else {
             continue;
         };
-        let norm = first.to_lowercase();
-        if excluded.contains(&norm) || !seen.insert(norm) {
+        let norm = norm_meaning(&first);
+        if excluded.contains(&norm) || !seen.insert(norm.clone()) {
             continue;
         }
-        out.push(first);
-        if out.len() == count {
-            break;
+        if avoid.contains(&norm) {
+            reused.push(first);
+        } else {
+            fresh.push(first);
+            if fresh.len() == count {
+                break;
+            }
         }
     }
-    Ok(out)
+    if reuse {
+        fresh.extend(reused);
+    }
+    fresh.truncate(count);
+    Ok(fresh)
+}
+
+/// Có ít nhất `need` nghĩa đầu khác nhau (trường `field`) ở các mục cùng loại khác để làm phương án
+/// nhiễu không? Có `level` thì chỉ đếm mục cùng cấp. Dừng đếm khi đủ, nên rẻ kể cả với kho lớn.
+pub fn meaning_pool_has(
+    conn: &Connection,
+    kind: &str,
+    field: &str,
+    item_id: i64,
+    level: Option<i64>,
+    exclude: &[String],
+    need: usize,
+) -> Result<bool> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT f.value FROM item_field f JOIN knowledge_item k ON k.id = f.item_id
+         WHERE f.field = ?1 AND k.kind = ?2 AND k.id != ?3 AND k.retired_at IS NULL
+           AND (?4 IS NULL OR k.jlpt_level IS ?4)",
+    )?;
+    let rows = stmt.query_map(params![field, kind, item_id, level], |r| {
+        r.get::<_, String>(0)
+    })?;
+    let excluded: HashSet<String> = exclude.iter().map(|e| norm_meaning(e)).collect();
+    let mut seen = HashSet::new();
+    for row in rows {
+        let list: Vec<String> = serde_json::from_str(&row?).unwrap_or_default();
+        let Some(first) = list.iter().map(|m| m.trim()).find(|m| !m.is_empty()) else {
+            continue;
+        };
+        let norm = norm_meaning(first);
+        if !excluded.contains(&norm) {
+            seen.insert(norm);
+            if seen.len() >= need {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Loại của nhiều mục một lần.

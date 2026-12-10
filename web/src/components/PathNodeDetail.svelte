@@ -1,0 +1,128 @@
+<script>
+  /**
+   * Chi tiết một nút trên đường đi: nhãn, số mục, tiến độ, vài mục xem trước, ngày dự kiến, một dòng
+   * của Lingora Coach và, chỉ với nút đang ở, nút chính «Bắt đầu». Nút khác chỉ để xem (không khoá).
+   * Dùng ở cột bên (màn rộng) và trong tấm trượt (điện thoại).
+   */
+  import brand from '../../../assets/brand/brand.json';
+  import { chapterEyebrow, coachLine, dayRange, doneRatio, nodeCounts } from '../path-view.js';
+
+  let { node, chapter, perDay = 0 } = $props();
+
+  const STATUS = { done: 'đã xong', current: 'đang ở đây', upcoming: 'sắp tới' };
+  const when = $derived(dayRange(node.start, node.end));
+</script>
+
+<div class="detail">
+  <div class="top">
+    <span class="eyebrow">{chapterEyebrow(chapter)}</span>
+    <span class="badge" class:ok={node.status === 'done' || node.status === 'current'}>{node.star ? 'cột mốc · ' : ''}{STATUS[node.status]}</span>
+  </div>
+  <h3>{node.label}</h3>
+
+  {#if node.total > 0}
+    <p class="counts">
+      <strong>{node.total} mục</strong>
+      {#if nodeCounts(node)}<span class="muted"> · {nodeCounts(node)}</span>{/if}
+    </p>
+    <div class="row-p">
+      <div class="progress" style="--p: {doneRatio(node.done, node.total)}"></div>
+      <span class="muted small">{node.done}/{node.total}</span>
+    </div>
+  {/if}
+
+  {#if node.star}
+    <p class="muted small">
+      {node.chapter_end ? `Cuối chương N${chapter.level}: ôn lại những gì đã học trong cả chương.` : 'Ôn lại các chặng vừa học trước khi đi tiếp.'}
+    </p>
+  {:else if node.samples.length}
+    <div>
+      <p class="eyebrow">Xem trước</p>
+      <ul class="chips">
+        {#each node.samples as s, i (i)}<li class="ja">{s}</li>{/each}
+        {#if node.total > node.samples.length}<li class="more muted">+{node.total - node.samples.length}</li>{/if}
+      </ul>
+    </div>
+  {/if}
+
+  {#if when && !node.star && node.status !== 'done'}
+    <p class="muted small">Dự kiến học: {when}</p>
+  {/if}
+
+  <p class="coach small"><span class="who">{brand.features.coach}</span> {coachLine(node, perDay)}</p>
+
+  {#if node.status === 'current'}
+    <a class="btn primary lg block" href="#/">Bắt đầu</a>
+  {/if}
+</div>
+
+<style>
+  .detail {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+  .detail > * {
+    margin: 0;
+  }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .top .eyebrow {
+    margin: 0;
+    color: var(--theme);
+  }
+  h3 {
+    font-size: var(--fs-xl);
+    line-height: 1.25;
+    text-wrap: balance;
+  }
+  .row-p {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .chips li {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+    font-size: var(--fs-md);
+    font-weight: 600;
+  }
+  .chips li.more {
+    background: none;
+    padding-inline: 4px;
+    font-family: inherit;
+    font-weight: 500;
+  }
+  .coach {
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    color: var(--muted);
+    line-height: 1.5;
+  }
+  .coach .who {
+    display: block;
+    margin-bottom: 2px;
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--theme);
+  }
+</style>

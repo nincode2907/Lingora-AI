@@ -59,3 +59,94 @@ export function ratio(percent) {
   if (!Number.isFinite(n)) return 0;
   return Math.min(1, Math.max(0, n / 100));
 }
+
+/** Tiêu đề hành trình theo mục tiêu (`goal` của /roadmap hoặc /goal): «Chinh phục JLPT N2». */
+export function goalHeadline(goal) {
+  if (!goal) return 'Lộ trình của bạn';
+  if (goal.kind === 'jlpt') return goal.target_level ? `Chinh phục JLPT N${goal.target_level}` : 'Chinh phục JLPT';
+  if (goal.kind === 'documents') return 'Đọc được tài liệu của bạn';
+  return 'Học tiếng Nhật đều đặn';
+}
+
+/** Câu đếm ngược tới kỳ thi: «Còn 207 ngày đến kỳ thi»; thiếu ngày thì rỗng. */
+export function examCountdown(days) {
+  if (days === null || days === undefined) return '';
+  if (days === 0) return 'Kỳ thi diễn ra hôm nay';
+  return days > 0 ? `Còn ${days} ngày đến kỳ thi` : `Kỳ thi đã qua ${-days} ngày`;
+}
+
+/**
+ * Thu gọn danh sách chặng cho dải hành trình: các chặng đã xong gộp thành một dòng, hiện chặng đang ở
+ * cộng `ahead` chặng kế, phần còn lại gộp «và N chặng nữa». `expanded` thì trả đủ.
+ * Trả { doneHidden, items, laterHidden }.
+ */
+export function journeyView(stages, expanded = false, ahead = 2) {
+  if (expanded) return { doneHidden: 0, items: stages, laterHidden: 0 };
+  const cur = stages.findIndex((s) => s.current);
+  const start = cur >= 0 ? cur : stages.findIndex((s) => !s.done);
+  if (start < 0) return { doneHidden: stages.length, items: [], laterHidden: 0 };
+  const end = start + 1 + ahead;
+  return {
+    doneHidden: stages.slice(0, start).filter((s) => s.done).length,
+    items: stages.slice(start, end),
+    laterHidden: Math.max(0, stages.length - end),
+  };
+}
+
+/** Đã có dấu vết học thật chưa (phút, lượt trả lời, mục vững, chuỗi ngày): người mới thì false. */
+export function hasActivity(progress, rhythm) {
+  const p = progress ?? {};
+  return (
+    (p.total_minutes ?? 0) > 0 ||
+    (p.solid_now ?? 0) > 0 ||
+    (p.tabs ?? []).some((t) => (t.answers ?? 0) > 0 || (t.minutes ?? 0) > 0) ||
+    (rhythm?.streak?.best ?? 0) > 0
+  );
+}
+
+/**
+ * Câu mở đầu trang Tiến bộ từ số thật. Người mới: lời mời bắt đầu; 7 ngày qua không học: nhắc nhẹ;
+ * còn lại: «7 ngày qua bạn học N/7 ngày» (kèm chuỗi ngày nếu từ 2 ngày trở lên).
+ */
+export function storyHeadline(progress, rhythm) {
+  if (!hasActivity(progress, rhythm)) return 'Buổi học đầu tiên sẽ bắt đầu ghi nhận tiến bộ ở đây';
+  const week = (progress.tabs ?? []).find((t) => t.key === '7d');
+  const days = week?.days_studied ?? 0;
+  if (days === 0) return '7 ngày qua bạn chưa học. Một buổi 5 phút là đủ để quay lại nhịp';
+  const streak = rhythm?.streak?.current ?? 0;
+  return `7 ngày qua bạn học ${days}/7 ngày${streak >= 2 ? `, đang giữ chuỗi ${streak} ngày` : ''}`;
+}
+
+/** Số tiếng Việt kèm dấu cộng khi dương: 34 → «+34», 0 → «0», -2 → «-2». */
+export function signed(n) {
+  const v = Number(n) || 0;
+  return v > 0 ? `+${v}` : String(v);
+}
+
+// Các mốc «kiến thức đã vững» của máy chủ (motivation/achievement.rs SOLID_STEPS): chỉ dùng để chỉ ra
+// mốc kế tiếp, không tính số mới.
+const SOLID_STEPS = [10, 50, 100, 250, 500, 1000];
+
+/** Mốc «đã vững» kế tiếp cao hơn `n` và số mục còn thiếu; hết mốc thì null. */
+export function nextSolidStep(n) {
+  const have = Math.max(0, Number(n) || 0);
+  const target = SOLID_STEPS.find((s) => s > have);
+  return target ? { target, left: target - have, ratio: have / target } : null;
+}
+
+/**
+ * Đường và vùng tô cho biểu đồ tích luỹ, trong hệ 0–100 (x trái→phải, y từ trên xuống).
+ * Trả { line, area, last: {x, y} }; không có điểm hoặc toàn 0 thì null. `pad` chừa mép trên.
+ */
+export function areaPath(points, pad = 6) {
+  const max = Math.max(0, ...points.map((p) => p.solid));
+  if (points.length < 2 || max === 0) return null;
+  const xy = points.map((p, i) => [
+    (i / (points.length - 1)) * 100,
+    pad + (1 - p.solid / max) * (100 - pad),
+  ]);
+  const f = (n) => Math.round(n * 100) / 100;
+  const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${f(x)},${f(y)}`).join(' ');
+  const last = xy[xy.length - 1];
+  return { line, area: `${line} L100,100 L0,100 Z`, last: { x: f(last[0]), y: f(last[1]) } };
+}

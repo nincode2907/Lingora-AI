@@ -25,6 +25,7 @@ use crate::{ai, db, planner, profile};
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/grammar", get(list_grammar))
+        .route("/grammar/translate", get(translate_status).post(translate))
         .route("/grammar/{id}", get(get_grammar))
         .route("/grammar/{id}/schedule", post(schedule_grammar))
         .route("/grammar/{id}/regenerate", post(regenerate_grammar))
@@ -76,10 +77,65 @@ async fn list_grammar(
             "items": items,
             "level": q.level,
             "ai_enabled": ai_enabled,
+            "translation": ai::gloss::progress(c)?,
         }))
     })
     .await
     .map(Json)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dịch nhanh nghĩa ngắn và ghi chú của danh sách (việc `grammar_gloss`)
+
+/// Tiến độ dịch theo cấp (không gọi AI): giao diện hỏi nhẹ tay khi đang có việc dịch chạy nền.
+async fn translate_status(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let ai_enabled = s.ai.is_enabled();
+    with_db(&s, move |c| {
+        let mut v = ai::gloss::progress(c)?;
+        v["ai_enabled"] = json!(ai_enabled);
+        Ok(v)
+    })
+    .await
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+struct TranslateBody {
+    /// Cấp 1–5; `null` hoặc không có là «Tất cả».
+    #[serde(default)]
+    level: Option<i64>,
+}
+
+/// Xếp việc dịch cho mẫu của một cấp (hoặc tất cả) còn thiếu tiếng Việt. Chỉ xếp việc: AI chạy ở
+/// nền khi Lingora Coach kết nối, không có lời gọi AI trong yêu cầu này.
+async fn translate(
+    State(s): State<AppState>,
+    Json(body): Json<TranslateBody>,
+) -> Result<Json<Value>, ApiError> {
+    if let Some(l) = body.level {
+        if !(1..=5).contains(&l) {
+            return Err(ApiError::BadRequest("level phải từ 1 tới 5".to_string()));
+        }
+    }
+    let now = Utc::now();
+    let ai_enabled = s.ai.is_enabled();
+    let (report, progress) = with_db(&s, move |c| {
+        let report = ai::gloss::enqueue_level(c, body.level, now)?;
+        Ok((report, ai::gloss::progress(c)?))
+    })
+    .await?;
+    if report.queued > 0 {
+        s.ai.wake();
+    }
+    Ok(Json(json!({
+        "level": body.level,
+        "queued": report.queued,
+        "already": report.already,
+        "total": report.total,
+        "remaining": report.remaining,
+        "ai_enabled": ai_enabled,
+        "translation": progress,
+    })))
 }
 
 /// Mẫu «cần biết trước» kèm mức đã thuộc: `none` (chưa vào lịch), `learning` (đang học), `solid`

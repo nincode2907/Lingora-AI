@@ -4,7 +4,7 @@
   import { api, peek } from './api.js';
   import { parse } from './router.js';
   import { shouldOpenSurvey } from './onboarding.js';
-  import { navItems, pick, moreItems, activeKey, moreActive, isWide, TOP_KEYS, TAB_KEYS, MORE_ICON } from './nav.js';
+  import { navItems, pick, moreItems, activeKey, moreActive, isWide, isFocus, TOP_KEYS, TAB_KEYS, MORE_ICON } from './nav.js';
   import Home from './screens/Home.svelte';
   import Review from './screens/Review.svelte';
   import Quick from './screens/Quick.svelte';
@@ -23,6 +23,7 @@
   import Roadmap from './screens/Roadmap.svelte';
   import Progress from './screens/Progress.svelte';
   import Coach from './screens/Coach.svelte';
+  import Science from './screens/Science.svelte';
 
   let route = $state(parse(location.hash));
   // Mở ở màn chính thì chờ `/goal` rồi mới dựng Home, để khi kho trống không thấy Home nháy lên trước khảo sát.
@@ -62,6 +63,11 @@
     opener = e.currentTarget;
     moreOpen = !moreOpen;
   }
+
+  // Chế độ tập trung (đang ôn, đang làm Quick): body có class `focus`, điện thoại ẩn thanh tab (app.css).
+  $effect(() => {
+    document.body.classList.toggle('focus', isFocus(route.name));
+  });
 
   $effect(() => {
     // Mở menu thì đưa focus vào mục đầu, để dùng bàn phím hay trình đọc màn hình đi tiếp được.
@@ -169,7 +175,7 @@
 {#if failedJobs > dismissedAt}
   <div class="toast" role="alert">
     <span>
-      {brand.features.coach}: {failedJobs} việc soạn lỗi sau nhiều lần tự thử lại, đã dừng chờ sếp kiểm.
+      {brand.features.coach}: {failedJobs} việc soạn lỗi sau nhiều lần tự thử lại, đã dừng, chờ sếp kiểm tra.
       <a href="#/ai/failed">Xem hàng đợi</a>
     </span>
     <button type="button" aria-label="Đóng" onclick={() => (dismissedAt = failedJobs)}>×</button>
@@ -224,6 +230,8 @@
         <Progress />
       {:else if route.name === 'ai'}
         <Coach status={route.status} />
+      {:else if route.name === 'science'}
+        <Science anchor={route.anchor} />
       {:else if ready}
         <Home />
       {:else}
@@ -558,6 +566,9 @@
     }
   }
 
+  :global(body.focus) .tabbar {
+    display: none;
+  }
   @media (min-width: 768px) {
     .tabbar {
       display: none;

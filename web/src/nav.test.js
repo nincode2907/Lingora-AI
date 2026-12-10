@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { navItems, pick, moreItems, activeKey, moreActive, isWide, TOP_KEYS, TAB_KEYS } from './nav.js';
+import { navItems, pick, moreItems, activeKey, moreActive, isWide, isFocus, TOP_KEYS, TAB_KEYS } from './nav.js';
 import { parse } from './router.js';
 
 const brand = { features: { coach: 'Lingora Coach' } };
@@ -32,10 +32,28 @@ test('thanh trên đầu: Hôm nay và Ôn tập đứng đầu; mọi mục kh�
   assert.equal(TOP_KEYS.length + more.length, items.length);
   assert.deepEqual(
     more.map((i) => i.key),
-    ['documents', 'reading', 'profile', 'coach', 'sources'],
+    ['documents', 'reading', 'profile', 'coach', 'science', 'sources'],
   );
   assert.equal(moreActive(items, 'ai', TOP_KEYS), true);
   assert.equal(moreActive(items, 'grammar-item', TOP_KEYS), false);
+});
+
+test('«Phương pháp học» nằm trong «Thêm», mở #/science và giữ mục sáng kể cả khi có mỏ neo', () => {
+  const sci = items.find((i) => i.key === 'science');
+  assert.equal(sci.label, 'Phương pháp học');
+  assert.equal(sci.href, '#/science');
+  assert.ok(!TOP_KEYS.includes('science') && !TAB_KEYS.includes('science'));
+  assert.ok(moreItems(items).some((i) => i.key === 'science'));
+  assert.ok(moreItems(items, TOP_KEYS).some((i) => i.key === 'science'));
+  assert.deepEqual(parse('#/science'), { name: 'science', anchor: '' });
+  assert.deepEqual(parse('#/science#five-minute-rule'), { name: 'science', anchor: 'five-minute-rule' });
+  assert.equal(activeKey(items, parse('#/science#spaced-repetition').name), 'science');
+  assert.equal(moreActive(items, 'science'), true);
+  assert.equal(moreActive(items, 'science', TOP_KEYS), true);
+  assert.equal(isWide('science'), true);
+  // Mỏ neo không làm hỏng các đường dẫn khác.
+  assert.deepEqual(parse('#/review#x'), { name: 'review' });
+  assert.deepEqual(parse('#/lesson/3'), { name: 'lesson', id: 3 });
 });
 
 test('thanh tab có 4 mục chính, mỗi mục có icon; «Thêm» chứa mọi mục còn lại', () => {
@@ -71,9 +89,17 @@ test('nút «Thêm» sáng khi màn hiện tại thuộc «Thêm», không sáng
   assert.equal(moreActive(items, 'kanji'), false);
 });
 
-test('màn tổng quan và trang mẫu ngữ pháp (hai cột) dùng bố cục rộng; màn đang học giữ một cột', () => {
-  for (const r of ['home', 'progress', 'roadmap', 'lessons', 'grammar', 'grammar-item', 'sources', 'ai']) assert.equal(isWide(r), true, r);
-  for (const r of ['review', 'quick', 'lesson', 'kanji', 'onboarding', 'reading', 'document']) {
+test('màn Dashboard và Library dùng bố cục rộng; màn đang học (Focus) và biểu mẫu giữ một cột', () => {
+  for (const r of ['home', 'progress', 'roadmap', 'lessons', 'grammar', 'grammar-item', 'kanji', 'component', 'sources', 'ai', 'science']) {
+    assert.equal(isWide(r), true, r);
+  }
+  for (const r of ['review', 'quick', 'lesson', 'onboarding', 'reading', 'document']) {
     assert.equal(isWide(r), false, r);
   }
+});
+
+test('chế độ tập trung chỉ ở màn đang học', () => {
+  assert.equal(isFocus('review'), true);
+  assert.equal(isFocus('quick'), true);
+  for (const r of ['home', 'roadmap', 'reading', 'lessons', 'kanji']) assert.equal(isFocus(r), false, r);
 });

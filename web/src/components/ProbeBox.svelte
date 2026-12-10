@@ -37,7 +37,7 @@
   <section class="card raised probe" aria-live="polite">
     <div class="meta">
       <span class="badge">Câu dò nhanh</span>
-      <span class="muted small">mục bạn đã đánh dấu «đã biết»</span>
+      <span class="muted small">mục sếp đã đánh dấu «đã biết»</span>
     </div>
     <div class="ask">
       <p class="prompt ja">{q.prompt}</p>
@@ -64,9 +64,8 @@
       {:else if result.correct}
         <ResultBanner ok title="Đúng rồi.">Mục này giữ nguyên «đã biết».</ResultBanner>
       {:else}
-        <ResultBanner title="Chưa đúng">
-          Đáp án: {result.expected}
-        </ResultBanner>
+        <!-- Phương án đúng đã được tô ✓ nên chỉ một dòng, không nhắc lại đáp án. -->
+        <ResultBanner title="Chưa đúng." />
         <p class="muted small">Mục này quay lại lịch học để ôn lại.</p>
       {/if}
       <button class="btn primary lg block" type="button" onclick={() => ondone?.()}>Tiếp tục</button>

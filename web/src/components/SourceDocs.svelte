@@ -1,5 +1,5 @@
 <script>
-  /** Tài liệu nguồn mà sếp chọn mục này từ đó (Mốc 4). Không có thì không hiện gì. */
+  /** Tài liệu nguồn mà bạn chọn mục này từ đó (Mốc 4). Không có thì không hiện gì. */
   import { href } from '../router.js';
 
   let { documents = [] } = $props();

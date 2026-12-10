@@ -37,13 +37,17 @@
 //! còn học (tạm bỏ kỹ năng đó, hoặc ngoài phạm vi) không được giao ([`held_new_items`]); thẻ đã trả
 //! lời giữ nguyên lịch ôn. Thẻ không bị xoá: đổi lại mục tiêu thì thẻ được giao lại.
 
+pub mod contrast;
 pub mod document;
+pub mod hint;
+pub mod prefetch;
 pub mod probe;
 pub mod quick;
 pub mod recheck;
 pub mod review;
 pub mod roadmap;
 pub mod score;
+pub mod strategy;
 pub mod today;
 
 pub use document::PICK_DOCUMENT;
@@ -193,22 +197,21 @@ pub(crate) fn record_pick_scored(
 /// (từ viết bằng kana thì thẻ «đọc được» là đọc to từ kana).
 pub const WORD_SKILLS: [Skill; 2] = [Skill::Meaning, Skill::Reading];
 
-fn reason_for(word: &WordCandidate, nth: i64) -> String {
-    let basis = match word.kanji_rank {
-        None => "từ viết bằng kana, xen đều giữa các từ có chữ Hán theo thứ tự danh sách JLPT"
-            .to_string(),
+/// Lý do chọn một từ khi chưa có mục tiêu, bằng lời thường. Thứ tự học N5 xếp từ có chữ Hán hay gặp
+/// lên trước (theo hạng tần suất KANJIDIC2 của chữ ít gặp nhất trong từ), từ viết bằng kana xen đều.
+fn reason_for(word: &WordCandidate) -> String {
+    match word.kanji_rank {
+        None => format!("Từ thông dụng N{START_LEVEL}, viết bằng kana nên dễ bắt đầu."),
         Some(r) if r >= NO_FREQ_RANK => {
-            "có chữ Hán không nằm trong bảng tần suất KANJIDIC2 nên xếp sau".to_string()
+            format!("Từ N{START_LEVEL} có chữ Hán ít gặp, nên xếp sau.")
         }
-        Some(r) => format!("chữ Hán ít gặp nhất trong từ đứng hạng {r} theo tần suất KANJIDIC2"),
-    };
-    let position = match word.sort_rank {
-        Some(p) => format!("vị trí {p} trong thứ tự học N{START_LEVEL}"),
-        None => "chưa có vị trí trong thứ tự học".to_string(),
-    };
-    format!(
-        "Từ N{START_LEVEL} thông dụng, chưa học; {position} ({basis}). Từ mới thứ {nth}/{NEW_WORDS_PER_DAY} trong ngày."
-    )
+        Some(r) if r <= score::COMMON_KANJI_RANK => {
+            format!("Từ thông dụng N{START_LEVEL}, chữ Hán trong từ rất hay gặp nên học sớm.")
+        }
+        Some(_) => {
+            format!("Từ thông dụng N{START_LEVEL}, học theo thứ tự chữ Hán từ hay gặp đến ít gặp.")
+        }
+    }
 }
 
 /// Chọn thêm bài mới cho tới số thẻ mới của ngày; tạo thẻ ôn và lưu lý do. Trả về id các mục vừa
@@ -247,27 +250,27 @@ fn legacy_top_up(tx: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
     }
     let touched = profile::touched_items(tx)?;
     let candidates = content::word_candidates(tx, LANG_JA, START_LEVEL, true)?;
-    let mut out = Vec::new();
-    for word in candidates
+    let fresh: Vec<WordCandidate> = candidates
         .into_iter()
         .filter(|w| !touched.contains(&w.item_id))
-        .take(usize::try_from(room).unwrap_or(0))
-    {
+        .collect();
+    // Từ hôm nay và các từ N5 kế tiếp: soạn nghĩa tiếng Việt ở nền trước khi tới lượt học.
+    let upcoming: Vec<i64> = fresh
+        .iter()
+        .take(usize::try_from(room).unwrap_or(0) + prefetch::LOOKAHEAD_WORDS)
+        .map(|w| w.item_id)
+        .collect();
+    let mut out = Vec::new();
+    for word in fresh.into_iter().take(usize::try_from(room).unwrap_or(0)) {
         profile::start_learning(tx, word.item_id, now)?;
         for skill in WORD_SKILLS {
             memory::ensure_card(tx, word.item_id, skill, now)?;
         }
-        let nth = picked + out.len() as i64 + 1;
-        let mut reason = reason_for(&word, nth);
-        if limit != NEW_WORDS_PER_DAY {
-            reason = reason.replace(
-                &format!("/{NEW_WORDS_PER_DAY} trong ngày"),
-                &format!("/{limit} trong ngày (gồm «học thêm»)"),
-            );
-        }
+        let reason = reason_for(&word);
         record_pick(tx, word.item_id, &reason, PICK_DAILY, now, today)?;
         out.push(word.item_id);
     }
+    prefetch::best_effort(prefetch::enqueue_lookahead(tx, &upcoming, now));
     Ok(out)
 }
 
@@ -290,17 +293,18 @@ fn goal_top_up(
     let ctx = score::Context::load(tx, g)?;
     let mut out = Vec::new();
     let (words, _) = ctx.candidates(content::KIND_WORD);
-    for (i, s) in words.into_iter().take(room_w).enumerate() {
+    // Từ chọn hôm nay và các từ kế tiếp: soạn nghĩa tiếng Việt ở nền trước khi tới lượt học.
+    let upcoming_words: Vec<i64> = words
+        .iter()
+        .take(room_w + prefetch::LOOKAHEAD_WORDS)
+        .map(|s| s.item.id)
+        .collect();
+    for s in words.into_iter().take(room_w) {
         profile::start_learning(tx, s.item.id, now)?;
         for skill in WORD_SKILLS {
             memory::ensure_card(tx, s.item.id, skill, now)?;
         }
-        let reason = format!(
-            "{} Từ mới thứ {}/{} trong ngày theo lộ trình.",
-            s.detail.reason(),
-            picked_w + i as i64 + 1,
-            quota.words
-        );
+        let reason = s.detail.reason();
         record_pick_scored(
             tx,
             s.item.id,
@@ -313,15 +317,15 @@ fn goal_top_up(
         out.push(s.item.id);
     }
     let (grammar, _) = ctx.candidates(content::KIND_GRAMMAR);
-    for (i, s) in grammar.into_iter().take(room_g).enumerate() {
+    let upcoming_grammar: Vec<i64> = grammar
+        .iter()
+        .take(room_g + prefetch::LOOKAHEAD_GRAMMAR)
+        .map(|s| s.item.id)
+        .collect();
+    for s in grammar.into_iter().take(room_g) {
         profile::start_learning(tx, s.item.id, now)?;
         memory::create_card_if_missing(tx, s.item.id, Skill::Usage, now)?;
-        let reason = format!(
-            "{} Mẫu mới thứ {}/{} trong ngày theo lộ trình; mẫu cần biết trước (nếu có) đã vững.",
-            s.detail.reason(),
-            picked_g + i as i64 + 1,
-            quota.grammar
-        );
+        let reason = format!("{} Mẫu cần biết trước (nếu có) đã vững.", s.detail.reason());
         record_pick_scored(
             tx,
             s.item.id,
@@ -334,15 +338,9 @@ fn goal_top_up(
         ai::enqueue_grammar(tx, s.item.id, now, false)?;
         out.push(s.item.id);
     }
-    out.extend(goal_pick_kanji(
-        tx,
-        &ctx,
-        quota.kanji,
-        picked_k,
-        room_k,
-        now,
-        today,
-    )?);
+    out.extend(goal_pick_kanji(tx, &ctx, room_k, now, today)?);
+    prefetch::best_effort(prefetch::enqueue_lookahead(tx, &upcoming_words, now));
+    prefetch::best_effort(prefetch::enqueue_lookahead(tx, &upcoming_grammar, now));
     Ok(out)
 }
 
@@ -351,8 +349,6 @@ fn goal_top_up(
 fn goal_pick_kanji(
     conn: &Connection,
     ctx: &score::Context,
-    limit: i64,
-    picked: i64,
     room: usize,
     now: DateTime<Utc>,
     today: NaiveDate,
@@ -362,15 +358,17 @@ fn goal_pick_kanji(
         return Ok(out);
     }
     let (kanji, _) = ctx.candidates(content::KIND_KANJI);
-    for (i, s) in kanji.into_iter().take(room).enumerate() {
+    // Chữ kế tiếp sau các chữ chọn hôm nay: soạn trước ở nền (chữ chọn hôm nay đã xếp việc bên dưới).
+    let upcoming: Vec<i64> = kanji
+        .iter()
+        .skip(room)
+        .take(prefetch::LOOKAHEAD_KANJI)
+        .map(|s| s.item.id)
+        .collect();
+    for s in kanji.into_iter().take(room) {
         profile::start_learning(conn, s.item.id, now)?;
         memory::create_card_if_missing(conn, s.item.id, Skill::Kanji, now)?;
-        let reason = format!(
-            "{} Chữ mới thứ {}/{} trong ngày theo lộ trình.",
-            s.detail.reason(),
-            picked + i as i64 + 1,
-            limit
-        );
+        let reason = s.detail.reason();
         record_pick_scored(
             conn,
             s.item.id,
@@ -383,6 +381,7 @@ fn goal_pick_kanji(
         ai::enqueue_kanji(conn, s.item.id, now, false)?;
         out.push(s.item.id);
     }
+    prefetch::best_effort(prefetch::enqueue_lookahead(conn, &upcoming, now));
     Ok(out)
 }
 
@@ -551,6 +550,9 @@ pub struct Queue {
     pub new_limit: i64,
     /// Câu dò cho mục «đã biết» xen vào lượt ôn (tối đa [`probe::PROBES_PER_SESSION`] mỗi lượt).
     pub probes: Vec<probe::ProbeCard>,
+    /// Bước đối chiếu cặp dễ nhầm (xem [`contrast`]), theo id thẻ; các thẻ này đứng đầu `cards`,
+    /// mỗi cặp hai thẻ liền nhau.
+    pub contrast: HashMap<i64, contrast::Step>,
 }
 
 /// Thẻ «dùng trong câu» của các mẫu có câu kiểm tra lại đã tới ngày `today`, kể cả khi lịch FSRS của
@@ -600,6 +602,12 @@ pub fn review_queue(
         front.append(&mut cards);
         cards = front;
     }
+    // Bước đối chiếu cặp dễ nhầm đứng trước cả câu kiểm tra lại, hai thẻ của một cặp liền nhau.
+    let (steps, contrast_cards) = contrast_front(conn, today, &hidden)?;
+    if !steps.is_empty() {
+        cards.retain(|c| !steps.contains_key(&c.id));
+        cards.splice(0..0, contrast_cards);
+    }
     cards.truncate(limit);
     let next_due = memory::upcoming_cards(conn, now, 500)?
         .into_iter()
@@ -616,7 +624,20 @@ pub fn review_queue(
         new_today: picked_on(conn, today)?,
         new_limit: roadmap::daily_quota(conn, now, today)?.words,
         probes,
+        contrast: steps,
     })
+}
+
+/// Các bước đối chiếu cho lần lấy hàng đợi này: bảng theo id thẻ và thẻ theo thứ tự hỏi. Dùng chung
+/// cho hàng đợi ôn và gói Lingora Quick.
+pub fn contrast_front(
+    conn: &Connection,
+    today: NaiveDate,
+    hidden: &HashSet<i64>,
+) -> Result<(HashMap<i64, contrast::Step>, Vec<CardRow>)> {
+    let steps = contrast::steps(conn, today, hidden, contrast::MAX_PAIRS_PER_SESSION)?;
+    let cards = steps.iter().map(|s| s.card.clone()).collect();
+    Ok((steps.into_iter().map(|s| (s.card.id, s)).collect(), cards))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1046,7 +1067,7 @@ pub fn top_up_kanji(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> 
             return Ok(Vec::new());
         }
         let ctx = score::Context::load(conn, &g)?;
-        return goal_pick_kanji(conn, &ctx, quota.kanji, picked, room, now, today);
+        return goal_pick_kanji(conn, &ctx, room, now, today);
     }
     let limit = roadmap::daily_quota(conn, now, today)?.kanji;
     let room = limit - picked_kind_on(conn, today, PICK_KANJI)?;
@@ -1241,6 +1262,13 @@ pub struct Exercise {
     /// Câu này là câu kiểm tra lại hẹn từ một lần nhầm hai mẫu (giao diện gửi lại khi trả lời).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recheck_id: Option<i64>,
+    /// Số gợi ý của thang gợi ý (0 = chỉ có «Xem đáp án»); xem [`hint`].
+    #[serde(skip_serializing_if = "is_zero")]
+    pub hint_steps: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 impl Exercise {
@@ -1251,6 +1279,29 @@ impl Exercise {
             exercise_id: None,
             data: None,
             recheck_id: None,
+            hint_steps: 0,
+        }
+    }
+
+    /// Câu đối chiếu cặp dễ nhầm dựng bằng code (không có bài đã lưu).
+    pub fn contrast(step: &contrast::Step) -> Self {
+        Self {
+            kind: assessment::EXERCISE_CHOICE,
+            options: Vec::new(),
+            exercise_id: None,
+            data: Some(exercise::PublicExercise {
+                id: 0,
+                kind: exercise::KIND_CHOICE,
+                purpose: exercise::PURPOSE_CONTRAST.to_string(),
+                hint_vi: String::new(),
+                stem: Some(step.question.stem.clone()),
+                options: step.question.options.clone(),
+                pieces: Vec::new(),
+                lefts: Vec::new(),
+                rights: Vec::new(),
+            }),
+            recheck_id: step.recheck_id,
+            hint_steps: 0,
         }
     }
 
@@ -1258,13 +1309,17 @@ impl Exercise {
         Self::new(assessment::EXERCISE_FLIP, Vec::new())
     }
 
+    /// Bài ngữ pháp của thẻ ôn. Gợi ý tiếng Việt không đi kèm bài: sếp xin ở bước 1 của thang gợi ý.
     fn grammar(row: &ExerciseRow, seed: u64, recheck_id: Option<i64>) -> Self {
+        let mut data = exercise::public_view(row, seed);
+        data.hint_vi = String::new();
         Self {
             kind: row.payload.kind(),
             options: Vec::new(),
             exercise_id: Some(row.id),
-            data: Some(exercise::public_view(row, seed)),
+            data: Some(data),
             recheck_id,
+            hint_steps: 0,
         }
     }
 }

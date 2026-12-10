@@ -10,14 +10,15 @@
 //!   nhận mọi đáp án hợp lệ (kể cả đáp án sếp thêm bằng «tính là đúng») và cách đọc kana.
 //! - Mỗi câu sai tự chấm ghi một dòng «lỗi» (`mistake`); AI phân tích nhóm lỗi ở nền.
 //!
-//! Câu chấm tự động: đúng → «Được», sai → «Quên». Bài dò để các mốc sau.
+//! Câu chấm tự động: đúng → «Được», sai → «Quên». Đã dùng gợi ý thì đúng chỉ được «Khó», xem đáp án
+//! là «Quên» (`grade_with_hints`). Bài dò để các mốc sau.
 
 pub mod mistake;
 pub mod placement;
 pub mod reading;
 
 use crate::content::exercise::{self, ExerciseRow, Payload};
-use crate::memory::Grade;
+use crate::memory::{self, Grade};
 
 /// Dạng bài thẻ lật.
 pub const EXERCISE_FLIP: &str = "flip";
@@ -84,6 +85,21 @@ pub fn grade_for(correct: bool) -> Grade {
         Grade::Good
     } else {
         Grade::Again
+    }
+}
+
+/// Mức FSRS của một câu tự chấm khi có thể đã dùng gợi ý:
+/// - xem đáp án: «Quên», dù có gõ gì;
+/// - sai: «Quên»;
+/// - đúng sau một hay hai gợi ý: «Khó» (không bao giờ «Được» hay «Dễ», vì chưa nhớ được một mình);
+/// - đúng, không gợi ý: «Được».
+pub fn grade_with_hints(correct: bool, hints: &memory::HintUse) -> Grade {
+    if hints.gave_up || !correct {
+        Grade::Again
+    } else if hints.steps > 0 {
+        Grade::Hard
+    } else {
+        Grade::Good
     }
 }
 
@@ -427,5 +443,30 @@ mod tests {
         assert!(!check_choice("", &m));
         assert_eq!(grade_for(true), Grade::Good);
         assert_eq!(grade_for(false), Grade::Again);
+    }
+
+    #[test]
+    fn hints_cap_the_grade() {
+        use crate::memory::HintUse;
+        let none = HintUse::default();
+        let one = HintUse {
+            steps: 1,
+            gave_up: false,
+        };
+        let two = HintUse {
+            steps: 2,
+            gave_up: false,
+        };
+        let gave_up = HintUse {
+            steps: 2,
+            gave_up: true,
+        };
+        assert_eq!(grade_with_hints(true, &none), Grade::Good);
+        assert_eq!(grade_with_hints(true, &one), Grade::Hard);
+        assert_eq!(grade_with_hints(true, &two), Grade::Hard);
+        assert_eq!(grade_with_hints(false, &none), Grade::Again);
+        assert_eq!(grade_with_hints(false, &two), Grade::Again);
+        // Xem đáp án luôn là «Quên», kể cả khi (sai quy ước) câu được báo đúng.
+        assert_eq!(grade_with_hints(true, &gave_up), Grade::Again);
     }
 }

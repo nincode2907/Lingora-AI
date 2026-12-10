@@ -6,7 +6,8 @@
    * ReviewSession, `session` là chính phiên đó.
    */
   import { cubicOut } from 'svelte/easing';
-  import { exerciseType } from '../review-session.js';
+  import { exerciseType, hintStepsOf } from '../review-session.js';
+  import { intervalLabels } from '../interval-format.js';
   import FlipCard from './FlipCard.svelte';
   import ChoiceCard from './ChoiceCard.svelte';
   import KanaInput from './KanaInput.svelte';
@@ -52,6 +53,24 @@
   // Chỉ «điền chỗ trống» và «sắp xếp câu» lưu được câu trả lời thành đáp án hợp lệ.
   const canSave = $derived(type === 'cloze' || type === 'ordering');
   const fb = $derived(view.feedback);
+  // Thang gợi ý của câu (thẻ lật không có): gợi ý đã mở, còn bao nhiêu, và hai thao tác.
+  const hintsShown = $derived(view.hints?.shown ?? []);
+  const ladder = $derived(
+    type === 'flip'
+      ? null
+      : {
+          shown: hintsShown,
+          remaining: Math.max(0, hintStepsOf(card) - hintsShown.length),
+          loading: !!view.hints?.loading,
+          error: view.hints?.error ?? '',
+          locked: view.busy || !!fb,
+          feedback: fb,
+          request: () => session.requestHint(),
+          reveal: () => session.revealAnswer(),
+        },
+  );
+  // Khoảng chờ kế tiếp của từng nút (máy chủ tính sẵn trong hàng đợi); máy chủ cũ không có thì để trống.
+  const ivs = $derived(intervalLabels(card));
 
   // Câu trả lời của bài ngữ pháp → hàm tương ứng của phiên ôn.
   function answerGrammar(r) {
@@ -70,9 +89,23 @@
   }
 
   function onKey(e) {
+    // Alt+H xin gợi ý kể cả khi đang gõ trong ô nhập (chữ h gõ vào ô là của bàn phím kana).
+    if (card && !view.busy && !view.feedback && type !== 'flip' && e.code === 'KeyH' && e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      session.requestHint();
+      return;
+    }
     if (!card || view.busy || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    // H: gợi ý kế tiếp (chỉ khi không đang gõ). Không đụng Space, Enter, 1–4.
+    if (!view.feedback && type !== 'flip' && (e.key === 'h' || e.key === 'H') && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      session.requestHint();
+      return;
+    }
     // Focus đang ở thanh điều hướng, hoặc bảng «Thêm» đang mở: phím thuộc về điều hướng, không chấm hay lật thẻ.
     if (e.target.closest?.('nav') || document.getElementById('more-sheet')) return;
+    // Liên kết đang focus (như «Thoát») tự xử lý Enter và phím cách.
+    if (e.target.closest?.('a[href]') && (e.key === 'Enter' || e.key === ' ')) return;
     // Nút đang focus (như «Sửa») tự xử lý Enter và phím cách.
     if (view.feedback && (e.key === 'Enter' || e.key === ' ') && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
@@ -96,12 +129,13 @@
   <div class="stage">
     {#key card.card_id}
       <div class="item" in:enter|global out:leave>
+        <div class="main" class:isflip={type === 'flip'}>
         {#if isGrammar && type !== 'flip'}
-          <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} />
+          <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} {ladder} />
         {:else if type === 'choice'}
-          <ChoiceCard {card} feedback={view.feedback} busy={view.busy} onchoose={(o) => session.choose(o)} />
+          <ChoiceCard {card} feedback={view.feedback} busy={view.busy} onchoose={(o) => session.choose(o)} {ladder} />
         {:else if type === 'kana_input'}
-          <KanaInput {card} feedback={view.feedback} busy={view.busy} onsubmit={(t) => session.type(t)} />
+          <KanaInput {card} feedback={view.feedback} busy={view.busy} onsubmit={(t) => session.type(t)} {ladder} />
         {:else}
           <FlipCard
             {card}
@@ -111,13 +145,39 @@
           />
         {/if}
 
+        <!-- Sau khi trả lời, nghĩa sai thì sửa ngay tại đây (trước đó đáp án vẫn được giữ kín). -->
+        {#if type !== 'flip' && view.feedback && card.word}
+          <details class="edit-meaning reveal">
+            <summary>Sửa nghĩa của từ này</summary>
+            <EditableField
+              itemId={card.word.id}
+              field="meanings_vi"
+              label="Nghĩa tiếng Việt"
+              list
+              value={card.word.meanings_vi?.value ?? []}
+              origin={card.word.meanings_vi?.origin ?? ''}
+              placeholder="Chưa có"
+              onsaved={(v, id) => session.updateMeaning(id, v)}
+            />
+          </details>
+        {/if}
+
+        <!-- Chấm sai oan thì sửa ngay: ghi thêm bản sửa (lượt gốc giữ nguyên), lịch ôn xếp như đã trả lời «Được». -->
+        <OverrideBar fb={fb?.gaveUp ? null : fb} busy={view.busy} {canSave} oncount={(save) => session.countCorrect(save)} />
+
         <div class="actions" class:sticky={type === 'flip' || !!view.feedback}>
           {#if type === 'flip'}
             {#if view.flipped}
               <div class="grades" role="group" aria-label="Nhớ được đến đâu">
                 {#each GRADES as g (g.rating)}
-                  <button class="grade {g.rating}" disabled={view.busy} onclick={() => session.grade(g.rating)}>
+                  <button
+                    class="grade {g.rating}"
+                    disabled={view.busy}
+                    aria-label="{g.label}{ivs[g.rating] ? `, ôn lại sau ${ivs[g.rating]}` : ''}"
+                    onclick={() => session.grade(g.rating)}
+                  >
                     <span class="gl">{g.label}</span>
+                    <span class="iv">{ivs[g.rating] ?? ''}</span>
                     <kbd>{g.key}</kbd>
                   </button>
                 {/each}
@@ -133,25 +193,7 @@
             </button>
           {/if}
         </div>
-
-        <!-- Sau khi trả lời, nghĩa sai thì sửa ngay tại đây (trước đó đáp án vẫn được giữ kín). -->
-        {#if type !== 'flip' && view.feedback && card.word}
-          <div class="edit-meaning panel reveal">
-            <EditableField
-              itemId={card.word.id}
-              field="meanings_vi"
-              label="Nghĩa tiếng Việt"
-              list
-              value={card.word.meanings_vi?.value ?? []}
-              origin={card.word.meanings_vi?.origin ?? ''}
-              placeholder="Chưa có"
-              onsaved={(v, id) => session.updateMeaning(id, v)}
-            />
-          </div>
-        {/if}
-
-        <!-- Chấm sai oan thì sửa ngay: ghi thêm bản sửa (lượt gốc giữ nguyên), lịch ôn xếp như đã trả lời «Được». -->
-        <OverrideBar {fb} busy={view.busy} {canSave} oncount={(save) => session.countCorrect(save)} />
+        </div>
 
         {#if allowItemActions}
           <div class="secondary" role="group" aria-label="Quản lý mục này">
@@ -183,12 +225,51 @@
     display: grid;
     gap: 14px;
   }
+  .main {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  /* Máy tính: thẻ lật cao tối thiểu đủ cho hầu hết mặt sau để hàng nút chấm ở yên một chỗ. */
+  @media (min-width: 768px) {
+    .main.isflip {
+      min-height: 600px;
+    }
+  }
+  /* Điện thoại: mỗi câu cao tối thiểu bằng màn hình, nút chính (Lật thẻ, 4 nút chấm, Tiếp) đẩy xuống đáy
+     nên luôn ở đúng một chỗ giữa các thẻ (giữ thói quen ngón tay), kể cả khi thẻ ngắn. */
+  @media (max-width: 767.98px) {
+    .main {
+      min-height: calc(100dvh - var(--topbar-h) - 68px - env(safe-area-inset-bottom));
+    }
+  }
+  /* Sửa nghĩa sau khi trả lời: gấp gọn, mở khi cần (nội dung AI có thể sai nên luôn có lối sửa). */
   .edit-meaning {
-    margin: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    padding: 0 14px;
+  }
+  .edit-meaning[open] {
+    padding-bottom: 12px;
+  }
+  .edit-meaning summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--muted);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
   }
 
+  /* Vùng nút chấm cao cố định (nút «Lật thẻ» và 4 nút chấm cùng chiều cao) để không nhảy giữa các thẻ. */
   .actions {
     display: grid;
+    min-height: 64px;
+    align-content: start;
+    margin-top: auto;
   }
   .actions:empty {
     display: none;
@@ -215,8 +296,9 @@
     justify-items: center;
     align-content: center;
     gap: 2px;
+    position: relative;
     min-width: 0;
-    min-height: 60px;
+    min-height: 64px;
     padding: 6px 2px;
     border: 1px solid transparent;
     border-radius: 14px;
@@ -239,6 +321,18 @@
   }
   .gl {
     font-size: var(--fs-md);
+    line-height: 1.2;
+  }
+  /* Khoảng chờ kế tiếp: chữ nhỏ (không dưới 13px), nhạt hơn nhãn nút. */
+  .iv {
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    line-height: 1.2;
+    opacity: 0.85;
+    white-space: nowrap;
+  }
+  .iv:empty {
+    display: none;
   }
   .grade.again {
     background: var(--danger-soft);
@@ -293,8 +387,15 @@
     kbd {
       display: inline-block;
     }
+    /* Phím tắt nằm ở góc nút, không làm nút cao thêm (giữ vùng nút chấm cố định). */
     .grade kbd {
       display: block;
+      position: absolute;
+      top: 5px;
+      right: 6px;
+      min-width: 0;
+      padding: 0 5px;
+      line-height: 1.35;
     }
   }
   kbd.onprimary {

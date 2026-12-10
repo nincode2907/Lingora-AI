@@ -223,6 +223,25 @@ pub struct Answer {
     pub session_id: Option<i64>,
 }
 
+/// Gợi ý sếp đã dùng trước khi trả lời một câu. Câu trả lời sau bất kỳ gợi ý nào không được tính là
+/// «Được» sạch (xem `assessment::grade_with_hints`); xem đáp án tính là «Quên».
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HintUse {
+    /// Số gợi ý đã mở (0–[`MAX_HINT_STEPS`]).
+    pub steps: i64,
+    /// Đã bấm «Xem đáp án».
+    pub gave_up: bool,
+}
+
+/// Số gợi ý tối đa của một câu (bước 3 là «Xem đáp án», không đếm vào đây).
+pub const MAX_HINT_STEPS: i64 = 2;
+
+impl HintUse {
+    pub fn any(&self) -> bool {
+        self.steps > 0 || self.gave_up
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnswerOutcome {
     pub card_id: i64,
@@ -283,6 +302,32 @@ impl CardSnapshot {
     }
 }
 
+/// Khoảng chờ tới lần ôn kế tiếp (giây) nếu trả lời từng mức. Chỉ để xem trước trên nút chấm;
+/// không đổi lịch, không ghi nhật ký.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct NextIntervals {
+    pub again: i64,
+    pub hard: i64,
+    pub good: i64,
+    pub easy: i64,
+}
+
+/// Xem trước lịch kế tiếp của thẻ cho cả 4 mức, dùng đúng hàm tính lịch của lượt trả lời thật
+/// (cùng tham số FSRS) nên kết quả khớp với `answer` lúc `now`.
+pub fn next_intervals(card: &CardRow, now: DateTime<Utc>) -> Result<NextIntervals> {
+    let secs = |g: Grade| -> Result<i64> {
+        Ok((scheduler::schedule(card, g, now)?.due - now)
+            .num_seconds()
+            .max(0))
+    };
+    Ok(NextIntervals {
+        again: secs(Grade::Again)?,
+        hard: secs(Grade::Hard)?,
+        good: secs(Grade::Good)?,
+        easy: secs(Grade::Easy)?,
+    })
+}
+
 /// Áp FSRS cho một lượt trả lời: đổi lịch của đúng thẻ đó và ghi một dòng nhật ký,
 /// trong cùng một giao dịch. Trả `None` nếu không có thẻ.
 pub fn answer(
@@ -303,6 +348,17 @@ pub fn answer_in(
     conn: &Connection,
     card_id: i64,
     ans: &Answer,
+    now: DateTime<Utc>,
+) -> Result<Option<AnswerOutcome>> {
+    answer_hinted_in(conn, card_id, ans, HintUse::default(), now)
+}
+
+/// Như [`answer_in`], ghi thêm gợi ý đã dùng (`review_log.hints_used`, `gave_up`).
+pub fn answer_hinted_in(
+    conn: &Connection,
+    card_id: i64,
+    ans: &Answer,
+    hints: HintUse,
     now: DateTime<Utc>,
 ) -> Result<Option<AnswerOutcome>> {
     let Some(card) = get_card(conn, card_id)? else {
@@ -326,28 +382,50 @@ pub fn answer_in(
             db::ts(next.last_review)
         ],
     )?;
-    conn.execute(
-        "INSERT INTO review_log (card_id, rating, exercise_type, shown_at, answered_at, response_ms,
+    // Không dùng gợi ý thì không đụng hai cột gợi ý (mặc định 0): cũng chạy được trên CSDL chưa lên
+    // migration `0012` (bài test nâng cấp từ bản cũ).
+    let snapshot = serde_json::to_string(&CardSnapshot::of(&card))?;
+    let (shown, answered) = (db::ts(ans.shown_at), db::ts(now));
+    let (due_before, due_after) = (db::ts(card.due), db::ts(next.due));
+    let common: [&dyn rusqlite::ToSql; 14] = [
+        &card_id,
+        &ans.grade.value(),
+        &ans.exercise_type,
+        &shown,
+        &answered,
+        &ans.response_ms,
+        &card.state,
+        &due_before,
+        &due_after,
+        &next.stability,
+        &next.difficulty,
+        &next.scheduled_days,
+        &ans.session_id,
+        &snapshot,
+    ];
+    let columns = "card_id, rating, exercise_type, shown_at, answered_at, response_ms,
              state_before, due_before, due_after, stability_after, difficulty_after,
-             scheduled_days_after, session_id, card_before)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
-        params![
-            card_id,
-            ans.grade.value(),
-            ans.exercise_type,
-            db::ts(ans.shown_at),
-            db::ts(now),
-            ans.response_ms,
-            card.state,
-            db::ts(card.due),
-            db::ts(next.due),
-            next.stability,
-            next.difficulty,
-            next.scheduled_days,
-            ans.session_id,
-            serde_json::to_string(&CardSnapshot::of(&card))?
-        ],
-    )?;
+             scheduled_days_after, session_id, card_before";
+    if hints.any() {
+        let mut all = common.to_vec();
+        all.push(&hints.steps);
+        all.push(&hints.gave_up);
+        conn.execute(
+            &format!(
+                "INSERT INTO review_log ({columns}, hints_used, gave_up)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
+            ),
+            all.as_slice(),
+        )?;
+    } else {
+        conn.execute(
+            &format!(
+                "INSERT INTO review_log ({columns})
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
+            ),
+            common.as_slice(),
+        )?;
+    }
     let log_id = conn.last_insert_rowid();
     Ok(Some(AnswerOutcome {
         card_id,
@@ -415,14 +493,24 @@ pub fn override_answer(
     saved_answer: bool,
     now: DateTime<Utc>,
 ) -> Result<OverrideResult> {
-    let row: Option<(i64, i64, String, Option<String>)> = conn
+    let row: Option<(i64, i64, String, Option<String>, i64, bool)> = conn
         .query_row(
-            "SELECT card_id, rating, answered_at, card_before FROM review_log WHERE id = ?1",
+            "SELECT card_id, rating, answered_at, card_before, hints_used, gave_up
+             FROM review_log WHERE id = ?1",
             [log_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((card_id, rating, answered_at, before)) = row else {
+    let Some((card_id, rating, answered_at, before, hints_used, gave_up)) = row else {
         return Ok(OverrideResult::NoLog);
     };
     let done: bool = conn.query_row(
@@ -441,7 +529,14 @@ pub fn override_answer(
     if latest != Some(log_id) {
         return Ok(OverrideResult::NotLatest);
     }
-    if rating >= Grade::Good.value() {
+    // Xem đáp án không phải chấm sai oan. Đã dùng gợi ý thì «tính là đúng» chỉ nâng tới «Khó», như
+    // lúc chấm (một câu đúng sau gợi ý không được tính là «Được»).
+    let best = if hints_used > 0 {
+        Grade::Hard
+    } else {
+        Grade::Good
+    };
+    if gave_up || rating >= best.value() {
         return Ok(OverrideResult::NotWrong);
     }
     let Some(before) = before else {
@@ -453,7 +548,7 @@ pub fn override_answer(
     let snapshot: CardSnapshot = serde_json::from_str(&before)?;
     let restored = snapshot.into_card(card.id, card.item_id, &card.skill)?;
     let at = db::parse_ts(&answered_at)?;
-    let next = scheduler::schedule(&restored, Grade::Good, at)?;
+    let next = scheduler::schedule(&restored, best, at)?;
     conn.execute(
         "UPDATE review_card SET due = ?2, stability = ?3, difficulty = ?4, elapsed_days = ?5,
              scheduled_days = ?6, reps = ?7, lapses = ?8, state = ?9, last_review = ?10
@@ -478,7 +573,7 @@ pub fn override_answer(
         params![
             log_id,
             rating,
-            Grade::Good.value(),
+            best.value(),
             db::ts(next.due),
             next.stability,
             next.difficulty,
@@ -686,6 +781,8 @@ pub struct AnswerRow {
     pub skill: String,
     pub state_before: String,
     pub rating: i64,
+    /// Dạng bài của lượt (`review_log.exercise_type`): `flip` là thẻ lật tự chấm, còn lại là bài có chấm.
+    pub exercise_type: String,
     pub response_ms: i64,
     pub answered_at: DateTime<Utc>,
     pub session_id: Option<i64>,
@@ -700,7 +797,7 @@ pub fn answers_between(
     let mut stmt = conn.prepare_cached(
         "SELECT l.id, l.card_id, c.item_id, c.skill, l.state_before,
                 COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating),
-                l.response_ms, l.answered_at, l.session_id
+                l.exercise_type, l.response_ms, l.answered_at, l.session_id
          FROM review_log l JOIN review_card c ON c.id = l.card_id
          WHERE l.answered_at >= ?1 AND l.answered_at < ?2
          ORDER BY l.id",
@@ -713,9 +810,10 @@ pub fn answers_between(
             skill: r.get(3)?,
             state_before: r.get(4)?,
             rating: r.get(5)?,
-            response_ms: r.get(6)?,
-            answered_at: db::ts_col(r, 7)?,
-            session_id: r.get(8)?,
+            exercise_type: r.get(6)?,
+            response_ms: r.get(7)?,
+            answered_at: db::ts_col(r, 8)?,
+            session_id: r.get(9)?,
         })
     })?;
     let mut out = Vec::new();
@@ -897,6 +995,63 @@ mod tests {
         let due = due_cards(&conn, t0()).unwrap();
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].state, "new");
+    }
+
+    #[test]
+    fn next_intervals_match_what_answering_would_schedule() {
+        let (mut conn, item) = setup();
+        let mut now = t0();
+        // Thẻ mới, rồi thẻ đang học, rồi thẻ đã ôn nhiều lần: mỗi giai đoạn đều phải khớp.
+        for step in 0..5 {
+            let card_id = ensure_card(&conn, item, Skill::Meaning, now).unwrap();
+            let card = get_card(&conn, card_id).unwrap().unwrap();
+            let preview = next_intervals(&card, now).unwrap();
+            for (grade, secs) in [
+                (Grade::Again, preview.again),
+                (Grade::Hard, preview.hard),
+                (Grade::Good, preview.good),
+                (Grade::Easy, preview.easy),
+            ] {
+                // Trả lời thử trên bản sao của thẻ trong DB trong bộ nhớ riêng.
+                let (mut c2, item2) = setup();
+                let id2 = ensure_card(&c2, item2, Skill::Meaning, now).unwrap();
+                c2.execute(
+                    "UPDATE review_card SET due = ?2, stability = ?3, difficulty = ?4,
+                         elapsed_days = ?5, scheduled_days = ?6, reps = ?7, lapses = ?8,
+                         state = ?9, last_review = ?10 WHERE id = ?1",
+                    params![
+                        id2,
+                        db::ts(card.due),
+                        card.stability,
+                        card.difficulty,
+                        card.elapsed_days,
+                        card.scheduled_days,
+                        card.reps,
+                        card.lapses,
+                        card.state,
+                        card.last_review.map(db::ts)
+                    ],
+                )
+                .unwrap();
+                let out = answer(&mut c2, id2, &ans(grade, now), now)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    (out.due - now).num_seconds(),
+                    secs,
+                    "bước {step}, mức {grade:?}"
+                );
+            }
+            // Xem trước không được đổi thẻ.
+            assert_eq!(get_card(&conn, card_id).unwrap().unwrap(), card);
+            assert!(preview.again <= preview.hard && preview.hard <= preview.good);
+            assert!(preview.good <= preview.easy);
+            // Đi tiếp: trả lời «Được» đúng lúc đến hạn.
+            let out = answer(&mut conn, card_id, &ans(Grade::Good, now), now)
+                .unwrap()
+                .unwrap();
+            now = out.due;
+        }
     }
 
     #[test]

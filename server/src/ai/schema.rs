@@ -28,6 +28,8 @@ pub const KIND_MISTAKE_ANALYSIS: &str = "mistake_analysis";
 pub const KIND_GRAMMAR_CONTRAST: &str = "grammar_contrast";
 /// Mốc 3: giảng lại một mẫu theo cách khác sau khi sai cùng nhóm lỗi nhiều lần.
 pub const KIND_GRAMMAR_REEXPLAIN: &str = "grammar_reexplain";
+/// Dịch nhanh theo lô nghĩa ngắn và ghi chú trong ngoặc của mẫu ngữ pháp (khuôn ở `ai/gloss.rs`).
+pub const KIND_GRAMMAR_GLOSS: &str = "grammar_gloss";
 /// Mốc 4: rút từ và mẫu ngữ pháp từ một đoạn tài liệu.
 pub const KIND_DOC_EXTRACT: &str = "doc_extract";
 /// Mốc 4: nghĩa, ví dụ (và bài tập với mẫu ngữ pháp) cho mục lấy từ tài liệu, dựa vào tài liệu.
@@ -38,6 +40,12 @@ pub const KIND_READING_PASSAGE: &str = "reading_passage";
 pub const KIND_PLAN_REVIEW: &str = "plan_review";
 /// Mốc 5: đoạn «bằng chứng tiến bộ» hằng tuần (dùng lại khuôn và phần kiểm của `reading_passage`).
 pub const KIND_PROGRESS_EVIDENCE: &str = "progress_evidence";
+/// Lingora Coach: xem lại buổi học vừa xong (thẻ «Hôm nay», nhận định, trí nhớ). Khuôn ở `coach_schema`.
+pub const KIND_COACH_SESSION: &str = "coach_session";
+/// Lingora Coach: tổng kết tuần, đánh giá đề xuất trước, đề xuất mới (sếp duyệt).
+pub const KIND_COACH_WEEKLY: &str = "coach_weekly";
+/// Lingora Coach: đổi mục tiêu, cập nhật trí nhớ và chiến lược.
+pub const KIND_COACH_GOAL: &str = "coach_goal";
 
 pub const WORD_ENRICH_VERSION: i64 = 1;
 pub const KANJI_ENRICH_VERSION: i64 = 1;
@@ -47,14 +55,18 @@ pub const GRAMMAR_EXERCISES_VERSION: i64 = 1;
 pub const MISTAKE_ANALYSIS_VERSION: i64 = 1;
 pub const GRAMMAR_CONTRAST_VERSION: i64 = 1;
 pub const GRAMMAR_REEXPLAIN_VERSION: i64 = 1;
+pub const GRAMMAR_GLOSS_VERSION: i64 = 1;
 pub const DOC_EXTRACT_VERSION: i64 = 1;
 pub const DOC_ITEM_ENRICH_VERSION: i64 = 1;
 pub const READING_PASSAGE_VERSION: i64 = 1;
 pub const PLAN_REVIEW_VERSION: i64 = 1;
 pub const PROGRESS_EVIDENCE_VERSION: i64 = 1;
+pub const COACH_SESSION_VERSION: i64 = super::coach_schema::SESSION_VERSION;
+pub const COACH_WEEKLY_VERSION: i64 = super::coach_schema::WEEKLY_VERSION;
+pub const COACH_GOAL_VERSION: i64 = super::coach_schema::GOAL_VERSION;
 
 /// Mọi loại việc AI (theo thứ tự các mốc). Thêm loại mới thì thêm cả ở [`version_of`].
-pub const ALL_KINDS: [&str; 13] = [
+pub const ALL_KINDS: [&str; 17] = [
     KIND_WORD_ENRICH,
     KIND_KANJI_ENRICH,
     KIND_TOPIC_TAG,
@@ -63,11 +75,15 @@ pub const ALL_KINDS: [&str; 13] = [
     KIND_MISTAKE_ANALYSIS,
     KIND_GRAMMAR_CONTRAST,
     KIND_GRAMMAR_REEXPLAIN,
+    KIND_GRAMMAR_GLOSS,
     KIND_DOC_EXTRACT,
     KIND_DOC_ITEM_ENRICH,
     KIND_READING_PASSAGE,
     KIND_PLAN_REVIEW,
     KIND_PROGRESS_EVIDENCE,
+    KIND_COACH_SESSION,
+    KIND_COACH_WEEKLY,
+    KIND_COACH_GOAL,
 ];
 
 /// Phiên bản khuôn hiện hành của một loại việc.
@@ -81,11 +97,15 @@ pub fn version_of(kind: &str) -> Option<i64> {
         KIND_MISTAKE_ANALYSIS => Some(MISTAKE_ANALYSIS_VERSION),
         KIND_GRAMMAR_CONTRAST => Some(GRAMMAR_CONTRAST_VERSION),
         KIND_GRAMMAR_REEXPLAIN => Some(GRAMMAR_REEXPLAIN_VERSION),
+        KIND_GRAMMAR_GLOSS => Some(GRAMMAR_GLOSS_VERSION),
         KIND_DOC_EXTRACT => Some(DOC_EXTRACT_VERSION),
         KIND_DOC_ITEM_ENRICH => Some(DOC_ITEM_ENRICH_VERSION),
         KIND_READING_PASSAGE => Some(READING_PASSAGE_VERSION),
         KIND_PLAN_REVIEW => Some(PLAN_REVIEW_VERSION),
         KIND_PROGRESS_EVIDENCE => Some(PROGRESS_EVIDENCE_VERSION),
+        KIND_COACH_SESSION => Some(COACH_SESSION_VERSION),
+        KIND_COACH_WEEKLY => Some(COACH_WEEKLY_VERSION),
+        KIND_COACH_GOAL => Some(COACH_GOAL_VERSION),
         _ => None,
     }
 }

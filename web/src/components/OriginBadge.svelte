@@ -1,8 +1,8 @@
 <script>
   /**
-   * Nguồn của một nội dung: `source` (dữ liệu gốc), `ai` (Lingora Coach soạn), `manual` (sếp sửa).
+   * Nguồn của một nội dung: `source` (dữ liệu gốc), `ai` (Lingora Coach soạn), `manual` (bạn sửa).
    * `aiLabel` đổi chữ cho chỗ AI điền (ví dụ «AI điền» cho âm Hán Việt).
-   * Nhãn «AI» luôn hiện rõ (màu hổ phách) để sếp biết chỗ nào có thể sai và sửa được.
+   * Nhãn «AI» luôn hiện rõ (màu hổ phách) để bạn biết chỗ nào có thể sai và sửa được.
    */
   import brand from '../../../assets/brand/brand.json';
 

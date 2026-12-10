@@ -1,5 +1,10 @@
 //! Route của Lingora Coach (mục #40): hàng đợi việc AI, «Thử lại», cài đặt model và effort, trạng
 //! thái kết nối codex-server. Không route nào ở đây gọi AI; `/ai/health` chỉ hỏi `GET /health`.
+//!
+//! Lingora Coach (`/coach/...`): thẻ «Hôm nay», nhận định, tổng kết tuần, đề xuất, trí nhớ. Các GET
+//! chỉ đọc kết quả đã lưu và số liệu code đã tính; việc duy nhất họ có thể làm thêm là xếp (không
+//! chạy) việc tổng kết tuần lần đầu trong một tuần mới (`coach::trigger::lazy`). Duyệt, từ chối đề
+//! xuất và «đã xem» không gọi AI.
 
 use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
@@ -8,8 +13,9 @@ use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{with_db, ApiError, AppState};
+use super::{today, with_db, ApiError, AppState};
 use crate::ai::{self, schema, settings};
+use crate::coach::{self, evidence, proposal, remember, store, weekly};
 
 /// Số việc gần nhất trả về mặc định và tối đa.
 const JOBS_DEFAULT: i64 = 30;
@@ -21,6 +27,14 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/ai/jobs/{id}/retry", post(retry_job))
         .route("/ai/settings", get(get_settings).put(put_settings))
         .route("/ai/health", get(health))
+        .route("/coach/brief", get(coach_brief))
+        .route("/coach/insights", get(coach_insights))
+        .route("/coach/insights/seen", post(coach_insights_seen))
+        .route("/coach/weekly", get(coach_weekly))
+        .route("/coach/proposals", get(coach_proposals))
+        .route("/coach/proposals/{id}/accept", post(coach_accept))
+        .route("/coach/proposals/{id}/reject", post(coach_reject))
+        .route("/coach/memory", get(coach_memory))
 }
 
 #[derive(Deserialize)]
@@ -48,6 +62,8 @@ async fn ai_jobs(
         Ok(json!({
             "enabled": enabled,
             "counts": ai::status_counts(c)?,
+            // Số mục đang soạn nghĩa tiếng Việt trước khi được đề xuất («đang chuẩn bị trước»).
+            "prefetching": ai::open_enrich_jobs(c)?,
             "recent": ai::recent_jobs_with(c, status.as_deref(), limit)?,
         }))
     })
@@ -126,4 +142,149 @@ async fn health(State(s): State<AppState>) -> Json<Value> {
             }))
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lingora Coach
+
+/// Số nhận định trả về mặc định và tối đa.
+const INSIGHTS_DEFAULT: i64 = 20;
+const INSIGHTS_MAX: i64 = 100;
+
+/// Chạy `f` sau khi dọn hạn và xếp việc «lười» (tổng kết tuần mới, đổi mục tiêu). Đánh thức hàng đợi AI
+/// nếu vừa xếp việc. Không gọi AI.
+async fn with_coach<T, F>(s: &AppState, f: F) -> Result<T, ApiError>
+where
+    T: Send + 'static,
+    F: FnOnce(
+            &rusqlite::Connection,
+            chrono::DateTime<Utc>,
+            chrono::NaiveDate,
+        ) -> Result<T, ApiError>
+        + Send
+        + 'static,
+{
+    let now = Utc::now();
+    let day = today();
+    let (out, queued) = with_db(s, move |c| {
+        let queued = coach::trigger::lazy(c, now, day);
+        Ok((f(c, now, day)?, queued))
+    })
+    .await?;
+    if queued {
+        s.ai.wake();
+    }
+    Ok(out)
+}
+
+async fn coach_brief(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let enabled = s.ai.is_enabled();
+    with_coach(&s, move |c, now, day| {
+        coach::brief::brief(c, now, day, enabled).map_err(ApiError::from)
+    })
+    .await
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+struct InsightsQuery {
+    limit: Option<i64>,
+}
+
+async fn coach_insights(
+    State(s): State<AppState>,
+    Query(q): Query<InsightsQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let limit = q.limit.unwrap_or(INSIGHTS_DEFAULT).clamp(1, INSIGHTS_MAX);
+    with_coach(&s, move |c, _, _| {
+        Ok(json!({ "items": store::list_insights(c, limit)? }))
+    })
+    .await
+    .map(Json)
+}
+
+/// Đánh dấu mọi nhận định là đã xem. Không gọi AI.
+async fn coach_insights_seen(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    with_db(&s, move |c| {
+        Ok(json!({ "updated": store::mark_all_seen(c, now)? }))
+    })
+    .await
+    .map(Json)
+}
+
+async fn coach_weekly(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    with_coach(&s, move |c, now, day| {
+        let report = store::latest_report(c)?;
+        // Chưa có báo cáo nào: nói còn thiếu gì ở tuần vừa qua (tuần được tổng kết).
+        let needs = if report.is_some() {
+            None
+        } else {
+            let week = weekly::target_week(day);
+            let g = evidence::gather_for(c, now, day, weekly::week_end(week), false)?;
+            (!weekly::gate_passes(&g.snap)).then(|| weekly::needs_text(&g.snap))
+        };
+        Ok(json!({ "report": report, "needs": needs }))
+    })
+    .await
+    .map(Json)
+}
+
+async fn coach_proposals(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    with_coach(&s, move |c, _, _| {
+        let (pending, history) = proposal::lists(c)?;
+        Ok(json!({ "pending": pending, "history": history }))
+    })
+    .await
+    .map(Json)
+}
+
+fn decide_error(e: proposal::DecideError, id: i64) -> ApiError {
+    match e {
+        proposal::DecideError::NotFound => ApiError::NotFound(format!("Không có đề xuất {id}")),
+        proposal::DecideError::NotPending(status) => ApiError::Conflict {
+            code: "proposal_not_pending",
+            message: format!("Đề xuất này không còn chờ duyệt (trạng thái: {status})."),
+        },
+    }
+}
+
+/// Sếp duyệt đề xuất: áp dụng từ hôm nay trong `duration_days` ngày. Không gọi AI.
+async fn coach_accept(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let (now, day) = (Utc::now(), today());
+    with_db(&s, move |c| {
+        let tx = c.transaction()?;
+        let view = proposal::accept(&tx, id, now, day)?.map_err(|e| decide_error(e, id))?;
+        tx.commit()?;
+        Ok(serde_json::to_value(view).map_err(anyhow::Error::from)?)
+    })
+    .await
+    .map(Json)
+}
+
+/// Sếp từ chối đề xuất. Không gọi AI.
+async fn coach_reject(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let (now, day) = (Utc::now(), today());
+    with_db(&s, move |c| {
+        let view = proposal::reject(c, id, now, day)?.map_err(|e| decide_error(e, id))?;
+        Ok(serde_json::to_value(view).map_err(anyhow::Error::from)?)
+    })
+    .await
+    .map(Json)
+}
+
+async fn coach_memory(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    with_coach(&s, move |c, now, day| {
+        let g = evidence::gather(c, now, day, false)?;
+        let (profile, needs) = remember::profile_view(c, &g.snap, &g.extras, now, day)?;
+        Ok(json!({ "profile": profile, "needs": needs }))
+    })
+    .await
+    .map(Json)
 }

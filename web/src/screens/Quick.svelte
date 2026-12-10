@@ -12,6 +12,7 @@
   import StudyHead from '../components/StudyHead.svelte';
   import StudySkeleton from '../components/StudySkeleton.svelte';
   import StudyDone from '../components/StudyDone.svelte';
+  import { quickDone } from '../home-finish.js';
 
   function snapshot(s) {
     return {
@@ -30,6 +31,7 @@
       summary: s.summary,
       vsYesterday: s.vsYesterday,
       probeSession: s.probeSession,
+      hints: s.hints,
     };
   }
 
@@ -48,8 +50,23 @@
     if (ok && outcome === OUTCOME_DONE) location.hash = '#/';
   }
 
+  // Số câu đã trả lời (dự phòng khi chưa lấy được tổng kết của máy chủ).
+  const fin = $derived(quickDone(view.summary, view.reviewed));
+
   onMount(() => session.load());
 </script>
+
+<!-- Chế độ tập trung: điện thoại không có thanh tab, nên luôn có lối thoát rõ ràng. Mỗi câu trả lời
+     đã được máy chủ lưu ngay khi trả lời, nên thoát giữa chừng không mất gì. Khi đang học đã có
+     nút «Thoát» trong StudyHead; đây là bản dùng cho lúc chưa có StudyHead. -->
+{#snippet exit()}
+  <a class="exit" href="#/" title="Về màn hình chính. Các câu đã trả lời vẫn được lưu." aria-label="Thoát buổi học, về màn hình chính">
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+      <path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+    </svg>
+    <span>Thoát</span>
+  </a>
+{/snippet}
 
 {#if view.error}
   <p class="error reveal">{view.error}</p>
@@ -59,6 +76,7 @@
 {/if}
 
 {#if view.loading && !view.current && !view.done}
+  <div class="qbar">{@render exit()}</div>
   <StudySkeleton label="Đang soạn gói câu" />
 {:else if view.loadFailed && !view.current}
   <section class="card raised empty reveal">
@@ -68,11 +86,13 @@
     <a class="btn link" href="#/">Về màn hình chính</a>
   </section>
 {:else if askProbe}
+  <div class="qbar">{@render exit()}</div>
   <ProbeBox probeSession={view.probeSession} ondone={() => (probeClosed = true)} />
 {:else if view.current}
+  <!-- StudyHead đã có nút «Thoát». -->
   <StudyHead
     label="{brand.features.quick} · 5 phút"
-    count="Câu {Math.min(view.total, answered + 1)}/{view.total}"
+    count="{Math.min(view.total, answered + 1)}/{view.total}"
     done={answered}
     total={view.total}
   />
@@ -87,39 +107,51 @@
       <button class="btn link" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>Xong hôm nay</button>
     </section>
   {:else}
-    <StudyDone title="Xong 5 phút">
-      {#if view.summary}
-        <div class="stats">
-          <div class="stat"><strong>{view.summary.cards_reviewed}</strong><span>thẻ đã ôn</span></div>
-          <div class="stat"><strong>{view.summary.new_items}</strong><span>mục mới</span></div>
-          <div class="stat"><strong>{view.summary.minutes}</strong><span>phút</span></div>
-        </div>
-      {:else}
-        <p class="muted">Đã trả lời {view.reviewed} câu.</p>
-      {/if}
+    <StudyDone title={fin.title} sub={fin.sub} stats={fin.stats} note="Dừng tại đây cũng là một thành công.">
       {#if view.vsYesterday}
-        <p class="muted" data-testid="vs-yesterday">{view.vsYesterday.text}</p>
+        <p class="muted small" data-testid="vs-yesterday">{view.vsYesterday.text}</p>
       {/if}
       {#snippet actions()}
-        <button class="btn primary lg block" disabled={view.busy} onclick={() => finish(OUTCOME_MORE)}>Học thêm 5 phút</button>
-        <button class="btn block" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>Xong hôm nay</button>
+        <button class="btn primary lg block" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>Xong hôm nay</button>
+        <button class="btn block" disabled={view.busy} onclick={() => finish(OUTCOME_MORE)}>Học thêm 5 phút</button>
       {/snippet}
     </StudyDone>
   {/if}
 {/if}
 
 <style>
-  .stats {
-    width: 100%;
-    grid-template-columns: repeat(3, 1fr);
+  /* Lối thoát khi chưa có StudyHead (đang soạn gói, đang trả lời câu dò). */
+  .qbar {
+    margin: -6px 0 6px;
   }
-  .stat {
-    justify-items: center;
-    padding: 14px 8px;
+  a.exit {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    margin-left: -10px;
+    padding: 0 12px 0 10px;
+    border-radius: 12px;
+    color: var(--muted);
+    font-weight: 600;
+    font-size: var(--fs-sm);
+    text-decoration: none;
+    touch-action: manipulation;
+    transition:
+      background-color var(--dur-fast),
+      color var(--dur-fast),
+      transform var(--dur-fast) var(--ease);
   }
-  .stat strong {
-    font-size: var(--fs-2xl);
-    color: var(--theme-ink);
+  a.exit:active {
+    transform: scale(0.96);
+    background: var(--theme-soft);
+  }
+  @media (hover: hover) {
+    a.exit:hover {
+      background: var(--theme-soft);
+      color: var(--theme-ink);
+    }
   }
   .empty h1 {
     font-size: var(--fs-xl);

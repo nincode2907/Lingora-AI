@@ -4,10 +4,20 @@
    * trạng thái: trống → chấm (đang chọn) → dấu kiểm (đúng) → dấu gạch (sai). Đúng thì phồng lên,
    * sai thì lắc; phương án không liên quan mờ đi để mắt dừng ở kết quả.
    *
-   * Props: selected (đang chọn, chưa chấm), right, wrong, dim (mờ đi), disabled, ja (chữ Nhật),
-   * onclick, children.
+   * Props: selected (đang chọn, chưa chấm), right, wrong, dim (mờ đi), eliminated (đã loại bằng
+   * gợi ý: gạch ngang, không chọn được), disabled, ja (chữ Nhật), onclick, children.
    */
-  let { selected = false, right = false, wrong = false, dim = false, disabled = false, ja = false, onclick, children } = $props();
+  let {
+    selected = false,
+    right = false,
+    wrong = false,
+    dim = false,
+    eliminated = false,
+    disabled = false,
+    ja = false,
+    onclick,
+    children,
+  } = $props();
 </script>
 
 <button
@@ -18,7 +28,8 @@
   class:right
   class:wrong
   class:dim
-  {disabled}
+  class:eliminated
+  disabled={disabled || eliminated}
   {onclick}
   aria-pressed={selected || undefined}
 >
@@ -33,7 +44,8 @@
   </span>
   <span class="text">{@render children?.()}</span>
   {#if right}<span class="sr-only">(đáp án đúng)</span>{/if}
-  {#if wrong}<span class="sr-only">(bạn đã chọn, chưa đúng)</span>{/if}
+  {#if wrong}<span class="sr-only">(sếp đã chọn, chưa đúng)</span>{/if}
+  {#if eliminated}<span class="sr-only">(đã loại bằng gợi ý)</span>{/if}
 </button>
 
 <style>
@@ -118,6 +130,11 @@
   }
   .option.dim {
     opacity: 0.55;
+  }
+  .option.eliminated {
+    opacity: 0.45;
+    text-decoration: line-through;
+    background: var(--surface-2);
   }
   .option.right {
     border-color: var(--theme);

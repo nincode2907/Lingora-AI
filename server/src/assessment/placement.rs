@@ -100,38 +100,110 @@ fn place(mut options: Vec<String>, correct: String, seed: i64) -> Vec<String> {
 /// Dựng câu chọn đáp án cho một mục (từ, kanji, mẫu); `None` khi không đủ dữ liệu (thiếu nghĩa,
 /// thiếu phương án nhiễu, mẫu chưa có bài «chọn đáp án»). Cùng `seed` cho cùng câu.
 pub fn question_for(conn: &Connection, item_id: i64, seed: i64) -> Result<Option<Question>> {
+    question_for_avoiding(conn, item_id, seed, &HashSet::new())
+}
+
+/// Như [`question_for`], tránh dùng lại làm phương án nhiễu những nghĩa trong `used` (đã chuẩn hoá
+/// bằng [`content::norm_meaning`]; nghĩa đã hiện ở câu trước của cùng bài dò) khi còn lựa chọn khác.
+pub fn question_for_avoiding(
+    conn: &Connection,
+    item_id: i64,
+    seed: i64,
+    used: &HashSet<String>,
+) -> Result<Option<Question>> {
     match content::item_kind(conn, item_id)?.as_deref() {
-        Some(KIND_WORD) => word_question(conn, item_id, seed),
-        Some(KIND_KANJI) => kanji_question(conn, item_id, seed),
+        Some(KIND_WORD) => word_question(conn, item_id, seed, used),
+        Some(KIND_KANJI) => kanji_question(conn, item_id, seed, used),
         Some(KIND_GRAMMAR) => grammar_question(conn, item_id, seed),
         _ => Ok(None),
     }
 }
 
-fn word_question(conn: &Connection, id: i64, seed: i64) -> Result<Option<Question>> {
+/// Số nghĩa tiếng Việt khác nhau tối thiểu (ở các mục cùng loại, cùng cấp nếu có cấp) để câu chọn
+/// nghĩa dùng tiếng Việt. Ít hơn thì cả câu dùng nghĩa tiếng Anh của dữ liệu gốc: vài chục mục
+/// có nghĩa tiếng Việt sẽ làm cùng vài phương án nhiễu lặp lại ở mọi câu.
+pub const MIN_VI_POOL: usize = 12;
+
+/// Nghĩa đúng và phương án nhiễu của một câu chọn nghĩa: **cả bốn phương án cùng một ngôn ngữ**
+/// (đáp án tiếng Việt mà nhiễu tiếng Anh thì lộ đáp án). Dùng tiếng Việt chỉ khi mục có nghĩa tiếng
+/// Việt và kho có đủ [`MIN_VI_POOL`] nghĩa tiếng Việt để làm nhiễu; không thì tiếng Anh. Lượt đầu
+/// chỉ lấy nhiễu chưa hiện ở câu khác (`used`), lượt sau mới cho dùng lại.
+#[allow(clippy::too_many_arguments)]
+fn meaning_choices(
+    conn: &Connection,
+    kind: &str,
+    id: i64,
+    level: Option<i64>,
+    vi: Option<&Vec<String>>,
+    en: &[String],
+    seed: i64,
+    used: &HashSet<String>,
+) -> Result<Option<(Vec<String>, Vec<String>)>> {
+    let has_text = |l: &[String]| l.iter().any(|m| !m.trim().is_empty());
+    let mut langs: Vec<(&[String], &str)> = Vec::new();
+    if let Some(vi) = vi.filter(|m| has_text(m)) {
+        if content::meaning_pool_has(
+            conn,
+            kind,
+            content::FIELD_MEANINGS_VI,
+            id,
+            level,
+            vi,
+            MIN_VI_POOL,
+        )? {
+            langs.push((vi, content::FIELD_MEANINGS_VI));
+        }
+    }
+    if has_text(en) {
+        langs.push((en, "meanings_en"));
+    }
+    for reuse in [false, true] {
+        for (meanings, field) in &langs {
+            let distractors = content::meaning_distractors_avoiding(
+                conn,
+                kind,
+                field,
+                id,
+                level,
+                meanings,
+                used,
+                reuse,
+                OPTIONS - 1,
+                seed,
+            )?;
+            if distractors.len() == OPTIONS - 1 {
+                return Ok(Some((meanings.to_vec(), distractors)));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn word_question(
+    conn: &Connection,
+    id: i64,
+    seed: i64,
+    used: &HashSet<String>,
+) -> Result<Option<Question>> {
     let Some(w) = content::word_view(conn, id)? else {
         return Ok(None);
     };
-    let (meanings, field): (Vec<String>, &str) = match &w.meanings_vi {
-        Some(m) if !m.value.is_empty() => (m.value.clone(), content::FIELD_MEANINGS_VI),
-        _ => (w.meanings.clone(), "meanings_en"),
+    let Some((meanings, distractors)) = meaning_choices(
+        conn,
+        KIND_WORD,
+        id,
+        w.jlpt_level,
+        w.meanings_vi.as_ref().map(|m| &m.value),
+        &w.meanings,
+        seed,
+        used,
+    )?
+    else {
+        return Ok(None);
     };
     let Some(first) = meanings.iter().find(|m| !m.trim().is_empty()).cloned() else {
         return Ok(None);
     };
-    let distractors = content::meaning_distractors_in(
-        conn,
-        KIND_WORD,
-        field,
-        id,
-        w.jlpt_level,
-        &meanings,
-        OPTIONS - 1,
-        seed,
-    )?;
-    if distractors.len() < OPTIONS - 1 {
-        return Ok(None);
-    }
     Ok(Some(Question {
         item_id: id,
         kind: KIND_WORD.into(),
@@ -146,30 +218,31 @@ fn word_question(conn: &Connection, id: i64, seed: i64) -> Result<Option<Questio
     }))
 }
 
-fn kanji_question(conn: &Connection, id: i64, seed: i64) -> Result<Option<Question>> {
+fn kanji_question(
+    conn: &Connection,
+    id: i64,
+    seed: i64,
+    used: &HashSet<String>,
+) -> Result<Option<Question>> {
     let Some(k) = content::kanji_brief(conn, id)? else {
         return Ok(None);
     };
-    let (meanings, field): (Vec<String>, &str) = match &k.meanings_vi {
-        Some(m) if !m.value.is_empty() => (m.value.clone(), content::FIELD_MEANINGS_VI),
-        _ => (k.meanings.clone(), "meanings_en"),
+    let Some((meanings, distractors)) = meaning_choices(
+        conn,
+        KIND_KANJI,
+        id,
+        None,
+        k.meanings_vi.as_ref().map(|m| &m.value),
+        &k.meanings,
+        seed,
+        used,
+    )?
+    else {
+        return Ok(None);
     };
     let Some(first) = meanings.iter().find(|m| !m.trim().is_empty()).cloned() else {
         return Ok(None);
     };
-    let distractors = content::meaning_distractors_in(
-        conn,
-        KIND_KANJI,
-        field,
-        id,
-        None,
-        &meanings,
-        OPTIONS - 1,
-        seed,
-    )?;
-    if distractors.len() < OPTIONS - 1 {
-        return Ok(None);
-    }
     Ok(Some(Question {
         item_id: id,
         kind: KIND_KANJI.into(),
@@ -280,6 +353,8 @@ pub fn build_questions(
     let touched = profile::touched_items(conn)?;
     let items = content::leveled_items(conn, LANG_JA)?;
     let mut out: Vec<Question> = Vec::new();
+    // Nghĩa đã hiện ở các câu trước của bài này: tránh lặp lại cùng vài phương án nhiễu.
+    let mut used: HashSet<String> = HashSet::new();
     let mut short = Vec::new();
     for (level, want) in level_plan(self_level) {
         let fresh = |kind: &str| -> Vec<i64> {
@@ -316,7 +391,8 @@ pub fn build_questions(
             if !tried.insert(id) {
                 continue;
             }
-            if let Some(q) = word_question(conn, id, id)? {
+            if let Some(q) = word_question(conn, id, id, &used)? {
+                used.extend(q.options.iter().map(|o| content::norm_meaning(o)));
                 word_q.push(q);
             }
         }

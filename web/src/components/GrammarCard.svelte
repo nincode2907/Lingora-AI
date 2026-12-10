@@ -6,12 +6,18 @@
    */
   import { href } from '../router.js';
   import ExerciseBody from './ExerciseBody.svelte';
+  import AiNote from './AiNote.svelte';
+  import { aiFieldsOfGrammar } from '../ai-origin.js';
 
-  let { card, feedback = null, busy = false, onanswer } = $props();
+  let { card, feedback = null, busy = false, onanswer, ladder = null } = $props();
 
   const grammar = $derived(card.grammar);
   const vi = $derived(grammar?.meanings_vi?.value?.length ? grammar.meanings_vi.value : null);
-  const recheck = $derived(card.exercise?.recheck_id != null);
+  // Bước đối chiếu cặp dễ nhầm (do code xếp sau khi sai): «Phân biệt với 〜で».
+  const contrast = $derived(card.contrast_with ?? null);
+  // Một dòng «do Lingora Coach soạn» cho phần nghĩa và giải thích hiện sau khi trả lời.
+  const aiFields = $derived(aiFieldsOfGrammar(grammar).filter((f) => f !== 'cách giảng khác'));
+  const recheck = $derived(card.exercise?.recheck_id != null && !contrast);
 </script>
 
 <div class="card raised grammar-card">
@@ -20,21 +26,37 @@
     {#if grammar?.level}<span class="badge">N{grammar.level}</span>{/if}
     {#if recheck}<span class="badge warn">Kiểm tra lại: hai mẫu dễ nhầm</span>{/if}
   </div>
-  {#key card.exercise.exercise_id}
-    <ExerciseBody data={card.exercise.data} {feedback} {busy} {onanswer} />
+  {#if contrast}
+    <p class="contrast-head" data-testid="contrast-head">
+      <span class="muted small">Phân biệt với</span> <strong class="ja">{contrast.text}</strong>
+    </p>
+  {/if}
+  {#key card.card_id}
+    <ExerciseBody data={card.exercise.data} {feedback} {busy} {onanswer} {ladder} />
   {/key}
+  <!-- Mẫu được hé lộ sau khi trả lời: một dòng gọn. Khối giải thích lớn chỉ hiện khi đã có giải thích lưu sẵn. -->
   {#if feedback && grammar}
-    <div class="after panel">
-      <div class="eyebrow">Mẫu ngữ pháp</div>
-      <div class="pattern ja">{grammar.pattern}</div>
-      {#if vi}
-        <div class="vi">{vi.join('; ')}</div>
-      {:else if grammar.meaning_en}
-        <div class="vi">{grammar.meaning_en} <span class="muted small">(tiếng Anh, tạm)</span></div>
-      {/if}
+    <div class="after reveal">
+      <div class="line">
+        <span class="pattern ja">{grammar.pattern}</span>
+        {#if vi}
+          <span class="vi">{vi.join('; ')}</span>
+        {:else if grammar.meaning_en}
+          <span class="vi">{grammar.meaning_en} <span class="muted small">(tiếng Anh, tạm)</span></span>
+        {/if}
+      </div>
       {#if grammar.explanation_vi?.value}
-        <p class="muted small explain">{grammar.explanation_vi.value}</p>
+        <div class="panel explain">
+          <p>{grammar.explanation_vi.value}</p>
+        </div>
       {/if}
+      {#if feedback.contrastNote}
+        <div class="panel explain contrast-note" data-testid="contrast-note">
+          <span class="muted small">Ghi chú phân biệt {grammar.pattern} và {contrast?.text ?? 'mẫu kia'}</span>
+          <p>{feedback.contrastNote}</p>
+        </div>
+      {/if}
+      <AiNote fields={aiFields} />
       <a class="more small" href={href('grammar', String(grammar.id))}>Xem mẫu này</a>
     </div>
   {/if}
@@ -50,13 +72,26 @@
     gap: 6px;
     flex-wrap: wrap;
   }
-  .after {
-    animation: lg-rise var(--dur) var(--ease-out) 120ms backwards;
-    display: grid;
-    gap: 2px;
-  }
-  .after .eyebrow {
+  .contrast-head {
     margin: 0;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: var(--fs-md);
+  }
+  .contrast-head strong {
+    font-size: var(--fs-lg);
+  }
+  .after {
+    display: grid;
+    gap: 8px;
+  }
+  .line {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 12px;
   }
   .pattern {
     font-size: var(--fs-xl);
@@ -66,10 +101,17 @@
     font-weight: 600;
   }
   .explain {
-    margin: 4px 0 0;
+    display: grid;
+    gap: 6px;
+    justify-items: start;
+  }
+  .explain p {
+    margin: 0;
     white-space: pre-wrap;
+    font-size: var(--fs-sm);
   }
   .more {
+    justify-self: start;
     display: inline-flex;
     align-items: center;
     min-height: 44px;

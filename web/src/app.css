@@ -85,6 +85,11 @@
     --tabbar-space: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
     --topbar-h: 52px;
   }
+  /* Chế độ tập trung (đang ôn, Quick): không có thanh tab nên không chừa chỗ cho nó; vẫn chừa thanh home iPhone. */
+  body.focus {
+    --tabbar-h: 0px;
+    --tabbar-space: env(safe-area-inset-bottom);
+  }
 }
 
 * {

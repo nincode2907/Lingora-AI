@@ -509,6 +509,10 @@ pub fn doc_item_enrich(input: &DocItemInput) -> String {
     out
 }
 
+/// Độ dài nên nhắm tới khi viết đoạn văn (nằm giữa khoảng cho phép, để lệch vài chục ký tự vẫn đạt).
+const PASSAGE_TARGET_LOW: usize = 220;
+const PASSAGE_TARGET_HIGH: usize = 300;
+
 pub fn reading_passage(input: &ReadingInput) -> String {
     let mut out = String::new();
     out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
@@ -548,6 +552,7 @@ pub fn reading_passage(input: &ReadingInput) -> String {
             level_text(input.level),
             items.join("\n")
         ));
+        let easy_level = format!("N{}", input.level.unwrap_or(5));
         out.push_str(&format!(
             "Khuôn JSON:\n\
              {{\n\
@@ -557,11 +562,23 @@ pub fn reading_passage(input: &ReadingInput) -> String {
                \"questions\": [{question_schema}]\n\
              }}\n\n\
              Yêu cầu:\n\
+             - ĐỘ DÀI BẮT BUỘC: trường passage phải có từ {MIN_PASSAGE_CHARS} đến {MAX_PASSAGE_CHARS} ký tự tiếng Nhật (mỗi chữ Hán, mỗi chữ kana, mỗi dấu câu đếm là 1 ký tự). Ít hơn {MIN_PASSAGE_CHARS} ký tự thì app BỎ cả kết quả. Hãy viết khoảng {PASSAGE_TARGET_LOW}–{PASSAGE_TARGET_HIGH} ký tự (khoảng 8–12 câu ngắn) để chắc chắn nằm trong khoảng; đoạn một hai câu là sai.\n\
+             - Ngoài các mục trong danh sách, được dùng thêm trợ từ, です/ます và từ rất cơ bản thuộc cấp JLPT {level} hoặc dễ hơn (từ có trong từ điển thông dụng) để đủ độ dài và tự nhiên; không bịa từ, không dùng chữ Hán hay mẫu ngữ pháp khó hơn cấp đó.\n\
              - Đoạn văn tự nhiên, từ vựng dễ; dùng ĐỦ MỌI mục trong danh sách trên; mỗi mục có ít nhất một lần viết đúng nguyên dạng như trong danh sách (chữ viết hoặc cách đọc trong ngoặc), động từ và tính từ giữ dạng từ điển ở lần đó, không chia (ví dụ 行く: 学校に行くのが好きです).\n\
-             {question_rule}"
+             {question_rule}",
+            level = easy_level,
         ));
     }
     out
+}
+
+/// Lời nhắc cho lần thử lại: lần trước app đã bỏ kết quả vì `reason` (lý do kiểm khuôn).
+pub fn with_retry_note(mut prompt: String, reason: &str) -> String {
+    prompt.push_str(&format!(
+        "\n\nLƯU Ý: lần trả lời trước của bạn bị app bỏ vì: «{reason}». \
+         Lần này sửa đúng lỗi đó, giữ nguyên mọi yêu cầu ở trên và chỉ trả một đối tượng JSON.\n"
+    ));
+    prompt
 }
 
 /// Rà lộ trình hằng tuần (Mốc 5): AI đọc số liệu tuần và đề xuất số phút mỗi ngày; sếp duyệt mới áp dụng.
@@ -637,6 +654,236 @@ pub fn progress_evidence(input: &ReadingInput) -> String {
     out
 }
 
+// ---------------------------------------------------------------------------------------------
+// Lingora Coach: nhận định, tổng kết tuần, đổi mục tiêu. Chỉ số liệu code đã tính được gửi đi.
+
+use super::coach_schema::{
+    Basis, Candidate as MemoryCandidate, GoalInput, SessionInput, WeeklyInput,
+};
+
+/// Luật chung của mọi việc Coach (xưng hô, cổng dữ liệu, căn cứ).
+const COACH_RULES: &str = "\
+Bạn là Lingora Coach, trợ lý của một người Việt đang học tiếng Nhật. Trong mọi chữ bạn viết: tự xưng \
+«em», gọi người học là «sếp», không dùng «bạn»; giọng thân thiện, trung thực, ngắn gọn, không phô \
+trương, không dùng biểu tượng cảm xúc.\n\
+LUẬT BẮT BUỘC:\n\
+- Chỉ dùng các sự kiện trong mục «Số liệu» bên dưới; mỗi sự kiện có mã (key). Không tự bịa số liệu, \
+không nhắc con số nào ngoài các sự kiện đó.\n\
+- Không khen và không chê khi không có sự kiện làm căn cứ. Không gán điểm yếu hay điểm mạnh mà số \
+liệu chưa nói.\n\
+- Tuyệt đối không nhắc tới chủ đề trong mục «Chưa đủ dữ liệu»: không nhận định gì về chúng.\n\
+- Mọi nhận định, thẻ, tổng kết phải kèm `evidence_keys`: mảng 1–5 mã sự kiện (chỉ dùng mã có trong \
+«Số liệu») làm căn cứ. App tự gắn con số vào căn cứ, bạn không viết số vào đó.\n\
+- Bạn chỉ đề xuất, không tự đổi lịch ôn, không sửa dữ liệu học; mọi thay đổi chiến lược do sếp duyệt.\n\
+- Không viết lại các nhận định đã có ở mục «Nhận định gần đây».";
+
+fn basis_text(b: &Basis) -> String {
+    let mut out = String::from("Số liệu (app tự tính từ lịch sử học thật):\n");
+    if b.facts.is_empty() {
+        out.push_str("- (chưa có sự kiện đủ dữ liệu)\n");
+    }
+    for f in &b.facts {
+        out.push_str(&format!(
+            "- [{}] {}: {} (cỡ mẫu {})\n",
+            f.key, f.label, f.value, f.n
+        ));
+    }
+    out.push_str("Chưa đủ dữ liệu (không được nhận định): ");
+    if b.missing_topics.is_empty() {
+        out.push_str("không có");
+    } else {
+        out.push_str(&b.missing_topics.join(", "));
+    }
+    out.push('\n');
+    out
+}
+
+fn recent_text(items: &[String]) -> String {
+    if items.is_empty() {
+        "Nhận định gần đây: chưa có.\n".to_string()
+    } else {
+        let list = items
+            .iter()
+            .map(|t| format!("- {t}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("Nhận định gần đây:\n{list}\n")
+    }
+}
+
+fn candidates_text(c: &[MemoryCandidate]) -> String {
+    if c.is_empty() {
+        return "Mục trí nhớ do app dựng: không có (để `entries` là []).\n".to_string();
+    }
+    let list = c
+        .iter()
+        .map(|c| {
+            format!(
+                "- id \"{}\" ({}): \"{}\" — căn cứ: {}",
+                c.id, c.kind, c.text, c.evidence
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "Mục trí nhớ do app dựng (căn cứ đã có sẵn); bạn chỉ diễn đạt lại cho tự nhiên, giữ đúng ý:\n{list}\n"
+    )
+}
+
+const INSIGHT_SCHEMA: &str = "{\"kind\": \"strength|weakness|habit|method|progress\", \
+\"text\": \"một câu 15–240 ký tự\", \"evidence_keys\": [\"mã sự kiện\"]}";
+
+/// Coach xem lại buổi học vừa xong: thẻ «Hôm nay», 0–3 nhận định, trí nhớ.
+pub fn coach_session(input: &SessionInput) -> String {
+    let when = match input.trigger.as_str() {
+        "quick" => "sếp vừa xong một buổi 5 phút",
+        _ => "sếp vừa trả lời thêm một loạt câu ôn",
+    };
+    let mut out = String::new();
+    out.push_str(COACH_RULES);
+    out.push_str(&format!(
+        "\n\nDịp này: {when}. Hãy viết thẻ «Hôm nay» cho buổi học kế tiếp (không nói «hôm qua»/«hôm \
+         nay» cứng, vì thẻ có thể được đọc vào ngày khác), tối đa 3 nhận định mới và diễn đạt lại trí nhớ.\n\
+         Mục tiêu: {}. Phút mỗi ngày: {}. Thẻ đang đến hạn: {}. Đang nghỉ: {}.\n",
+        input.goal.as_deref().unwrap_or("chưa đặt"),
+        input
+            .minutes_per_day
+            .map_or("chưa đặt".to_string(), |m| m.to_string()),
+        input.due_now,
+        input
+            .break_days
+            .map_or("không".to_string(), |d| format!("{d} ngày")),
+    ));
+    out.push('\n');
+    out.push_str(&basis_text(&input.basis));
+    out.push_str(&recent_text(&input.recent_insights));
+    out.push_str(&candidates_text(&input.candidates));
+    out.push_str(&format!(
+        "\nKhuôn JSON (đúng các trường này, không thêm):\n\
+         {{\n\
+           \"brief\": {{\"title\": \"tiêu đề 5–80 ký tự\", \"message\": \"lời nhắn cho sếp 20–400 ký tự: một hai câu về điều đáng chú ý và việc em đề xuất làm tiếp\", \"evidence_keys\": [\"mã sự kiện\"]}},\n\
+           \"insights\": [{INSIGHT_SCHEMA}],  // 0–3 phần tử; [] nếu không có gì đáng nói\n\
+           \"memory\": {{\"entries\": [{{\"id\": \"id mục trí nhớ ở trên\", \"text\": \"10–200 ký tự\"}}], \"current_strategy\": null hoặc \"một câu 10–300 ký tự về cách học đang theo\"}}\n\
+         }}\n"
+    ));
+    out
+}
+
+/// Coach đổi mục tiêu: cập nhật trí nhớ và chiến lược.
+pub fn coach_goal(input: &GoalInput) -> String {
+    let mut out = String::new();
+    out.push_str(COACH_RULES);
+    out.push_str(&format!(
+        "\n\nDịp này: sếp vừa đổi mục tiêu. Mục tiêu mới: {}. Mục tiêu trước: {}. Phút mỗi ngày: {}. \
+         Chiến lược đang áp dụng: {}.\n\
+         Hãy cập nhật trí nhớ và viết một câu chiến lược phù hợp mục tiêu mới.\n\n",
+        input.goal,
+        input.previous_goal.as_deref().unwrap_or("không có"),
+        input.minutes_per_day,
+        input.active_strategy.as_deref().unwrap_or("chưa có"),
+    ));
+    out.push_str(&basis_text(&input.basis));
+    out.push_str(&recent_text(&input.recent_insights));
+    out.push_str(&candidates_text(&input.candidates));
+    out.push_str(&format!(
+        "\nKhuôn JSON (đúng các trường này, không thêm):\n\
+         {{\n\
+           \"insights\": [{INSIGHT_SCHEMA}],  // 0–1 phần tử\n\
+           \"memory\": {{\"entries\": [{{\"id\": \"id mục trí nhớ ở trên\", \"text\": \"10–200 ký tự\"}}], \"current_strategy\": \"một câu 10–300 ký tự về chiến lược theo mục tiêu mới\"}}\n\
+         }}\n"
+    ));
+    out
+}
+
+/// Coach tổng kết tuần: lời viết quanh số liệu code đã tính, đánh giá đề xuất trước, đề xuất mới (0–1).
+pub fn coach_weekly(input: &WeeklyInput) -> String {
+    let mut out = String::new();
+    out.push_str(COACH_RULES);
+    out.push_str(&format!(
+        "\n\nDịp này: tổng kết tuần bắt đầu {}. Mục tiêu: {}.\n\n",
+        input.week_start,
+        input.goal.as_deref().unwrap_or("chưa đặt")
+    ));
+    out.push_str("Số liệu tuần (so tuần này với tuần trước; app đã tính, bạn không tính lại):\n");
+    for m in &input.metrics {
+        let show = |v: f64| match m.unit.as_str() {
+            "percent" => format!("{:.0}%", v * 100.0),
+            "seconds" => format!("{v:.1} giây"),
+            "days" => format!("{v:.0} ngày"),
+            _ => format!("{v:.0}"),
+        };
+        out.push_str(&format!(
+            "- {}: tuần trước {}, tuần này {}\n",
+            m.label,
+            show(m.prev),
+            show(m.cur)
+        ));
+    }
+    out.push('\n');
+    out.push_str(&basis_text(&input.basis));
+    match &input.review {
+        Some(r) => out.push_str(&format!(
+            "\nĐề xuất trước của em đã áp dụng xong: «{}». App đã đánh giá: kết luận «{}» ({}). \
+             Hãy giải thích kết quả này cho sếp ở `review_text` (10–300 ký tự), đúng kết luận trên, \
+             không đổi kết luận.\n",
+            r.title,
+            verdict_vi(&r.verdict),
+            r.numbers
+        )),
+        None => out.push_str("\nKhông có đề xuất trước để đánh giá: `review_text` phải là null.\n"),
+    }
+    let propose = if !input.can_propose {
+        "KHÔNG được đề xuất gì lúc này: `proposal` phải là null.".to_string()
+    } else if let Some(m) = input.mix {
+        format!(
+            "Được đề xuất tối đa MỘT thay đổi, hoặc để `proposal` là null nếu không cần. Tỉ lệ thẻ mới \
+             hiện tại (từ vựng : chữ Hán : ngữ pháp) = {} : {} : {}. Đề xuất đổi tỉ lệ (`kind` = \"mix\") \
+             phải là số nguyên, tổng đúng 100, mỗi phần từ {} đến {}, mỗi phần đổi không quá {} điểm so \
+             với hiện tại, và chỉ đổi phần của loại mục có sự kiện đủ dữ liệu. Hoặc đề xuất phương pháp \
+             (`kind` = \"method\", chỉ là chữ, `method_text` 10–300 ký tự). `duration_days` từ {} đến {}.",
+            m.words,
+            m.kanji,
+            m.grammar,
+            crate::planner::strategy::MIN_SHARE,
+            crate::planner::strategy::MAX_SHARE,
+            crate::planner::strategy::MAX_STEP,
+            crate::planner::strategy::MIN_DAYS,
+            crate::planner::strategy::MAX_DAYS
+        )
+    } else {
+        format!(
+            "Được đề xuất tối đa MỘT thay đổi phương pháp (`kind` = \"method\", `mix` là null, chỉ là \
+             chữ, `method_text` 10–300 ký tự), hoặc để `proposal` là null. `duration_days` từ {} đến {}.",
+            crate::planner::strategy::MIN_DAYS,
+            crate::planner::strategy::MAX_DAYS
+        )
+    };
+    out.push('\n');
+    out.push_str(&propose);
+    out.push_str(
+        "\n\nKhuôn JSON (đúng các trường này, không thêm):\n\
+         {\n\
+           \"headline\": \"tiêu đề tuần 10–120 ký tự, đúng với số liệu\",\n\
+           \"wins\": [\"điều tốt có số liệu làm căn cứ, 10–200 ký tự\"],  // 0–3 phần tử\n\
+           \"focus\": [\"điều cần chú ý, 10–200 ký tự\"],  // 0–3 phần tử\n\
+           \"strategy\": \"một câu 10–300 ký tự về hướng học tuần tới\",\n\
+           \"review_text\": null hoặc \"giải thích kết quả đề xuất trước\",\n\
+           \"evidence_keys\": [\"mã sự kiện làm căn cứ chung cho tổng kết\"],\n\
+           \"proposal\": null hoặc {\"kind\": \"mix|method\", \"title\": \"5–80 ký tự\", \"rationale\": \"20–400 ký tự\", \"evidence_keys\": [\"mã sự kiện\"], \"mix\": {\"words\": số nguyên, \"kanji\": số nguyên, \"grammar\": số nguyên} hoặc null, \"method_text\": null hoặc \"chữ\", \"duration_days\": số nguyên}\n\
+         }\n",
+    );
+    out
+}
+
+fn verdict_vi(v: &str) -> &'static str {
+    match v {
+        "worked" => "có hiệu quả",
+        "mixed" => "kết quả lẫn lộn",
+        "no_effect" => "chưa thấy tác dụng",
+        _ => "còn quá sớm để kết luận",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -689,5 +936,46 @@ mod tests {
             r#"{"item_id":1,"pattern":"〜ので","level":4,"meaning_en":"because","candidates":[]}"#;
         let i: GrammarInput = serde_json::from_str(old).unwrap();
         assert_eq!((i.formation.as_str(), i.notes.as_str()), ("", ""));
+    }
+
+    fn reading_input(level: Option<i64>) -> ReadingInput {
+        ReadingInput {
+            mode: "learned".into(),
+            level,
+            items: vec![crate::ai::schema::ReadingItem {
+                id: 1,
+                kind: "word".into(),
+                text: "学校".into(),
+                reading: "がっこう".into(),
+                meaning: "trường".into(),
+            }],
+            document_id: None,
+            excerpt: None,
+        }
+    }
+
+    #[test]
+    fn reading_prompt_states_the_hard_length_and_allows_basic_words_of_the_level() {
+        let p = reading_passage(&reading_input(Some(4)));
+        assert!(
+            p.contains(&format!(
+                "từ {MIN_PASSAGE_CHARS} đến {MAX_PASSAGE_CHARS} ký tự tiếng Nhật"
+            )),
+            "{p}"
+        );
+        assert!(p.contains("BẮT BUỘC"), "{p}");
+        assert!(p.contains("BỎ cả kết quả"), "{p}");
+        assert!(p.contains("khoảng 220–300 ký tự"), "{p}");
+        assert!(p.contains("cấp JLPT N4 hoặc dễ hơn"), "{p}");
+        assert!(p.contains("không bịa từ"), "{p}");
+        // Chưa rõ cấp: lấy N5 làm mức dễ.
+        assert!(reading_passage(&reading_input(None)).contains("cấp JLPT N5 hoặc dễ hơn"));
+    }
+
+    #[test]
+    fn retry_note_carries_the_validation_error() {
+        let p = with_retry_note("yêu cầu gốc".into(), "đoạn văn cần 150–400 ký tự, có 85");
+        assert!(p.starts_with("yêu cầu gốc"));
+        assert!(p.contains("có 85"), "{p}");
     }
 }

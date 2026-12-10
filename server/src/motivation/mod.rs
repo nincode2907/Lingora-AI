@@ -14,6 +14,7 @@
 
 pub mod achievement;
 pub mod evidence;
+pub mod growth;
 pub mod progress;
 pub mod rhythm;
 pub mod time;
@@ -229,9 +230,41 @@ pub fn quick_outcomes_between(
     )?)
 }
 
-/// Số buổi học đã bắt đầu (chỉ số phụ của thống kê).
+/// Số buổi học đã bắt đầu (mở gói thẻ), kể cả buổi bỏ dở.
 pub fn sessions_started(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT COUNT(*) FROM study_session", [], |r| r.get(0))?)
+}
+
+/// Số buổi hoàn thành bắt đầu trong ngày `day`.
+pub fn completed_sessions_on(conn: &Connection, day: NaiveDate) -> Result<i64> {
+    let mut stmt = conn
+        .prepare("SELECT id FROM study_session WHERE local_day = ?1 AND finished_at IS NOT NULL")?;
+    let ids: Vec<i64> = stmt
+        .query_map([day.format("%Y-%m-%d").to_string()], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut n = 0;
+    for id in ids {
+        if memory::session_answer_count(conn, id)? > 0 {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// Số buổi học đã hoàn thành: có bấm kết thúc và đã trả lời ít nhất một câu. Buổi mở rồi bỏ đó
+/// (hay mở lại gói nhiều lần) không tính, nên «2 buổi» mà chỉ có 1 phút học không còn xảy ra.
+pub fn sessions_completed(conn: &Connection) -> Result<i64> {
+    let mut stmt = conn.prepare("SELECT id FROM study_session WHERE finished_at IS NOT NULL")?;
+    let ids: Vec<i64> = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut n = 0;
+    for id in ids {
+        if memory::session_answer_count(conn, id)? > 0 {
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// Gọi sau mỗi lượt học (trả lời thẻ, câu dò, bài đọc, kết thúc buổi): ghi mức của ngày và xét thành
