@@ -34,6 +34,7 @@
   let moreOpen = $state(false);
   let sheet = $state(null);
   let moreBtn = $state(null);
+  let mainEl = $state(null);
 
   function toggleMore() {
     moreOpen = !moreOpen;
@@ -70,6 +71,8 @@
       route = parse(location.hash);
       moreOpen = false;
       window.scrollTo(0, 0);
+      // Đưa focus vào vùng nội dung: nếu để ở liên kết điều hướng vừa bấm thì phím tắt ôn (Space, 1–4) bị bỏ qua.
+      mainEl?.focus({ preventScroll: true });
       checkFailedJobs();
     };
     window.addEventListener('hashchange', onHash);
@@ -104,7 +107,7 @@
   </div>
 {/if}
 
-<main class:wide={isWide(route.name)}>
+<main bind:this={mainEl} tabindex="-1" class:wide={isWide(route.name)}>
   <!-- Đổi màn thì màn mới mờ dần lên; chỉ có hiệu ứng khi hiện, không chồng hai màn. -->
   {#key route.name}
     <div class="screen">
