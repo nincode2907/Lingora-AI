@@ -1,9 +1,11 @@
 //! Phần gọi codex-server. Chỉ module `ai` dùng tệp này.
 //!
 //! Giao thức (đã đối chiếu với codex-server, xem `docs/architecture.md`): app gửi
-//! `POST <CODEX_SERVER_URL>` (thường là `/chat`) thân JSON `{"prompt": "..."}` và nhận lại
-//! `{"ok": true, "output": "..."}`. `/chat` từ chối trường lạ, nên loại việc và phiên bản khuôn
-//! không gửi đi. Thân trả về là JSON có một trong các trường chuỗi `output`, `text`, `result`,
+//! `POST <CODEX_SERVER_URL>` (thường là `/chat`) thân JSON
+//! `{"prompt": "...", "model": "...", "reasoning": "..."}` và nhận lại `{"ok": true, "output": "..."}`.
+//! `/chat` từ chối trường lạ (400), nên loại việc và phiên bản khuôn không gửi đi; model và effort
+//! lấy từ cài đặt trong app (`ai::settings`). `GET /health` cùng máy và cổng cho biết codex-server
+//! còn sống (không phải lời gọi AI). Thân trả về là JSON có một trong các trường chuỗi `output`, `text`, `result`,
 //! `content`, `response` thì lấy trường đó; nếu không thì lấy nguyên thân.
 //! Phần kiểm khuôn ở `schema.rs` quyết định kết quả có được lưu hay không.
 //!
@@ -30,6 +32,10 @@ pub struct AiRequest {
     pub kind: String,
     pub schema_version: i64,
     pub prompt: String,
+    /// Model gửi codex-server (rỗng thì không gửi, codex-server dùng model mặc định của nó).
+    pub model: String,
+    /// Mức effort gửi codex-server (rỗng thì không gửi).
+    pub reasoning: String,
 }
 
 pub type AiFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
@@ -38,10 +44,17 @@ pub type AiFuture<'a> = Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>
 /// ([`ScriptedAi`]).
 pub trait AiClient: Send + Sync {
     fn complete<'a>(&'a self, req: &'a AiRequest) -> AiFuture<'a>;
+
+    /// Hỏi codex-server còn sống không (`GET /health`); trả thân JSON. Không phải lời gọi AI.
+    fn health(&self) -> AiFuture<'_> {
+        Box::pin(async { Err(anyhow!("bản này không kiểm được kết nối")) })
+    }
 }
 
 /// Thời gian chờ tối đa cho một lời gọi.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(180);
+/// Thời gian chờ tối đa khi hỏi `/health`.
+pub const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Cỡ thân trả về tối đa nhận.
 const MAX_BODY: usize = 4 * 1024 * 1024;
 
@@ -111,26 +124,36 @@ impl HttpAiClient {
         Ok(self)
     }
 
-    /// Phần đầu của request (để kiểm trong test).
+    /// Phần đầu của request POST tới đường dẫn đã đặt (để kiểm trong test).
+    #[cfg(test)]
     fn request_head(&self, body_len: usize) -> String {
+        self.head_for("POST", &self.path, body_len)
+    }
+
+    fn head_for(&self, method: &str, path: &str, body_len: usize) -> String {
         let host_header = match &self.host_header {
             Some(h) => h.clone(),
             None if self.port == 80 => self.host.clone(),
             None => format!("{}:{}", self.host, self.port),
         };
         format!(
-            "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n\
-             Accept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            self.path, host_header, body_len
+            "{method} {path} HTTP/1.1\r\nHost: {host_header}\r\nContent-Type: application/json\r\n\
+             Accept: application/json\r\nContent-Length: {body_len}\r\nConnection: close\r\n\r\n"
         )
     }
 
     async fn post(&self, body: &str) -> Result<String> {
+        let body = self.send("POST", &self.path, body).await?;
+        Ok(extract_text(&body))
+    }
+
+    /// Gửi một request, trả thân khi mã 2xx.
+    async fn send(&self, method: &str, path: &str, body: &str) -> Result<String> {
         let addr = format!("{}:{}", self.host.trim_matches(['[', ']']), self.port);
         let mut stream = tokio::net::TcpStream::connect(&addr)
             .await
             .context("không kết nối được codex-server")?;
-        let head = self.request_head(body.len());
+        let head = self.head_for(method, path, body.len());
         stream.write_all(head.as_bytes()).await?;
         stream.write_all(body.as_bytes()).await?;
         stream.flush().await?;
@@ -151,7 +174,7 @@ impl HttpAiClient {
             // Chỉ ghi mã HTTP: thân lỗi có thể chứa thông tin không nên vào nhật ký.
             bail!("codex-server trả mã {status}");
         }
-        Ok(extract_text(&body))
+        Ok(body)
     }
 }
 
@@ -164,11 +187,27 @@ impl AiClient for HttpAiClient {
                 .map_err(|_| anyhow!("codex-server không trả lời sau {:?}", self.timeout))?
         })
     }
+
+    fn health(&self) -> AiFuture<'_> {
+        Box::pin(async move {
+            tokio::time::timeout(HEALTH_TIMEOUT, self.send("GET", "/health", ""))
+                .await
+                .map_err(|_| anyhow!("codex-server không trả lời /health sau {HEALTH_TIMEOUT:?}"))?
+        })
+    }
 }
 
-/// Thân gửi codex-server: chỉ `prompt` (`/chat` trả 400 khi có trường lạ).
+/// Thân gửi codex-server: `prompt`, cùng `model` và `reasoning` khi có (`/chat` trả 400 khi có
+/// trường lạ hoặc giá trị effort lạ).
 fn request_body(req: &AiRequest) -> String {
-    json!({ "prompt": req.prompt }).to_string()
+    let mut body = json!({ "prompt": req.prompt });
+    if !req.model.is_empty() {
+        body["model"] = json!(req.model);
+    }
+    if !req.reasoning.is_empty() {
+        body["reasoning"] = json!(req.reasoning);
+    }
+    body.to_string()
 }
 
 /// Tách mã trạng thái và thân (xử lý `Transfer-Encoding: chunked`).
@@ -277,6 +316,10 @@ impl AiClient for ScriptedAi {
         let out = (self.reply)(req);
         Box::pin(async move { out })
     }
+
+    fn health(&self) -> AiFuture<'_> {
+        Box::pin(async { Ok(r#"{"ok":true,"active_requests":0,"queued_requests":0}"#.to_string()) })
+    }
 }
 
 #[cfg(test)]
@@ -296,14 +339,24 @@ mod tests {
     }
 
     /// Lần gọi thật đầu tiên (10/12/2026): `/chat` trả 400 vì `task`, `schema_version`, và 403
-    /// `invalid_host` khi gọi từ container với `Host: host.docker.internal:15600`.
+    /// `invalid_host` khi gọi từ container với `Host: host.docker.internal:15600`. Mục #40: `curl`
+    /// thật với `model: gpt-6-luna`, `reasoning: low|medium|high` trả 200, `reasoning: foo` trả 400.
     #[test]
-    fn sends_only_the_prompt_with_the_configured_host_header() {
-        let req = AiRequest {
+    fn sends_prompt_model_and_reasoning_with_the_configured_host_header() {
+        let mut req = AiRequest {
             kind: "word_enrich".into(),
             schema_version: 1,
             prompt: "p".into(),
+            model: "gpt-6-luna".into(),
+            reasoning: "low".into(),
         };
+        let body: Value = serde_json::from_str(&request_body(&req)).unwrap();
+        assert_eq!(
+            body,
+            json!({"prompt": "p", "model": "gpt-6-luna", "reasoning": "low"})
+        );
+        req.model.clear();
+        req.reasoning.clear();
         assert_eq!(request_body(&req), r#"{"prompt":"p"}"#);
         let c = HttpAiClient::from_url("http://host.docker.internal:15600/chat").unwrap();
         assert!(c
@@ -313,6 +366,9 @@ mod tests {
         assert!(c
             .request_head(5)
             .starts_with("POST /chat HTTP/1.1\r\nHost: codex-server.localhost\r\n"));
+        assert!(c
+            .head_for("GET", "/health", 0)
+            .starts_with("GET /health HTTP/1.1\r\nHost: codex-server.localhost\r\n"));
         assert!(c.clone().with_host_header("a\r\nX: y").is_err());
         assert!(c.with_host_header("").unwrap().host_header.is_none());
     }

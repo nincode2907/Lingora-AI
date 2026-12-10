@@ -1,0 +1,45 @@
+[
+  {
+    "mode": "learned",
+    "level": 5,
+    "items": [
+      {
+        "id": 1001,
+        "kind": "word",
+        "text": "電車",
+        "reading": "でんしゃ",
+        "meaning": "tàu điện"
+      },
+      {
+        "id": 1005,
+        "kind": "word",
+        "text": "友達",
+        "reading": "ともだち",
+        "meaning": "bạn bè"
+      },
+      {
+        "id": 1006,
+        "kind": "word",
+        "text": "公園",
+        "reading": "こうえん",
+        "meaning": "công viên"
+      },
+      {
+        "id": 9201,
+        "kind": "grammar",
+        "text": "〜たい",
+        "reading": "",
+        "meaning": "muốn làm"
+      }
+    ],
+    "document_id": null,
+    "excerpt": null
+  },
+  {
+    "mode": "document",
+    "level": 4,
+    "items": [],
+    "document_id": 9001,
+    "excerpt": "昨日、友達と新しいレストランへ行きました。料理はとてもおいしかったですが、少し高かったです。店の人はとても親切で、デザートも少しくれました。また行きたいと思います。"
+  }
+]

@@ -56,8 +56,12 @@ export const api = {
   editField: (id, field, value) => request('PUT', `/items/${id}/fields/${enc(field)}`, { value }),
   topics: () => request('GET', '/topics'),
   tagTopics: (level) => request('POST', '/topics/tag', { level }),
-  aiJobs: () => request('GET', '/ai/jobs'),
+  aiJobs: (status) => request('GET', `/ai/jobs${status ? `?status=${enc(status)}` : ''}`),
   retryJob: (id) => request('POST', `/ai/jobs/${id}/retry`),
+  // Lingora Coach: cài đặt model/effort, trạng thái kết nối codex-server (không gọi AI).
+  aiSettings: () => request('GET', '/ai/settings'),
+  saveAiSettings: (body) => request('PUT', '/ai/settings', body),
+  aiHealth: () => request('GET', '/ai/health'),
 
   // Ngữ pháp: danh sách theo cấp, trang mẫu, liên kết sửa tay, thử bài, «tính là đúng», câu sai.
   grammar: (level) => request('GET', `/grammar${level ? `?level=${level}` : ''}`),

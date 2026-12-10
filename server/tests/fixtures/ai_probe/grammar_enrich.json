@@ -1,0 +1,60 @@
+[
+  {
+    "item_id": 4001,
+    "pattern": "〜てもいい",
+    "level": 5,
+    "meaning_en": "may; it is okay to",
+    "candidates": [
+      {
+        "id": 4101,
+        "pattern": "〜て",
+        "level": 5,
+        "meaning_en": "te-form; and then"
+      },
+      {
+        "id": 4102,
+        "pattern": "〜てください",
+        "level": 5,
+        "meaning_en": "please do"
+      },
+      {
+        "id": 4103,
+        "pattern": "〜ない",
+        "level": 5,
+        "meaning_en": "negative form"
+      }
+    ]
+  },
+  {
+    "item_id": 4002,
+    "pattern": "〜ようにする",
+    "level": 3,
+    "meaning_en": "to make sure to; to try to",
+    "candidates": [
+      {
+        "id": 4104,
+        "pattern": "〜ように",
+        "level": 4,
+        "meaning_en": "so that; in order to"
+      },
+      {
+        "id": 4105,
+        "pattern": "〜ようになる",
+        "level": 4,
+        "meaning_en": "to reach the point that; to come to"
+      },
+      {
+        "id": 4106,
+        "pattern": "〜ことにする",
+        "level": 4,
+        "meaning_en": "to decide to"
+      },
+      {
+        "id": 4107,
+        "pattern": "辞書形",
+        "level": 5,
+        "meaning_en": "dictionary form"
+      }
+    ]
+  }
+]

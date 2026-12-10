@@ -476,6 +476,8 @@ async fn http_client_posts_prompt_and_reads_chunked_reply() {
         kind: KIND_WORD_ENRICH.into(),
         schema_version: 1,
         prompt: "Từ: 学生".into(),
+        model: "gpt-6-luna".into(),
+        reasoning: "low".into(),
     };
     let text = client.complete(&req).await.unwrap();
     assert_eq!(text, "{\"ok\":true}");
@@ -483,8 +485,11 @@ async fn http_client_posts_prompt_and_reads_chunked_reply() {
     assert!(request.starts_with("POST /run HTTP/1.1\r\n"), "{request}");
     let body = request.split_once("\r\n\r\n").unwrap().1;
     let body: serde_json::Value = serde_json::from_str(body).unwrap();
-    // `/chat` của codex-server trả 400 khi thân có trường lạ: chỉ gửi `prompt`.
-    assert_eq!(body, json!({"prompt": "Từ: 学生"}));
+    // `/chat` của codex-server trả 400 khi thân có trường lạ: chỉ gửi `prompt`, `model`, `reasoning`.
+    assert_eq!(
+        body,
+        json!({"prompt": "Từ: 学生", "model": "gpt-6-luna", "reasoning": "low"})
+    );
 }
 
 #[tokio::test]
@@ -501,6 +506,8 @@ async fn http_client_reports_unreachable_server() {
         kind: KIND_WORD_ENRICH.into(),
         schema_version: 1,
         prompt: "x".into(),
+        model: String::new(),
+        reasoning: String::new(),
     };
     let err = format!("{:#}", client.complete(&req).await.unwrap_err());
     assert!(!err.contains(&addr.to_string()), "không ghi địa chỉ: {err}");
@@ -526,10 +533,198 @@ async fn http_client_error_keeps_only_the_status_code() {
         kind: KIND_WORD_ENRICH.into(),
         schema_version: 1,
         prompt: "x".into(),
+        model: String::new(),
+        reasoning: String::new(),
     };
     let err = format!("{:#}", client.complete(&req).await.unwrap_err());
     assert!(err.contains("401"), "{err}");
     assert!(!err.contains("bi-mat"), "không ghi thân lỗi: {err}");
     assert!(!err.contains(&addr.to_string()), "{err}");
     server.await.unwrap();
+}
+
+// ---------------------------------------------------------------------------------------------
+// Mục #40: chọn model, effort; ghi lại ai soạn kết quả nào.
+
+fn save_settings(db: &Arc<Mutex<Connection>>, s: &ai::settings::AiSettings) {
+    ai::settings::validate(s).unwrap();
+    ai::settings::save(&mut db.lock().unwrap(), s, t0()).unwrap();
+}
+
+/// Mặc định gửi `gpt-6-luna` / `low`; mỗi việc lưu model, effort và thời gian gọi.
+#[tokio::test]
+async fn job_records_model_reasoning_and_duration() {
+    let (db, s) = setup();
+    let fake = ScriptedAi::new(|_| Ok(gakusei_reply("học sinh")));
+    ai::enqueue_word(&db.lock().unwrap(), s.gakusei, t0(), false).unwrap();
+    ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
+    let req = &fake.requests()[0];
+    assert_eq!(
+        (req.model.as_str(), req.reasoning.as_str()),
+        ("gpt-6-luna", "low")
+    );
+    let c = db.lock().unwrap();
+    let job = ai::job_for_item(&c, KIND_WORD_ENRICH, s.gakusei)
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.status, "done");
+    assert_eq!(job.model.as_deref(), Some("gpt-6-luna"));
+    assert_eq!(job.reasoning.as_deref(), Some("low"));
+    assert!(job.duration_ms.is_some_and(|ms| ms >= 0));
+    let recent = ai::recent_jobs_with(&c, Some("done"), 10).unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].model.as_deref(), Some("gpt-6-luna"));
+    assert!(ai::recent_jobs_with(&c, Some("failed"), 10)
+        .unwrap()
+        .is_empty());
+}
+
+/// Việc lỗi cũng lưu model, effort và thời gian gọi (để biết model nào trả sai khuôn).
+#[tokio::test]
+async fn failed_job_records_model_too() {
+    let (db, s) = setup();
+    save_settings(
+        &db,
+        &ai::settings::AiSettings {
+            model: "gpt-6-sol".into(),
+            reasoning: "medium".into(),
+            overrides: vec![],
+        },
+    );
+    let fake = ScriptedAi::new(|_| Ok("không phải JSON".to_string()));
+    ai::enqueue_word(&db.lock().unwrap(), s.gakusei, t0(), false).unwrap();
+    let out = ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
+    assert!(matches!(out, RunOutcome::Failed { .. }), "{out:?}");
+    let c = db.lock().unwrap();
+    let job = ai::job_for_item(&c, KIND_WORD_ENRICH, s.gakusei)
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.model.as_deref(), Some("gpt-6-sol"));
+    assert_eq!(job.reasoning.as_deref(), Some("medium"));
+    assert!(job.duration_ms.is_some());
+}
+
+/// Mức riêng của loại việc thắng mức chung; đổi cài đặt có hiệu lực ngay với việc kế tiếp, không cần
+/// khởi động lại, và không làm việc đã xong chạy lại. «Soạn lại» thì dùng cài đặt mới.
+#[tokio::test]
+async fn kind_override_wins_and_changing_settings_does_not_rerun_done_jobs() {
+    let (db, s) = setup();
+    let fake = ScriptedAi::new(|req: &AiRequest| {
+        if req.kind == KIND_KANJI_ENRICH {
+            Ok(json!({
+                "meanings_vi": ["học"],
+                "han_viet": ["học"],
+                "mnemonic": "Đứa trẻ 子 dưới mái nhà 冖 đang học."
+            })
+            .to_string())
+        } else {
+            Ok(gakusei_reply("học sinh"))
+        }
+    });
+    save_settings(
+        &db,
+        &ai::settings::AiSettings {
+            model: "gpt-6-luna".into(),
+            reasoning: "low".into(),
+            overrides: vec![ai::settings::KindOverride {
+                kind: KIND_KANJI_ENRICH.into(),
+                model: None,
+                reasoning: Some("high".into()),
+            }],
+        },
+    );
+    {
+        let c = db.lock().unwrap();
+        ai::enqueue_word(&c, s.gakusei, t0(), false).unwrap();
+        ai::enqueue_kanji(&c, s.k_gaku, t0(), false).unwrap();
+    }
+    ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
+    ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
+    let reqs = fake.requests();
+    let word = reqs.iter().find(|r| r.kind == KIND_WORD_ENRICH).unwrap();
+    let kanji = reqs.iter().find(|r| r.kind == KIND_KANJI_ENRICH).unwrap();
+    assert_eq!(word.reasoning, "low");
+    assert_eq!(
+        (kanji.model.as_str(), kanji.reasoning.as_str()),
+        ("gpt-6-luna", "high")
+    );
+
+    // Đổi mức chung: việc đã xong không quay về hàng chờ, không gọi lại.
+    save_settings(
+        &db,
+        &ai::settings::AiSettings {
+            model: "gpt-6-sol".into(),
+            reasoning: "medium".into(),
+            overrides: vec![],
+        },
+    );
+    ai::enqueue_word(&db.lock().unwrap(), s.gakusei, t0(), false).unwrap();
+    assert!(ai::run_once(&db, &fake, t0()).await.unwrap().is_none());
+    assert_eq!(fake.calls(), 2);
+    {
+        let c = db.lock().unwrap();
+        let counts = ai::status_counts(&c).unwrap();
+        assert_eq!((counts.pending, counts.done), (0, 2));
+        let job = ai::job_for_item(&c, KIND_WORD_ENRICH, s.gakusei)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            job.model.as_deref(),
+            Some("gpt-6-luna"),
+            "giữ model đã soạn"
+        );
+    }
+    // «Soạn lại» chạy với cài đặt mới.
+    ai::enqueue_word(&db.lock().unwrap(), s.gakusei, t0(), true).unwrap();
+    ai::run_once(&db, &fake, t0()).await.unwrap().unwrap();
+    let last = fake.requests().pop().unwrap();
+    assert_eq!(
+        (last.model.as_str(), last.reasoning.as_str()),
+        ("gpt-6-sol", "medium")
+    );
+    let c = db.lock().unwrap();
+    let job = ai::job_for_item(&c, KIND_WORD_ENRICH, s.gakusei)
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.model.as_deref(), Some("gpt-6-sol"));
+}
+
+/// Migration 0010 chạy được trên kho đã có việc AI: việc cũ giữ nguyên, model để trống.
+#[test]
+fn migration_0010_keeps_existing_jobs() {
+    let mut conn = db::open_in_memory_unmigrated().unwrap();
+    db::migrate_to(&mut conn, 9).unwrap();
+    conn.execute(
+        "INSERT INTO ai_job (kind, schema_version, input_key, input, status, attempts, next_try_at,
+                             result, created_at, updated_at, finished_at)
+         VALUES ('word_enrich', 1, 'item:1', '{}', 'done', 1, ?1, '{}', ?1, ?1, ?1)",
+        [db::ts(t0())],
+    )
+    .unwrap();
+    db::migrate(&mut conn).unwrap();
+    let jobs = ai::recent_jobs(&conn, 10).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].status, "done");
+    assert_eq!(jobs[0].input_key, "item:1");
+    assert!(jobs[0].model.is_none() && jobs[0].reasoning.is_none());
+    assert!(jobs[0].duration_ms.is_none());
+    let s = ai::settings::load(&conn).unwrap();
+    assert_eq!(
+        (s.model.as_str(), s.reasoning.as_str()),
+        ("gpt-6-luna", "low")
+    );
+}
+
+/// `ai_probe` dùng lại lời nhắc và phần kiểm khuôn của hàng đợi, không cần CSDL.
+#[test]
+fn probe_helpers_reuse_prompt_and_shape_check() {
+    let conn = db::open_in_memory().unwrap();
+    let s = seed(&conn);
+    let input = serde_json::to_string(&ai::word_input(&conn, s.gakusei).unwrap().unwrap()).unwrap();
+    let prompt = ai::prompt_for(KIND_WORD_ENRICH, &input).unwrap();
+    assert!(prompt.contains("学生"));
+    assert!(ai::check_shape(KIND_WORD_ENRICH, &input, &gakusei_reply("học sinh")).is_ok());
+    let err = ai::check_shape(KIND_WORD_ENRICH, &input, r#"{"meanings_vi": "x"}"#).unwrap_err();
+    assert!(!err.is_empty());
+    assert!(ai::prompt_for("nope", "{}").is_err());
 }

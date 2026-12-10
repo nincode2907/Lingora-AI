@@ -1,0 +1,83 @@
+[
+  {
+    "item_id": 2001,
+    "literal": "日",
+    "on": [
+      "ニチ",
+      "ジツ"
+    ],
+    "kun": [
+      "ひ",
+      "-び",
+      "-か"
+    ],
+    "meanings_en": [
+      "day",
+      "sun",
+      "Japan",
+      "counter for days"
+    ],
+    "han_viet": [
+      "nhật"
+    ],
+    "components": [
+      "日"
+    ],
+    "sample_words": [
+      "日本（にほん）",
+      "毎日（まいにち）",
+      "日曜日（にちようび）"
+    ]
+  },
+  {
+    "item_id": 2002,
+    "literal": "休",
+    "on": [
+      "キュウ"
+    ],
+    "kun": [
+      "やす.む",
+      "やす.まる"
+    ],
+    "meanings_en": [
+      "rest",
+      "day off",
+      "retire"
+    ],
+    "han_viet": [
+      "hưu"
+    ],
+    "components": [
+      "亻",
+      "木"
+    ],
+    "sample_words": [
+      "休む（やすむ）",
+      "休み（やすみ）",
+      "休日（きゅうじつ）"
+    ]
+  },
+  {
+    "item_id": 2003,
+    "literal": "峠",
+    "on": [],
+    "kun": [
+      "とうげ"
+    ],
+    "meanings_en": [
+      "mountain peak",
+      "mountain pass",
+      "climax",
+      "crest"
+    ],
+    "han_viet": [],
+    "components": [
+      "山",
+      "上",
+      "下"
+    ],
+    "sample_words": [
+      "峠（とうげ）"
+    ]
+  }
+]

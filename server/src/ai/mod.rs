@@ -3,6 +3,7 @@
 //! - `client`: phần gọi codex-server (trait [`client::AiClient`], bản HTTP thật, bản giả cho test).
 //! - `schema`: khuôn dữ liệu có phiên bản và phần kiểm; sai khuôn thì bỏ và ghi lỗi.
 //! - `prompt`: lời nhắc gửi AI.
+//! - `settings`: model và mức effort gửi codex-server (chọn trong app).
 //! - Tệp này: hàng đợi việc nền (bảng `ai_job`) và tác vụ nền chạy việc.
 //!
 //! Luật: AI chỉ chạy ở nền, giao diện không chờ AI; mỗi (loại việc, phiên bản khuôn, đầu vào) chỉ
@@ -13,10 +14,11 @@
 pub mod client;
 pub mod prompt;
 pub mod schema;
+pub mod settings;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Utc};
@@ -56,6 +58,8 @@ pub const IDLE_POLL: Duration = Duration::from_secs(30);
 pub struct AiHandle {
     notify: Arc<Notify>,
     enabled: bool,
+    /// Client của tác vụ nền, để màn Lingora Coach hỏi `/health` (không phải lời gọi AI).
+    client: Option<Arc<dyn AiClient>>,
 }
 
 impl AiHandle {
@@ -64,6 +68,7 @@ impl AiHandle {
         Self {
             notify: Arc::new(Notify::new()),
             enabled: false,
+            client: None,
         }
     }
 
@@ -71,11 +76,29 @@ impl AiHandle {
         Self {
             notify: Arc::new(Notify::new()),
             enabled: true,
+            client: None,
+        }
+    }
+
+    /// Đã nối codex-server qua `client` (cùng client với tác vụ nền).
+    pub fn with_client(client: Arc<dyn AiClient>) -> Self {
+        Self {
+            notify: Arc::new(Notify::new()),
+            enabled: true,
+            client: Some(client),
         }
     }
 
     pub fn is_enabled(&self) -> bool {
         self.enabled
+    }
+
+    /// Hỏi codex-server còn sống không. `None` khi chưa nối codex-server.
+    pub async fn health(&self) -> Option<Result<String>> {
+        match &self.client {
+            Some(c) => Some(c.health().await),
+            None => None,
+        }
     }
 
     /// Đánh thức tác vụ nền.
@@ -94,9 +117,15 @@ pub struct JobBrief {
     pub error: Option<String>,
     pub updated_at: String,
     pub finished_at: Option<String>,
+    /// Model, effort của lần chạy gần nhất (NULL với việc chạy trước migration 0010 hay chưa chạy).
+    pub model: Option<String>,
+    pub reasoning: Option<String>,
+    /// Thời gian chờ codex-server của lần chạy gần nhất (ms).
+    pub duration_ms: Option<i64>,
 }
 
-const JOB_COLUMNS: &str = "id, kind, input_key, status, attempts, error, updated_at, finished_at";
+const JOB_COLUMNS: &str = "id, kind, input_key, status, attempts, error, updated_at, finished_at, \
+                           model, reasoning, duration_ms";
 
 fn read_job(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobBrief> {
     Ok(JobBrief {
@@ -108,6 +137,9 @@ fn read_job(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobBrief> {
         error: r.get(5)?,
         updated_at: r.get(6)?,
         finished_at: r.get(7)?,
+        model: r.get(8)?,
+        reasoning: r.get(9)?,
+        duration_ms: r.get(10)?,
     })
 }
 
@@ -843,12 +875,25 @@ pub fn status_counts(conn: &Connection) -> Result<StatusCounts> {
     Ok(out)
 }
 
+/// Trạng thái của việc AI.
+pub const JOB_STATUSES: [&str; 4] = ["pending", "running", "done", "failed"];
+
 /// Các việc gần nhất (mới cập nhật trước).
 pub fn recent_jobs(conn: &Connection, limit: i64) -> Result<Vec<JobBrief>> {
+    recent_jobs_with(conn, None, limit)
+}
+
+/// Các việc gần nhất, chỉ lấy việc có trạng thái `status` nếu có.
+pub fn recent_jobs_with(
+    conn: &Connection,
+    status: Option<&str>,
+    limit: i64,
+) -> Result<Vec<JobBrief>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {JOB_COLUMNS} FROM ai_job ORDER BY updated_at DESC, id DESC LIMIT ?1"
+        "SELECT {JOB_COLUMNS} FROM ai_job WHERE ?1 IS NULL OR status = ?1
+         ORDER BY updated_at DESC, id DESC LIMIT ?2"
     ))?;
-    let rows = stmt.query_map([limit], read_job)?;
+    let rows = stmt.query_map(params![status, limit], read_job)?;
     let mut out = Vec::new();
     for row in rows {
         out.push(row?);
@@ -887,9 +932,12 @@ struct Claimed {
     input_key: String,
     input: String,
     attempts: i64,
+    /// Model, effort đọc từ cài đặt lúc nhận việc.
+    choice: settings::ModelChoice,
 }
 
-/// Nhận việc chờ sớm nhất đã tới lượt; đánh dấu đang chạy và tăng số lần thử.
+/// Nhận việc chờ sớm nhất đã tới lượt; đánh dấu đang chạy, tăng số lần thử và ghi model, effort
+/// sẽ dùng (đọc cài đặt lúc này, nên đổi cài đặt có hiệu lực ngay với việc kế tiếp).
 fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> {
     let now = db::ts(now);
     let job = conn
@@ -906,6 +954,7 @@ fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> 
                     input_key: r.get(3)?,
                     input: r.get(4)?,
                     attempts: r.get(5)?,
+                    choice: settings::ModelChoice::default(),
                 })
             },
         )
@@ -914,11 +963,72 @@ fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> 
         return Ok(None);
     };
     job.attempts += 1;
+    job.choice = settings::choice_for(conn, &job.kind)?;
     conn.execute(
-        "UPDATE ai_job SET status = 'running', attempts = ?2, updated_at = ?3 WHERE id = ?1",
-        params![job.id, job.attempts, now],
+        "UPDATE ai_job SET status = 'running', attempts = ?2, updated_at = ?3, model = ?4,
+             reasoning = ?5, duration_ms = NULL
+         WHERE id = ?1",
+        params![
+            job.id,
+            job.attempts,
+            now,
+            job.choice.model,
+            job.choice.reasoning
+        ],
     )?;
     Ok(Some(job))
+}
+
+/// Lời nhắc cho một việc loại `kind` với đầu vào JSON đã lưu. Dùng chung cho hàng đợi và cho
+/// `ai_probe` (gọi thử model thật với bộ mẫu).
+pub fn prompt_for(kind: &str, input: &str) -> Result<String, String> {
+    Ok(match kind {
+        KIND_WORD_ENRICH => prompt::word_enrich(&parse_input::<WordInput>(input)?),
+        KIND_KANJI_ENRICH => prompt::kanji_enrich(&parse_input::<KanjiInput>(input)?),
+        KIND_TOPIC_TAG => prompt::topic_tag(&parse_input::<TopicInput>(input)?),
+        KIND_GRAMMAR_ENRICH => prompt::grammar_enrich(&parse_input::<GrammarInput>(input)?),
+        KIND_GRAMMAR_EXERCISES => {
+            prompt::grammar_exercises(&parse_input::<GrammarExercisesInput>(input)?)
+        }
+        KIND_MISTAKE_ANALYSIS => prompt::mistake_analysis(&parse_input::<MistakeInput>(input)?),
+        KIND_GRAMMAR_CONTRAST => prompt::grammar_contrast(&parse_input::<ContrastInput>(input)?),
+        KIND_GRAMMAR_REEXPLAIN => prompt::grammar_reexplain(&parse_input::<ReexplainInput>(input)?),
+        KIND_DOC_EXTRACT => prompt::doc_extract(&parse_input::<DocExtractInput>(input)?),
+        KIND_DOC_ITEM_ENRICH => prompt::doc_item_enrich(&parse_input::<DocItemInput>(input)?),
+        KIND_READING_PASSAGE => prompt::reading_passage(&parse_input::<ReadingInput>(input)?),
+        KIND_PLAN_REVIEW => prompt::plan_review(&parse_input::<schema::PlanReviewInput>(input)?),
+        KIND_PROGRESS_EVIDENCE => prompt::progress_evidence(&parse_input::<ReadingInput>(input)?),
+        other => return Err(format!("loại việc AI lạ: {other}")),
+    })
+}
+
+/// Chỉ kiểm khuôn một câu trả lời (không cần CSDL, không ghi gì): cùng phần kiểm của `schema` mà
+/// hàng đợi dùng trước khi lưu. Phần kiểm cần CSDL (câu ví dụ chứa đúng từ, liên kết «dễ nhầm» còn
+/// không, mục còn trong kho không) không chạy ở đây. Dùng cho `ai_probe`.
+pub fn check_shape(kind: &str, input: &str, text: &str) -> Result<Value, String> {
+    let value = schema::parse_json_object(text)?;
+    fn out<T: Serialize>(v: T) -> Result<Value, String> {
+        serde_json::to_value(v).map_err(|e| e.to_string())
+    }
+    match kind {
+        KIND_WORD_ENRICH => out(schema::validate_word(&parse_input(input)?, value)?),
+        KIND_KANJI_ENRICH => out(schema::validate_kanji(&parse_input(input)?, value)?),
+        KIND_TOPIC_TAG => out(schema::validate_topics(&parse_input(input)?, value)?),
+        KIND_GRAMMAR_ENRICH => out(schema::validate_grammar_enrich(
+            &parse_input(input)?,
+            value,
+        )?),
+        KIND_GRAMMAR_EXERCISES => out(schema::validate_grammar_exercises(value)?),
+        KIND_MISTAKE_ANALYSIS => out(schema::validate_mistake(&parse_input(input)?, value)?),
+        KIND_GRAMMAR_CONTRAST => out(schema::validate_contrast(&parse_input(input)?, value)?),
+        KIND_GRAMMAR_REEXPLAIN => out(schema::validate_reexplain(&parse_input(input)?, value)?),
+        KIND_DOC_EXTRACT => out(schema::validate_doc_extract(&parse_input(input)?, value)?),
+        KIND_DOC_ITEM_ENRICH => out(schema::validate_doc_item(&parse_input(input)?, value)?),
+        KIND_READING_PASSAGE => out(schema::validate_reading(&parse_input(input)?, value)?),
+        KIND_PLAN_REVIEW => out(schema::validate_plan_review(&parse_input(input)?, value)?),
+        KIND_PROGRESS_EVIDENCE => out(schema::validate_reading(&parse_input(input)?, value)?),
+        other => Err(format!("loại việc AI lạ: {other}")),
+    }
 }
 
 fn build_request(job: &Claimed) -> Result<AiRequest, String> {
@@ -928,38 +1038,12 @@ fn build_request(job: &Claimed) -> Result<AiRequest, String> {
             job.kind, job.version
         ));
     }
-    let prompt = match job.kind.as_str() {
-        KIND_WORD_ENRICH => prompt::word_enrich(&parse_input::<WordInput>(&job.input)?),
-        KIND_KANJI_ENRICH => prompt::kanji_enrich(&parse_input::<KanjiInput>(&job.input)?),
-        KIND_TOPIC_TAG => prompt::topic_tag(&parse_input::<TopicInput>(&job.input)?),
-        KIND_GRAMMAR_ENRICH => prompt::grammar_enrich(&parse_input::<GrammarInput>(&job.input)?),
-        KIND_GRAMMAR_EXERCISES => {
-            prompt::grammar_exercises(&parse_input::<GrammarExercisesInput>(&job.input)?)
-        }
-        KIND_MISTAKE_ANALYSIS => {
-            prompt::mistake_analysis(&parse_input::<MistakeInput>(&job.input)?)
-        }
-        KIND_GRAMMAR_CONTRAST => {
-            prompt::grammar_contrast(&parse_input::<ContrastInput>(&job.input)?)
-        }
-        KIND_GRAMMAR_REEXPLAIN => {
-            prompt::grammar_reexplain(&parse_input::<ReexplainInput>(&job.input)?)
-        }
-        KIND_DOC_EXTRACT => prompt::doc_extract(&parse_input::<DocExtractInput>(&job.input)?),
-        KIND_DOC_ITEM_ENRICH => prompt::doc_item_enrich(&parse_input::<DocItemInput>(&job.input)?),
-        KIND_READING_PASSAGE => prompt::reading_passage(&parse_input::<ReadingInput>(&job.input)?),
-        KIND_PLAN_REVIEW => {
-            prompt::plan_review(&parse_input::<schema::PlanReviewInput>(&job.input)?)
-        }
-        KIND_PROGRESS_EVIDENCE => {
-            prompt::progress_evidence(&parse_input::<ReadingInput>(&job.input)?)
-        }
-        other => return Err(format!("loại việc AI lạ: {other}")),
-    };
     Ok(AiRequest {
         kind: job.kind.clone(),
         schema_version: job.version,
-        prompt,
+        prompt: prompt_for(&job.kind, &job.input)?,
+        model: job.choice.model.clone(),
+        reasoning: job.choice.reasoning.clone(),
     })
 }
 
@@ -1456,6 +1540,7 @@ fn record_failure(
     conn: &Connection,
     job: &Claimed,
     error: &str,
+    duration_ms: Option<i64>,
     now: DateTime<Utc>,
 ) -> Result<RunOutcome> {
     let will_retry = job.attempts < MAX_ATTEMPTS;
@@ -1463,9 +1548,17 @@ fn record_failure(
     let next = now + chrono::Duration::seconds(RETRY_DELAY_SECS);
     let error: String = error.chars().take(2000).collect();
     conn.execute(
-        "UPDATE ai_job SET status = ?2, error = ?3, next_try_at = ?4, updated_at = ?5
+        "UPDATE ai_job SET status = ?2, error = ?3, next_try_at = ?4, updated_at = ?5,
+             duration_ms = ?6
          WHERE id = ?1",
-        params![job.id, status, error, db::ts(next), db::ts(now)],
+        params![
+            job.id,
+            status,
+            error,
+            db::ts(next),
+            db::ts(now),
+            duration_ms
+        ],
     )?;
     tracing::warn!(
         "việc AI {} ({}) lỗi lần {}: {error}",
@@ -1484,11 +1577,12 @@ fn finish(
     conn: &mut Connection,
     job: &Claimed,
     reply: Result<String>,
+    duration_ms: Option<i64>,
     now: DateTime<Utc>,
 ) -> Result<RunOutcome> {
     let text = match reply {
         Ok(t) => t,
-        Err(e) => return record_failure(conn, job, &format!("{e:#}"), now),
+        Err(e) => return record_failure(conn, job, &format!("{e:#}"), duration_ms, now),
     };
     let tx = conn.transaction()?;
     let now_s = db::ts(now);
@@ -1496,23 +1590,35 @@ fn finish(
         Ok(a) => a,
         Err(e) => {
             drop(tx);
-            return record_failure(conn, job, &format!("ghi kết quả lỗi: {e:#}"), now);
+            return record_failure(
+                conn,
+                job,
+                &format!("ghi kết quả lỗi: {e:#}"),
+                duration_ms,
+                now,
+            );
         }
     };
     match applied {
         Ok(result) => {
             tx.execute(
                 "UPDATE ai_job SET status = 'done', result = ?2, error = NULL, updated_at = ?3,
-                     finished_at = ?3
+                     finished_at = ?3, duration_ms = ?4
                  WHERE id = ?1",
-                params![job.id, result.to_string(), now_s],
+                params![job.id, result.to_string(), now_s, duration_ms],
             )?;
             tx.commit()?;
             Ok(RunOutcome::Done { job_id: job.id })
         }
         Err(e) => {
             drop(tx); // huỷ mọi thứ đã ghi dở
-            record_failure(conn, job, &format!("kết quả sai khuôn, đã bỏ: {e}"), now)
+            record_failure(
+                conn,
+                job,
+                &format!("kết quả sai khuôn, đã bỏ: {e}"),
+                duration_ms,
+                now,
+            )
         }
     }
 }
@@ -1539,14 +1645,19 @@ pub async fn run_once(
     let Some(job) = claimed else {
         return Ok(None);
     };
-    let reply = match build_request(&job) {
-        Ok(req) => client.complete(&req).await,
-        Err(e) => Err(anyhow!(e)),
+    let (reply, duration_ms) = match build_request(&job) {
+        Ok(req) => {
+            let started = Instant::now();
+            let reply = client.complete(&req).await;
+            let ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+            (reply, Some(ms))
+        }
+        Err(e) => (Err(anyhow!(e)), None),
     };
     let db = db.clone();
     let out = tokio::task::spawn_blocking(move || {
         let mut guard = lock(&db)?;
-        finish(&mut guard, &job, reply, now)
+        finish(&mut guard, &job, reply, duration_ms, now)
     })
     .await??;
     Ok(Some(out))

@@ -1,0 +1,84 @@
+[
+  {
+    "item_id": 1001,
+    "written": "電車",
+    "reading": "でんしゃ",
+    "meanings_en": [
+      "train",
+      "electric train"
+    ],
+    "jlpt_level": 5,
+    "kanji": [
+      {
+        "ch": "電",
+        "han_viet": [
+          "điện"
+        ]
+      },
+      {
+        "ch": "車",
+        "han_viet": [
+          "xa"
+        ]
+      }
+    ]
+  },
+  {
+    "item_id": 1002,
+    "written": "勉強",
+    "reading": "べんきょう",
+    "meanings_en": [
+      "study",
+      "diligence",
+      "discount"
+    ],
+    "jlpt_level": 5,
+    "kanji": [
+      {
+        "ch": "勉",
+        "han_viet": [
+          "miễn"
+        ]
+      },
+      {
+        "ch": "強",
+        "han_viet": [
+          "cường",
+          "cưỡng"
+        ]
+      }
+    ]
+  },
+  {
+    "item_id": 1003,
+    "written": "大丈夫",
+    "reading": "だいじょうぶ",
+    "meanings_en": [
+      "safe",
+      "all right",
+      "OK",
+      "great man"
+    ],
+    "jlpt_level": 4,
+    "kanji": [
+      {
+        "ch": "大",
+        "han_viet": [
+          "đại"
+        ]
+      },
+      {
+        "ch": "丈",
+        "han_viet": [
+          "trượng"
+        ]
+      },
+      {
+        "ch": "夫",
+        "han_viet": [
+          "phu"
+        ]
+      }
+    ]
+  }
+]

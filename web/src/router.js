@@ -16,6 +16,10 @@
 //   #/onboarding       khảo sát mục tiêu, bài dò đầu vào (cũng dùng để đổi mục tiêu)
 //   #/roadmap          lộ trình: mục tiêu, độ phủ, lỗ hổng, chặng, cột mốc, các bản trước
 //   #/progress         tiến bộ: ba thẻ, lịch ô màu, chuỗi ngày, thành tựu, thời gian học
+//   #/ai               Lingora Coach: kết nối, hàng đợi việc AI, cài đặt model và effort
+//   #/ai/failed        như trên, chỉ hiện việc lỗi (pending, running, done, failed)
+
+const AI_STATUSES = ['pending', 'running', 'done', 'failed'];
 
 function decode(part) {
   try {
@@ -59,6 +63,8 @@ export function parse(hash) {
       return { name: 'roadmap' };
     case 'progress':
       return { name: 'progress' };
+    case 'ai':
+      return { name: 'ai', status: AI_STATUSES.includes(arg) ? arg : '' };
     default:
       return { name: 'home' };
   }

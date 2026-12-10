@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Lingora AI: máy chủ (Axum + SQLite + FSRS)"
+# `cargo run` chạy máy chủ; `ai_probe` (gọi thử model thật) chạy bằng `cargo run --bin ai_probe`.
+default-run = "lingora-server"
 
 [lib]
 name = "lingora"

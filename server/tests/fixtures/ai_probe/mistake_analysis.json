@@ -1,0 +1,41 @@
+[
+  {
+    "mistake_id": 6001,
+    "item_id": 4001,
+    "item_kind": "grammar",
+    "subject": "〜てもいい",
+    "level": 5,
+    "meaning": "may; it is okay to",
+    "exercise_type": "cloze",
+    "question": "ここで写真を撮って＿＿か。（Ở đây chụp ảnh có được không?）",
+    "expected": "もいいです",
+    "given": "はいけません",
+    "candidates": [
+      {
+        "id": 4108,
+        "pattern": "〜てはいけない",
+        "level": 5,
+        "meaning_en": "must not"
+      },
+      {
+        "id": 4102,
+        "pattern": "〜てください",
+        "level": 5,
+        "meaning_en": "please do"
+      }
+    ]
+  },
+  {
+    "mistake_id": 6002,
+    "item_id": 1004,
+    "item_kind": "word",
+    "subject": "新しい【あたらしい】",
+    "level": 5,
+    "meaning": "mới",
+    "exercise_type": "kana_input",
+    "question": "Gõ cách đọc bằng kana của 新しい",
+    "expected": "あたらしい",
+    "given": "あらたしい",
+    "candidates": []
+  }
+]

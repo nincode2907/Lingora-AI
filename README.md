@@ -63,6 +63,20 @@ cd web && npm ci && npm test && npm run build
 docker compose up --build
 ```
 
+### Gọi thử model thật (`ai_probe`)
+
+Chạy bộ đầu vào mẫu cố định của 13 loại việc AI (`server/tests/fixtures/ai_probe/`) qua codex-server thật, in số mẫu qua kiểm khuôn và thời gian gọi. Không mở CSDL, không đụng dữ liệu học; tốn quota codex-server (khoảng 28 lời gọi mỗi lần).
+
+```sh
+cd server && cargo run --bin ai_probe -- --url http://127.0.0.1:15600/chat \
+  --host-header codex-server.localhost --reasoning low --out /tmp/probe-low.jsonl
+# chỉ vài loại việc, effort cao hơn:
+cargo run --bin ai_probe -- --url http://127.0.0.1:15600/chat --host-header codex-server.localhost \
+  --reasoning medium --kinds grammar_exercises,reading_passage
+```
+
+Không có `cargo` trên máy thì chạy trong `rust:1-bookworm` (mount thư mục `server`), với `--url http://host.docker.internal:15600/chat`. Model và effort của app chỉnh ở màn Lingora Coach (`#/ai`, mở từ «Hồ sơ»).
+
 `server/Cargo.lock` và `web/package-lock.json` được commit; Docker build bằng `cargo build --locked` và `npm ci`. `cargo test` dùng SQLite trong bộ nhớ và dữ liệu mẫu viết tay ở `server/tests/fixtures/` (không cần mạng).
 
 ## Cổng

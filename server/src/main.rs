@@ -104,8 +104,9 @@ async fn main() -> Result<()> {
             .and_then(|c| c.with_host_header(&env_or("CODEX_SERVER_HOST_HEADER", "")))
         {
             Ok(client) => {
-                let handle = ai::AiHandle::enabled();
-                ai::spawn_worker(state.db(), Arc::new(client), handle.clone());
+                let client: Arc<dyn ai::client::AiClient> = Arc::new(client);
+                let handle = ai::AiHandle::with_client(client.clone());
+                ai::spawn_worker(state.db(), client, handle.clone());
                 state = state.with_ai(handle);
                 tracing::info!("đã bật tác vụ AI nền (đã đặt CODEX_SERVER_URL)");
             }

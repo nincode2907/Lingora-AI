@@ -53,6 +53,23 @@ pub const READING_PASSAGE_VERSION: i64 = 1;
 pub const PLAN_REVIEW_VERSION: i64 = 1;
 pub const PROGRESS_EVIDENCE_VERSION: i64 = 1;
 
+/// Mọi loại việc AI (theo thứ tự các mốc). Thêm loại mới thì thêm cả ở [`version_of`].
+pub const ALL_KINDS: [&str; 13] = [
+    KIND_WORD_ENRICH,
+    KIND_KANJI_ENRICH,
+    KIND_TOPIC_TAG,
+    KIND_GRAMMAR_ENRICH,
+    KIND_GRAMMAR_EXERCISES,
+    KIND_MISTAKE_ANALYSIS,
+    KIND_GRAMMAR_CONTRAST,
+    KIND_GRAMMAR_REEXPLAIN,
+    KIND_DOC_EXTRACT,
+    KIND_DOC_ITEM_ENRICH,
+    KIND_READING_PASSAGE,
+    KIND_PLAN_REVIEW,
+    KIND_PROGRESS_EVIDENCE,
+];
+
 /// Phiên bản khuôn hiện hành của một loại việc.
 pub fn version_of(kind: &str) -> Option<i64> {
     match kind {

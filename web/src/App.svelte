@@ -20,6 +20,7 @@
   import Onboarding from './screens/Onboarding.svelte';
   import Roadmap from './screens/Roadmap.svelte';
   import Progress from './screens/Progress.svelte';
+  import Coach from './screens/Coach.svelte';
 
   let route = $state(parse(location.hash));
   // Việc AI đã thử đủ lần mà vẫn lỗi (máy chủ dừng tự thử): báo một toast, chờ sếp kiểm.
@@ -68,7 +69,7 @@
   <div class="toast" role="alert">
     <span>
       {brand.features.coach}: {failedJobs} việc soạn lỗi sau nhiều lần tự thử lại, đã dừng chờ sếp kiểm.
-      <a href="#/lessons">Xem bài học</a>
+      <a href="#/ai/failed">Xem hàng đợi</a>
     </span>
     <button type="button" aria-label="Đóng" onclick={() => (dismissedAt = failedJobs)}>×</button>
   </div>
@@ -117,6 +118,10 @@
     <Roadmap />
   {:else if route.name === 'progress'}
     <Progress />
+  {:else if route.name === 'ai'}
+    {#key route.status}
+      <Coach status={route.status} />
+    {/key}
   {:else}
     <Home />
   {/if}
