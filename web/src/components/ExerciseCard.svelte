@@ -48,6 +48,8 @@
 
   function onKey(e) {
     if (!card || view.busy || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    // Focus đang ở thanh điều hướng, hoặc bảng «Thêm» đang mở: phím thuộc về điều hướng, không chấm hay lật thẻ.
+    if (e.target.closest?.('nav') || document.getElementById('more-sheet')) return;
     // Nút đang focus (như «Sửa») tự xử lý Enter và phím cách.
     if (view.feedback && (e.key === 'Enter' || e.key === ' ') && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();

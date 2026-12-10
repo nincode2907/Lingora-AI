@@ -280,7 +280,9 @@
   .blocks a {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 8px;
+    min-height: 44px;
     padding: 10px 12px;
     border: 1px solid var(--line);
     border-radius: 10px;

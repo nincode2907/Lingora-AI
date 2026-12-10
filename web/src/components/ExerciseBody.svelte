@@ -313,6 +313,20 @@
     cursor: pointer;
     font-size: 1rem;
   }
+  .cell {
+    transition:
+      transform var(--dur-fast) var(--ease),
+      background-color var(--dur-fast),
+      border-color var(--dur-fast);
+  }
+  .cell:not(:disabled):active {
+    transform: scale(0.97);
+  }
+  @media (hover: hover) {
+    .cell:not(:disabled):hover {
+      border-color: var(--theme);
+    }
+  }
   .cell:disabled {
     cursor: default;
   }

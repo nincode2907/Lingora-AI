@@ -33,6 +33,7 @@
   // Bảng «Thêm» của thanh tab ở đáy (chỉ điện thoại).
   let moreOpen = $state(false);
   let sheet = $state(null);
+  let moreBtn = $state(null);
 
   function toggleMore() {
     moreOpen = !moreOpen;
@@ -44,7 +45,10 @@
   });
 
   function onKey(e) {
-    if (e.key === 'Escape' && moreOpen) moreOpen = false;
+    if (e.key === 'Escape' && moreOpen) {
+      moreOpen = false;
+      moreBtn?.focus();
+    }
   }
   // Việc AI đã thử đủ lần mà vẫn lỗi (máy chủ dừng tự thử): báo một toast, chờ sếp kiểm.
   let failedJobs = $state(0);
@@ -189,6 +193,7 @@
     class:active={inMore || moreOpen}
     aria-expanded={moreOpen}
     aria-controls="more-sheet"
+    bind:this={moreBtn}
     onclick={toggleMore}
   >
     <svg viewBox="0 0 24 24" aria-hidden="true" class="dots"><path d={MORE_ICON} /></svg>

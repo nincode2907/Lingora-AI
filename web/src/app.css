@@ -356,14 +356,12 @@ th.num {
 /* Nhấn xuống thì nút lún nhẹ. */
 .btn:not(:disabled):active,
 .chip:active,
-.piece:not(:disabled):active,
-.cell:not(:disabled):active {
+.piece:not(:disabled):active {
   transform: scale(0.97);
 }
 
 .chip,
-.piece,
-.cell {
+.piece {
   transition:
     transform var(--dur-fast) var(--ease),
     background-color var(--dur-fast),
@@ -374,8 +372,7 @@ th.num {
 @media (hover: hover) {
   .btn:not(:disabled):hover,
   .chip:hover,
-  .piece:not(:disabled):hover,
-  .cell:not(:disabled):hover {
+  .piece:not(:disabled):hover {
     border-color: var(--theme);
   }
   .btn.primary:not(:disabled):hover {
