@@ -1,24 +1,200 @@
 {
   "version": 1,
   "viewports": {
-    "small": { "width": 360, "height": 780, "deviceScaleFactor": 2, "mobile": true },
-    "mobile": { "width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": true },
-    "desktop": { "width": 1440, "height": 900 },
-    "laptop": { "width": 1280, "height": 800 }
+    "small": {
+      "width": 360,
+      "height": 780,
+      "deviceScaleFactor": 2,
+      "mobile": true
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "deviceScaleFactor": 2,
+      "mobile": true
+    },
+    "tablet": {
+      "width": 768,
+      "height": 1024,
+      "deviceScaleFactor": 2,
+      "mobile": true
+    },
+    "laptop": {
+      "width": 1280,
+      "height": 800
+    },
+    "desktop": {
+      "width": 1440,
+      "height": 900
+    }
   },
   "targets": [
-    { "id": "home", "name": "Màn hình chính", "route": "/#/", "viewports": ["small", "mobile", "desktop"] },
-    { "id": "review", "name": "Ôn tập", "route": "/#/review", "viewports": ["small", "mobile", "desktop"] },
-    { "id": "quick", "name": "Lingora Quick", "route": "/#/quick", "viewports": ["small", "mobile"] },
-    { "id": "lessons", "name": "Bài học", "route": "/#/lessons", "viewports": ["small", "mobile", "desktop"] },
-    { "id": "grammar", "name": "Ngữ pháp", "route": "/#/grammar", "viewports": ["small", "mobile", "desktop"] },
-    { "id": "documents", "name": "Tài liệu", "route": "/#/documents", "viewports": ["small", "mobile"] },
-    { "id": "reading", "name": "Đọc hiểu", "route": "/#/reading", "viewports": ["small", "mobile"] },
-    { "id": "profile", "name": "Hồ sơ kỹ năng", "route": "/#/profile", "viewports": ["small", "mobile", "desktop"] },
-    { "id": "sources", "name": "Nguồn dữ liệu", "route": "/#/sources", "viewports": ["small", "mobile"] },
-    { "id": "onboarding", "name": "Khảo sát mục tiêu", "route": "/#/onboarding", "viewports": ["small", "mobile", "desktop"] },
-    { "id": "roadmap", "name": "Lộ trình", "route": "/#/roadmap", "viewports": ["small", "mobile", "desktop"] },
-    { "id": "progress", "name": "Tiến bộ", "route": "/#/progress", "viewports": ["small", "mobile", "desktop"] },
-    { "id": "coach", "name": "Lingora Coach", "route": "/#/ai", "viewports": ["small", "mobile", "desktop"] }
+    {
+      "id": "home",
+      "name": "Màn hình chính",
+      "route": "/#/",
+      "viewports": [
+        "small",
+        "mobile",
+        "tablet",
+        "laptop",
+        "desktop"
+      ]
+    },
+    {
+      "id": "review",
+      "name": "Ôn tập",
+      "route": "/#/review",
+      "viewports": [
+        "small",
+        "mobile",
+        "desktop"
+      ]
+    },
+    {
+      "id": "review-back",
+      "name": "Ôn tập · mặt sau thẻ",
+      "route": "/#/review",
+      "viewports": [
+        "small",
+        "desktop"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "button:has-text(\"Lật thẻ\") >> visible=true"
+        },
+        {
+          "type": "click",
+          "selector": "button:has-text(\"Lật thẻ\") >> visible=true"
+        },
+        {
+          "type": "wait",
+          "ms": 700
+        }
+      ]
+    },
+    {
+      "id": "quick",
+      "name": "Lingora Quick",
+      "route": "/#/quick",
+      "viewports": [
+        "small",
+        "mobile",
+        "desktop"
+      ]
+    },
+    {
+      "id": "lessons",
+      "name": "Bài học",
+      "route": "/#/lessons",
+      "viewports": [
+        "small",
+        "mobile",
+        "tablet",
+        "laptop",
+        "desktop"
+      ]
+    },
+    {
+      "id": "grammar",
+      "name": "Ngữ pháp",
+      "route": "/#/grammar",
+      "viewports": [
+        "small",
+        "mobile",
+        "tablet",
+        "laptop",
+        "desktop"
+      ]
+    },
+    {
+      "id": "documents",
+      "name": "Tài liệu",
+      "route": "/#/documents",
+      "viewports": [
+        "small",
+        "mobile",
+        "desktop"
+      ]
+    },
+    {
+      "id": "reading",
+      "name": "Đọc hiểu",
+      "route": "/#/reading",
+      "viewports": [
+        "small",
+        "mobile",
+        "desktop"
+      ]
+    },
+    {
+      "id": "profile",
+      "name": "Hồ sơ kỹ năng",
+      "route": "/#/profile",
+      "viewports": [
+        "small",
+        "mobile",
+        "desktop"
+      ]
+    },
+    {
+      "id": "sources",
+      "name": "Nguồn dữ liệu",
+      "route": "/#/sources",
+      "viewports": [
+        "small",
+        "mobile",
+        "tablet",
+        "laptop",
+        "desktop"
+      ]
+    },
+    {
+      "id": "onboarding",
+      "name": "Khảo sát mục tiêu",
+      "route": "/#/onboarding",
+      "viewports": [
+        "small",
+        "mobile",
+        "desktop"
+      ]
+    },
+    {
+      "id": "roadmap",
+      "name": "Lộ trình",
+      "route": "/#/roadmap",
+      "viewports": [
+        "small",
+        "mobile",
+        "tablet",
+        "laptop",
+        "desktop"
+      ]
+    },
+    {
+      "id": "progress",
+      "name": "Tiến bộ",
+      "route": "/#/progress",
+      "viewports": [
+        "small",
+        "mobile",
+        "tablet",
+        "laptop",
+        "desktop"
+      ]
+    },
+    {
+      "id": "coach",
+      "name": "Lingora Coach",
+      "route": "/#/ai",
+      "viewports": [
+        "small",
+        "mobile",
+        "tablet",
+        "laptop",
+        "desktop"
+      ]
+    }
   ]
- }
+}
