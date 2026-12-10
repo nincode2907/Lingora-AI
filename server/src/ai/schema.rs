@@ -541,6 +541,17 @@ pub struct GrammarInput {
     pub pattern: String,
     pub level: Option<i64>,
     pub meaning_en: String,
+    /// Cách ghép, ghi chú và câu ví dụ của dữ liệu gốc (tiếng Anh/Nhật); rỗng nếu nguồn không có.
+    /// AI dựa vào đây khi soạn giải thích tiếng Việt. Việc đã xếp hàng trước khi có các trường này
+    /// vẫn đọc được (mặc định rỗng).
+    #[serde(default)]
+    pub formation: String,
+    #[serde(default)]
+    pub notes: String,
+    #[serde(default)]
+    pub example_ja: String,
+    #[serde(default)]
+    pub example_en: String,
     /// Mẫu đã có trong kho mà AI được chọn làm «cần biết trước» (chỉ chọn trong danh sách này).
     pub candidates: Vec<Candidate>,
 }

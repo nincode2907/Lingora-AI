@@ -520,6 +520,36 @@ fn importer_revision_change_triggers_reimport() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// Cách ghép, ghi chú và câu ví dụ của dữ liệu gốc được lưu thành trường gốc (cho AI dựa vào); dòng
+/// không có thì không có trường.
+#[test]
+fn grammar_source_fields_are_stored_as_source_origin() {
+    let (conn, _) = imported();
+    let ga = id(&conn, content::KIND_GRAMMAR, "〜ので");
+    let fo = content::fields_with_origin(&conn, ga).unwrap();
+    let get = |f: &str| fo.get(f).map(|(v, o)| (v.as_str(), o.as_str()));
+    assert_eq!(
+        get(content::FIELD_FORMATION),
+        Some(("Verb-plain / i-Adj / na-Adj + な + ので", "source"))
+    );
+    assert_eq!(
+        get(content::FIELD_NOTES),
+        Some(("Softer than から; used for polite reasons.", "source"))
+    );
+    assert_eq!(
+        get(content::FIELD_EXAMPLE_JA),
+        Some(("雨なので、家にいます。", "source"))
+    );
+    assert_eq!(
+        get(content::FIELD_EXAMPLE_EN),
+        Some(("Because it is raining, I'll stay home.", "source"))
+    );
+    let bare = id(&conn, content::KIND_GRAMMAR, "〜から");
+    let fo = content::fields_with_origin(&conn, bare).unwrap();
+    assert!(!fo.contains_key(content::FIELD_FORMATION));
+    assert!(!fo.contains_key(content::FIELD_NOTES));
+}
+
 /// Danh sách mẫu ngữ pháp (tệp tuỳ chọn `grammar/grammar.csv`) được nạp theo cấp và báo cáo số liệu.
 #[test]
 fn grammar_list_is_loaded_by_level_and_reported() {

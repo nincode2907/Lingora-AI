@@ -43,9 +43,8 @@
     <section class="card">
       <p>Chưa có mẫu ngữ pháp nào trong kho.</p>
       <p class="muted small">
-        Danh sách mẫu theo cấp JLPT phải đến từ một nguồn có sẵn ({brand.features.coach} không tự bịa danh sách hay cấp
-        độ). Khi bộ dữ liệu có tệp <code>grammar/grammar.csv</code> (xem README), mẫu sẽ hiện ở đây sau lần nạp kế
-        tiếp.
+        Danh sách mẫu theo cấp JLPT lấy từ OpenJLPT ({brand.features.coach} không tự bịa danh sách hay cấp độ) và hiện
+        ở đây sau lần nạp dữ liệu gốc. Đã nạp xong mà vẫn trống thì xem trang «Nguồn dữ liệu» và log của container.
       </p>
     </section>
   {:else}

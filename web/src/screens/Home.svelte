@@ -63,11 +63,6 @@
   }
 </script>
 
-<a class="btn primary block quick" href="#/quick">
-  <span>Bắt đầu 5 phút</span>
-  <span class="small sub">{brand.features.quick}</span>
-</a>
-
 <section class="hero">
   <img src="/brand/icon-192.png" alt="" width="56" height="56" />
   <div>
@@ -75,6 +70,11 @@
     <p class="muted">{brand.slogan}</p>
   </div>
 </section>
+
+<a class="btn primary block quick" href="#/quick">
+  <span>Bắt đầu 5 phút</span>
+  <span class="small sub">{brand.features.quick}</span>
+</a>
 
 {#if error}
   <p class="error">{error}</p>
@@ -230,6 +230,7 @@
     font-size: 1.25rem;
     gap: 2px;
     background: var(--theme);
+    margin-bottom: 16px;
   }
   .quick .sub {
     font-weight: 500;

@@ -200,6 +200,10 @@ pub fn grammar_enrich(input: &GrammarInput) -> String {
             input.meaning_en.as_str()
         }
     ));
+    if input.pattern.contains('（') || input.pattern.contains('(') {
+        out.push_str("Phần trong （…） hoặc (…) của mẫu là ghi chú phân biệt hoặc phần có thể lược bỏ của dữ liệu gốc, không phải phần cố định của mẫu.\n\n");
+    }
+    out.push_str(&source_notes(input));
     out.push_str("Các mẫu đã có trong kho mà bạn được chọn làm «cần biết trước» (chỉ chọn id trong danh sách này):\n");
     out.push_str(&candidate_lines(&input.candidates));
     out.push_str(&format!(
@@ -211,11 +215,41 @@ pub fn grammar_enrich(input: &GrammarInput) -> String {
          }}\n\n\
          Yêu cầu:\n\
          - Không tự thêm mẫu ngoài danh sách; không chọn chính mẫu này.\n\
-         - Giải thích ngắn gọn, có ít nhất một ví dụ tiếng Nhật kèm nghĩa tiếng Việt.\n",
+         - Giải thích ngắn gọn, có ít nhất một ví dụ tiếng Nhật kèm nghĩa tiếng Việt.\n\
+         - Nếu có tư liệu gốc ở trên, dựa vào cách ghép và ghi chú đó, không nói trái với chúng; dịch sang tiếng Việt, không chép nguyên văn tiếng Anh.\n",
         max = MAX_EXPLANATION_CHARS,
         pre = MAX_PREREQUISITES,
     ));
     out
+}
+
+/// Cách ghép, ghi chú và ví dụ của dữ liệu gốc (tiếng Anh/Nhật) cho `grammar_enrich`; rỗng nếu nguồn
+/// không có gì.
+fn source_notes(input: &GrammarInput) -> String {
+    let mut lines = Vec::new();
+    if !input.formation.is_empty() {
+        lines.push(format!("- Cách ghép: {}", input.formation));
+    }
+    if !input.notes.is_empty() {
+        lines.push(format!("- Ghi chú: {}", input.notes));
+    }
+    if !input.example_ja.is_empty() {
+        if input.example_en.is_empty() {
+            lines.push(format!("- Ví dụ: {}", input.example_ja));
+        } else {
+            lines.push(format!(
+                "- Ví dụ: {} ({})",
+                input.example_ja, input.example_en
+            ));
+        }
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Tư liệu gốc của mẫu (tiếng Anh/Nhật, từ nguồn OpenJLPT; dùng làm căn cứ, không bịa thêm):\n{}\n\n",
+        lines.join("\n")
+    )
 }
 
 /// Mô tả khuôn bài tập (dùng chung cho bài luyện và bài đối chiếu).
@@ -601,4 +635,59 @@ pub fn progress_evidence(input: &ReadingInput) -> String {
          viết sao cho người học thấy mình đọc hiểu được nhờ các mục đó.\n",
     );
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input() -> GrammarInput {
+        GrammarInput {
+            item_id: 1,
+            pattern: "〜が（subject）".into(),
+            level: Some(5),
+            meaning_en: "marks the subject".into(),
+            formation: "Noun + が".into(),
+            notes: "Question words take が, never は.".into(),
+            example_ja: "雨が降っています。".into(),
+            example_en: "It is raining.".into(),
+            candidates: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn grammar_enrich_gives_the_source_formation_notes_and_example() {
+        let p = grammar_enrich(&input());
+        assert!(p.contains("Cách ghép: Noun + が"), "{p}");
+        assert!(
+            p.contains("Ghi chú: Question words take が, never は."),
+            "{p}"
+        );
+        assert!(
+            p.contains("Ví dụ: 雨が降っています。 (It is raining.)"),
+            "{p}"
+        );
+        assert!(p.contains("ghi chú phân biệt"), "{p}");
+    }
+
+    #[test]
+    fn grammar_enrich_without_source_fields_has_no_source_block() {
+        let mut i = input();
+        i.pattern = "〜ので".into();
+        i.formation.clear();
+        i.notes.clear();
+        i.example_ja.clear();
+        i.example_en.clear();
+        let p = grammar_enrich(&i);
+        assert!(!p.contains("Tư liệu gốc"), "{p}");
+        assert!(!p.contains("ghi chú phân biệt"), "{p}");
+    }
+
+    #[test]
+    fn grammar_input_from_a_job_saved_before_the_source_fields_still_parses() {
+        let old =
+            r#"{"item_id":1,"pattern":"〜ので","level":4,"meaning_en":"because","candidates":[]}"#;
+        let i: GrammarInput = serde_json::from_str(old).unwrap();
+        assert_eq!((i.formation.as_str(), i.notes.as_str()), ("", ""));
+    }
 }

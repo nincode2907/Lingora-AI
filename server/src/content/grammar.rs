@@ -24,10 +24,26 @@ pub const CONFUSION_CANDIDATES: usize = 20;
 /// Số mẫu «cần biết trước» tối đa của một mẫu.
 pub const MAX_PREREQUISITES: usize = 5;
 
-/// Bỏ dấu «〜» đầu mẫu: `〜ので` → `ので`.
+/// Phần dùng để so khớp với văn bản: bỏ dấu «〜» đầu mẫu và mọi đoạn trong ngoặc `（…）` hay `(…)`.
+/// Trong dữ liệu OpenJLPT đoạn trong ngoặc là ghi chú phân biệt mẫu trùng chữ (`〜が（subject）` →
+/// `が`) hoặc phần có thể bỏ (`〜場合（は）` → `場合`, `〜(よ)うと思う` → `うと思う`, vẫn nằm trong
+/// `ようと思う`). Ngoặc mở mà không đóng thì không bỏ gì; ngoặc lồng nhau tính theo cặp ngoài.
 pub fn core_of(pattern: &str) -> String {
-    pattern
-        .trim()
+    let mut out = String::with_capacity(pattern.len());
+    let mut depth = 0usize;
+    for ch in pattern.chars() {
+        match ch {
+            '（' | '(' => depth += 1,
+            '）' | ')' if depth > 0 => depth -= 1,
+            _ if depth == 0 => out.push(ch),
+            _ => {}
+        }
+    }
+    // Ngoặc mở mà không đóng thì không phải ghi chú: không bỏ gì ngoài «〜» đầu mẫu.
+    if depth > 0 {
+        out = pattern.to_string();
+    }
+    out.trim()
         .trim_start_matches(['〜', '～', '~'])
         .trim()
         .to_string()
@@ -630,6 +646,31 @@ mod tests {
         assert_eq!(core_of("〜ので"), "ので");
         assert_eq!(core_of("～ために"), "ために");
         assert_eq!(core_of("ので"), "ので");
+    }
+
+    #[test]
+    fn core_drops_bracketed_notes_and_optional_parts() {
+        // Ghi chú phân biệt của OpenJLPT.
+        assert_eq!(core_of("〜が（subject）"), "が");
+        assert_eq!(
+            core_of("〜くらい / 〜ぐらい（approximately）"),
+            "くらい / 〜ぐらい"
+        );
+        // Phần có thể bỏ ở cuối, ở giữa, ở đầu; cả ngoặc nửa độ rộng.
+        assert_eq!(core_of("〜場合（は）"), "場合");
+        assert_eq!(core_of("〜なくして(は)"), "なくして");
+        assert_eq!(core_of("〜（よ）うではないか"), "うではないか");
+        assert_eq!(core_of("〜(よ)うと思う"), "うと思う");
+        // Lõi vẫn là chuỗi con của câu có dạng đầy đủ.
+        assert!("行こうと思う".contains(&core_of("〜(よ)うと思う")));
+        assert!("あまりに忙しい".contains(&core_of("〜あまり（に）")));
+    }
+
+    #[test]
+    fn core_keeps_everything_after_an_unclosed_bracket_and_ignores_stray_closers() {
+        assert_eq!(core_of("〜ので（note"), "ので（note");
+        assert_eq!(core_of("〜ので）"), "ので）");
+        assert_eq!(core_of("〜a（b（c）d）e"), "ae");
     }
 
     #[test]

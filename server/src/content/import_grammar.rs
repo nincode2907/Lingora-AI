@@ -7,9 +7,14 @@
 //! 〜ので,4,because (objective reason),tên nguồn hoặc đường dẫn
 //! ```
 //!
+//! Tệp thật là `grammar/grammar.csv` do `scripts/merge-grammar.sh` gộp từ 5 tệp OpenJLPT; ngoài bốn
+//! cột trên nó còn các cột `id, reading, romaji, formation, example_ja, example_en, tags, notes`.
+//!
 //! - `pattern` (bắt buộc): chính mẫu, là khoá của mục (không trùng trong cả tệp; dòng đầu tiên thắng).
 //! - `level` (bắt buộc): `5`..`1` hoặc `N5`..`N1`. Cấp lấy từ tệp, AI không tự gán cấp.
 //! - `meaning_en`, `source` (tuỳ chọn): nghĩa tiếng Anh và nguồn của dòng, ghi vào trường gốc.
+//! - `formation`, `notes`, `example_ja`, `example_en` (tuỳ chọn): cách ghép, ghi chú, câu ví dụ gốc
+//!   (tiếng Anh/Nhật), ghi vào trường gốc để AI dựa vào khi soạn giải thích tiếng Việt.
 //!
 //! Thứ tự trong tệp (theo từng cấp) là thứ tự học (`sort_rank`). Dòng sai (thiếu mẫu, cấp lạ, mẫu
 //! quá dài) không được nạp và được ghi lại trong báo cáo.
@@ -24,8 +29,8 @@ use serde::Serialize;
 
 use super::import_jlpt::parse_csv;
 use super::{
-    retire_missing, set_source_field, upsert_item, ItemSpec, FIELD_MEANING_EN, FIELD_PATTERN,
-    KIND_GRAMMAR, LANG_JA,
+    retire_missing, set_source_field, upsert_item, ItemSpec, FIELD_EXAMPLE_EN, FIELD_EXAMPLE_JA,
+    FIELD_FORMATION, FIELD_MEANING_EN, FIELD_NOTES, FIELD_PATTERN, KIND_GRAMMAR, LANG_JA,
 };
 
 /// Độ dài tối đa (ký tự) của một mẫu.
@@ -43,6 +48,11 @@ pub struct GrammarEntry {
     pub level: i64,
     pub meaning_en: String,
     pub source: String,
+    /// Trường gốc phụ (rỗng nếu tệp không có cột hoặc ô trống).
+    pub formation: String,
+    pub notes: String,
+    pub example_ja: String,
+    pub example_en: String,
 }
 
 /// Kết quả đọc tệp: các dòng dùng được và các dòng sai.
@@ -84,6 +94,10 @@ pub fn parse_list(text: &str) -> Result<ParsedList> {
     };
     let c_meaning = column(&header, "meaning_en");
     let c_source = column(&header, "source");
+    let c_formation = column(&header, "formation");
+    let c_notes = column(&header, "notes");
+    let c_example_ja = column(&header, "example_ja");
+    let c_example_en = column(&header, "example_en");
 
     let mut out = ParsedList::default();
     let mut seen: HashSet<String> = HashSet::new();
@@ -121,6 +135,10 @@ pub fn parse_list(text: &str) -> Result<ParsedList> {
             level,
             meaning_en: c_meaning.map(&cell).unwrap_or_default(),
             source: source.unwrap_or_else(|| DEFAULT_SOURCE.to_string()),
+            formation: c_formation.map(&cell).unwrap_or_default(),
+            notes: c_notes.map(&cell).unwrap_or_default(),
+            example_ja: c_example_ja.map(&cell).unwrap_or_default(),
+            example_en: c_example_en.map(&cell).unwrap_or_default(),
         });
     }
     Ok(out)
@@ -174,8 +192,16 @@ pub fn import(conn: &Connection, list: &ParsedList, now: &str) -> Result<Grammar
             now,
         )?;
         set_source_field(conn, id, FIELD_PATTERN, &e.pattern, &e.source, now)?;
-        if !e.meaning_en.is_empty() {
-            set_source_field(conn, id, FIELD_MEANING_EN, &e.meaning_en, &e.source, now)?;
+        for (field, value) in [
+            (FIELD_MEANING_EN, &e.meaning_en),
+            (FIELD_FORMATION, &e.formation),
+            (FIELD_NOTES, &e.notes),
+            (FIELD_EXAMPLE_JA, &e.example_ja),
+            (FIELD_EXAMPLE_EN, &e.example_en),
+        ] {
+            if !value.is_empty() {
+                set_source_field(conn, id, field, value, &e.source, now)?;
+            }
         }
         keep.insert(id);
         *stats.by_level.entry(e.level).or_insert(0) += 1;
@@ -200,6 +226,23 @@ mod tests {
         assert_eq!(p.entries[0].source, "x");
         assert_eq!(p.entries[1].source, DEFAULT_SOURCE);
         assert_eq!(p.entries[1].meaning_en, "");
+        assert_eq!(p.entries[1].formation, "");
+    }
+
+    #[test]
+    fn reads_the_merged_openjlpt_layout() {
+        let csv = "id,pattern,reading,romaji,level,meaning_en,formation,example_ja,example_en,tags,notes,source\n\
+                   ga-subject,〜が（subject）,,ga,N5,marks the subject,Noun + が,雨が降っています。,\"It is raining, again.\",particle,\"Use が with 好き, \"\"ほしい\"\".\",OpenJLPT\n";
+        let p = parse_list(csv).unwrap();
+        assert!(p.invalid.is_empty(), "{:?}", p.invalid);
+        let e = &p.entries[0];
+        assert_eq!((e.pattern.as_str(), e.level), ("〜が（subject）", 5));
+        assert_eq!(e.meaning_en, "marks the subject");
+        assert_eq!(e.source, "OpenJLPT");
+        assert_eq!(e.formation, "Noun + が");
+        assert_eq!(e.example_ja, "雨が降っています。");
+        assert_eq!(e.example_en, "It is raining, again.");
+        assert_eq!(e.notes, "Use が with 好き, \"ほしい\".");
     }
 
     #[test]
