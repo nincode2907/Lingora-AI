@@ -1,13 +1,18 @@
 <script>
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
-  import { api } from '../api.js';
+  import { api, peek } from '../api.js';
   import { href } from '../router.js';
   import EditableField from '../components/EditableField.svelte';
 
   let { ch } = $props();
 
-  let data = $state(null);
+  // Mở lại chữ đã xem thì hiện ngay bản lần trước, rồi tải bản mới.
+  // svelte-ignore state_referenced_locally
+  const cached = peek(`/kanji/${encodeURIComponent(ch)}`);
+  const fromCache = !!cached;
+
+  let data = $state(cached ?? null);
   let error = $state('');
   let notice = $state('');
   let busy = $state(false);
@@ -56,6 +61,12 @@
 
   onMount(load);
 
+  // Không có lịch sử (mở thẳng đường dẫn) thì về danh sách bài.
+  function back() {
+    if (history.length > 1) history.back();
+    else location.hash = '#/lessons';
+  }
+
   const joyoLabel = (k) => {
     if (!k.grade) return 'Không thuộc jōyō';
     if (k.grade <= 6) return `Jōyō, lớp ${k.grade}`;
@@ -64,20 +75,29 @@
   };
 </script>
 
-<p class="back"><button class="btn link" onclick={() => history.back()}>← Quay lại</button></p>
-
-{#if notice}
-  <p class="muted small">{notice}</p>
-{/if}
+<button class="back" type="button" onclick={back}>
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
+  Quay lại
+</button>
 
 {#if error && !data}
   <p class="error">{error}</p>
 {:else if !data}
-  <p class="muted">Đang tải…</p>
+  <!-- Khung chờ: đầu chữ + ô thông tin. -->
+  <div aria-hidden="true">
+    <div class="skeleton sk-hero"></div>
+    <div class="facts" style="margin-top: 16px">
+      {#each [0, 1, 2, 3] as n (n)}
+        <div class="skeleton sk-fact"></div>
+      {/each}
+    </div>
+    <div class="skeleton sk-block" style="margin-top: 16px"></div>
+  </div>
 {:else}
-  <section class="card head">
-    <div class="literal ja">{data.literal}</div>
+  <header class="hero card raised" class:reveal={!fromCache}>
+    <div class="glyph ja" aria-label={`Chữ ${data.literal}`}>{data.literal}</div>
     <div class="info">
+      <p class="eyebrow">Kanji · {joyoLabel(data)}</p>
       <div class="hanviet">
         <EditableField
           itemId={data.id}
@@ -91,22 +111,61 @@
         />
       </div>
       {#if data.meanings.length}
-        <div class="muted small">Tiếng Anh (KANJIDIC2): {data.meanings.join('; ')}</div>
+        <p class="en">Tiếng Anh (KANJIDIC2): {data.meanings.join('; ')}</p>
       {/if}
     </div>
-  </section>
+    <div class="hero-actions">
+      {#if data.card}
+        <span class="badge ok">Đang trong lịch ôn</span>
+        <span class="muted small">{formatDue(data.card.due)} · đã ôn {data.card.reps} lần</span>
+      {:else}
+        <button class="btn primary" disabled={busy} onclick={practice}>Luyện tập chữ này</button>
+      {/if}
+    </div>
+  </header>
 
+  {#if notice}<p class="msg" role="status">{notice}</p>{/if}
   {#if error}<p class="error">{error}</p>{/if}
 
-  <section class="card practice">
-    {#if data.card}
-      <p class="small">Chữ này đang ở lịch ôn: {formatDue(data.card.due)} · đã ôn {data.card.reps} lần.</p>
+  <div class="facts" class:reveal={!fromCache} style="--i: 1">
+    <div class="fact">
+      <span class="eyebrow">Âm On</span>
+      <span class="ja val">{data.on.length ? data.on.join('、') : '—'}</span>
+    </div>
+    <div class="fact">
+      <span class="eyebrow">Âm Kun</span>
+      <span class="ja val">{data.kun.length ? data.kun.join('、') : '—'}</span>
+    </div>
+    <div class="fact">
+      <span class="eyebrow">Số nét</span>
+      <span class="val">{data.strokes ?? '—'}</span>
+    </div>
+    <div class="fact">
+      <span class="eyebrow">Nhóm chữ</span>
+      <span class="val">{joyoLabel(data)}</span>
+    </div>
+  </div>
+
+  <div class="section-head"><h2>Cấu tạo</h2></div>
+  <section class="card" class:reveal={!fromCache} style="--i: 2">
+    {#if data.components.length}
+      <div class="chips parts">
+        {#each data.components as c (c.ch)}
+          <a class="chip ja part" href={href('component', c.ch)} title={`${c.kanji_count} chữ có thành phần này`}>{c.ch}</a>
+        {/each}
+      </div>
     {:else}
-      <button class="btn primary block" disabled={busy} onclick={practice}>Luyện tập chữ này</button>
+      <p class="muted small">Chưa có dữ liệu cấu tạo.</p>
+    {/if}
+    {#if data.as_component_count > 0}
+      <a class="btn soft sm map" href={href('component', data.literal)}>
+        Bản đồ {data.as_component_count} chữ có thành phần <span class="ja">{data.literal}</span>
+      </a>
     {/if}
   </section>
 
-  <section class="card vi">
+  <div class="section-head"><h2>Nghĩa và cách nhớ</h2></div>
+  <section class="card vi" class:reveal={!fromCache} style="--i: 3">
     <EditableField
       itemId={data.id}
       field="meanings_vi"
@@ -127,90 +186,59 @@
       origin={data.mnemonic?.origin ?? ''}
       placeholder="Chưa có"
     />
-    {#if data.job}
-      <p class="muted small">
-        {brand.features.coach}:
-        {data.job.status === 'done'
-          ? 'đã soạn'
-          : data.job.status === 'failed'
-            ? `soạn lỗi (${data.job.error ?? ''})`
-            : 'đang chờ soạn'}
-      </p>
-    {/if}
-    <button class="btn link" disabled={busy} onclick={regenerate}>
-      {data.job ? 'Soạn lại' : `Nhờ ${brand.features.coach} soạn`}
-    </button>
-  </section>
-
-  <section class="card">
-    <div class="table-wrap">
-      <table>
-        <tbody>
-          <tr>
-            <th>Âm On</th>
-            <td class="ja">{data.on.length ? data.on.join('、') : '—'}</td>
-          </tr>
-          <tr>
-            <th>Âm Kun</th>
-            <td class="ja">{data.kun.length ? data.kun.join('、') : '—'}</td>
-          </tr>
-          <tr>
-            <th>Số nét</th>
-            <td>{data.strokes ?? '—'}</td>
-          </tr>
-          <tr>
-            <th>Nhóm chữ</th>
-            <td>{joyoLabel(data)}</td>
-          </tr>
-          <tr>
-            <th>Cấu tạo</th>
-            <td class="ja">
-              {#if data.components.length}
-                {#each data.components as c, i (c.ch)}
-                  {#if i > 0}<span class="plus"> + </span>{/if}<a class="part" href={href('component', c.ch)}>{c.ch}</a>
-                {/each}
-              {:else}
-                <span class="muted">chưa có dữ liệu</span>
-              {/if}
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <div class="coach">
+      {#if data.job}
+        <span
+          class="badge"
+          class:ok={data.job.status === 'done'}
+          class:bad={data.job.status === 'failed'}
+          class:warn={data.job.status !== 'done' && data.job.status !== 'failed'}
+        >
+          {brand.features.coach}:
+          {data.job.status === 'done'
+            ? 'đã soạn'
+            : data.job.status === 'failed'
+              ? `soạn lỗi (${data.job.error ?? ''})`
+              : 'đang chờ soạn'}
+        </span>
+      {/if}
+      <button class="btn link" disabled={busy} onclick={regenerate}>
+        {data.job ? 'Soạn lại' : `Nhờ ${brand.features.coach} soạn`}
+      </button>
     </div>
-    {#if data.as_component_count > 0}
-      <p class="small">
-        <a href={href('component', data.literal)}>Bản đồ {data.as_component_count} chữ có thành phần {data.literal}</a>
-      </p>
-    {/if}
   </section>
 
   {#if data.shared.some((g) => g.kanji.length)}
-    <h2>Chữ chung thành phần</h2>
-    {#each data.shared as g (g.component)}
-      {#if g.kanji.length}
-        <div class="group">
-          <div class="group-head">
-            <span>Có <span class="ja">{g.component}</span></span>
-            <a class="small" href={href('component', g.component)}>Xem bản đồ ({g.total_others + 1} chữ)</a>
+    <div class="section-head"><h2>Chữ chung thành phần</h2></div>
+    <div class="stack">
+      {#each data.shared as g (g.component)}
+        {#if g.kanji.length}
+          <div class="card flat group">
+            <div class="group-head">
+              <span>Có <span class="ja comp">{g.component}</span></span>
+              <a href={href('component', g.component)}>Xem bản đồ ({g.total_others + 1} chữ)</a>
+            </div>
+            <div class="chips">
+              {#each g.kanji as k (k.ch)}
+                <a class="chip ja" href={href('kanji', k.ch)} title={k.han_viet.join(', ') || k.meaning || ''}>{k.ch}</a>
+              {/each}
+            </div>
           </div>
-          <div class="chips">
-            {#each g.kanji as k (k.ch)}
-              <a class="chip ja" href={href('kanji', k.ch)} title={k.han_viet.join(', ') || k.meaning || ''}>{k.ch}</a>
-            {/each}
-          </div>
-        </div>
-      {/if}
-    {/each}
+        {/if}
+      {/each}
+    </div>
   {/if}
 
   {#if data.words.length}
-    <h2>Từ có chữ này trong kho</h2>
-    <ul class="words">
+    <div class="section-head"><h2>Từ có chữ này trong kho</h2><span class="muted small">{data.words.length} từ</span></div>
+    <ul class="grid-auto words">
       {#each data.words as w (w.id)}
-        <li>
-          <span class="ja w">{w.written}</span>
-          {#if w.written !== w.reading}<span class="ja muted">【{w.reading}】</span>{/if}
-          {#if w.jlpt_level}<span class="badge">N{w.jlpt_level}</span>{/if}
+        <li class="card word">
+          <div class="w-top">
+            <span class="ja w">{w.written}</span>
+            {#if w.written !== w.reading}<span class="ja muted">【{w.reading}】</span>{/if}
+            {#if w.jlpt_level}<span class="badge ok">N{w.jlpt_level}</span>{/if}
+          </div>
           {#if w.meanings.length}<div class="small muted">{w.meanings[0]}</div>{/if}
         </li>
       {/each}
@@ -220,74 +248,209 @@
 
 <style>
   .back {
-    margin: 0 0 8px;
-  }
-  .head {
-    display: flex;
-    gap: 16px;
+    display: inline-flex;
     align-items: center;
+    gap: 2px;
+    min-height: 44px;
+    margin: -8px 0 4px -6px;
+    padding: 0 10px 0 4px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color var(--dur-fast);
   }
-  .literal {
-    font-size: 4.5rem;
+  @media (hover: hover) {
+    .back:hover {
+      color: var(--theme);
+    }
+  }
+
+  /* Đầu chữ */
+  .hero {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 18px;
+    align-items: center;
+    padding: 18px;
+    background: linear-gradient(180deg, var(--theme-soft), var(--card) 75%);
+  }
+  .glyph {
+    display: grid;
+    place-items: center;
+    width: 104px;
+    height: 104px;
+    border-radius: var(--radius);
+    background: var(--card);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-sm);
+    font-size: 4.6rem;
     line-height: 1;
-    min-width: 88px;
-    text-align: center;
   }
   .info {
+    min-width: 0;
     display: grid;
-    gap: 4px;
-    flex: 1;
+    gap: 2px;
+  }
+  .info .eyebrow {
+    margin: 0;
   }
   .hanviet {
-    font-size: 1.3rem;
-    font-weight: 700;
-    color: var(--theme);
+    font-size: var(--fs-xl);
+    font-weight: 750;
+    color: var(--theme-ink);
     text-transform: uppercase;
+    letter-spacing: 0.01em;
   }
-  section.card + section.card,
-  .error + section.card {
+  .hanviet :global(.value.blank) {
+    font-size: var(--fs-md);
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .en {
+    margin: 0;
+    font-size: var(--fs-sm);
+    color: var(--muted);
+  }
+  .hero-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
     margin-top: 12px;
   }
-  .practice p {
+  @media (max-width: 479.98px) {
+    .glyph {
+      width: 88px;
+      height: 88px;
+      font-size: 3.8rem;
+    }
+    .hero-actions .btn {
+      width: 100%;
+    }
+  }
+  .msg {
+    margin: 12px 0 0;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+  }
+
+  .sk-hero {
+    height: 190px;
+    border-radius: var(--radius);
+  }
+  .sk-fact {
+    height: 64px;
+    border-radius: var(--radius-sm);
+  }
+  .sk-block {
+    height: 140px;
+  }
+
+  /* Thông tin chữ: bốn ô nhỏ thay cho bảng */
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 16px;
+  }
+  @media (min-width: 560px) {
+    .facts {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+  }
+  .fact {
+    display: grid;
+    gap: 2px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+  }
+  .fact .eyebrow {
     margin: 0;
+  }
+  .fact .val {
+    font-size: var(--fs-md);
+    font-weight: 650;
+    line-height: 1.35;
+  }
+
+  .parts {
+    gap: 10px;
+  }
+  .part {
+    min-width: 60px;
+    min-height: 60px;
+    border-radius: 14px;
+    font-size: 1.8rem;
+    background: var(--surface-2);
+  }
+  .map {
+    margin-top: 14px;
   }
   .vi {
     display: grid;
-    gap: 10px;
+    gap: 16px;
   }
-  th {
-    width: 34%;
+  .coach {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 8px;
+    padding-top: 4px;
+    border-top: 1px solid var(--line);
   }
-  .part {
-    font-size: 1.3rem;
-    text-decoration: none;
+  .coach .badge {
+    white-space: normal;
   }
-  .plus {
-    color: var(--muted);
-  }
-  .group {
-    margin-bottom: 14px;
-  }
+
   .group-head {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    margin-bottom: 6px;
+    gap: 12px;
+    margin-bottom: 10px;
   }
+  .group-head a {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .comp {
+    font-size: 1.3rem;
+    font-weight: 650;
+  }
+  .group .chip {
+    background: var(--card);
+  }
+
   .words {
     list-style: none;
-    padding: 0;
     margin: 0;
-    display: grid;
-    gap: 8px;
+    padding: 0;
   }
-  .words li {
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    padding: 8px 12px;
+  .word {
+    display: grid;
+    gap: 2px;
+    padding: 12px 14px;
+  }
+  .w-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
   }
   .w {
-    font-size: 1.2rem;
+    font-size: 1.35rem;
+    font-weight: 650;
   }
 </style>

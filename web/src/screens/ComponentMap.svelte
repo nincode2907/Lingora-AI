@@ -1,11 +1,17 @@
 <script>
+  /** Bản đồ thành phần: mọi chữ kanji chứa một thành phần (bộ), mỗi chữ kèm âm Hán Việt và nghĩa. */
   import { onMount } from 'svelte';
-  import { api } from '../api.js';
+  import { api, peek } from '../api.js';
   import { href } from '../router.js';
 
   let { ch } = $props();
 
-  let data = $state(null);
+  // Mở lại thì hiện ngay bản lần trước (chỉ bản rút gọn), rồi tải bản mới.
+  // svelte-ignore state_referenced_locally
+  const cached = peek(`/components/${encodeURIComponent(ch)}`);
+  const fromCache = !!cached;
+
+  let data = $state(cached ?? null);
   let error = $state('');
   let loading = $state(false);
 
@@ -21,35 +27,58 @@
     }
   }
 
+  // Không có lịch sử (mở thẳng đường dẫn) thì về danh sách bài.
+  function back() {
+    if (history.length > 1) history.back();
+    else location.hash = '#/lessons';
+  }
+
   onMount(() => load(false));
 </script>
 
-<p class="back"><button class="btn link" onclick={() => history.back()}>← Quay lại</button></p>
+<button class="back" type="button" onclick={back}>
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
+  Quay lại
+</button>
 
-{#if error}
+{#if error && !data}
   <p class="error">{error}</p>
 {:else if !data}
-  <p class="muted">Đang tải…</p>
+  <!-- Khung chờ: đầu trang + lưới ô chữ. -->
+  <div aria-hidden="true">
+    <div class="skeleton sk-hero"></div>
+    <div class="grid" style="margin-top: 20px">
+      {#each Array(12) as _, n (n)}
+        <div class="skeleton sk-cell"></div>
+      {/each}
+    </div>
+  </div>
 {:else}
-  <section class="head">
-    <div class="comp ja">{data.component}</div>
-    <div>
-      <h1>Bản đồ thành phần {data.component}</h1>
-      <p class="muted small">
-        {data.total} chữ chứa thành phần này.
-        {#if !data.showing_all}
-          Đang hiện {data.cells.length} chữ jōyō hoặc có trong từ JLPT.
-        {/if}
+  <header class="hero card raised" class:reveal={!fromCache}>
+    <div class="comp ja" aria-hidden="true">{data.component}</div>
+    <div class="info">
+      <p class="eyebrow">Bản đồ thành phần</p>
+      <h1>Các chữ có thành phần <span class="ja">{data.component}</span></h1>
+      <p class="count">
+        {data.total} chữ chứa thành phần này{#if !data.showing_all}; đang hiện {data.cells.length} chữ jōyō hoặc có trong từ JLPT{/if}.
       </p>
       {#if data.has_kanji_page}
-        <a class="small" href={href('kanji', data.component)}>Xem màn hình chữ {data.component}</a>
+        <a class="btn soft sm" href={href('kanji', data.component)}>
+          Xem chữ <span class="ja">{data.component}</span>
+        </a>
       {/if}
     </div>
-  </section>
+  </header>
 
   <div class="grid">
-    {#each data.cells as c (c.ch)}
-      <a class="cell" class:dim={!c.priority} href={href('kanji', c.ch)}>
+    {#each data.cells as c, i (c.ch)}
+      <a
+        class="card cell"
+        class:dim={!c.priority}
+        class:reveal={!fromCache}
+        style="--i: {Math.min(i, 10)}"
+        href={href('kanji', c.ch)}
+      >
         <span class="ch ja">{c.ch}</span>
         <span class="hv">{c.han_viet[0] ?? '—'}</span>
         <span class="mean">{c.meaning ?? ''}</span>
@@ -58,82 +87,143 @@
   </div>
 
   {#if !data.showing_all && data.total > data.cells.length}
-    <button class="btn block more" disabled={loading} onclick={() => load(true)}>
-      Xem tất cả ({data.total} chữ)
-    </button>
+    <div class="more">
+      <button class="btn" disabled={loading} onclick={() => load(true)}>
+        {loading ? 'Đang tải…' : `Xem tất cả ${data.total} chữ`}
+      </button>
+    </div>
   {/if}
 {/if}
 
 <style>
   .back {
-    margin: 0 0 8px;
-  }
-  .head {
-    display: flex;
-    gap: 14px;
+    display: inline-flex;
     align-items: center;
-    margin-bottom: 12px;
+    gap: 2px;
+    min-height: 44px;
+    margin: -8px 0 4px -6px;
+    padding: 0 10px 0 4px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: color var(--dur-fast);
   }
-  .head h1 {
-    font-size: 1.2rem;
-    margin: 0 0 4px;
+  @media (hover: hover) {
+    .back:hover {
+      color: var(--theme);
+    }
   }
-  .head p {
-    margin: 0 0 4px;
+
+  .hero {
+    display: flex;
+    gap: 18px;
+    align-items: center;
+    padding: 18px;
+    margin-bottom: 20px;
+    background: linear-gradient(180deg, var(--theme-soft), var(--card) 80%);
   }
   .comp {
-    font-size: 3.5rem;
-    line-height: 1;
-    min-width: 72px;
-    text-align: center;
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 92px;
+    height: 92px;
+    border-radius: var(--radius);
     background: var(--card);
     border: 1px solid var(--line);
-    border-radius: var(--radius);
-    padding: 8px;
+    box-shadow: var(--shadow-sm);
+    font-size: 3.8rem;
+    line-height: 1;
   }
+  .info {
+    min-width: 0;
+    display: grid;
+    justify-items: start;
+    gap: 4px;
+  }
+  .info .eyebrow {
+    margin: 0;
+  }
+  .info h1 {
+    margin: 0;
+    font-size: var(--fs-xl);
+    letter-spacing: -0.01em;
+  }
+  .count {
+    margin: 0 0 6px;
+    font-size: var(--fs-sm);
+    color: var(--muted);
+  }
+  @media (max-width: 479.98px) {
+    .hero {
+      align-items: flex-start;
+    }
+    .comp {
+      width: 72px;
+      height: 72px;
+      font-size: 3rem;
+    }
+  }
+
+  .sk-hero {
+    height: 130px;
+    border-radius: var(--radius);
+  }
+  .sk-cell {
+    height: 112px;
+    border-radius: var(--radius-sm);
+  }
+
   .grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
-    gap: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 10px;
   }
   .cell {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 2px;
-    padding: 8px 4px;
-    background: var(--card);
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    text-decoration: none;
-    color: var(--text);
-    min-height: 96px;
+    min-height: 112px;
+    padding: 12px 6px 10px;
+    border-radius: var(--radius-sm);
+    text-align: center;
     overflow: hidden;
   }
   .cell.dim {
+    background: var(--surface-2);
+  }
+  .cell.dim .ch {
     opacity: 0.7;
   }
   .ch {
-    font-size: 2rem;
-    line-height: 1.1;
+    font-size: 2.2rem;
+    line-height: 1.15;
   }
   .hv {
-    font-size: 0.8rem;
+    font-size: var(--fs-xs);
     font-weight: 700;
-    color: var(--theme);
+    letter-spacing: 0.02em;
+    color: var(--theme-ink);
     text-transform: uppercase;
   }
   .mean {
-    font-size: 0.7rem;
-    color: var(--muted);
-    text-align: center;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    font-size: var(--fs-xs);
+    line-height: 1.3;
+    color: var(--muted);
   }
   .more {
-    margin-top: 14px;
+    display: flex;
+    justify-content: center;
+    margin-top: 20px;
   }
 </style>

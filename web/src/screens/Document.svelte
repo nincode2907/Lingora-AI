@@ -9,18 +9,22 @@
    */
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
-  import { api } from '../api.js';
+  import { api, peek } from '../api.js';
   import { href } from '../router.js';
   import SourceDocs from '../components/SourceDocs.svelte';
 
   let { id } = $props();
 
-  let page = $state(null);
+  // Mở lại tài liệu đã xem thì hiện ngay bản lần trước, rồi tải bản mới.
+  // svelte-ignore state_referenced_locally
+  const cached = peek(`/documents/${id}`);
+  const fromCache = !!cached;
+
+  let page = $state(cached ?? null);
   let error = $state('');
   let notice = $state('');
   let busy = $state(false);
   let selected = $state(new Set());
-  let showBody = $state(false);
   let opened = $state(new Set());
   // Ứng viên đã hiện ít nhất một lần: chỉ ứng viên mới xuất hiện mới được chọn theo mặc định,
   // lựa chọn sếp đã thao tác giữ nguyên khi danh sách cập nhật.
@@ -140,6 +144,10 @@
     return c.kind === 'grammar' ? href('grammar', target) : null;
   }
 
+  const SOURCE_LABEL = { paste: 'Dán chữ', text: 'Tệp chữ', pdf: 'PDF' };
+  const selectableCount = $derived((page?.candidates ?? []).filter(selectable).length);
+  const progressP = $derived(page?.progress.chunks ? page.progress.done / page.progress.chunks : 0);
+
   const groups = $derived(
     page
       ? GROUPS.map((g) => ({ ...g, list: page.candidates.filter((c) => c.group === g.key) })).filter((g) => g.list.length)
@@ -147,103 +155,132 @@
   );
 </script>
 
+
+
+<a class="back" href="#/documents">
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
+  Tài liệu
+</a>
+
 {#if error}<p class="error">{error}</p>{/if}
 
 {#if page}
-  <p class="small"><a href="#/documents">← Tài liệu</a></p>
-  <h1>{page.title}</h1>
-  <p class="small muted">
-    {page.char_count.toLocaleString('vi-VN')} ký tự · {page.progress.chunks} đoạn
-    {#if page.items.length} · {page.items.length} mục đã nối với tài liệu{/if}
-  </p>
+  <header class="hero" class:reveal={!fromCache}>
+    <p class="eyebrow">Tài liệu · {SOURCE_LABEL[page.source_kind] ?? page.source_kind}</p>
+    <h1>{page.title}</h1>
+    <p class="sub">
+      {page.char_count.toLocaleString('vi-VN')} ký tự · {page.progress.chunks} đoạn
+      {#if page.items.length} · {page.items.length} mục đã nối với tài liệu{/if}
+    </p>
+  </header>
 
   {#if page.progress.pending > 0}
-    <p class="ai small" class:off={!page.ai_enabled}>
-      {#if page.ai_enabled}
-        {brand.features.coach} đang rút từ: xong {page.progress.done}/{page.progress.chunks} đoạn.
-      {:else}
-        Chưa nối codex-server: việc rút từ nằm chờ ({page.progress.pending} đoạn); tài liệu đã lưu.
-      {/if}
-    </p>
+    <div class="card flat progress-box">
+      <div class="row between">
+        <span class="small">
+          {#if page.ai_enabled}
+            {brand.features.coach} đang rút từ: xong {page.progress.done}/{page.progress.chunks} đoạn.
+          {:else}
+            Chưa nối codex-server: việc rút từ nằm chờ ({page.progress.pending} đoạn); tài liệu đã lưu.
+          {/if}
+        </span>
+        <span class="badge warn">{page.ai_enabled ? 'Đang rút' : 'Đang chờ'}</span>
+      </div>
+      <div class="progress" style="--p: {progressP}"></div>
+    </div>
   {/if}
+
   {#if page.failed_jobs.length}
-    <div class="card">
+    <div class="card flat fail">
       <p class="error small">{page.failed_jobs.length} đoạn rút từ bị lỗi sau nhiều lần thử.</p>
       {#each page.failed_jobs as j (j.id)}
         <div class="small failed">
           <span class="muted">{j.error ?? 'lỗi không rõ'}</span>
-          <button class="btn" type="button" onclick={() => retry(j.id)}>Thử lại</button>
+          <button class="btn sm" type="button" onclick={() => retry(j.id)}>Thử lại</button>
         </div>
       {/each}
     </div>
   {/if}
 
-  <button class="btn small" type="button" onclick={() => (showBody = !showBody)}>
-    {showBody ? 'Ẩn nội dung' : 'Xem nội dung tài liệu'}
-  </button>
-  {#if showBody}
-    <pre class="card ja body">{page.body}</pre>
-  {/if}
+  <details class="body-box">
+    <summary>Xem nội dung tài liệu</summary>
+    <pre class="ja body">{page.body}</pre>
+  </details>
 
-  {#if notice}<p class="notice small">{notice}</p>{/if}
+  {#if notice}<p class="msg" role="status">{notice}</p>{/if}
 
   {#if page.candidates.length === 0 && page.progress.pending === 0}
-    <p class="muted">Không rút được từ hay mẫu nào từ tài liệu này.</p>
+    <div class="card empty">
+      <span class="empty-icon ja" aria-hidden="true">文</span>
+      <h3>Không rút được từ hay mẫu nào</h3>
+      <p>Tài liệu này chưa cho ra từ hoặc mẫu ngữ pháp nào để duyệt.</p>
+    </div>
   {/if}
 
-  {#each groups as g (g.key)}
-    <section>
-      <h2>{g.title} <span class="muted small">({g.list.length})</span></h2>
-      <p class="muted small">{g.note}</p>
-      {#if g.list.some(selectable)}
-        <p class="small">
-          <button class="linkish" type="button" onclick={() => toggleGroup(g.list, true)}>Chọn hết</button>
-          ·
-          <button class="linkish" type="button" onclick={() => toggleGroup(g.list, false)}>Bỏ chọn</button>
-        </p>
-      {/if}
-      <ul class="cands">
+  {#each groups as g, gi (g.key)}
+    <section class="grp" class:reveal={!fromCache} style="--i: {Math.min(gi, 6)}">
+      <div class="section-head">
+        <h2>{g.title} <span class="count">{g.list.length}</span></h2>
+        {#if g.list.some(selectable)}
+          <span class="gctl">
+            <button class="btn link sm" type="button" onclick={() => toggleGroup(g.list, true)}>Chọn hết</button>
+            <button class="btn link sm" type="button" onclick={() => toggleGroup(g.list, false)}>Bỏ chọn</button>
+          </span>
+        {/if}
+      </div>
+      <p class="note">{g.note}</p>
+      <ul class="card cands">
         {#each g.list as c (c.id)}
-          <li class="card" class:done={c.accepted_item_id}>
-            <label class="row">
+          <li class:on={selected.has(c.id)} class:done={c.accepted_item_id}>
+            <label class="pick" class:static={!selectable(c)}>
               {#if selectable(c)}
-                <input type="checkbox" checked={selected.has(c.id)} onchange={() => toggle(c.id)} />
+                <input class="cb" type="checkbox" checked={selected.has(c.id)} onchange={() => toggle(c.id)} />
               {:else}
-                <span class="box" aria-hidden="true">{c.accepted_item_id ? '✓' : ''}</span>
+                <span class="mark" class:ok={c.accepted_item_id} aria-hidden="true">
+                  {#if c.accepted_item_id}
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10" /></svg>
+                  {/if}
+                </span>
               {/if}
               <span class="main">
-                {#if c.kind === 'grammar'}
-                  <strong class="ja">{c.pattern ?? c.surface}</strong>
-                  {#if c.level}<span class="badge">N{c.level}</span>{/if}
-                {:else}
-                  <strong class="ja">{c.dict_written ?? c.ai_written ?? c.surface}</strong>
-                  <span class="ja muted">{c.dict_reading ?? c.ai_reading ?? ''}</span>
-                  {#if c.level}<span class="badge">N{c.level}</span>{/if}
-                  {#if c.group === 'reading_mismatch'}
-                    <span class="small warn">AI đọc «<span class="ja">{c.ai_reading}</span>», từ điển «<span class="ja">{c.dict_reading}</span>»</span>
-                    {#if c.item_id}<span class="small muted">đã có trong kho: chọn thì chỉ ghi nguồn</span>{/if}
+                <span class="line1">
+                  {#if c.kind === 'grammar'}
+                    <strong class="ja term">{c.pattern ?? c.surface}</strong>
+                  {:else}
+                    <strong class="ja term">{c.dict_written ?? c.ai_written ?? c.surface}</strong>
+                    <span class="ja muted">{c.dict_reading ?? c.ai_reading ?? ''}</span>
                   {/if}
+                  {#if c.level}<span class="badge ok">N{c.level}</span>{/if}
+                  {#if c.item_state}<span class="badge">{STATE_LABEL[c.item_state] ?? c.item_state}</span>{/if}
+                  {#if c.accepted_item_id}<span class="badge ok">Đã thêm</span>{/if}
+                </span>
+                {#if c.kind !== 'grammar' && c.group === 'reading_mismatch'}
+                  <span class="small warn-t">
+                    AI đọc «<span class="ja">{c.ai_reading}</span>», từ điển «<span class="ja">{c.dict_reading}</span>»{#if c.item_id}; đã có trong kho: chọn thì chỉ ghi nguồn{/if}
+                  </span>
                 {/if}
-                {#if c.item_state}<span class="small muted"> · {STATE_LABEL[c.item_state] ?? c.item_state}</span>{/if}
-                {#if c.accepted_item_id}<span class="small ok"> · đã thêm</span>{/if}
                 {#if c.meanings.length}
                   <span class="small meaning">{c.meanings.slice(0, 3).join('; ')}</span>
                 {/if}
                 {#if c.context}
                   <span class="small ja ctx">{c.context}</span>
                 {/if}
-                {#if link(c)}<a class="small" href={link(c)}>Mở trang mẫu</a>{/if}
               </span>
             </label>
-            {#if hasDetails(c)}
-              <button class="linkish small" type="button" onclick={() => toggleOpen(c.id)}>
-                {opened.has(c.id) ? 'Ẩn ví dụ và nguồn' : 'Xem ví dụ và nguồn'}
-              </button>
+            {#if link(c) || hasDetails(c)}
+              <div class="extra">
+                {#if link(c)}<a class="btn link sm" href={link(c)}>Mở trang mẫu</a>{/if}
+                {#if hasDetails(c)}
+                  <button class="btn link sm" type="button" aria-expanded={opened.has(c.id)} onclick={() => toggleOpen(c.id)}>
+                    {opened.has(c.id) ? 'Ẩn ví dụ và nguồn' : 'Xem ví dụ và nguồn'}
+                  </button>
+                {/if}
+              </div>
               {#if opened.has(c.id)}
                 <div class="details">
                   <SourceDocs documents={c.documents ?? []} />
                   {#each c.examples ?? [] as ex (ex.id)}
-                    <div class="example">
+                    <div class="panel example">
                       <div class="ja">{ex.text}</div>
                       {#if ex.reading}<div class="ja muted small">{ex.reading}</div>{/if}
                       {#if ex.translation_vi}<div class="small">{ex.translation_vi}</div>{/if}
@@ -260,19 +297,95 @@
     </section>
   {/each}
 
-  {#if page.candidates.some(selectable)}
-    <div class="bar">
-      <button class="btn primary block" type="button" disabled={busy || selected.size === 0} onclick={accept}>
-        {busy ? 'Đang thêm…' : `Thêm ${selected.size} mục đã chọn`}
+  {#if selectableCount}
+    <p class="note foot-note">Mục thêm từ tài liệu không tính vào giới hạn từ mới mỗi ngày.</p>
+    <!-- Thanh hành động dính ở đáy (điện thoại: ngay trên thanh tab). -->
+    <div class="bar" class:reveal={!fromCache}>
+      <div class="bar-count">
+        <strong>{selected.size}</strong>
+        <span class="muted small">/ {selectableCount} mục đã chọn</span>
+      </div>
+      <button class="btn primary" type="button" disabled={busy || selected.size === 0} onclick={accept}>
+        {busy ? 'Đang thêm…' : `Thêm ${selected.size} mục`}
       </button>
-      <p class="small muted">Mục thêm từ tài liệu không tính vào giới hạn từ mới mỗi ngày.</p>
     </div>
   {/if}
 {:else if !error}
-  <p class="muted">Đang tải…</p>
+  <!-- Khung chờ: đầu trang + hai khối ứng viên. -->
+  <div aria-hidden="true">
+    <div class="skeleton sk-eyebrow"></div>
+    <div class="skeleton sk-h1"></div>
+    <div class="skeleton sk-sub"></div>
+    <div class="skeleton sk-block" style="margin-top: 28px"></div>
+    <div class="skeleton sk-block" style="margin-top: 16px"></div>
+  </div>
 {/if}
 
 <style>
+  .back {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 44px;
+    margin: -8px 0 4px -6px;
+    padding: 0 10px 0 4px;
+    border-radius: 10px;
+    color: var(--muted);
+    font-weight: 600;
+    text-decoration: none;
+    transition: color var(--dur-fast);
+  }
+  @media (hover: hover) {
+    .back:hover {
+      color: var(--theme);
+    }
+  }
+
+  .hero {
+    margin-bottom: 16px;
+  }
+  .hero .eyebrow {
+    margin-bottom: 2px;
+  }
+  .hero h1 {
+    margin: 0;
+    font-size: var(--fs-2xl);
+    letter-spacing: -0.02em;
+  }
+  .sub {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: var(--fs-sm);
+  }
+  .sk-eyebrow {
+    width: 90px;
+    height: 12px;
+    margin-top: 8px;
+  }
+  .sk-h1 {
+    width: 60%;
+    height: 32px;
+    margin: 10px 0;
+  }
+  .sk-sub {
+    width: 40%;
+    height: 14px;
+  }
+  .sk-block {
+    height: 200px;
+  }
+
+  .progress-box {
+    display: grid;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .fail {
+    margin-bottom: 12px;
+  }
+  .fail .error {
+    margin: 0 0 4px;
+  }
   .failed {
     display: flex;
     gap: 8px;
@@ -280,85 +393,232 @@
     justify-content: space-between;
     margin-top: 4px;
   }
+
+  /* Nội dung tài liệu: gập sẵn, mở khi cần. */
+  .body-box {
+    margin-bottom: 4px;
+  }
+  .body-box summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--theme);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+  }
   .body {
+    margin: 0 0 8px;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
     white-space: pre-wrap;
     max-height: 50vh;
     overflow: auto;
     font-size: 1rem;
+    line-height: 1.7;
   }
+  .msg {
+    margin: 8px 0 0;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+  }
+
+  /* Nhóm ứng viên */
+  .grp .section-head {
+    flex-wrap: wrap;
+    margin: 24px 0 2px;
+    align-items: center;
+  }
+  .grp h2 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .count {
+    min-width: 24px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    text-align: center;
+  }
+  .gctl {
+    display: flex;
+    gap: 0;
+    margin-right: -8px;
+  }
+  .gctl .btn {
+    white-space: nowrap;
+    color: var(--theme);
+    font-weight: 600;
+  }
+  .note {
+    margin: 0 0 10px;
+    font-size: var(--fs-sm);
+    color: var(--muted);
+  }
+  .foot-note {
+    margin: 16px 0 0;
+    text-align: center;
+  }
+
   .cands {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: grid;
-    gap: 6px;
+    overflow: hidden;
+  }
+  .cands li {
+    padding: 0 8px;
+    transition: background-color var(--dur-fast);
+  }
+  .cands li + li {
+    border-top: 1px solid var(--line);
+  }
+  .cands li.on {
+    background: var(--theme-soft);
   }
   .cands li.done {
-    opacity: 0.75;
+    opacity: 0.8;
   }
-  .row {
+  .pick {
     display: flex;
-    gap: 10px;
+    gap: 12px;
     align-items: flex-start;
+    padding: 12px 0;
+    min-height: 56px;
     cursor: pointer;
   }
-  .row input {
-    width: 22px;
-    height: 22px;
-    margin-top: 2px;
-    flex: none;
+  .pick.static {
+    cursor: default;
   }
-  .box {
-    width: 22px;
+  /* Ô chọn tự vẽ: 24px nhìn, vùng chạm là cả hàng. */
+  .cb {
+    appearance: none;
+    -webkit-appearance: none;
     flex: none;
-    text-align: center;
-    color: var(--theme);
+    width: 24px;
+    height: 24px;
+    margin: 1px 0 0;
+    border: 2px solid var(--line-strong);
+    border-radius: 8px;
+    background: var(--card) center / 14px no-repeat;
+    cursor: pointer;
+    transition:
+      background-color var(--dur-fast),
+      border-color var(--dur-fast),
+      transform var(--dur-fast) var(--ease-spring);
+  }
+  .cb:checked {
+    border-color: var(--theme);
+    background-color: var(--theme);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E");
+  }
+  .cb:active {
+    transform: scale(0.88);
+  }
+  .cb:focus-visible {
+    outline: 2px solid var(--theme);
+    outline-offset: 2px;
+  }
+  .mark {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin-top: 1px;
+    border-radius: 8px;
+    border: 2px dashed var(--line-strong);
+    color: #fff;
+  }
+  .mark.ok {
+    border: 0;
+    background: var(--theme);
   }
   .main {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .line1 {
     display: flex;
     flex-wrap: wrap;
-    gap: 2px 8px;
     align-items: baseline;
+    gap: 2px 8px;
   }
-  .meaning,
-  .ctx {
-    flex-basis: 100%;
+  .term {
+    font-size: 1.2rem;
+    font-weight: 700;
+  }
+  .meaning {
+    color: var(--text);
   }
   .ctx {
     color: var(--muted);
   }
-  .warn {
-    color: var(--danger);
+  .warn-t {
+    color: var(--warn);
   }
-  .ok {
+  .extra {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 4px;
+    margin: -6px 0 4px 28px;
+  }
+  .extra .btn {
+    padding: 0 8px;
     color: var(--theme);
-  }
-  .notice {
-    color: var(--theme);
-  }
-  .linkish {
-    border: 0;
-    background: none;
-    padding: 0;
-    color: var(--theme);
-    font: inherit;
-    cursor: pointer;
-    text-decoration: underline;
-  }
-  .bar {
-    position: sticky;
-    /* Trên điện thoại đứng ngay trên thanh tab ở đáy. */
-    bottom: var(--tabbar-space, 0px);
-    padding: 8px 0;
-    background: var(--bg, #f0faf9);
-  }
-  .ai.off {
-    color: var(--muted);
+    font-weight: 600;
   }
   .details {
-    margin: 6px 0 0 32px;
+    display: grid;
+    gap: 8px;
+    margin: 0 0 12px 36px;
   }
   .example {
-    margin-top: 6px;
+    display: grid;
+    gap: 2px;
+    background: var(--card);
+  }
+
+  /* Thanh hành động dính ở đáy */
+  .bar {
+    position: sticky;
+    bottom: calc(var(--tabbar-space, 0px) + 10px);
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 12px;
+    padding: 10px 10px 10px 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--card) 92%, transparent);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: var(--shadow-lg);
+  }
+  .bar-count {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .bar-count strong {
+    font-size: var(--fs-xl);
+    font-variant-numeric: tabular-nums;
+  }
+  .bar .btn {
+    flex: none;
+    min-width: 150px;
   }
 </style>
