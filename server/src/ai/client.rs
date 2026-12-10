@@ -1,13 +1,18 @@
 //! Phần gọi codex-server. Chỉ module `ai` dùng tệp này.
 //!
-//! Giao thức (chưa đối chiếu với project codex-server, xem `docs/architecture.md`): app gửi
-//! `POST <CODEX_SERVER_URL>` thân JSON `{"prompt": "...", "task": "<loại việc>",
-//! "schema_version": n}` và nhận lại chữ. Thân trả về là JSON có một trong các trường chuỗi
-//! `output`, `text`, `result`, `content`, `response` thì lấy trường đó; nếu không thì lấy nguyên thân.
+//! Giao thức (đã đối chiếu với codex-server, xem `docs/architecture.md`): app gửi
+//! `POST <CODEX_SERVER_URL>` (thường là `/chat`) thân JSON `{"prompt": "..."}` và nhận lại
+//! `{"ok": true, "output": "..."}`. `/chat` từ chối trường lạ, nên loại việc và phiên bản khuôn
+//! không gửi đi. Thân trả về là JSON có một trong các trường chuỗi `output`, `text`, `result`,
+//! `content`, `response` thì lấy trường đó; nếu không thì lấy nguyên thân.
 //! Phần kiểm khuôn ở `schema.rs` quyết định kết quả có được lưu hay không.
 //!
 //! HTTP/1.1 thuần qua `tokio::net::TcpStream` (chỉ `http://`, không TLS) để không thêm phụ thuộc:
 //! codex-server chạy trong mạng máy (host.docker.internal hoặc mạng Docker).
+//!
+//! codex-server chỉ nhận header `Host` là `localhost`, `127.0.0.1` hoặc `codex-server.localhost`
+//! (chống DNS rebinding). Gọi từ container qua `host.docker.internal` thì đặt
+//! `CODEX_SERVER_HOST_HEADER=codex-server.localhost`, như soul-core.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -46,6 +51,8 @@ pub struct HttpAiClient {
     port: u16,
     path: String,
     timeout: Duration,
+    /// Header `Host` gửi đi thay cho tên máy trong URL (`CODEX_SERVER_HOST_HEADER`).
+    host_header: Option<String>,
 }
 
 impl HttpAiClient {
@@ -85,6 +92,7 @@ impl HttpAiClient {
             port,
             path: path.to_string(),
             timeout: CALL_TIMEOUT,
+            host_header: None,
         })
     }
 
@@ -93,23 +101,36 @@ impl HttpAiClient {
         self
     }
 
+    /// Gửi header `Host` này thay cho tên máy trong URL. Chuỗi rỗng là không đổi.
+    pub fn with_host_header(mut self, host: &str) -> Result<Self> {
+        let host = host.trim();
+        if host.contains(['\r', '\n', ' ', '/']) {
+            bail!("CODEX_SERVER_HOST_HEADER không hợp lệ");
+        }
+        self.host_header = (!host.is_empty()).then(|| host.to_string());
+        Ok(self)
+    }
+
+    /// Phần đầu của request (để kiểm trong test).
+    fn request_head(&self, body_len: usize) -> String {
+        let host_header = match &self.host_header {
+            Some(h) => h.clone(),
+            None if self.port == 80 => self.host.clone(),
+            None => format!("{}:{}", self.host, self.port),
+        };
+        format!(
+            "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n\
+             Accept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            self.path, host_header, body_len
+        )
+    }
+
     async fn post(&self, body: &str) -> Result<String> {
         let addr = format!("{}:{}", self.host.trim_matches(['[', ']']), self.port);
         let mut stream = tokio::net::TcpStream::connect(&addr)
             .await
             .context("không kết nối được codex-server")?;
-        let host_header = if self.port == 80 {
-            self.host.clone()
-        } else {
-            format!("{}:{}", self.host, self.port)
-        };
-        let head = format!(
-            "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n\
-             Accept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            self.path,
-            host_header,
-            body.len()
-        );
+        let head = self.request_head(body.len());
         stream.write_all(head.as_bytes()).await?;
         stream.write_all(body.as_bytes()).await?;
         stream.flush().await?;
@@ -137,17 +158,17 @@ impl HttpAiClient {
 impl AiClient for HttpAiClient {
     fn complete<'a>(&'a self, req: &'a AiRequest) -> AiFuture<'a> {
         Box::pin(async move {
-            let body = json!({
-                "prompt": req.prompt,
-                "task": req.kind,
-                "schema_version": req.schema_version,
-            })
-            .to_string();
+            let body = request_body(req);
             tokio::time::timeout(self.timeout, self.post(&body))
                 .await
                 .map_err(|_| anyhow!("codex-server không trả lời sau {:?}", self.timeout))?
         })
     }
+}
+
+/// Thân gửi codex-server: chỉ `prompt` (`/chat` trả 400 khi có trường lạ).
+fn request_body(req: &AiRequest) -> String {
+    json!({ "prompt": req.prompt }).to_string()
 }
 
 /// Tách mã trạng thái và thân (xử lý `Transfer-Encoding: chunked`).
@@ -272,6 +293,28 @@ mod tests {
         assert_eq!((c.port, c.path.as_str()), (80, "/"));
         assert!(HttpAiClient::from_url("https://codex").is_err());
         assert!(HttpAiClient::from_url("http://:80").is_err());
+    }
+
+    /// Lần gọi thật đầu tiên (10/12/2026): `/chat` trả 400 vì `task`, `schema_version`, và 403
+    /// `invalid_host` khi gọi từ container với `Host: host.docker.internal:15600`.
+    #[test]
+    fn sends_only_the_prompt_with_the_configured_host_header() {
+        let req = AiRequest {
+            kind: "word_enrich".into(),
+            schema_version: 1,
+            prompt: "p".into(),
+        };
+        assert_eq!(request_body(&req), r#"{"prompt":"p"}"#);
+        let c = HttpAiClient::from_url("http://host.docker.internal:15600/chat").unwrap();
+        assert!(c
+            .request_head(5)
+            .starts_with("POST /chat HTTP/1.1\r\nHost: host.docker.internal:15600\r\n"));
+        let c = c.with_host_header(" codex-server.localhost ").unwrap();
+        assert!(c
+            .request_head(5)
+            .starts_with("POST /chat HTTP/1.1\r\nHost: codex-server.localhost\r\n"));
+        assert!(c.clone().with_host_header("a\r\nX: y").is_err());
+        assert!(c.with_host_header("").unwrap().host_header.is_none());
     }
 
     #[test]

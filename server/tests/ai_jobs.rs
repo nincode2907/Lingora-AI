@@ -483,8 +483,8 @@ async fn http_client_posts_prompt_and_reads_chunked_reply() {
     assert!(request.starts_with("POST /run HTTP/1.1\r\n"), "{request}");
     let body = request.split_once("\r\n\r\n").unwrap().1;
     let body: serde_json::Value = serde_json::from_str(body).unwrap();
-    assert_eq!(body["prompt"], "Từ: 学生");
-    assert_eq!(body["task"], KIND_WORD_ENRICH);
+    // `/chat` của codex-server trả 400 khi thân có trường lạ: chỉ gửi `prompt`.
+    assert_eq!(body, json!({"prompt": "Từ: 学生"}));
 }
 
 #[tokio::test]

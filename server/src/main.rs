@@ -9,6 +9,8 @@
 //! - `TZ`: múi giờ tính «ngày học»
 //! - `CODEX_SERVER_URL`: địa chỉ codex-server (`http://...`). Để trống thì app vẫn chạy (ôn, học nội
 //!   dung đã lưu, buổi 5 phút); việc AI chỉ xếp hàng, chạy khi có địa chỉ.
+//! - `CODEX_SERVER_HOST_HEADER`: header `Host` gửi codex-server thay cho tên máy trong URL. Gọi từ
+//!   container qua `host.docker.internal` thì đặt `codex-server.localhost` (codex-server chặn host lạ).
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -98,7 +100,9 @@ async fn main() -> Result<()> {
         None => tracing::info!(
             "chưa đặt CODEX_SERVER_URL: việc AI chỉ xếp hàng; ôn và học nội dung đã lưu vẫn chạy"
         ),
-        Some(url) => match HttpAiClient::from_url(&url) {
+        Some(url) => match HttpAiClient::from_url(&url)
+            .and_then(|c| c.with_host_header(&env_or("CODEX_SERVER_HOST_HEADER", "")))
+        {
             Ok(client) => {
                 let handle = ai::AiHandle::enabled();
                 ai::spawn_worker(state.db(), Arc::new(client), handle.clone());
