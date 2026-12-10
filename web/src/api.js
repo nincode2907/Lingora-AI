@@ -29,7 +29,23 @@ async function request(method, path, body, raw) {
     err.code = data?.code ?? null;
     throw err;
   }
+  if (method === 'GET') cache.set(path, data);
+  else cache.clear();
   return data;
+}
+
+// Bản trả lời gần nhất của mỗi lệnh GET, để màn mở lại hiện ngay số cũ rồi cập nhật khi có số mới
+// (không phải chờ khung trống). Mọi lệnh ghi (POST/PUT) xoá hết, vì có thể đổi số ở màn khác.
+const cache = new Map();
+
+/**
+ * Dữ liệu GET lần trước của một đường dẫn (đúng chuỗi như trong `api`, ví dụ '/summary', '/today'),
+ * hoặc undefined nếu chưa có. Dùng làm giá trị đầu của $state rồi vẫn gọi api như thường.
+ * Chỉ dùng cho màn xem (tổng quan, danh sách); không dùng cho hàng thẻ ôn hay phiên học
+ * ('/review/queue', '/quick/...', '/reading/next'), vì thẻ cũ có thể đã được trả lời.
+ */
+export function peek(path) {
+  return cache.get(path);
 }
 
 const enc = encodeURIComponent;

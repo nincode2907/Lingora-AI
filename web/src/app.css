@@ -1,28 +1,66 @@
-/* Thiết kế cho điện thoại trước.
- *   < 768px   thanh tab ở đáy (Hôm nay, Ôn tập, Bài học, Lộ trình, Thêm), đầu trang chỉ còn tên app.
- *   ≥ 768px   thanh điều hướng trên đầu đủ mục, thanh tab ở đáy ẩn.
- *   ≥ 1024px  màn tổng quan (main.wide) nới bề ngang và chia 2 cột; màn đang học giữ một cột hẹp.
- * Hiệu ứng chỉ đổi vị trí và độ mờ, không quá 250ms; máy bật «giảm chuyển động» thì tắt hết (cuối tệp).
+/* Lingora AI · hệ thiết kế dùng chung.
+ *
+ * Bố cục: thiết kế cho điện thoại trước.
+ *   < 768px   thanh tab ở đáy (Hôm nay, Ôn tập, Bài học, Lộ trình, Thêm); đầu trang chỉ còn tên app.
+ *   ≥ 768px   thanh điều hướng trên đầu (6 mục chính + «Thêm»), thanh tab ở đáy ẩn.
+ *   ≥ 1024px  màn tổng quan (main.wide) nới bề ngang; mỗi màn tự dựng lưới có chủ đích (.layout-*).
+ *
+ * Thứ bậc: một hành động chính mỗi màn (.btn.primary), còn lại là nút viền hoặc chữ.
+ * Bề mặt: nền bạc hà (--bg) → thẻ trắng có bóng nhẹ (.card) → ô phụ trong thẻ (--surface-2).
+ *
+ * Chuyển động: đổi màn bằng View Transitions (App.svelte); nội dung hiện ra bằng .reveal (có thể
+ * xếp nhịp bằng style="--i: n"); lúc chờ dữ liệu dùng .skeleton thay cho chữ «Đang tải…».
+ * Máy bật «giảm chuyển động» thì tắt hết (cuối tệp).
  */
 
 :root {
   --theme: #058261;
   --accent: #1fdf96;
   --bg: #f0faf9;
-  --text: #17302a;
+  --text: #142b25;
   --muted: #5d716c;
-  --line: #d5e6e2;
+  --faint: #8a9b97;
+  --line: #dbe9e5;
+  --line-strong: #c4d8d2;
   --card: #ffffff;
+  --surface-2: #f6fbfa;
+  --theme-soft: color-mix(in srgb, var(--theme) 9%, #fff);
+  --theme-ink: color-mix(in srgb, var(--theme) 80%, #000);
   --danger: #b4372f;
-  --radius: 14px;
-  /* Thời lượng hiệu ứng: nhanh cho phản hồi khi nhấn, vừa cho nội dung hiện ra. */
-  --dur-fast: 120ms;
-  --dur: 200ms;
-  --dur-slow: 250ms;
+  --danger-soft: #fdeceb;
+  --warn: #a5650a;
+  --warn-soft: #fdf3e2;
+
+  --radius-sm: 10px;
+  --radius: 16px;
+  --radius-lg: 22px;
+
+  --shadow-sm: 0 1px 2px rgba(20, 43, 37, 0.05), 0 1px 1px rgba(20, 43, 37, 0.03);
+  --shadow: 0 1px 2px rgba(20, 43, 37, 0.05), 0 6px 18px -6px rgba(20, 43, 37, 0.12);
+  --shadow-lg: 0 2px 4px rgba(20, 43, 37, 0.05), 0 18px 40px -12px rgba(20, 43, 37, 0.22);
+
+  /* Cỡ chữ: chữ thường 16px; nhãn nhỏ không dưới 13px. */
+  --fs-xs: 0.8125rem;
+  --fs-sm: 0.875rem;
+  --fs-md: 1rem;
+  --fs-lg: 1.125rem;
+  --fs-xl: 1.375rem;
+  --fs-2xl: 1.75rem;
+  --fs-3xl: 2.25rem;
+
+  /* Thời lượng hiệu ứng: nhấn (fast), nội dung hiện ra (base), thẻ lật/đổi màn (slow). */
+  --dur-fast: 140ms;
+  --dur: 260ms;
+  --dur-slow: 420ms;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+
   /* Chiều cao thanh tab ở đáy (chưa tính thanh home của iPhone); 0 khi màn rộng. */
   --tabbar-h: 0px;
   --tabbar-space: 0px;
+  --topbar-h: 56px;
+
   font-family:
     system-ui,
     -apple-system,
@@ -32,17 +70,20 @@
     'Hiragino Sans',
     'Noto Sans',
     sans-serif;
+  line-height: 1.5;
   color: var(--text);
   background: var(--bg);
   -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
   /* Đã có phản hồi :active riêng nên bỏ ô màu xám iOS tô khi chạm. */
   -webkit-tap-highlight-color: transparent;
 }
 
 @media (max-width: 767.98px) {
   :root {
-    --tabbar-h: 56px;
+    --tabbar-h: 60px;
     --tabbar-space: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+    --topbar-h: 52px;
   }
 }
 
@@ -61,6 +102,7 @@ body {
 
 a {
   color: var(--theme);
+  text-underline-offset: 2px;
 }
 
 /* Ô nhập dưới 16px làm iOS tự phóng to khi chạm; các màn tự đặt cỡ lớn hơn thì vẫn giữ. */
@@ -72,15 +114,60 @@ textarea {
   color: inherit;
 }
 
+/* Ô nhập chuẩn: dùng class .input (hoặc để mặc định trong .field). */
+.input,
+.field input,
+.field select,
+.field textarea {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--card);
+  transition:
+    border-color var(--dur-fast),
+    box-shadow var(--dur-fast);
+}
+
+.input:focus,
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  outline: none;
+  border-color: var(--theme);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--theme) 18%, transparent);
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+}
+
+.field > label,
+.field > .label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--muted);
+}
+
 main:focus {
   outline: none;
 }
 
 main {
-  max-width: 640px;
+  max-width: 680px;
   margin: 0 auto;
-  padding: 16px 16px calc(32px + env(safe-area-inset-bottom) + var(--tabbar-h));
+  padding: 20px 16px calc(40px + env(safe-area-inset-bottom) + var(--tabbar-h));
 }
+
+@media (min-width: 768px) {
+  main {
+    padding-top: 32px;
+  }
+}
+
+/* ---- Đầu trang ---- */
 
 .topbar {
   position: sticky;
@@ -88,82 +175,152 @@ main {
   z-index: 10;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: calc(10px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px
-    max(16px, env(safe-area-inset-left));
-  background: var(--card);
+  gap: 16px;
+  min-height: var(--topbar-h);
+  padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+  background: color-mix(in srgb, var(--card) 94%, transparent);
+  backdrop-filter: saturate(1.6) blur(14px);
+  -webkit-backdrop-filter: saturate(1.6) blur(14px);
   border-bottom: 1px solid var(--line);
+  view-transition-name: topbar;
 }
 
 .topbar .brand {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 24px;
+  min-height: 44px;
   font-weight: 700;
+  font-size: var(--fs-md);
+  letter-spacing: -0.01em;
   text-decoration: none;
   color: var(--text);
   white-space: nowrap;
 }
 
-.topbar nav {
-  display: none;
-  gap: 4px;
-  font-size: 0.95rem;
+.topbar .brand img {
+  border-radius: 7px;
 }
 
-.topbar nav a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 36px;
-  padding: 0 8px;
-  border-radius: 8px;
-  text-decoration: none;
+/* ---- Bố cục trang ---- */
+
+/* Tiêu đề trang: h1 + dòng phụ + hành động bên phải (nếu có). */
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0 0 20px;
+}
+
+.page-head h1 {
+  margin: 0;
+  font-size: var(--fs-2xl);
+  letter-spacing: -0.02em;
+}
+
+.page-head p {
+  margin: 4px 0 0;
   color: var(--muted);
-  white-space: nowrap;
-  transition:
-    color var(--dur-fast),
-    background-color var(--dur-fast);
+  font-size: var(--fs-sm);
 }
 
-.topbar nav a.active {
-  color: var(--theme);
+/* Tiêu đề khối: h2 + liên kết «Xem tất cả» bên phải. */
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 28px 0 10px;
+}
+
+.section-head h2 {
+  margin: 0;
+}
+
+.section-head a {
+  font-size: var(--fs-sm);
   font-weight: 600;
-  background: var(--bg);
+  text-decoration: none;
 }
 
-@media (min-width: 768px) {
-  .topbar nav {
-    display: flex;
-  }
+.stack {
+  display: grid;
+  gap: 12px;
 }
 
-/* Máy tính bảng (chạm) dùng thanh trên đầu: ô bấm đủ 44px. */
-@media (pointer: coarse) {
-  .topbar nav a {
-    min-height: 44px;
-  }
+.stack-lg {
+  display: grid;
+  gap: 20px;
 }
 
-/* Màn tổng quan trên laptop: nới bề ngang, chia 2 cột. */
+/* Con của lưới mặc định không co nhỏ hơn nội dung: một bảng rộng sẽ kéo cả trang ra ngoài màn
+   điện thoại. min-width: 0 để bảng cuộn trong .table-wrap thay vì đẩy trang. */
+.stack > *,
+.stack-lg > *,
+.grid-auto > * {
+  min-width: 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.row.between {
+  justify-content: space-between;
+}
+
+/* Lưới tự co: các thẻ cùng loại (danh sách bài, mẫu ngữ pháp...). */
+.grid-auto {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+
+/* Dưới 1024px các bố cục nhiều cột dồn về một cột: vẫn giữ khoảng cách giữa các cột cũ. */
+.layout-main-side,
+.layout-side-main,
+.split {
+  display: grid;
+  gap: 20px;
+  align-items: start;
+}
+
+/* Màn tổng quan trên laptop: nới bề ngang. */
 @media (min-width: 1024px) {
   main.wide {
-    max-width: 1120px;
-    padding-left: 24px;
-    padding-right: 24px;
+    max-width: 1160px;
+    padding-left: 32px;
+    padding-right: 32px;
   }
-  /* Hai cột cố định: con thứ nhất bên trái, con thứ hai bên phải. */
+  /* Cột chính rộng + cột phụ hẹp (bảng điều khiển). */
+  .layout-main-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  .layout-side-main {
+    display: grid;
+    grid-template-columns: minmax(280px, 1fr) minmax(0, 2fr);
+    gap: 24px;
+    align-items: start;
+  }
+  /* Hai cột bằng nhau, con nào ở cột nào do mã quyết định. */
   .split {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 0 24px;
+    gap: 24px;
     align-items: start;
   }
   .split > :only-child {
     grid-column: 1 / -1;
   }
-  /* Các thẻ cao thấp khác nhau: xếp dọc cột trái rồi sang cột phải, không để hở theo hàng. */
+  /* Giữ cho mã cũ: xếp dọc hai cột. Màn mới nên dùng .layout-* hoặc .split. */
   .cols {
     columns: 2;
     column-gap: 24px;
@@ -171,17 +328,18 @@ main {
   .cols > .span {
     column-span: all;
   }
+  .sticky-side {
+    position: sticky;
+    top: calc(var(--topbar-h) + 24px);
+  }
 }
 
+.layout-main-side > *,
+.layout-side-main > *,
 .split > *,
 .cols > * {
   min-width: 0;
   break-inside: avoid;
-}
-
-/* Màn hình mới mở hiện mờ dần lên. */
-.screen {
-  animation: lg-fade var(--dur) var(--ease) backwards;
 }
 
 /* Bảng rộng hơn màn hình thì cuộn ngang trong khung, không kéo cả trang. */
@@ -199,53 +357,299 @@ main {
   white-space: nowrap;
 }
 
+/* ---- Chữ ---- */
+
 h1,
 h2,
 h3 {
   line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+h1 {
+  font-size: var(--fs-2xl);
 }
 
 h2 {
-  font-size: 1.1rem;
-  margin: 24px 0 8px;
+  font-size: var(--fs-lg);
+  margin: 28px 0 10px;
 }
 
-.card {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 16px;
+h3 {
+  font-size: var(--fs-md);
 }
 
-/* Tiêu đề đầu thẻ không cần khoảng trống phía trên (padding của thẻ đã đủ). */
-.card > h2:first-child,
-.card > h3:first-child {
-  margin-top: 0;
+p {
+  margin: 0 0 10px;
+}
+
+/* Nhãn nhỏ viết hoa phía trên số liệu hay tiêu đề. */
+.eyebrow {
+  margin: 0 0 4px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
 }
 
 .muted {
   color: var(--muted);
 }
 
-.small {
-  font-size: 0.85rem;
+.faint {
+  color: var(--faint);
 }
+
+.small {
+  font-size: var(--fs-sm);
+}
+
+.num-xl {
+  font-size: var(--fs-3xl);
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ja {
+  font-family: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic', 'Noto Sans CJK JP', sans-serif;
+}
+
+/* ---- Bề mặt ---- */
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 18px;
+  box-shadow: var(--shadow-sm);
+}
+
+@media (min-width: 768px) {
+  .card {
+    padding: 22px;
+  }
+}
+
+/* Thẻ nổi bật (một thẻ mỗi màn): bóng rõ hơn. */
+.card.raised {
+  box-shadow: var(--shadow);
+  border-color: transparent;
+}
+
+/* Thẻ phụ trong thẻ hoặc khối nhẹ: không bóng, nền xám xanh. */
+.card.flat,
+.panel {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+  padding: 14px;
+}
+
+/* Thẻ bấm được (liên kết): nhấc lên khi rê chuột, lún khi nhấn. */
+a.card,
+.card.link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  transition:
+    transform var(--dur-fast) var(--ease),
+    box-shadow var(--dur) var(--ease),
+    border-color var(--dur-fast);
+}
+
+a.card:active,
+.card.link:active {
+  transform: scale(0.985);
+}
+
+/* Tiêu đề đầu thẻ không cần khoảng trống phía trên (padding của thẻ đã đủ). */
+.card > h2:first-child,
+.card > h3:first-child,
+.card > .section-head:first-child {
+  margin-top: 0;
+}
+
+.card > :last-child {
+  margin-bottom: 0;
+}
+
+.divider {
+  height: 1px;
+  margin: 14px 0;
+  border: 0;
+  background: var(--line);
+}
+
+/* Danh sách hàng trong thẻ: mỗi hàng ngăn bằng một đường mảnh. */
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.list > li {
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.list > li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.list > li:last-child {
+  padding-bottom: 0;
+}
+
+/* Số liệu: nhãn nhỏ + số lớn. Đặt nhiều cái trong .stats. */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 10px;
+}
+
+.stat {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.stat strong {
+  font-size: var(--fs-xl);
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.stat span {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+/* Thanh tiến độ: đặt --p (0–1) trên .progress. Chạy bằng transform, không đổi width. */
+.progress {
+  position: relative;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--theme) 12%, #fff);
+  overflow: hidden;
+}
+
+.progress::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--theme), color-mix(in srgb, var(--theme) 55%, var(--accent)));
+  transform-origin: left center;
+  transform: scaleX(var(--p, 0));
+  transition: transform var(--dur-slow) var(--ease-out);
+}
+
+/* ---- Trạng thái ---- */
 
 .error {
   color: var(--danger);
-  background: #fdeceb;
-  border-radius: 10px;
-  padding: 10px 12px;
+  background: var(--danger-soft);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
 }
+
+.notice {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+}
+
+/* Trạng thái trống: chữ ở giữa, nút vừa chữ (không kéo hết bề ngang). */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 32px 20px;
+  text-align: center;
+}
+
+.empty .empty-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 4px;
+  border-radius: 18px;
+  background: var(--theme-soft);
+  color: var(--theme);
+  font-size: 1.6rem;
+}
+
+.empty h2,
+.empty h3 {
+  margin: 0;
+}
+
+.empty p {
+  max-width: 42ch;
+  margin: 0;
+  color: var(--muted);
+}
+
+.empty .btn {
+  margin-top: 8px;
+}
+
+/* Khung chờ: hình xám có ánh lướt qua, đúng cỡ nội dung sắp hiện. Kết hợp .sk-line / .sk-block. */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--line) 70%, #fff);
+}
+
+.skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent);
+  animation: lg-shimmer 1.3s ease-in-out infinite;
+}
+
+.sk-line {
+  height: 14px;
+  margin: 8px 0;
+}
+
+.sk-title {
+  height: 22px;
+  width: 45%;
+  margin: 4px 0 12px;
+}
+
+.sk-block {
+  height: 120px;
+  border-radius: var(--radius);
+}
+
+/* ---- Nút ---- */
 
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   min-height: 48px;
-  padding: 0 18px;
+  padding: 0 20px;
   border-radius: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   background: var(--card);
   color: var(--text);
   font: inherit;
@@ -253,11 +657,13 @@ h2 {
   text-decoration: none;
   cursor: pointer;
   touch-action: manipulation;
+  user-select: none;
   transition:
     transform var(--dur-fast) var(--ease),
     background-color var(--dur-fast),
     border-color var(--dur-fast),
-    box-shadow var(--dur-fast);
+    box-shadow var(--dur) var(--ease),
+    color var(--dur-fast);
 }
 
 .btn:disabled {
@@ -269,6 +675,34 @@ h2 {
   background: var(--theme);
   border-color: var(--theme);
   color: #fff;
+  box-shadow:
+    0 1px 2px rgba(5, 70, 52, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Nút nền nhạt: hành động phụ nhưng vẫn nổi hơn nút viền. */
+.btn.soft {
+  background: var(--theme-soft);
+  border-color: transparent;
+  color: var(--theme-ink);
+}
+
+.btn.danger {
+  color: var(--danger);
+}
+
+.btn.sm {
+  min-height: 44px;
+  padding: 0 14px;
+  font-size: var(--fs-sm);
+  border-radius: 10px;
+}
+
+.btn.lg {
+  min-height: 56px;
+  padding: 0 28px;
+  font-size: var(--fs-lg);
+  border-radius: 14px;
 }
 
 .btn.block {
@@ -279,10 +713,18 @@ h2 {
 .btn.link {
   border: none;
   background: none;
+  box-shadow: none;
   min-height: 44px;
   padding: 0 8px;
   color: var(--muted);
   font-weight: 500;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
 }
 
 .chips {
@@ -298,7 +740,7 @@ h2 {
   min-width: 44px;
   min-height: 44px;
   padding: 0 10px;
-  border-radius: 10px;
+  border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--card);
   color: var(--text);
@@ -306,19 +748,39 @@ h2 {
   text-decoration: none;
 }
 
-.ja {
-  font-family: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic', 'Noto Sans CJK JP', sans-serif;
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
-.badge {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  font-size: 0.8rem;
-  color: var(--muted);
+.badge.ok {
+  background: var(--theme-soft);
+  border-color: transparent;
+  color: var(--theme-ink);
 }
+
+.badge.warn {
+  background: var(--warn-soft);
+  border-color: transparent;
+  color: var(--warn);
+}
+
+.badge.bad {
+  background: var(--danger-soft);
+  border-color: transparent;
+  color: var(--danger);
+}
+
+/* ---- Bảng ---- */
 
 table {
   width: 100%;
@@ -329,20 +791,28 @@ table {
 th,
 td {
   text-align: left;
-  padding: 8px 6px;
+  padding: 10px 8px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
 }
 
 th {
   color: var(--muted);
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 td.num,
 th.num {
   text-align: right;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- Phản hồi khi thao tác ---- */
@@ -357,11 +827,11 @@ th.num {
   outline-color: var(--text);
 }
 
-/* Nhấn xuống thì nút lún nhẹ. */
+/* Nhấn xuống thì nút lún. */
 .btn:not(:disabled):active,
 .chip:active,
 .piece:not(:disabled):active {
-  transform: scale(0.97);
+  transform: scale(0.96);
 }
 
 .chip,
@@ -369,7 +839,8 @@ th.num {
   transition:
     transform var(--dur-fast) var(--ease),
     background-color var(--dur-fast),
-    border-color var(--dur-fast);
+    border-color var(--dur-fast),
+    box-shadow var(--dur) var(--ease);
 }
 
 /* Rê chuột chỉ trên thiết bị có chuột; trên điện thoại :hover dính lại sau khi chạm nên bỏ. */
@@ -380,18 +851,28 @@ th.num {
     border-color: var(--theme);
   }
   .btn.primary:not(:disabled):hover {
-    background: color-mix(in srgb, var(--theme) 88%, #000);
+    background: var(--theme-ink);
+    box-shadow:
+      0 6px 16px -6px color-mix(in srgb, var(--theme) 70%, transparent),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    transform: translateY(-1px);
+  }
+  .btn.soft:not(:disabled):hover {
+    background: color-mix(in srgb, var(--theme) 15%, #fff);
+    border-color: transparent;
   }
   .btn.link:not(:disabled):hover {
     color: var(--theme);
   }
-  .topbar nav a:hover {
-    color: var(--theme);
-    background: var(--bg);
+  a.card:hover,
+  .card.link:hover {
+    border-color: var(--line-strong);
+    box-shadow: var(--shadow);
+    transform: translateY(-2px);
   }
 }
 
-/* ---- Hiệu ứng dùng chung (chỉ khi xuất hiện, không có hiệu ứng khi biến mất) ---- */
+/* ---- Hiệu ứng dùng chung ---- */
 
 @keyframes lg-fade {
   from {
@@ -399,43 +880,108 @@ th.num {
   }
 }
 
-/* Hiện ra và nhích lên một chút: thẻ ôn mới, mặt sau thẻ, kết quả. */
+/* Hiện ra và nhích lên: nội dung vừa tải, thẻ ôn mới, kết quả. */
 @keyframes lg-rise {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(12px);
   }
 }
 
-/* Đáp án đúng: phồng nhẹ rồi về cỡ cũ. */
+/* Phóng nhẹ từ nhỏ ra: huy hiệu, dấu kiểm. */
+@keyframes lg-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+/* Đáp án đúng: phồng rồi về cỡ cũ. */
 @keyframes lg-pop {
-  50% {
-    transform: scale(1.02);
+  40% {
+    transform: scale(1.04);
   }
 }
 
-/* Đáp án sai: lắc ngang nhẹ. */
+/* Đáp án sai: lắc ngang. */
 @keyframes lg-shake {
-  20%,
-  60% {
-    transform: translateX(-4px);
+  15%,
+  55% {
+    transform: translateX(-6px);
   }
-  40%,
-  80% {
-    transform: translateX(4px);
+  35%,
+  75% {
+    transform: translateX(6px);
   }
 }
 
+@keyframes lg-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* Nội dung hiện ra sau khi tải: style="--i: 0..n" để các khối lần lượt hiện (mỗi bậc 45ms). */
+.reveal,
 .rise {
-  animation: lg-rise var(--dur) var(--ease) backwards;
+  animation: lg-rise var(--dur) var(--ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+
+/* Trình duyệt không có View Transitions: màn mới mờ dần lên (App.svelte thêm class này). */
+.screen.fallback-anim {
+  animation: lg-fade var(--dur) var(--ease) backwards;
+}
+
+/* ---- Đổi màn bằng View Transitions: màn cũ mờ đi và lùi nhẹ, màn mới nhích lên ---- */
+
+::view-transition-old(root) {
+  animation: lg-vt-out 160ms var(--ease) both;
+}
+
+::view-transition-new(root) {
+  animation: lg-vt-in var(--dur) var(--ease-out) both;
+}
+
+@keyframes lg-vt-out {
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes lg-vt-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+/* Thanh trên đầu và thanh tab đứng yên khi đổi màn. */
+::view-transition-group(topbar),
+::view-transition-group(tabbar) {
+  animation: none;
+}
+
+::view-transition-old(topbar),
+::view-transition-old(tabbar) {
+  display: none;
+}
+
+::view-transition-new(topbar),
+::view-transition-new(tabbar) {
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
-  *::after {
+  *::after,
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }

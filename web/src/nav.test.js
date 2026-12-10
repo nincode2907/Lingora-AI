@@ -23,11 +23,19 @@ test('tên Coach lấy từ brand.json', () => {
   assert.equal(items.find((i) => i.key === 'coach').label, 'Lingora Coach');
 });
 
-test('thanh trên đầu giữ đủ 7 mục cũ, đúng thứ tự', () => {
+test('thanh trên đầu: Hôm nay và Ôn tập đứng đầu; mọi mục khác nằm trong «Thêm» của laptop', () => {
   assert.deepEqual(
     pick(items, TOP_KEYS).map((i) => i.label),
-    ['Bài học', 'Ngữ pháp', 'Lộ trình', 'Tiến bộ', 'Ôn tập', 'Tài liệu', 'Nguồn'],
+    ['Hôm nay', 'Ôn tập', 'Bài học', 'Ngữ pháp', 'Lộ trình', 'Tiến bộ'],
   );
+  const more = moreItems(items, TOP_KEYS);
+  assert.equal(TOP_KEYS.length + more.length, items.length);
+  assert.deepEqual(
+    more.map((i) => i.key),
+    ['documents', 'reading', 'profile', 'coach', 'sources'],
+  );
+  assert.equal(moreActive(items, 'ai', TOP_KEYS), true);
+  assert.equal(moreActive(items, 'grammar-item', TOP_KEYS), false);
 });
 
 test('thanh tab có 4 mục chính, mỗi mục có icon; «Thêm» chứa mọi mục còn lại', () => {
@@ -63,9 +71,9 @@ test('nút «Thêm» sáng khi màn hiện tại thuộc «Thêm», không sáng
   assert.equal(moreActive(items, 'kanji'), false);
 });
 
-test('chỉ màn tổng quan dùng bố cục rộng; màn đang học giữ một cột', () => {
-  for (const r of ['home', 'progress', 'roadmap', 'lessons', 'grammar', 'sources', 'ai']) assert.equal(isWide(r), true, r);
-  for (const r of ['review', 'quick', 'lesson', 'grammar-item', 'kanji', 'onboarding', 'reading', 'document']) {
+test('màn tổng quan và trang mẫu ngữ pháp (hai cột) dùng bố cục rộng; màn đang học giữ một cột', () => {
+  for (const r of ['home', 'progress', 'roadmap', 'lessons', 'grammar', 'grammar-item', 'sources', 'ai']) assert.equal(isWide(r), true, r);
+  for (const r of ['review', 'quick', 'lesson', 'kanji', 'onboarding', 'reading', 'document']) {
     assert.equal(isWide(r), false, r);
   }
 });

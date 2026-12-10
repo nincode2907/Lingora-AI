@@ -1,6 +1,6 @@
 // Danh sách mục điều hướng và bố cục của từng màn (dùng ở App.svelte, có test ở nav.test.js).
 //
-// Laptop (≥ 768px): thanh trên đầu giữ đủ mục như trước (TOP_KEYS).
+// Laptop (≥ 768px): thanh trên đầu có 6 mục hay dùng (TOP_KEYS), các mục còn lại trong menu «Thêm».
 // Điện thoại: thanh tab ở đáy 4 mục chính và «Thêm» (TAB_KEYS); các mục còn lại nằm trong «Thêm».
 
 // Nét vẽ icon 24×24 (chỉ dùng stroke), vẽ tay cho thanh tab; không dùng gói icon.
@@ -32,8 +32,8 @@ export function navItems(brand) {
   ];
 }
 
-// Thanh trên đầu (laptop): đúng các mục và thứ tự trước mục #38.
-export const TOP_KEYS = ['lessons', 'grammar', 'roadmap', 'progress', 'review', 'documents', 'sources'];
+// Thanh trên đầu (laptop): việc hằng ngày trước (Hôm nay, Ôn tập), rồi tới nội dung và theo dõi.
+export const TOP_KEYS = ['home', 'review', 'lessons', 'grammar', 'roadmap', 'progress'];
 
 // Thanh tab ở đáy (điện thoại): 4 mục chính, sau đó là nút «Thêm».
 export const TAB_KEYS = ['home', 'review', 'lessons', 'roadmap'];
@@ -45,9 +45,9 @@ export function pick(items, keys) {
   return keys.map((k) => items.find((i) => i.key === k)).filter(Boolean);
 }
 
-/** Các mục nằm trong «Thêm»: mọi mục không có trên thanh tab, giữ thứ tự của navItems. */
-export function moreItems(items) {
-  return items.filter((i) => !TAB_KEYS.includes(i.key));
+/** Các mục nằm trong «Thêm» của một thanh (mặc định thanh tab), giữ thứ tự của navItems. */
+export function moreItems(items, shown = TAB_KEYS) {
+  return items.filter((i) => !shown.includes(i.key));
 }
 
 /** Khoá của mục đang sáng cho tên màn hiện tại; không mục nào thì null (ví dụ màn kanji). */
@@ -55,15 +55,15 @@ export function activeKey(items, routeName) {
   return items.find((i) => i.routes.includes(routeName))?.key ?? null;
 }
 
-/** Nút «Thêm» sáng khi màn hiện tại thuộc một mục trong «Thêm». */
-export function moreActive(items, routeName) {
+/** Nút «Thêm» sáng khi màn hiện tại thuộc một mục trong «Thêm» của thanh đó (mặc định thanh tab). */
+export function moreActive(items, routeName, shown = TAB_KEYS) {
   const key = activeKey(items, routeName);
-  return key !== null && !TAB_KEYS.includes(key);
+  return key !== null && !shown.includes(key);
 }
 
 // Màn tổng quan và danh sách: trên laptop nới bề ngang, chia 2 cột. Các màn khác (đang học,
 // chi tiết một mục, biểu mẫu) giữ một cột hẹp cho dễ tập trung.
-const WIDE_ROUTES = ['home', 'progress', 'roadmap', 'lessons', 'grammar', 'sources', 'ai'];
+const WIDE_ROUTES = ['home', 'progress', 'roadmap', 'lessons', 'grammar', 'grammar-item', 'sources', 'ai'];
 
 /** Màn này có dùng bố cục rộng trên laptop không. */
 export function isWide(routeName) {

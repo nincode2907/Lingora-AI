@@ -1,7 +1,7 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, flushSync } from 'svelte';
   import brand from '../../assets/brand/brand.json';
-  import { api } from './api.js';
+  import { api, peek } from './api.js';
   import { parse } from './router.js';
   import { shouldOpenSurvey } from './onboarding.js';
   import { navItems, pick, moreItems, activeKey, moreActive, isWide, TOP_KEYS, TAB_KEYS, MORE_ICON } from './nav.js';
@@ -26,32 +26,52 @@
 
   let route = $state(parse(location.hash));
   // Mở ở màn chính thì chờ `/goal` rồi mới dựng Home, để khi kho trống không thấy Home nháy lên trước khảo sát.
-  let ready = $state(route.name !== 'home');
+  let ready = $state(parse(location.hash).name !== 'home');
   const items = navItems(brand);
   const topItems = pick(items, TOP_KEYS);
   const tabItems = pick(items, TAB_KEYS);
-  const extraItems = moreItems(items);
   const active = $derived(activeKey(items, route.name));
-  const inMore = $derived(moreActive(items, route.name));
-  // Bảng «Thêm» của thanh tab ở đáy (chỉ điện thoại).
+
+  // Laptop (≥ 768px) dùng thanh trên đầu, điện thoại dùng thanh tab: «Thêm» chứa các mục khác nhau.
+  const wideQuery = typeof matchMedia === 'function' ? matchMedia('(min-width: 768px)') : null;
+  let wideNav = $state(wideQuery?.matches ?? false);
+  const menuItems = $derived(moreItems(items, wideNav ? TOP_KEYS : TAB_KEYS));
+  const inTopMore = $derived(moreActive(items, route.name, TOP_KEYS));
+  const inTabMore = $derived(moreActive(items, route.name, TAB_KEYS));
+
+  // Số thẻ đến hạn trên mục «Ôn tập» (lấy từ /summary, cập nhật mỗi lần đổi màn).
+  let due = $state(peek('/summary')?.due_now ?? 0);
+  async function refreshDue() {
+    try {
+      due = (await api.summary())?.due_now ?? 0;
+    } catch {
+      // Không lấy được thì giữ số cũ.
+    }
+  }
+
+  // Menu «Thêm»: điện thoại là bảng trượt lên trên thanh tab, laptop là menu thả xuống dưới thanh trên đầu.
+  // Chỉ có một phần tử id="more-sheet" (phím tắt ôn tập dựa vào id này để nhường phím cho menu).
   let moreOpen = $state(false);
   let sheet = $state(null);
-  let moreBtn = $state(null);
+  let opener = null;
   let mainEl = $state(null);
+  // Trình duyệt không có View Transitions: màn mới tự mờ dần lên.
+  const hasVT = typeof document !== 'undefined' && 'startViewTransition' in document;
 
-  function toggleMore() {
+  function toggleMore(e) {
+    opener = e.currentTarget;
     moreOpen = !moreOpen;
   }
 
   $effect(() => {
-    // Mở bảng thì đưa focus vào mục đầu, để dùng bàn phím hay trình đọc màn hình đi tiếp được.
+    // Mở menu thì đưa focus vào mục đầu, để dùng bàn phím hay trình đọc màn hình đi tiếp được.
     if (moreOpen && sheet) sheet.querySelector('a')?.focus({ preventScroll: true });
   });
 
   function onKey(e) {
     if (e.key === 'Escape' && moreOpen) {
       moreOpen = false;
-      moreBtn?.focus();
+      opener?.focus();
     }
   }
   // Việc AI đã thử đủ lần mà vẫn lỗi (máy chủ dừng tự thử): báo một toast, chờ sếp kiểm.
@@ -85,19 +105,35 @@
     }
   }
 
+  function applyRoute() {
+    const prev = route.name;
+    route = parse(location.hash);
+    moreOpen = false;
+    window.scrollTo(0, 0);
+    // Sang màn khác thì đưa focus vào vùng nội dung: nếu để ở liên kết điều hướng vừa bấm thì phím tắt
+    // ôn (Space, 1–4) bị bỏ qua. Cùng màn (như đổi bộ lọc ở Coach) thì giữ focus tại chỗ.
+    if (route.name !== prev) mainEl?.focus({ preventScroll: true });
+  }
+
   onMount(() => {
     if (!ready) openSurveyOnFirstRun();
     checkFailedJobs();
+    refreshDue();
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)');
     const onHash = () => {
-      route = parse(location.hash);
-      moreOpen = false;
-      window.scrollTo(0, 0);
-      // Đưa focus vào vùng nội dung: nếu để ở liên kết điều hướng vừa bấm thì phím tắt ôn (Space, 1–4) bị bỏ qua.
-      mainEl?.focus({ preventScroll: true });
+      // Màn cũ mờ đi, màn mới nhích lên (app.css, ::view-transition-*); thanh điều hướng đứng yên.
+      if (hasVT && !reduce.matches) document.startViewTransition(() => flushSync(applyRoute));
+      else applyRoute();
       checkFailedJobs();
+      refreshDue();
     };
+    const onWide = () => (wideNav = wideQuery.matches);
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    wideQuery?.addEventListener('change', onWide);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      wideQuery?.removeEventListener('change', onWide);
+    };
   });
 </script>
 
@@ -105,16 +141,28 @@
 
 <header class="topbar">
   <a class="brand" href="#/">
-    <img src="/brand/favicon-32.png" alt="" width="24" height="24" />
+    <img src="/brand/favicon-32.png" alt="" width="26" height="26" />
     <span>{brand.appName}</span>
   </a>
-  <!-- Laptop: thanh trên đầu đủ mục. Điện thoại: ẩn, dùng thanh tab ở đáy. -->
-  <nav aria-label="Điều hướng">
+  <!-- Laptop: thanh trên đầu 6 mục + «Thêm». Điện thoại: ẩn, dùng thanh tab ở đáy. -->
+  <nav class="topnav" aria-label="Điều hướng">
     {#each topItems as it (it.key)}
       <a href={it.href} class:active={active === it.key} aria-current={active === it.key ? 'page' : undefined}>
         {it.label}
+        {#if it.key === 'review' && due > 0}<span class="count" aria-label="{due} thẻ đến hạn">{due}</span>{/if}
       </a>
     {/each}
+    <button
+      type="button"
+      class="more"
+      class:active={inTopMore || (moreOpen && wideNav)}
+      aria-expanded={moreOpen && wideNav}
+      aria-controls="more-sheet"
+      onclick={toggleMore}
+    >
+      Thêm
+      <svg viewBox="0 0 24 24" aria-hidden="true" class:open={moreOpen}><path d="m6 9 6 6 6-6" /></svg>
+    </button>
   </nav>
 </header>
 
@@ -129,9 +177,9 @@
 {/if}
 
 <main bind:this={mainEl} tabindex="-1" class:wide={isWide(route.name)}>
-  <!-- Đổi màn thì màn mới mờ dần lên; chỉ có hiệu ứng khi hiện, không chồng hai màn. -->
+  <!-- Đổi màn: View Transitions lo hiệu ứng (App.svelte, onHash); không có thì màn mới mờ dần lên. -->
   {#key route.name}
-    <div class="screen">
+    <div class="screen" class:fallback-anim={!hasVT}>
       {#if route.name === 'review'}
         <Review />
       {:else if route.name === 'quick'}
@@ -179,7 +227,12 @@
       {:else if ready}
         <Home />
       {:else}
-        <p class="muted">Đang tải…</p>
+        <!-- Chờ `/goal` lúc mở app: khung chờ giống thẻ «Hôm nay» thay cho chữ «Đang tải…». -->
+        <div class="stack" aria-busy="true" aria-label="Đang tải">
+          <div class="skeleton sk-title"></div>
+          <div class="skeleton sk-block" style="height: 180px"></div>
+          <div class="skeleton sk-block" style="height: 80px"></div>
+        </div>
       {/if}
     </div>
   {/key}
@@ -189,7 +242,7 @@
   <button class="backdrop" type="button" tabindex="-1" aria-label="Đóng" onclick={() => (moreOpen = false)}></button>
   <div class="sheet" id="more-sheet" role="dialog" aria-label="Các mục khác" bind:this={sheet}>
     <ul>
-      {#each extraItems as it (it.key)}
+      {#each menuItems as it (it.key)}
         <li>
           <a
             href={it.href}
@@ -210,24 +263,109 @@
       class:active={active === it.key && !moreOpen}
       aria-current={active === it.key ? 'page' : undefined}
     >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d={it.icon} /></svg>
-      <span>{it.label}</span>
+      <span class="icon">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d={it.icon} /></svg>
+        {#if it.key === 'review' && due > 0}<span class="count" aria-label="{due} thẻ đến hạn">{due > 99 ? '99+' : due}</span>{/if}
+      </span>
+      <span class="label">{it.label}</span>
     </a>
   {/each}
   <button
     type="button"
-    class:active={inMore || moreOpen}
-    aria-expanded={moreOpen}
+    class:active={inTabMore || moreOpen}
+    aria-expanded={moreOpen && !wideNav}
     aria-controls="more-sheet"
-    bind:this={moreBtn}
     onclick={toggleMore}
   >
-    <svg viewBox="0 0 24 24" aria-hidden="true" class="dots"><path d={MORE_ICON} /></svg>
-    <span>Thêm</span>
+    <span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true" class="dots"><path d={MORE_ICON} /></svg></span>
+    <span class="label">Thêm</span>
   </button>
 </nav>
 
 <style>
+  /* ---- Thanh trên đầu (laptop) ---- */
+  .topnav {
+    display: none;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+    font-size: 0.95rem;
+  }
+  .topnav a,
+  .topnav .more {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+      color var(--dur-fast),
+      background-color var(--dur-fast);
+  }
+  .topnav a.active,
+  .topnav .more.active {
+    color: var(--theme-ink);
+    font-weight: 650;
+    background: var(--theme-soft);
+  }
+  .topnav .more svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: transform var(--dur) var(--ease-out);
+  }
+  .topnav .more svg.open {
+    transform: rotate(180deg);
+  }
+  .count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--theme);
+    color: #fff;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    animation: lg-scale-in var(--dur) var(--ease-spring) backwards;
+  }
+  @media (hover: hover) {
+    .topnav a:not(.active):hover,
+    .topnav .more:not(.active):hover {
+      color: var(--text);
+      background: color-mix(in srgb, var(--theme) 6%, transparent);
+    }
+  }
+  @media (min-width: 768px) {
+    .topnav {
+      display: flex;
+    }
+  }
+  /* Máy tính bảng (chạm) dùng thanh trên đầu: ô bấm đủ 44px. */
+  @media (pointer: coarse) {
+    .topnav a,
+    .topnav .more {
+      min-height: 44px;
+    }
+  }
+
   .toast {
     position: fixed;
     left: 12px;
@@ -240,14 +378,14 @@
     gap: 8px;
     max-width: 560px;
     margin: 0 auto;
-    padding: 10px 12px;
-    border: 1px solid var(--danger);
+    padding: 12px 14px;
+    border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent);
     border-radius: var(--radius);
     background: var(--card);
     color: var(--danger);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+    box-shadow: var(--shadow-lg);
     font-size: 0.9rem;
-    animation: lg-rise var(--dur) var(--ease) backwards;
+    animation: lg-rise var(--dur) var(--ease-out) backwards;
   }
   .toast span {
     flex: 1;
@@ -275,8 +413,11 @@
     grid-template-columns: repeat(5, 1fr);
     height: var(--tabbar-space);
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-    background: var(--card);
+    background: color-mix(in srgb, var(--card) 97%, transparent);
+    backdrop-filter: saturate(1.6) blur(16px);
+    -webkit-backdrop-filter: saturate(1.6) blur(16px);
     border-top: 1px solid var(--line);
+    view-transition-name: tabbar;
   }
   .tabbar a,
   .tabbar button {
@@ -284,62 +425,88 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
+    gap: 3px;
     height: var(--tabbar-h);
     min-width: 0;
     padding: 0;
     border: 0;
     background: none;
-    color: var(--muted);
+    color: var(--faint);
     font: inherit;
     font-size: 0.72rem;
+    font-weight: 500;
     text-decoration: none;
     cursor: pointer;
     touch-action: manipulation;
     transition: color var(--dur-fast);
   }
-  .tabbar span {
+  .tabbar .icon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 30px;
+    border-radius: 999px;
+    transition:
+      background-color var(--dur) var(--ease-out),
+      transform var(--dur-fast) var(--ease);
+  }
+  .tabbar .icon .count {
+    position: absolute;
+    top: -3px;
+    left: 30px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    font-size: 0.66rem;
+    box-shadow: 0 0 0 2px var(--card);
+  }
+  .tabbar .label {
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .tabbar svg {
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
     fill: none;
     stroke: currentColor;
     stroke-width: 1.8;
     stroke-linecap: round;
     stroke-linejoin: round;
-    transition: transform var(--dur-fast) var(--ease);
   }
   .tabbar svg.dots {
     stroke-width: 3;
   }
+  /* Mục đang chọn: viên thuốc nền nhạt sau icon, chữ đậm màu thương hiệu. */
   .tabbar .active {
-    color: var(--theme);
-    font-weight: 600;
+    color: var(--theme-ink);
+    font-weight: 650;
   }
-  .tabbar a:active svg,
-  .tabbar button:active svg {
+  .tabbar .active .icon {
+    background: var(--theme-soft);
+  }
+  .tabbar a:active .icon,
+  .tabbar button:active .icon {
     transform: scale(0.9);
   }
   .tabbar :focus-visible {
     outline-offset: -4px;
-    border-radius: 10px;
+    border-radius: 12px;
   }
 
-  /* Bảng «Thêm»: trượt lên ngay trên thanh tab. */
+  /* ---- Menu «Thêm» ---- */
   .backdrop {
     position: fixed;
     inset: 0;
     z-index: 25;
     border: 0;
     padding: 0;
-    background: rgba(23, 48, 42, 0.28);
+    background: rgba(20, 43, 37, 0.32);
     animation: lg-fade var(--dur) var(--ease) backwards;
   }
+  /* Điện thoại: bảng trượt lên ngay trên thanh tab. */
   .sheet {
     position: fixed;
     left: 0;
@@ -348,11 +515,11 @@
     z-index: 26;
     max-height: calc(100dvh - var(--tabbar-space) - 80px);
     overflow-y: auto;
-    padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+    padding: 14px max(14px, env(safe-area-inset-right)) 14px max(14px, env(safe-area-inset-left));
     background: var(--card);
-    border-radius: 16px 16px 0 0;
-    box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.12);
-    animation: lg-rise var(--dur) var(--ease) backwards;
+    border-radius: 22px 22px 0 0;
+    box-shadow: var(--shadow-lg);
+    animation: lg-sheet-up var(--dur) var(--ease-out) backwards;
   }
   .sheet ul {
     list-style: none;
@@ -360,33 +527,79 @@
     padding: 0;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 4px;
+    gap: 6px;
   }
   .sheet a {
     display: flex;
     align-items: center;
-    min-height: 48px;
-    padding: 0 14px;
-    border-radius: 10px;
+    min-height: 50px;
+    padding: 0 16px;
+    border-radius: 12px;
+    background: var(--surface-2);
     color: var(--text);
     text-decoration: none;
-    font-weight: 500;
-    transition: background-color var(--dur-fast);
+    font-weight: 550;
+    transition:
+      background-color var(--dur-fast),
+      transform var(--dur-fast) var(--ease);
   }
   .sheet a:active {
-    background: var(--bg);
+    transform: scale(0.97);
   }
   .sheet a.active {
-    color: var(--theme);
+    color: var(--theme-ink);
     font-weight: 700;
-    background: var(--bg);
+    background: var(--theme-soft);
+  }
+  @keyframes lg-sheet-up {
+    from {
+      transform: translateY(24px);
+      opacity: 0;
+    }
   }
 
   @media (min-width: 768px) {
-    .tabbar,
-    .backdrop,
-    .sheet {
+    .tabbar {
       display: none;
+    }
+    /* Laptop: menu thả xuống dưới nút «Thêm» (nút cuối của thanh, sát lề phải). */
+    .backdrop {
+      background: transparent;
+      animation: none;
+    }
+    .sheet {
+      top: calc(var(--topbar-h) + env(safe-area-inset-top) + 6px);
+      bottom: auto;
+      left: auto;
+      right: max(16px, env(safe-area-inset-right));
+      width: 240px;
+      padding: 6px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      animation: lg-menu-in var(--dur-fast) var(--ease-out) backwards;
+      transform-origin: top right;
+    }
+    .sheet ul {
+      grid-template-columns: 1fr;
+      gap: 2px;
+    }
+    .sheet a {
+      min-height: 40px;
+      padding: 0 12px;
+      border-radius: 9px;
+      background: none;
+      font-weight: 500;
+    }
+  }
+  @media (min-width: 768px) and (hover: hover) {
+    .sheet a:not(.active):hover {
+      background: var(--surface-2);
+    }
+  }
+  @keyframes lg-menu-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.97);
     }
   }
 </style>
