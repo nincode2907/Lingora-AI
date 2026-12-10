@@ -5,6 +5,7 @@
    * ghép cặp) kèm các nút trả lời. `view` là bản chụp trạng thái của
    * ReviewSession, `session` là chính phiên đó.
    */
+  import { cubicOut } from 'svelte/easing';
   import { exerciseType } from '../review-session.js';
   import FlipCard from './FlipCard.svelte';
   import ChoiceCard from './ChoiceCard.svelte';
@@ -15,12 +16,34 @@
 
   let { view, session, allowItemActions = true } = $props();
 
+  // Màu theo ý nghĩa: quên = đỏ, khó = vàng, được = màu chủ đạo (đặc), dễ = màu chủ đạo (nhạt).
   const GRADES = [
     { rating: 'again', label: 'Quên', key: '1' },
     { rating: 'hard', label: 'Khó', key: '2' },
     { rating: 'good', label: 'Được', key: '3' },
     { rating: 'easy', label: 'Dễ', key: '4' },
   ];
+
+  // Máy bật «giảm chuyển động» thì thẻ đổi tức thì (CSS đã tự tắt; hiệu ứng JS phải tự kiểm).
+  const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Thẻ mới trượt vào từ bên phải; thẻ cũ rời sang trái, xếp chồng đúng chỗ cũ (position: absolute)
+  // để bố cục không giật và không bao giờ có hai thẻ xếp dọc. Phím tắt không chờ hiệu ứng.
+  function enter(node) {
+    return {
+      duration: reduced() ? 0 : 320,
+      easing: cubicOut,
+      css: (t, u) => `opacity: ${Math.min(1, t * 1.6)}; transform: translateX(${u * 36}px);`,
+    };
+  }
+  function leave(node) {
+    return {
+      duration: reduced() ? 0 : 180,
+      easing: cubicOut,
+      css: (t, u) =>
+        `position: absolute; left: 0; right: 0; top: 0; pointer-events: none; opacity: ${t}; transform: translateX(${u * -36}px);`,
+    };
+  }
 
   const card = $derived(view.current);
   const type = $derived(exerciseType(card));
@@ -70,101 +93,239 @@
 <svelte:window onkeydown={onKey} />
 
 {#if card}
-  {#key card.card_id}
-    <!-- Thẻ mới hiện lên nhẹ; phím tắt vẫn nhận ngay trong lúc hiệu ứng chạy. -->
-    <div class="rise">
-      {#if isGrammar && type !== 'flip'}
-        <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} />
-      {:else if type === 'choice'}
-        <ChoiceCard {card} feedback={view.feedback} busy={view.busy} onchoose={(o) => session.choose(o)} />
-      {:else if type === 'kana_input'}
-        <KanaInput {card} feedback={view.feedback} busy={view.busy} onsubmit={(t) => session.type(t)} />
-      {:else}
-        <FlipCard
-          {card}
-          flipped={view.flipped}
-          onflip={() => session.flip()}
-          onmeaningsaved={(v, id) => session.updateMeaning(id, v)}
-        />
-      {/if}
-    </div>
-  {/key}
+  <div class="stage">
+    {#key card.card_id}
+      <div class="item" in:enter|global out:leave>
+        {#if isGrammar && type !== 'flip'}
+          <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} />
+        {:else if type === 'choice'}
+          <ChoiceCard {card} feedback={view.feedback} busy={view.busy} onchoose={(o) => session.choose(o)} />
+        {:else if type === 'kana_input'}
+          <KanaInput {card} feedback={view.feedback} busy={view.busy} onsubmit={(t) => session.type(t)} />
+        {:else}
+          <FlipCard
+            {card}
+            flipped={view.flipped}
+            onflip={() => session.flip()}
+            onmeaningsaved={(v, id) => session.updateMeaning(id, v)}
+          />
+        {/if}
 
-  <!-- Sau khi trả lời, nghĩa sai thì sửa ngay tại đây (trước đó đáp án vẫn được giữ kín). -->
-  {#if type !== 'flip' && view.feedback && card.word}
-    <div class="edit-meaning">
-      <EditableField
-        itemId={card.word.id}
-        field="meanings_vi"
-        label="Nghĩa tiếng Việt"
-        list
-        value={card.word.meanings_vi?.value ?? []}
-        origin={card.word.meanings_vi?.origin ?? ''}
-        placeholder="Chưa có"
-        onsaved={(v, id) => session.updateMeaning(id, v)}
-      />
-    </div>
-  {/if}
-
-  <!-- Chấm sai oan thì sửa ngay: ghi thêm bản sửa (lượt gốc giữ nguyên), lịch ôn xếp như đã trả lời «Được». -->
-  <OverrideBar {fb} busy={view.busy} {canSave} oncount={(save) => session.countCorrect(save)} />
-
-  <div class="actions">
-    {#if type === 'flip'}
-      {#if view.flipped}
-        <div class="grades">
-          {#each GRADES as g (g.rating)}
-            <button class="btn grade {g.rating}" disabled={view.busy} onclick={() => session.grade(g.rating)}>
-              {g.label}
+        <div class="actions" class:sticky={type === 'flip' || !!view.feedback}>
+          {#if type === 'flip'}
+            {#if view.flipped}
+              <div class="grades" role="group" aria-label="Nhớ được đến đâu">
+                {#each GRADES as g (g.rating)}
+                  <button class="grade {g.rating}" disabled={view.busy} onclick={() => session.grade(g.rating)}>
+                    <span class="gl">{g.label}</span>
+                    <kbd>{g.key}</kbd>
+                  </button>
+                {/each}
+              </div>
+            {:else}
+              <button class="btn primary lg block" onclick={() => session.flip()}>
+                Lật thẻ <kbd class="onprimary">Space</kbd>
+              </button>
+            {/if}
+          {:else if view.feedback}
+            <button class="btn primary lg block reveal" disabled={view.busy} onclick={() => session.next()}>
+              Tiếp <kbd class="onprimary">Enter</kbd>
             </button>
-          {/each}
+          {/if}
         </div>
-      {:else}
-        <button class="btn primary block" onclick={() => session.flip()}>Lật thẻ</button>
-      {/if}
-    {:else if view.feedback}
-      <button class="btn primary block" disabled={view.busy} onclick={() => session.next()}>Tiếp</button>
-    {/if}
-    {#if allowItemActions}
-      <div class="secondary">
-        <button class="btn link" disabled={view.busy} onclick={() => setItem('known')}>Đã biết</button>
-        <button class="btn link" disabled={view.busy} onclick={() => setItem('drop')}>
-          {isKanji ? 'Bỏ chữ này' : isGrammar ? 'Bỏ mẫu này' : 'Bỏ từ này'}
-        </button>
+
+        <!-- Sau khi trả lời, nghĩa sai thì sửa ngay tại đây (trước đó đáp án vẫn được giữ kín). -->
+        {#if type !== 'flip' && view.feedback && card.word}
+          <div class="edit-meaning panel reveal">
+            <EditableField
+              itemId={card.word.id}
+              field="meanings_vi"
+              label="Nghĩa tiếng Việt"
+              list
+              value={card.word.meanings_vi?.value ?? []}
+              origin={card.word.meanings_vi?.origin ?? ''}
+              placeholder="Chưa có"
+              onsaved={(v, id) => session.updateMeaning(id, v)}
+            />
+          </div>
+        {/if}
+
+        <!-- Chấm sai oan thì sửa ngay: ghi thêm bản sửa (lượt gốc giữ nguyên), lịch ôn xếp như đã trả lời «Được». -->
+        <OverrideBar {fb} busy={view.busy} {canSave} oncount={(save) => session.countCorrect(save)} />
+
+        {#if allowItemActions}
+          <div class="secondary" role="group" aria-label="Quản lý mục này">
+            <button class="btn sm sec" disabled={view.busy} onclick={() => setItem('known')}>
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+              Đã biết
+            </button>
+            <button class="btn sm sec drop" disabled={view.busy} onclick={() => setItem('drop')}>
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M4.2 11.8l7.6-7.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+              {isKanji ? 'Bỏ chữ này' : isGrammar ? 'Bỏ mẫu này' : 'Bỏ từ này'}
+            </button>
+          </div>
+        {/if}
       </div>
-    {/if}
+    {/key}
   </div>
 {/if}
 
 <style>
-  .edit-meaning {
-    margin-top: 12px;
+  /* Sân khấu: thẻ cũ rời đi (position: absolute) nằm chồng lên đúng chỗ thẻ mới. */
+  .stage {
+    position: relative;
+    /* Thẻ trượt ngang không được làm trang xuất hiện thanh cuộn ngang; chừa lề cho bóng thẻ. */
+    overflow-x: clip;
+    margin: 0 -6px;
+    padding: 0 6px;
   }
-  .actions {
-    margin-top: 14px;
+  .item {
     display: grid;
-    gap: 8px;
+    gap: 14px;
   }
+  .edit-meaning {
+    margin: 0;
+  }
+
+  .actions {
+    display: grid;
+  }
+  .actions:empty {
+    display: none;
+  }
+  /* Điện thoại: hàng nút chính dính đáy (trên thanh tab) để thẻ có đáp án dài vẫn chấm được ngay. */
+  @media (max-width: 767.98px) {
+    .actions.sticky {
+      position: sticky;
+      bottom: calc(var(--tabbar-space) + 8px);
+      z-index: 2;
+      padding: 10px 0 2px;
+      background: linear-gradient(to top, var(--bg) 78%, transparent);
+    }
+  }
+
   .grades {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 8px;
-    animation: lg-fade var(--dur) var(--ease) backwards;
+    animation: lg-rise var(--dur) var(--ease-out) backwards;
   }
   .grade {
-    padding: 0 4px;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 2px;
     min-width: 0;
+    min-height: 60px;
+    padding: 6px 2px;
+    border: 1px solid transparent;
+    border-radius: 14px;
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition:
+      transform var(--dur-fast) var(--ease),
+      background-color var(--dur-fast),
+      border-color var(--dur-fast),
+      box-shadow var(--dur) var(--ease);
+  }
+  .grade:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+  .grade:not(:disabled):active {
+    transform: scale(0.95);
+  }
+  .gl {
+    font-size: var(--fs-md);
   }
   .grade.again {
+    background: var(--danger-soft);
+    border-color: color-mix(in srgb, var(--danger) 28%, transparent);
     color: var(--danger);
+  }
+  .grade.hard {
+    background: var(--warn-soft);
+    border-color: color-mix(in srgb, var(--warn) 28%, transparent);
+    color: var(--warn);
   }
   .grade.good {
     background: var(--theme);
     border-color: var(--theme);
     color: #fff;
+    box-shadow: 0 1px 2px rgba(5, 70, 52, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
+  .grade.easy {
+    background: var(--theme-soft);
+    border-color: color-mix(in srgb, var(--theme) 25%, transparent);
+    color: var(--theme-ink);
+  }
+  @media (hover: hover) {
+    .grade:not(:disabled):hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow);
+    }
+    .grade.good:not(:disabled):hover {
+      background: var(--theme-ink);
+    }
+  }
+  .grade:focus-visible {
+    outline-offset: 3px;
+  }
+
+  /* Gợi ý phím tắt: chỉ hiện trên máy có chuột và bàn phím. */
+  kbd {
+    display: none;
+    min-width: 1.7em;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid currentColor;
+    border-bottom-width: 2px;
+    font: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+    opacity: 0.6;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    kbd {
+      display: inline-block;
+    }
+    .grade kbd {
+      display: block;
+    }
+  }
+  kbd.onprimary {
+    margin-left: 4px;
+    border-color: rgba(255, 255, 255, 0.55);
+    opacity: 0.85;
+  }
+
+  /* «Đã biết» / «Bỏ từ này»: hành động phụ, nhạt hơn nút chấm nhưng rõ là nút bấm. */
   .secondary {
     display: flex;
-    justify-content: space-between;
+    gap: 8px;
+    padding-top: 4px;
+  }
+  .btn.sec {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border-color: var(--line);
+    color: var(--muted);
+    font-weight: 500;
+  }
+  @media (hover: hover) {
+    .btn.sec:not(:disabled):hover {
+      background: var(--theme-soft);
+      color: var(--theme-ink);
+    }
+    .btn.sec.drop:not(:disabled):hover {
+      background: var(--danger-soft);
+      border-color: var(--danger);
+      color: var(--danger);
+    }
   }
 </style>

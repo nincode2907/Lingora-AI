@@ -4,12 +4,14 @@
    * không tính là sai). Chưa có bộ đổi romaji: cần bàn phím tiếng Nhật (kana).
    */
   import { hasLatin } from '../kana.js';
+  import ResultBanner from './ResultBanner.svelte';
 
   let { card, feedback = null, busy = false, onsubmit } = $props();
 
   let typed = $state('');
   const word = $derived(card.word);
   const latin = $derived(hasLatin(typed));
+  const long = $derived([...word.written].length > 4);
   // Nghĩa để biết đang hỏi từ nào khi một chữ viết có nhiều cách đọc (今日: きょう «hôm nay»,
   // こんにち «ngày nay»).
   const vi = $derived(word.meanings_vi?.value?.length ? word.meanings_vi.value : null);
@@ -22,17 +24,17 @@
   }
 </script>
 
-<div class="card kana">
+<div class="card raised kana" class:ok={feedback?.correct} class:bad={feedback && !feedback.correct}>
   <div class="meta">
     <span class="badge">Gõ cách đọc</span>
     {#if word.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
   </div>
   <div class="front">
-    <div class="written ja">{word.written}</div>
+    <div class="written ja" class:long>{word.written}</div>
     {#if meaning}
       <p class="meaning">«{meaning}»{#if !vi}<span class="muted small"> (tiếng Anh, tạm)</span>{/if}</p>
     {/if}
-    <p class="muted">Gõ cách đọc của từ mang nghĩa này, bằng hiragana hoặc katakana</p>
+    <p class="muted small">Gõ cách đọc bằng hiragana hoặc katakana</p>
   </div>
   <form onsubmit={submit}>
     <!-- svelte-ignore a11y_autofocus -->
@@ -53,77 +55,109 @@
       autofocus
     />
     {#if latin && !feedback}
-      <p class="muted small">Ô này chỉ nhận kana: bật bàn phím tiếng Nhật (kana) để gõ.</p>
+      <p class="notice small">Ô này chỉ nhận kana: bật bàn phím tiếng Nhật (kana) để gõ.</p>
     {/if}
     {#if !feedback}
-      <button class="btn primary block" type="submit" disabled={busy || !typed.trim()}>Kiểm tra</button>
+      <button class="btn primary lg block" type="submit" disabled={busy || !typed.trim()}>Kiểm tra</button>
     {/if}
   </form>
   {#if feedback}
-    <p class="result" class:ok={feedback.correct}>
-      {#if feedback.correct}
-        Đúng: <span class="ja">{feedback.expected}</span>
-      {:else}
-        Chưa đúng. Cách đọc: <span class="ja">{feedback.expected}</span>
-      {/if}
-    </p>
+    {#if feedback.correct}
+      <ResultBanner ok title="Đúng rồi.">
+        <span class="ja">{feedback.expected}</span>
+      </ResultBanner>
+    {:else}
+      <ResultBanner title="Chưa đúng">
+        Cách đọc: <span class="ja">{feedback.expected}</span>
+      </ResultBanner>
+    {/if}
   {/if}
 </div>
 
 <style>
   .kana {
     display: grid;
-    gap: 12px;
+    gap: 14px;
+  }
+  .kana.ok {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme) 40%, transparent), var(--shadow);
+  }
+  .kana.bad {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 35%, transparent), var(--shadow);
   }
   .meta {
     display: flex;
     gap: 6px;
+    flex-wrap: wrap;
   }
   .front {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    padding: 10px 0 4px;
     text-align: center;
   }
   .written {
-    font-size: 2.8rem;
+    font-size: clamp(2.75rem, 12vw, 4rem);
     font-weight: 600;
+    line-height: 1.15;
+    word-break: keep-all;
+    text-wrap: balance;
+  }
+  .written.long {
+    font-size: clamp(2rem, 8vw, 2.6rem);
   }
   .front p {
     margin: 4px 0 0;
   }
   .front .meaning {
-    font-size: 1.1rem;
+    font-size: var(--fs-lg);
+    font-weight: 600;
   }
   form {
     display: grid;
-    gap: 8px;
+    gap: 10px;
   }
   input {
-    min-height: 52px;
+    width: 100%;
+    min-height: 60px;
     padding: 0 14px;
-    font-size: 1.4rem;
-    border: 1px solid var(--line);
-    border-radius: 12px;
+    font-size: 1.6rem;
+    border: 2px solid var(--line-strong);
+    border-radius: 14px;
     text-align: center;
+    background: var(--surface-2);
+    transition:
+      border-color var(--dur-fast),
+      background-color var(--dur-fast),
+      box-shadow var(--dur-fast);
+  }
+  input:focus {
+    outline: none;
+    border-color: var(--theme);
     background: var(--card);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--theme) 16%, transparent);
+  }
+  input::placeholder {
+    font-size: 1.1rem;
+    color: var(--faint);
+  }
+  input:disabled {
+    opacity: 1;
   }
   input.right {
     border-color: var(--theme);
-    background: #e7f6f1;
-    animation: lg-pop var(--dur-slow) var(--ease);
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+    animation: lg-pop var(--dur-slow) var(--ease-spring);
   }
   input.wrong {
     border-color: var(--danger);
-    background: #fdeceb;
+    background: var(--danger-soft);
+    color: var(--danger);
     animation: lg-shake var(--dur-slow) var(--ease);
   }
-  .result {
+  form p {
     margin: 0;
-    color: var(--danger);
-    font-weight: 600;
-    animation: lg-rise var(--dur) var(--ease) backwards;
-    text-align: center;
-    font-size: 1.1rem;
-  }
-  .result.ok {
-    color: var(--theme);
   }
 </style>

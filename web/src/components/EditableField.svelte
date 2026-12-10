@@ -73,81 +73,136 @@
     editing = false;
     error = '';
   }
+
+  // Mở ô sửa thì đưa con trỏ vào ô, cuối chữ.
+  function focusEnd(node) {
+    node.focus();
+    const n = node.value.length;
+    node.setSelectionRange?.(n, n);
+  }
+
+  // Esc huỷ; Ctrl/Cmd+Enter lưu (ô nhiều dòng cần Enter để xuống dòng).
+  function keydown(e) {
+    if (e.key === 'Escape') cancel(e);
+    else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) save(e);
+  }
 </script>
 
-<div class="field">
+<div class="field ef">
   {#if label}
-    <div class="label muted small">{label} <OriginBadge origin={shownOrigin} {aiLabel} {sourceLabel} /></div>
+    <div class="label"><span>{label}</span> <OriginBadge origin={shownOrigin} {aiLabel} {sourceLabel} /></div>
   {/if}
   {#if editing}
-    <form onsubmit={save}>
+    <form onsubmit={save} onkeydown={keydown}>
       {#if multiline}
-        <textarea bind:value={draft} rows="3" class:ja></textarea>
+        <textarea bind:value={draft} rows="4" class:ja use:focusEnd></textarea>
       {:else}
-        <input bind:value={draft} class:ja autocomplete="off" />
+        <input bind:value={draft} class:ja autocomplete="off" use:focusEnd />
       {/if}
-      {#if list}<p class="muted small hint">Nhiều nghĩa thì cách nhau bằng dấu «;».</p>{/if}
-      <div class="row">
-        <button class="btn primary" type="submit" disabled={busy}>Lưu</button>
+      {#if list}<p class="hint">Nhiều nghĩa thì cách nhau bằng dấu «;».</p>{/if}
+      <div class="btns">
+        <button class="btn primary sm" type="submit" disabled={busy}>Lưu</button>
         <button class="btn link" type="button" onclick={cancel} disabled={busy}>Huỷ</button>
       </div>
       {#if error}<p class="error small">{error}</p>{/if}
     </form>
   {:else}
     <div class="view">
-      <span class="value" class:ja class:empty={!display}>{display || placeholder}</span>
-      {#if !label}<OriginBadge origin={shownOrigin} {aiLabel} {sourceLabel} />{/if}
-      <button class="edit" type="button" onclick={start} aria-label="Sửa {label || field}">Sửa</button>
+      <div class="val">
+        <span class="value" class:ja class:blank={!display}>{display || placeholder}</span>
+        {#if !label}<OriginBadge origin={shownOrigin} {aiLabel} {sourceLabel} />{/if}
+      </div>
+      <button class="edit" type="button" onclick={start} aria-label="Sửa {label || field}">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+        </svg>
+        Sửa
+      </button>
     </div>
   {/if}
 </div>
 
 <style>
-  .field {
-    display: grid;
-    gap: 4px;
+  .ef {
+    gap: 2px;
+  }
+  /* Nhãn dùng kiểu chung của .field; chỉ cho badge nguồn nằm cùng hàng. */
+  .label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
   }
   .view {
     display: flex;
-    align-items: baseline;
+    align-items: flex-start;
+    justify-content: space-between;
     gap: 8px;
+  }
+  .val {
+    flex: 1;
+    min-width: 0;
+    display: flex;
     flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    padding-top: 2px;
   }
   .value {
     white-space: pre-wrap;
+    line-height: 1.55;
   }
-  .value.empty {
-    color: var(--muted);
+  .value.blank {
+    color: var(--faint);
     font-style: italic;
   }
+  /* Nút «Sửa»: nhìn gọn nhưng vùng chạm cao 44px (lấn ra ngoài bằng lề âm). */
   .edit {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 44px;
+    margin: -10px -6px -10px 0;
+    padding: 0 10px;
     border: none;
+    border-radius: 10px;
     background: none;
     color: var(--theme);
     font: inherit;
-    font-size: 0.85rem;
-    padding: 6px 4px;
+    font-size: var(--fs-sm);
+    font-weight: 600;
     cursor: pointer;
-    min-height: 44px;
+    touch-action: manipulation;
+    transition:
+      background-color var(--dur-fast),
+      transform var(--dur-fast) var(--ease);
+  }
+  .edit:active {
+    transform: scale(0.95);
+    background: var(--theme-soft);
+  }
+  @media (hover: hover) {
+    .edit:hover {
+      background: var(--theme-soft);
+    }
   }
   form {
     display: grid;
-    gap: 6px;
-  }
-  input,
-  textarea {
-    width: 100%;
-    padding: 10px 12px;
-    font: inherit;
-    font-size: 1rem;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-  }
-  .row {
-    display: flex;
     gap: 8px;
+  }
+  textarea {
+    resize: vertical;
+    line-height: 1.5;
   }
   .hint {
     margin: 0;
+    font-size: var(--fs-xs);
+    color: var(--muted);
+  }
+  .btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 </style>
