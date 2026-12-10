@@ -116,7 +116,9 @@ Phải kiểm tra điều khoản và ghi công nguồn trong app khi nạp ở 
 
 Phần gọi nằm gọn trong `server/src/ai/client.rs`; đổi giao thức chỉ sửa tệp đó.
 
-- App gửi `POST <CODEX_SERVER_URL>`, trên máy này là `http://host.docker.internal:15600/chat`, thân JSON `{"prompt": "..."}`, chờ tối đa 180 giây. `/chat` của codex-server kiểm thân chặt (trường lạ → 400), nên loại việc và phiên bản khuôn chỉ dùng trong app, không gửi đi.
+- App gửi `POST <CODEX_SERVER_URL>`, trên máy này là `http://host.docker.internal:15600/chat`, thân JSON `{"prompt": "...", "model": "...", "reasoning": "..."}` (từ mục #40; trước đó chỉ `prompt`), chờ tối đa 180 giây. `/chat` của codex-server kiểm thân chặt (trường lạ → 400), nên loại việc và phiên bản khuôn chỉ dùng trong app, không gửi đi.
+- `model` và `reasoning` lấy từ cài đặt trong app (bảng `ai_setting`, màn Lingora Coach `#/ai`), mặc định `gpt-6-luna` / `low`. Nguồn (đọc ngày 10/12/2026, chỉ đọc): codex-server `src/schema.ts` khai `reasoning ∈ {minimal, low, medium, high, xhigh, max, ultra, persistent}`, `model` là chuỗi tuỳ ý 1–128 ký tự; `data/models.json` (`checked_on` 2026-10-02) liệt kê effort từng model. App chỉ cho chọn `gpt-6-luna`, `gpt-6-sol`, `gpt-6-astra`, `gpt-6.1-terra` (đều `included`) và `low`, `medium`, `high`, `xhigh` (`server/src/ai/settings.rs`). Đã `curl` thật: `gpt-6-luna` với `low`, `medium`, `high` trả 200 `{"ok":true,"output":"{\"ok\":1}"}`; `reasoning: "foo"` trả 400.
+- `GET /health` (cùng máy, cổng và header `Host`) trả `{"ok":true,"provider":"codex","active_requests":0,"queued_requests":0}`; màn Lingora Coach dùng nó để báo kết nối (`GET /api/ai/health`), không phải lời gọi AI.
 - codex-server trả `{"ok": true, "output": "..."}`. App lấy trường chuỗi `output` (hoặc `text`, `result`, `content`, `response`); không có thì lấy nguyên thân. Chữ lấy được phải là đúng một đối tượng JSON (được phép bọc trong khối ```json), rồi qua phần kiểm khuôn.
 - codex-server chỉ nhận header `Host` là `localhost`, `127.0.0.1` hoặc `codex-server.localhost` (chống DNS rebinding). Từ container, app gửi `Host: codex-server.localhost` theo `CODEX_SERVER_HOST_HEADER`, như soul-core.
 - HTTP/1.1 thuần qua `tokio` (chỉ `http://`, không TLS, không thêm phụ thuộc). Mã khác 2xx, lỗi kết nối hay quá giờ đều tính là lỗi của việc (thử lại sau).
@@ -196,9 +198,16 @@ Mọi kết quả qua `deny_unknown_fields` và kiểm riêng trong `server/src/
 
 `GET /api/grammar[?level=]`, `GET /api/grammar/{id}`, `POST /api/grammar/{id}/schedule|regenerate`, `POST /api/grammar/{id}/links` và `/links/remove` (thân `{kind, target_id}`; 409 `prerequisite_cycle`, `too_many_prerequisites`), `POST /api/logs/{id}/override` (thân luôn là JSON `{save_answer}`), `GET /api/mistakes`. `POST /api/cards/{id}/answer` (cả trang mẫu lẫn lượt ôn đều dùng; trang mẫu chỉ cho làm bài khi mẫu đã trong lịch ôn) nhận thêm `exercise_id`, `recheck_id`, `order`, `pairs` và trả thêm `mistake_id`; `POST /api/lessons` nhận `grammar_level`.
 
+### Chọn model, theo dõi hàng đợi (mục #40, migration `0010`)
+
+- Bảng `ai_setting`: dòng `kind = '*'` là mức chung, dòng khác là effort riêng của một loại việc (cột `model` NULL: model luôn theo mức chung). Cài đặt đọc lại mỗi lần nhận việc nên đổi xong có hiệu lực ngay; việc đã xong không chạy lại (không đổi `schema_version`), chỉ «Soạn lại» mới chạy với cài đặt mới.
+- `ai_job` thêm `model`, `reasoning` (ghi lúc nhận việc) và `duration_ms` (thời gian chờ codex-server, ghi cả khi lỗi). Việc chạy trước migration để NULL.
+- API: `GET/PUT /api/ai/settings` (giá trị lạ → 400), `GET /api/ai/health`, `GET /api/ai/jobs[?status=&limit=]`. Route ở `server/src/http/coach.rs`.
+- `cargo run --bin ai_probe`: gọi model thật với bộ mẫu `server/tests/fixtures/ai_probe/`, dùng lại lời nhắc và phần kiểm khuôn (không mở CSDL). Kết quả đánh giá ở `docs/ai-quality.md`.
+
 ### Chưa kiểm được ở ticket này
 
-Máy làm ticket không có Rust toolchain, Docker lẫn trình duyệt: mã Rust chưa biên dịch, chưa chạy `cargo test`; giao diện Svelte chưa build (chỉ chạy được `node --test` cho phần logic) và chưa xem trên điện thoại; giao thức codex-server vẫn là giả định của Mốc 2; chất lượng giải thích và bài tập tiếng Việt của AI chưa đánh giá được.
+Máy làm ticket không có Rust toolchain, Docker lẫn trình duyệt: mã Rust chưa biên dịch, chưa chạy `cargo test`; giao diện Svelte chưa build (chỉ chạy được `node --test` cho phần logic) và chưa xem trên điện thoại; giao thức codex-server vẫn là giả định của Mốc 2; chất lượng giải thích và bài tập tiếng Việt của AI chưa đánh giá được (mục #40 đã gọi model thật và đánh giá ban đầu, xem `docs/ai-quality.md`).
 
 ## Việc mốc 4 đã quyết (ticket #33)
 

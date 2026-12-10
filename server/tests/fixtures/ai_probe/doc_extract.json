@@ -1,0 +1,64 @@
+[
+  {
+    "document_id": 9001,
+    "chunk_id": 9101,
+    "text": "昨日、友達と新しいレストランへ行きました。料理はとてもおいしかったですが、少し高かったです。また行きたいと思います。",
+    "grammar": [
+      {
+        "id": 9201,
+        "pattern": "〜たい",
+        "level": 5,
+        "meaning_en": "want to"
+      },
+      {
+        "id": 9202,
+        "pattern": "〜と思う",
+        "level": 4,
+        "meaning_en": "I think that"
+      },
+      {
+        "id": 9203,
+        "pattern": "〜が",
+        "level": 5,
+        "meaning_en": "but"
+      },
+      {
+        "id": 9204,
+        "pattern": "〜てから",
+        "level": 5,
+        "meaning_en": "after doing"
+      }
+    ]
+  },
+  {
+    "document_id": 9002,
+    "chunk_id": 9102,
+    "text": "お忙しいところ恐れ入りますが、来週の会議の資料を金曜日までに送っていただけますか。よろしくお願いいたします。",
+    "grammar": [
+      {
+        "id": 9205,
+        "pattern": "〜までに",
+        "level": 4,
+        "meaning_en": "by (a deadline)"
+      },
+      {
+        "id": 9206,
+        "pattern": "〜ていただけますか",
+        "level": 4,
+        "meaning_en": "could you please (humble request)"
+      },
+      {
+        "id": 9207,
+        "pattern": "〜ところ",
+        "level": 3,
+        "meaning_en": "about to; in the middle of; at the time"
+      },
+      {
+        "id": 9208,
+        "pattern": "〜ながら",
+        "level": 4,
+        "meaning_en": "while"
+      }
+    ]
+  }
+]

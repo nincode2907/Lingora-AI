@@ -22,6 +22,7 @@ use crate::assessment::mistake::{self, WrongAnswer};
 use crate::content::{self, coverage, exercise, import, lesson, topic};
 use crate::{ai, assessment, db, memory, motivation, planner, profile};
 
+mod coach;
 mod documents;
 mod grammar;
 mod plan;
@@ -83,8 +84,6 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/lessons/{id}/regenerate", post(regenerate_lesson))
         .route("/topics", get(list_topics))
         .route("/topics/tag", post(tag_topics))
-        .route("/ai/jobs", get(ai_jobs))
-        .route("/ai/jobs/{id}/retry", post(retry_job))
         .route("/kanji/suggestions", get(kanji_suggestions))
         .route("/kanji/{ch}/practice", post(practice_kanji))
         .route("/quick/start", post(quick_start))
@@ -93,6 +92,7 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/kanji/{ch}", get(kanji))
         .route("/components/{ch}", get(component_map))
         .route("/stats/coverage", get(stats_coverage))
+        .merge(coach::routes())
         .merge(grammar::routes())
         .merge(documents::routes())
         .merge(plan::routes())
@@ -1056,35 +1056,6 @@ async fn tag_topics(
     .await?;
     s.ai.wake();
     Ok(Json(json!({ "level": body.level, "queued": n })))
-}
-
-async fn ai_jobs(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
-    let enabled = s.ai.is_enabled();
-    with_db(&s, move |c| {
-        Ok(json!({
-            "enabled": enabled,
-            "counts": ai::status_counts(c)?,
-            "recent": ai::recent_jobs(c, 30)?,
-        }))
-    })
-    .await
-    .map(Json)
-}
-
-async fn retry_job(
-    State(s): State<AppState>,
-    Path(id): Path<i64>,
-) -> Result<Json<Value>, ApiError> {
-    let now = Utc::now();
-    let ok = with_db(&s, move |c| ai::retry(c, id, now).map_err(ApiError::from)).await?;
-    if !ok {
-        return Err(ApiError::Conflict {
-            code: "job_not_retryable",
-            message: "Việc này không có, đã xong hoặc đang chạy.".to_string(),
-        });
-    }
-    s.ai.wake();
-    Ok(Json(json!({ "job_id": id, "status": "pending" })))
 }
 
 // ---------------------------------------------------------------------------------------------

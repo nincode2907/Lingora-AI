@@ -1,6 +1,7 @@
 <script>
   /** Hồ sơ kỹ năng. Mốc 4 có «Đọc hiểu»: số lượt đã làm, tỉ lệ đúng 7 và 30 ngày, lần làm gần nhất. */
   import { onMount } from 'svelte';
+  import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
 
   let skills = $state(null);
@@ -27,6 +28,12 @@
   <p class="muted small">Đổi mục tiêu hoặc thời gian học thì lộ trình tính lại, kèm lý do; thành tựu giữ nguyên.</p>
   <a class="btn block" href="#/onboarding">Đổi mục tiêu</a>
   <a class="btn block" href="#/roadmap">Xem lộ trình</a>
+</section>
+
+<section class="card">
+  <h2>{brand.features.coach}</h2>
+  <p class="muted small">Hàng đợi việc AI chạy ở nền, kết nối codex-server, chọn model và mức effort.</p>
+  <a class="btn block" href="#/ai">Mở {brand.features.coach}</a>
 </section>
 
 {#if error}<p class="error">{error}</p>{/if}

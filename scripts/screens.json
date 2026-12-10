@@ -16,6 +16,7 @@
     { "id": "sources", "name": "Nguồn dữ liệu", "route": "/#/sources", "viewports": ["mobile"] },
     { "id": "onboarding", "name": "Khảo sát mục tiêu", "route": "/#/onboarding", "viewports": ["mobile", "desktop"] },
     { "id": "roadmap", "name": "Lộ trình", "route": "/#/roadmap", "viewports": ["mobile", "desktop"] },
-    { "id": "progress", "name": "Tiến bộ", "route": "/#/progress", "viewports": ["mobile", "desktop"] }
+    { "id": "progress", "name": "Tiến bộ", "route": "/#/progress", "viewports": ["mobile", "desktop"] },
+    { "id": "coach", "name": "Lingora Coach", "route": "/#/ai", "viewports": ["mobile", "desktop"] }
   ]
 }

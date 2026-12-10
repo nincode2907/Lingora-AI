@@ -1,0 +1,74 @@
+[
+  {
+    "mode": "learned",
+    "level": 5,
+    "items": [
+      {
+        "id": 1002,
+        "kind": "word",
+        "text": "勉強",
+        "reading": "べんきょう",
+        "meaning": "học, việc học"
+      },
+      {
+        "id": 1007,
+        "kind": "word",
+        "text": "図書館",
+        "reading": "としょかん",
+        "meaning": "thư viện"
+      },
+      {
+        "id": 1008,
+        "kind": "word",
+        "text": "宿題",
+        "reading": "しゅくだい",
+        "meaning": "bài tập về nhà"
+      },
+      {
+        "id": 5001,
+        "kind": "grammar",
+        "text": "〜てから",
+        "reading": "",
+        "meaning": "sau khi làm"
+      }
+    ],
+    "document_id": null,
+    "excerpt": null
+  },
+  {
+    "mode": "learned",
+    "level": 5,
+    "items": [
+      {
+        "id": 1001,
+        "kind": "word",
+        "text": "電車",
+        "reading": "でんしゃ",
+        "meaning": "tàu điện"
+      },
+      {
+        "id": 1005,
+        "kind": "word",
+        "text": "友達",
+        "reading": "ともだち",
+        "meaning": "bạn bè"
+      },
+      {
+        "id": 1006,
+        "kind": "word",
+        "text": "公園",
+        "reading": "こうえん",
+        "meaning": "công viên"
+      },
+      {
+        "id": 9201,
+        "kind": "grammar",
+        "text": "〜たい",
+        "reading": "",
+        "meaning": "muốn làm"
+      }
+    ],
+    "document_id": null,
+    "excerpt": null
+  }
+]

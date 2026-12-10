@@ -1,0 +1,47 @@
+[
+  {
+    "item_id": 9301,
+    "document_id": 9002,
+    "kind": "word",
+    "written": "資料",
+    "reading": "しりょう",
+    "level": 3,
+    "meanings_en": [
+      "materials",
+      "data",
+      "documents"
+    ],
+    "kanji": [
+      {
+        "ch": "資",
+        "han_viet": [
+          "tư"
+        ]
+      },
+      {
+        "ch": "料",
+        "han_viet": [
+          "liệu"
+        ]
+      }
+    ],
+    "sentences": [
+      "お忙しいところ恐れ入りますが、来週の会議の資料を金曜日までに送っていただけますか。"
+    ]
+  },
+  {
+    "item_id": 9205,
+    "document_id": 9002,
+    "kind": "grammar",
+    "written": "〜までに",
+    "reading": "",
+    "level": 4,
+    "meanings_en": [
+      "by (a deadline)"
+    ],
+    "kanji": [],
+    "sentences": [
+      "お忙しいところ恐れ入りますが、来週の会議の資料を金曜日までに送っていただけますか。"
+    ]
+  }
+]

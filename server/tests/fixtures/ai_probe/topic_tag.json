@@ -1,0 +1,143 @@
+[
+  {
+    "words": [
+      {
+        "id": 3001,
+        "written": "電車",
+        "reading": "でんしゃ",
+        "meanings_en": [
+          "train"
+        ]
+      },
+      {
+        "id": 3002,
+        "written": "りんご",
+        "reading": "りんご",
+        "meanings_en": [
+          "apple"
+        ]
+      },
+      {
+        "id": 3003,
+        "written": "先生",
+        "reading": "せんせい",
+        "meanings_en": [
+          "teacher"
+        ]
+      },
+      {
+        "id": 3004,
+        "written": "病院",
+        "reading": "びょういん",
+        "meanings_en": [
+          "hospital"
+        ]
+      },
+      {
+        "id": 3005,
+        "written": "雨",
+        "reading": "あめ",
+        "meanings_en": [
+          "rain"
+        ]
+      },
+      {
+        "id": 3006,
+        "written": "会社",
+        "reading": "かいしゃ",
+        "meanings_en": [
+          "company",
+          "corporation"
+        ]
+      },
+      {
+        "id": 3007,
+        "written": "赤い",
+        "reading": "あかい",
+        "meanings_en": [
+          "red"
+        ]
+      },
+      {
+        "id": 3008,
+        "written": "飲む",
+        "reading": "のむ",
+        "meanings_en": [
+          "to drink"
+        ]
+      }
+    ]
+  },
+  {
+    "words": [
+      {
+        "id": 3101,
+        "written": "会議",
+        "reading": "かいぎ",
+        "meanings_en": [
+          "meeting",
+          "conference"
+        ]
+      },
+      {
+        "id": 3102,
+        "written": "給料",
+        "reading": "きゅうりょう",
+        "meanings_en": [
+          "salary",
+          "wages"
+        ]
+      },
+      {
+        "id": 3103,
+        "written": "空港",
+        "reading": "くうこう",
+        "meanings_en": [
+          "airport"
+        ]
+      },
+      {
+        "id": 3104,
+        "written": "風邪",
+        "reading": "かぜ",
+        "meanings_en": [
+          "common cold"
+        ]
+      },
+      {
+        "id": 3105,
+        "written": "趣味",
+        "reading": "しゅみ",
+        "meanings_en": [
+          "hobby"
+        ]
+      },
+      {
+        "id": 3106,
+        "written": "台所",
+        "reading": "だいどころ",
+        "meanings_en": [
+          "kitchen"
+        ]
+      },
+      {
+        "id": 3107,
+        "written": "試験",
+        "reading": "しけん",
+        "meanings_en": [
+          "examination",
+          "test"
+        ]
+      },
+      {
+        "id": 3108,
+        "written": "やっぱり",
+        "reading": "やっぱり",
+        "meanings_en": [
+          "as expected",
+          "after all"
+        ]
+      }
+    ]
+  }
+]

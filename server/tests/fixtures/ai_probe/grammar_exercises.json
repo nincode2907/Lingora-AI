@@ -1,0 +1,28 @@
+[
+  {
+    "item_id": 5001,
+    "pattern": "〜たことがある",
+    "level": 5,
+    "meaning_en": "have done before (experience)",
+    "similar": [
+      "〜たい",
+      "〜たり〜たりする",
+      "〜ている",
+      "〜てから",
+      "〜たほうがいい"
+    ]
+  },
+  {
+    "item_id": 5002,
+    "pattern": "〜ばかり",
+    "level": 4,
+    "meaning_en": "nothing but; only; just did",
+    "similar": [
+      "〜だけ",
+      "〜しか〜ない",
+      "〜たところ",
+      "〜ながら",
+      "〜すぎる"
+    ]
+  }
+]

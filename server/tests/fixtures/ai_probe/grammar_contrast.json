@@ -1,0 +1,30 @@
+[
+  {
+    "a": {
+      "id": 7001,
+      "pattern": "〜は",
+      "meaning_en": "topic marker",
+      "explanation_vi": null
+    },
+    "b": {
+      "id": 7002,
+      "pattern": "〜が",
+      "meaning_en": "subject marker",
+      "explanation_vi": null
+    }
+  },
+  {
+    "a": {
+      "id": 7003,
+      "pattern": "〜ために",
+      "meaning_en": "in order to; for the sake of",
+      "explanation_vi": "Dùng để nói mục đích khi chủ ngữ tự làm được việc đó (động từ ý chí)."
+    },
+    "b": {
+      "id": 7004,
+      "pattern": "〜ように",
+      "meaning_en": "so that; in order to",
+      "explanation_vi": null
+    }
+  }
+]

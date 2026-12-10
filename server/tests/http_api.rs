@@ -821,3 +821,74 @@ async fn answering_a_loaded_pattern_whose_prerequisite_arrived_later_is_refused(
     assert_eq!(out["code"], "item_held");
     assert_eq!(memory::log_count(&shared.lock().unwrap()).unwrap(), before);
 }
+
+/// Mục #40: đọc và lưu cài đặt model/effort; giá trị lạ bị 400; lọc hàng đợi theo trạng thái;
+/// chưa nối codex-server thì `/api/ai/health` báo chưa cấu hình (không gọi AI).
+#[tokio::test]
+async fn ai_settings_round_trip_and_reject_unknown_values() {
+    let (addr, _shared, _word) = start().await;
+
+    let (status, out) = call(addr, "GET", "/api/ai/settings", None).await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["settings"]["model"], "gpt-6-luna");
+    assert_eq!(out["settings"]["reasoning"], "low");
+    assert_eq!(out["kinds"].as_array().unwrap().len(), 13);
+    assert!(out["models"]
+        .as_array()
+        .unwrap()
+        .contains(&Value::from("gpt-6-luna")));
+
+    let body = r#"{"model":"gpt-6-sol","reasoning":"medium",
+        "overrides":[{"kind":"reading_passage","reasoning":"high"}]}"#;
+    let (status, out) = call(addr, "PUT", "/api/ai/settings", Some(body)).await;
+    assert_eq!(status, 200, "{out}");
+    let (_, out) = call(addr, "GET", "/api/ai/settings", None).await;
+    assert_eq!(out["settings"]["model"], "gpt-6-sol");
+    assert_eq!(out["settings"]["overrides"][0]["kind"], "reading_passage");
+    assert_eq!(out["settings"]["overrides"][0]["reasoning"], "high");
+
+    for bad in [
+        r#"{"model":"gpt-6-luna","reasoning":"ultra"}"#,
+        r#"{"model":"khong-co","reasoning":"low"}"#,
+        r#"{"model":"gpt-6-luna","reasoning":"low","overrides":[{"kind":"nope","reasoning":"high"}]}"#,
+    ] {
+        let (status, out) = call(addr, "PUT", "/api/ai/settings", Some(bad)).await;
+        assert_eq!(status, 400, "{bad}: {out}");
+    }
+    // Lưu hỏng thì cài đặt cũ giữ nguyên.
+    let (_, out) = call(addr, "GET", "/api/ai/settings", None).await;
+    assert_eq!(out["settings"]["model"], "gpt-6-sol");
+
+    let (status, out) = call(addr, "GET", "/api/ai/health", None).await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["configured"], false);
+    assert_eq!(out["ok"], false);
+
+    let (status, out) = call(addr, "GET", "/api/ai/jobs?status=failed&limit=5", None).await;
+    assert_eq!(status, 200, "{out}");
+    assert!(out["recent"].as_array().unwrap().is_empty());
+    let (status, _) = call(addr, "GET", "/api/ai/jobs?status=xyz", None).await;
+    assert_eq!(status, 400);
+}
+
+/// Đã nối codex-server (bản giả): `/api/ai/health` hỏi `/health` của client, trả số request.
+#[tokio::test]
+async fn ai_health_reports_connected_client() {
+    let conn = db::open_in_memory().unwrap();
+    let client: Arc<dyn lingora::ai::client::AiClient> =
+        Arc::new(lingora::ai::client::ScriptedAi::failing());
+    let state = http::AppState::new(conn).with_ai(lingora::ai::AiHandle::with_client(client));
+    let app = http::router(state, None);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let (status, out) = call(addr, "GET", "/api/ai/health", None).await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["configured"], true);
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["queued_requests"], 0);
+    let (_, jobs) = call(addr, "GET", "/api/ai/jobs", None).await;
+    assert_eq!(jobs["enabled"], true);
+}

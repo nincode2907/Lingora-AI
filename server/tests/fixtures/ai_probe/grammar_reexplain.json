@@ -1,0 +1,28 @@
+[
+  {
+    "item_id": 8001,
+    "pattern": "〜ば",
+    "level": 4,
+    "meaning_en": "if (conditional)",
+    "explanation_vi": "Thể điều kiện: động từ nhóm 1 đổi đuôi -u thành -eba (行く → 行けば), nhóm 2 bỏ る thêm れば (食べる → 食べれば).",
+    "category": "conjugation",
+    "category_label": "Chia sai",
+    "causes": [
+      "Viết 行くば thay vì 行けば: gắn ば vào thể từ điển.",
+      "Viết 食べば thay vì 食べれば: quên thêm れ với động từ nhóm 2."
+    ]
+  },
+  {
+    "item_id": 8002,
+    "pattern": "〜てしまう",
+    "level": 4,
+    "meaning_en": "to do completely; to do accidentally (regret)",
+    "explanation_vi": "Diễn tả việc đã làm xong hoàn toàn, hoặc việc lỡ làm và thấy tiếc.",
+    "category": "meaning",
+    "category_label": "Nhầm nghĩa",
+    "causes": [
+      "Hiểu 財布を忘れてしまった là «đã quên» mà bỏ qua sắc thái tiếc nuối.",
+      "Chọn 〜ておく cho câu nói về việc lỡ làm."
+    ]
+  }
+]
