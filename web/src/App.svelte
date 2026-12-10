@@ -3,6 +3,7 @@
   import brand from '../../assets/brand/brand.json';
   import { api } from './api.js';
   import { parse } from './router.js';
+  import { shouldOpenSurvey } from './onboarding.js';
   import { navItems, pick, moreItems, activeKey, moreActive, isWide, TOP_KEYS, TAB_KEYS, MORE_ICON } from './nav.js';
   import Home from './screens/Home.svelte';
   import Review from './screens/Review.svelte';
@@ -24,6 +25,8 @@
   import Coach from './screens/Coach.svelte';
 
   let route = $state(parse(location.hash));
+  // Mở ở màn chính thì chờ `/goal` rồi mới dựng Home, để khi kho trống không thấy Home nháy lên trước khảo sát.
+  let ready = $state(route.name !== 'home');
   const items = navItems(brand);
   const topItems = pick(items, TOP_KEYS);
   const tabItems = pick(items, TAB_KEYS);
@@ -65,7 +68,25 @@
     }
   }
 
+  // Lần đầu mở app: chưa có mục tiêu thì vào thẳng khảo sát. Chỉ kiểm một lần khi tải; `/goal` lỗi thì ở lại.
+  async function openSurveyOnFirstRun() {
+    try {
+      const meta = await api.goal();
+      // Sếp đã sang màn khác trong lúc chờ thì không kéo về.
+      if (shouldOpenSurvey(meta, parse(location.hash).name)) {
+        // `replace`: nút Back không quay lại màn chính rồi bị chuyển tiếp lần nữa.
+        location.replace('#/onboarding');
+        route = parse(location.hash);
+      }
+    } catch {
+      // Máy chủ chưa chạy: vẫn vào màn chính, Home tự báo lỗi.
+    } finally {
+      ready = true;
+    }
+  }
+
   onMount(() => {
+    if (!ready) openSurveyOnFirstRun();
     checkFailedJobs();
     const onHash = () => {
       route = parse(location.hash);
@@ -155,7 +176,7 @@
         <Progress />
       {:else if route.name === 'ai'}
         <Coach status={route.status} />
-      {:else}
+      {:else if ready}
         <Home />
       {/if}
     </div>
