@@ -98,7 +98,7 @@ Chưa kiểm trong lab: bước 3–5 cần máy có Tailscale và điện tho�
 
 Xem `.env.example`. Bên trong container còn có `DATA_DIR`, `SOURCES_DIR`, `WEB_DIR`, `BIND_ADDR` (đặt sẵn trong `Dockerfile`).
 
-`CODEX_SERVER_URL` (mốc 2) là địa chỉ `http://` của codex-server nhìn từ trong container. Để trống thì app vẫn chạy đủ: ôn tập, bài đã soạn, buổi 5 phút; việc AI (soạn nghĩa tiếng Việt, câu ví dụ, kanji, gắn chủ đề) chỉ xếp hàng và chạy khi có địa chỉ. Giao thức đang giả định, chưa đối chiếu với project codex-server: xem mục «Giao thức codex-server» trong `docs/architecture.md`.
+`CODEX_SERVER_URL` (mốc 2) là địa chỉ `http://` của codex-server nhìn từ trong container. Để trống thì app vẫn chạy đủ: ôn tập, bài đã soạn, buổi 5 phút; việc AI (soạn nghĩa tiếng Việt, câu ví dụ, kanji, gắn chủ đề) chỉ xếp hàng và chạy khi có địa chỉ. `CODEX_SERVER_HOST_HEADER=codex-server.localhost` cho codex-server nhận lời gọi từ container. Giao thức: mục «Giao thức codex-server» trong `docs/architecture.md`.
 
 Trước khi chạy bản có Mốc 2 lần đầu trên kho thật, nên chép dự phòng `data/lingora.db`: migration `0003` dựng lại bảng `knowledge_item` (giữ nguyên id và dữ liệu, có test nâng cấp từ kho Mốc 1).
 

@@ -58,7 +58,7 @@ Chỉ module `ai` nói chuyện với codex-server. Các module khác gọi `ai`
 - Việc AI chạy ở nền, có trạng thái (chờ, đang chạy, xong, lỗi) và thử lại được. Giao diện không chờ AI để chấm bài hay mở buổi học.
 - Lưu kèm kết quả: loại việc, phiên bản khuôn, thời điểm. Không gọi lại cho cùng đầu vào đã có kết quả.
 - Tài liệu dài do app tách chữ và cắt đoạn trước khi gửi.
-- Địa chỉ codex-server lấy từ biến môi trường `CODEX_SERVER_URL`. Giao thức: xem «Giao thức codex-server» bên dưới (đang giả định, chưa đối chiếu).
+- Địa chỉ codex-server lấy từ biến môi trường `CODEX_SERVER_URL`. Giao thức: xem «Giao thức codex-server» bên dưới.
 
 ## Quy ước giao diện
 
@@ -112,12 +112,13 @@ Phải kiểm tra điều khoản và ghi công nguồn trong app khi nạp ở 
 
 ## Việc mốc 2 đã quyết (ticket #31)
 
-### Giao thức codex-server (giả định, chưa đối chiếu)
+### Giao thức codex-server (đã đối chiếu 10/12/2026)
 
-Ticket #31 không được đọc project codex-server (dịch vụ dùng chung), nên giao thức dưới đây là giả định; phần gọi nằm gọn trong `server/src/ai/client.rs`, đổi giao thức chỉ sửa tệp đó.
+Phần gọi nằm gọn trong `server/src/ai/client.rs`; đổi giao thức chỉ sửa tệp đó.
 
-- App gửi `POST <CODEX_SERVER_URL>` (đúng địa chỉ trong biến, gồm cả đường dẫn), thân JSON `{"prompt": "...", "task": "<loại việc>", "schema_version": n}`, chờ tối đa 180 giây.
-- Thân trả về là JSON có một trong các trường chuỗi `output`, `text`, `result`, `content`, `response` thì lấy trường đó; không thì lấy nguyên thân. Chữ lấy được phải là đúng một đối tượng JSON (được phép bọc trong khối ```json), rồi qua phần kiểm khuôn.
+- App gửi `POST <CODEX_SERVER_URL>`, trên máy này là `http://host.docker.internal:15600/chat`, thân JSON `{"prompt": "..."}`, chờ tối đa 180 giây. `/chat` của codex-server kiểm thân chặt (trường lạ → 400), nên loại việc và phiên bản khuôn chỉ dùng trong app, không gửi đi.
+- codex-server trả `{"ok": true, "output": "..."}`. App lấy trường chuỗi `output` (hoặc `text`, `result`, `content`, `response`); không có thì lấy nguyên thân. Chữ lấy được phải là đúng một đối tượng JSON (được phép bọc trong khối ```json), rồi qua phần kiểm khuôn.
+- codex-server chỉ nhận header `Host` là `localhost`, `127.0.0.1` hoặc `codex-server.localhost` (chống DNS rebinding). Từ container, app gửi `Host: codex-server.localhost` theo `CODEX_SERVER_HOST_HEADER`, như soul-core.
 - HTTP/1.1 thuần qua `tokio` (chỉ `http://`, không TLS, không thêm phụ thuộc). Mã khác 2xx, lỗi kết nối hay quá giờ đều tính là lỗi của việc (thử lại sau).
 
 ### Hàng đợi việc AI (`ai_job`, migration `0004`)

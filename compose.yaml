@@ -10,6 +10,7 @@ services:
       APP_PORT: "${APP_PORT:-16200}"
       DATA_DIR: /data
       CODEX_SERVER_URL: "${CODEX_SERVER_URL:-}"
+      CODEX_SERVER_HOST_HEADER: "${CODEX_SERVER_HOST_HEADER:-}"
       TZ: "${TZ:-Asia/Ho_Chi_Minh}"
     volumes:
       # SQLite và bộ dữ liệu gốc; giữ lại khi dựng lại container.
