@@ -49,7 +49,13 @@
       {#if feedback.feedbackVi}
         <p class="panel feedback-vi" data-testid="feedback-vi">{feedback.feedbackVi}</p>
       {/if}
-      {#if grammar.explanation_vi?.value}
+      {#if card.mode === 'intervene' && card.intervene?.method === 'alternate' && grammar.explanation_alt?.value}
+        <!-- Coach can thiệp, vòng đổi cách: cách giảng khác đã lưu thay cho lời giảng đã đọc nhiều lần. -->
+        <div class="panel explain" data-testid="reteach-alt">
+          <span class="muted small">Em giảng theo cách khác</span>
+          <p>{grammar.explanation_alt.value}</p>
+        </div>
+      {:else if grammar.explanation_vi?.value}
         <!-- Đã có lời phản hồi cho câu này thì giải thích đầy đủ thu gọn, sếp mở khi cần. Câu Coach can thiệp
              (sai lặp lại ở nhiều ngày) thì luôn mở: đó là phần giảng lại. -->
         <details class="panel explain" open={!feedback.feedbackVi || card.mode === 'intervene'}>

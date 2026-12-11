@@ -298,7 +298,47 @@ struct QueueCard {
 struct Intervene {
     days: i64,
     skill: String,
+    /// Vòng can thiệp (1 = lần đầu) và cách giảng (`restate`, `alternate`): xem `coach::intervention`.
+    round: i64,
+    method: &'static str,
     note: String,
+    /// Cách «tách chữ Hán» cho từ: các chữ trong từ kèm âm Hán Việt đã xác thực và nghĩa.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    parts: Vec<KanjiPart>,
+}
+
+#[derive(Serialize)]
+struct KanjiPart {
+    literal: String,
+    /// Âm Hán Việt chính, chỉ khi đã xác thực (âm AI đoán không dùng để dạy).
+    han_viet: Option<String>,
+    meaning: Option<String>,
+}
+
+/// Các chữ Hán của một từ cho cách giảng «tách chữ Hán».
+fn kanji_parts(c: &Connection, literals: &[String]) -> anyhow::Result<Vec<KanjiPart>> {
+    let mut out = Vec::new();
+    for ch in literals {
+        let Some(id) = content::item_id(c, content::LANG_JA, content::KIND_KANJI, ch)? else {
+            continue;
+        };
+        let Some(k) = content::kanji_brief(c, id)? else {
+            continue;
+        };
+        let meaning = match &k.meanings_vi {
+            Some(v) if !v.value.is_empty() => Some(v.value.join("; ")),
+            _ => (!k.meanings.is_empty()).then(|| k.meanings[..k.meanings.len().min(3)].join("; ")),
+        };
+        out.push(KanjiPart {
+            literal: k.literal,
+            han_viet: k
+                .han_viet_verified
+                .then(|| k.han_viet.first().cloned())
+                .flatten(),
+            meaning,
+        });
+    }
+    Ok(out)
 }
 
 /// Mục gặp khó lặp lại (để đánh dấu câu «Coach can thiệp»), tính một lần cho mỗi lượt tải câu.
@@ -386,15 +426,34 @@ fn present_card(
     } else {
         "review"
     };
-    let intervene = trouble.map(|t| Intervene {
-        days: t.days,
-        skill: t.skill.clone(),
-        note: format!(
-            "Sếp đã gặp khó với {} ở {} ngày học khác nhau. Trả lời xong, em giảng lại và đối chiếu.",
-            skill_words(&t.skill),
-            t.days
-        ),
-    });
+    let intervene = match trouble {
+        Some(t) => {
+            let (round, method) = crate::coach::intervention(t.days);
+            let alternate = method == crate::coach::TeachMethod::Alternate;
+            let parts = match &word {
+                Some(w) if alternate => kanji_parts(c, &w.kanji)?,
+                _ => Vec::new(),
+            };
+            let then = if alternate {
+                "Lần trước em giảng lại mà chưa vững, nên lần này em đổi cách giảng."
+            } else {
+                "Trả lời xong, em giảng lại và đối chiếu."
+            };
+            Some(Intervene {
+                days: t.days,
+                skill: t.skill.clone(),
+                round,
+                method: method.as_str(),
+                note: format!(
+                    "Sếp đã gặp khó với {} ở {} ngày học khác nhau. {then}",
+                    skill_words(&t.skill),
+                    t.days
+                ),
+                parts,
+            })
+        }
+        None => None,
+    };
     Ok(Some(QueueCard {
         card_id: card.id,
         item_id: card.item_id,

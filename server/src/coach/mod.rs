@@ -20,6 +20,7 @@ pub mod apply;
 pub mod brief;
 pub mod eligibility;
 pub mod evidence;
+pub mod pace;
 pub mod proposal;
 pub mod quality;
 pub mod remember;
@@ -51,6 +52,56 @@ pub const MIN_LAPSES: i64 = 5;
 pub const REPEAT_WRONG_DAYS: i64 = 2;
 /// Xét giai đoạn lỗ hổng trên các lượt của chừng này ngày gần nhất (cùng cửa sổ với «sai lặp lại»).
 pub const GAP_LOOKBACK_DAYS: i64 = 14;
+
+/// Vòng can thiệp từ đó Coach đổi cách giảng (vòng 1 nhắc lại lời giảng đã lưu; đọc lại cùng một lời
+/// mà vẫn sai thì vòng sau dùng cách khác: tách chữ Hán của từ, các từ chứa chữ, cách giảng khác của
+/// mẫu).
+pub const INTERVENE_SWITCH_ROUND: i64 = 2;
+
+/// Cách giảng lại ở một vòng can thiệp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TeachMethod {
+    /// Nhắc lại lời giảng và ví dụ đã lưu.
+    Restate,
+    /// Cách khác bằng dữ liệu đã lưu.
+    Alternate,
+}
+
+impl TeachMethod {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TeachMethod::Restate => "restate",
+            TeachMethod::Alternate => "alternate",
+        }
+    }
+}
+
+/// Vòng đời can thiệp. Bắt đầu: mục gặp khó ở [`REPEAT_WRONG_DAYS`] ngày học khác nhau trong
+/// [`GAP_LOOKBACK_DAYS`] ngày mà lỗ hổng còn mở (vòng 1). Mỗi ngày gặp khó thêm là một vòng mới. Kết thúc:
+/// lỗ hổng tới mức nhớ lâu (`GapStage::Retained`), hoặc không gặp khó trong [`GAP_LOOKBACK_DAYS`] ngày.
+/// Trả (vòng, cách giảng) từ số ngày gặp khó.
+pub fn intervention(trouble_days: i64) -> (i64, TeachMethod) {
+    let round = (trouble_days - REPEAT_WRONG_DAYS + 1).max(1);
+    let method = if round >= INTERVENE_SWITCH_ROUND {
+        TeachMethod::Alternate
+    } else {
+        TeachMethod::Restate
+    };
+    (round, method)
+}
+
+#[cfg(test)]
+mod intervention_tests {
+    use super::*;
+
+    #[test]
+    fn method_changes_when_restating_did_not_help() {
+        assert_eq!(intervention(2), (1, TeachMethod::Restate));
+        assert_eq!(intervention(3), (2, TeachMethod::Alternate));
+        assert_eq!(intervention(5), (4, TeachMethod::Alternate));
+        assert_eq!(intervention(1), (1, TeachMethod::Restate));
+    }
+}
 /// Chỉ nhận định độ đều đặn khi sếp đã dùng app từ chừng này ngày (ngày bắt đầu tính là ngày 1):
 /// ngày thứ hai mà nói «học còn thưa» là tính cả những ngày trước khi sếp bắt đầu.
 pub const REGULARITY_MIN_DAYS: i64 = 7;
@@ -194,7 +245,7 @@ pub fn goal_key(goal_id: i64) -> String {
 /// Câu tóm tắt tiếng Việt của một việc Coach cho màn Lingora Coach; `None` với loại việc khác.
 pub fn job_summary(kind: &str, key: &str) -> Option<String> {
     use crate::ai::schema::{
-        KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_SESSION, KIND_COACH_WEEKLY,
+        KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_PACE, KIND_COACH_SESSION, KIND_COACH_WEEKLY,
     };
     match kind {
         KIND_COACH_SESSION => Some("Coach xem lại buổi học vừa xong".to_string()),
@@ -210,6 +261,7 @@ pub fn job_summary(kind: &str, key: &str) -> Option<String> {
             })
         }
         KIND_COACH_GOAL => Some("Coach cập nhật chiến lược theo mục tiêu mới".to_string()),
+        KIND_COACH_PACE => Some("Coach so sánh các phương án nhịp học".to_string()),
         KIND_COACH_DAILY => {
             let day = key.strip_prefix("day:").unwrap_or("");
             Some(match chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") {

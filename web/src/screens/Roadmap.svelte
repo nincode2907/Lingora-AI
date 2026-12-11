@@ -28,6 +28,7 @@
   import PathNodeDetail from '../components/PathNodeDetail.svelte';
   import Segmented from '../components/Segmented.svelte';
   import MethodChip from '../components/MethodChip.svelte';
+  import ForecastPanel from '../components/ForecastPanel.svelte';
 
   // Có số cũ trong bộ nhớ thì hiện ngay, không phát lại hiệu ứng vào màn.
   const cached = peek('/roadmap');
@@ -269,7 +270,7 @@
           </li>
           <li>
             <span class="g-ico" aria-hidden="true">3</span>
-            <div><strong>Ngày dự kiến đạt mục tiêu</strong><span class="muted small">Tính từ nhịp học thật của sếp, kèm bảng thử số phút mỗi ngày.</span></div>
+            <div><strong>Ngày dự kiến học vững phạm vi</strong><span class="muted small">Tính từ nhịp học thật của sếp, kèm bảng so sánh số phút mỗi ngày.</span></div>
           </li>
         </ul>
         <a class="btn link sm change" href="#/onboarding">Mục tiêu chưa đúng? Chỉnh lại</a>
@@ -415,7 +416,7 @@
           <div class="sim-out" aria-live="polite">
             {#if simPick.date}
               <div>
-                <p class="eyebrow">Dự kiến đạt mục tiêu</p>
+                <p class="eyebrow">Dự kiến học vững phạm vi</p>
                 <p class="num-xl sim-date" class:late={verdict.tone === 'late'}>{fullDay(simPick.date)}</p>
               </div>
               {#if verdict.text}<p class="verdict {verdict.tone}">{verdict.text}</p>{/if}
@@ -423,6 +424,7 @@
                 Học hết {fullDay(simPick.intro_done)}, cộng khoảng {data.eta.solid_lag_days} ngày để vững.
                 Mỗi ngày chừng {simPick.per_day} mục mới ({simPick.words} từ · {simPick.grammar} mẫu · {simPick.kanji} chữ Hán).
               </p>
+              <p class="faint small">Học vững phạm vi chưa phải là chắc chắn đỗ: app chưa đo kỹ năng làm đề thi và chưa có phần nghe.</p>
             {:else}
               <p class="eta-none">Chưa ước được</p>
               <p class="muted small">Với {simPick.minutes} phút mỗi ngày, có loại mục chưa có chỗ nào trong ngày nên chưa tính được ngày học hết.</p>
@@ -467,6 +469,11 @@
       </section>
     </div>
 
+    <!-- Lộ trình có con số (Coach đợt 3): bốn chỉ số, dự báo lịch ôn, ba phương án, mô phỏng tích lũy. -->
+    <div class="stack-lg {rv}" style="--i: 6">
+      <ForecastPanel onchanged={load} />
+    </div>
+
     <!-- Tầng hai: lưu ý, cách tính, độ phủ, lỗ hổng và các bản lộ trình. -->
     <details class="card more {rv}" style="--i: 6" bind:open={moreOpen}>
       <summary>
@@ -484,11 +491,12 @@
             <p class="eyebrow">Dự báo</p>
             {#if data.eta.date}
               <p class="num-xl eta-date">{fullDay(data.eta.date)}</p>
-              <p class="muted small">Ngày dự kiến đạt mục tiêu = ngày học hết ({fullDay(data.eta.intro_done)}) cộng khoảng {data.eta.solid_lag_days} ngày để các mục vững{data.eta.fits_exam === true ? '; trước ngày thi.' : data.eta.fits_exam === false ? '; sau ngày thi.' : '.'}</p>
+              <p class="muted small">Ngày dự kiến học vững phạm vi = ngày học hết ({fullDay(data.eta.intro_done)}) cộng khoảng {data.eta.solid_lag_days} ngày để các mục vững{data.eta.fits_exam === true ? '; trước ngày thi.' : data.eta.fits_exam === false ? '; sau ngày thi.' : '.'}</p>
             {:else}
               <p class="eta-none">Cần thêm dữ liệu học</p>
               <p class="muted small">Ngày dự kiến được tính từ nhịp học thật. Sau vài ngày học, Lingora Path sẽ ước được.</p>
             {/if}
+            {#if data.eta.date}<p class="muted small">Đây là ngày học xong và nhớ vững các mục trong phạm vi, không phải ngày chắc chắn đỗ: app chưa đo kỹ năng làm đề thi và chưa có phần nghe (xem bốn chỉ số ở trên).</p>{/if}
             {#each data.warnings as w (w)}
               <p class="notice small warn-line"><strong>Lưu ý nếu sếp thi:</strong> {w}</p>
             {/each}

@@ -16,6 +16,7 @@
   import EditableField from './EditableField.svelte';
   import OverrideBar from './OverrideBar.svelte';
   import ItemMenu from './ItemMenu.svelte';
+  import { href } from '../router.js';
   import { modeOf, wrongExample, reteachOf, highlightLiteral } from '../study-extras.js';
   import { rubySegments, readingLine } from '../sentence-ruby.js';
 
@@ -225,7 +226,7 @@
         <!-- Câu Coach can thiệp (sai lặp lại ở hai ngày học khác nhau): giảng lại điều cốt lõi bằng dữ liệu đã lưu. -->
         {#if reteach && reteach.kind !== 'grammar'}
           <div class="panel reteach reveal" data-testid="reteach">
-            <span class="muted small">Em giảng lại</span>
+            <span class="muted small">{reteach.title}</span>
             <div class="rt-head">
               <strong class="ja">{reteach.head}</strong>
               {#if reteach.reading}<span class="ja muted">{reteach.reading}</span>{/if}
@@ -243,6 +244,18 @@
                 {/if}
               </div>
               {#if reteach.example.translation_vi?.value}<div class="muted small">{reteach.example.translation_vi.value}</div>{/if}
+            {/if}
+            {#if reteach.mnemonic}<div class="small"><span class="muted">Mẹo nhớ:</span> {reteach.mnemonic}</div>{/if}
+            {#if reteach.parts?.length}
+              <ul class="rt-words" data-testid="reteach-parts">
+                {#each reteach.parts as p (p.literal)}
+                  <li>
+                    <a class="ja kpart" href={href('kanji', p.literal)}>{p.literal}</a>
+                    {#if p.han_viet}<span class="hv">{p.han_viet}</span>{/if}
+                    {#if p.meaning}<span class="small">{p.meaning}</span>{/if}
+                  </li>
+                {/each}
+              </ul>
             {/if}
             {#if reteach.words?.length}
               <ul class="rt-words">
@@ -421,6 +434,11 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 10px;
+  }
+  .kpart {
+    font-size: var(--fs-lg);
+    font-weight: 650;
+    text-decoration: none;
   }
   mark {
     background: var(--theme-soft);

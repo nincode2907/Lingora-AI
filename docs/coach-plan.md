@@ -121,6 +121,14 @@ Mục tiêu: trả lời sai là lúc được dạy lại, không chỉ là lú
 - Ba chế độ rõ ràng: học mới (có hướng dẫn), ôn tập (ngắn), Coach can thiệp (đối chiếu, giảng lại) khi cùng một mục sai ở từ 2 ngày học khác nhau. *(xong: thẻ trong hàng đợi có `mode`; câu can thiệp báo trước và giảng lại sau khi trả lời bằng dữ liệu đã lưu)*
 - Vòng đời lỗ hổng (thêm theo nhận xét vòng 3): sai → đã xem đáp án → nhớ lại trong ngày → tự nhớ ở ngày sau → dùng được trong câu; sai mới mở lại. Tính theo từng mục và kỹ năng từ nhật ký trả lời (`assessment::weak::gap_stage`), không thêm bộ nhớ riêng. Nhận định về mục sai chỉ hết hiệu lực khi lỗ hổng tới mức "tự nhớ ở ngày sau"; "Coach can thiệp" chỉ khi lỗ hổng còn mở. *(xong)*
 
+### Sửa theo nhận xét vòng 3 về đợt 2 (11/12/2026)
+
+- 3.1 Vòng đời lỗ hổng: “nhớ lâu” cần ngày học sau **và** ít nhất 8 giờ (`RETENTION_MIN_HOURS`), qua nửa đêm không tính. Tách bằng chứng nhận ra (chọn, ghép) khỏi tự nhớ (gõ, sắp xếp); xem đáp án chỉ là tiếp cận. Vận dụng chỉ tính sau khoảng nghỉ, tách khỏi ghi nhớ. *(xong)*
+- 3.2 Dạy lại thích ứng (đổi phương pháp khi giảng lại không hiệu quả theo dữ liệu nhiều lần): để đợt 5 như nhận xét đề nghị.
+- 3.3 Cách đọc kanji trong từ: âm biến hiện kèm âm gốc (“ガク → がっ”); cách đọc đặc biệt cả từ (今日, 大人, 明日) không tách, chỉ hiện cách đọc cả từ. *(xong, có test)*
+- 3.4 Âm Hán Việt AI đoán không hiện ở chế độ học, chỉ hiện ở chế độ sửa. *(xong)*
+- 3.5 Vòng đời can thiệp: vòng 1 giảng lại; vẫn sai ở ngày học sau thì đổi cách giảng (ngữ pháp: cách giải thích thứ hai; kanji: các từ chứa chữ; từ: tách từng chữ Hán); kết thúc khi lỗ hổng tới mức “nhớ lâu” hoặc 14 ngày không còn gặp khó. Cùng tiêu chí sẽ dùng cho vòng kiểm chứng chiến lược. *(xong)*
+
 **Xong khi**: làm một buổi trên khung 360px không bị che; câu sai nào cũng thấy đáp án đúng kèm ví dụ nếu từ có ví dụ; màn kết thúc liệt kê đúng mục sai và mục dùng gợi ý của buổi.
 
 Trạng thái: phần code và test đã xong (test của Coach, `http_api`, test giao diện). Kiểm trên khung 360px, toàn bộ test và Docker Compose chạy một lần sau đợt 6 theo ý sếp.
@@ -129,19 +137,25 @@ Trạng thái: phần code và test đã xong (test của Coach, `http_api`, tes
 
 Mục tiêu: trả lời «tại sao số này», «giữ nhịp thì sau này được gì», «thêm 1 thì sao» (ý sếp nêu ở vòng 2).
 
-- `memory`: dự báo số thẻ đến hạn theo ngày trong 30 ngày tới từ lịch thật của các thẻ.
+Nhận xét vòng 3 thêm bốn yêu cầu, đã gộp vào các dòng dưới: mô phỏng phải tính chi phí ôn (FSRS, tỉ lệ quên, tốc độ trả lời, ngân sách thời gian); tách lịch đã biết khỏi lịch mô phỏng, có ba kịch bản; Coach giải thích đánh đổi giữa các phương án bằng con số có nguồn; tách bốn chỉ số độ phủ, ghi nhớ, vận dụng, sẵn sàng thi, không gọi ngày học hết là “đạt N2” (JLPT có phần nghe, app chưa có).
+
+- `memory`: dự báo số thẻ đến hạn theo ngày trong 30 ngày tới từ lịch thật của các thẻ. *(xong: “lịch đã biết”, tách khỏi ba kịch bản mô phỏng thuận lợi / thông thường / nhiều lỗi; mô phỏng chạy FSRS từng thẻ với tỉ lệ nhớ và thời gian trả lời thật của sếp, trong ngân sách phút)*
 - `planner::roadmap`:
   - Mô phỏng nhận số phút, số từ mới mỗi ngày và số ngày học mỗi tuần tuỳ ý.
   - Trả tích lũy 30/90/180/365 ngày theo loại, chặn ở lượng còn thiếu trong phạm vi mục tiêu.
   - «Thêm 1»: chênh lệch tích lũy và ước lượng số lượt ôn thêm mỗi ngày (mô phỏng FSRS với giả định mỗi lần đều nhớ, ghi rõ giả định).
   - Khoảng đệm 14 ngày gọi là «khoảng đệm dự kiến», không phải bảo đảm.
-- Điều chỉnh nhịp (đề xuất chờ duyệt; giai đoạn đầu luôn chờ duyệt, chưa có mức tự điều chỉnh): tăng khi tỷ lệ nhớ cao và thời gian ôn còn trong ngân sách qua nhiều buổi; giảm khi thẻ tồn hoặc tỷ lệ nhớ giảm. Ngưỡng nằm một chỗ, có test.
-- Tư vấn khi chậm (mẫu 9): ba lựa chọn kèm số.
-- Unit do AI đề xuất (điều chỉnh 11/12/2026): việc `path_units` nhận các mục code đã chọn, AI đề xuất cách nhóm thành Unit, thứ tự trong Unit, tên và năng lực đạt được. Code kiểm: đúng tập mục đã chọn, mỗi mục đúng một lần, không phá liên kết tiên quyết, cỡ Unit trong giới hạn; sai thì dùng cách chia của code. Đổi thứ tự giữa các Unit hay phạm vi lộ trình vẫn chờ sếp duyệt. Tiến độ node chia bốn trạng thái: đã học, đang củng cố, đã vững, đã vận dụng.
-- Cột mốc nhiều tầng (nỗ lực, thói quen, kiến thức, năng lực), không quy thành điểm.
-- Con số có nguồn (Grounded Numbers, nhận xét vòng 3): ở màn Lộ trình và trong chat, AI được nhắc tới số liệu nhưng chỉ bằng mã tham chiếu (`fact_refs`); code điền con số thật lúc hiển thị và từ chối mã không có. Thẻ Hôm nay vẫn giữ luật "AI không viết chữ số".
+  - *(xong: `planner::roadmap::forecast`; mô phỏng FSRS thật theo tỉ lệ nhớ của từng kịch bản thay cho giả định “mỗi lần đều nhớ”; giả định ghi trong `assumptions` và hiện ở màn Lộ trình)*
+- Điều chỉnh nhịp (đề xuất chờ duyệt; giai đoạn đầu luôn chờ duyệt, chưa có mức tự điều chỉnh): tăng khi tỷ lệ nhớ cao và thời gian ôn còn trong ngân sách qua nhiều buổi; giảm khi thẻ tồn hoặc tỷ lệ nhớ giảm. Ngưỡng nằm một chỗ, có test. *(xong phần tín hiệu tăng / giữ / giảm: `coach::pace::signal`; sếp đổi nhịp bằng nút ở phương án, chưa có đề xuất tự sinh)*
+- Tư vấn khi chậm (mẫu 9): ba lựa chọn kèm số. *(xong: ba phương án nhịp, việc AI `coach_pace` mỗi tuần một lần so sánh đánh đổi; không có AI thì code soạn lời bằng cùng bảng số)*
+- Unit do AI đề xuất (điều chỉnh 11/12/2026): việc `path_units` nhận các mục code đã chọn, AI đề xuất cách nhóm thành Unit, thứ tự trong Unit, tên và năng lực đạt được. Code kiểm: đúng tập mục đã chọn, mỗi mục đúng một lần, không phá liên kết tiên quyết, cỡ Unit trong giới hạn; sai thì dùng cách chia của code. Đổi thứ tự giữa các Unit hay phạm vi lộ trình vẫn chờ sếp duyệt. Tiến độ node chia bốn trạng thái: đã học, đang củng cố, đã vững, đã vận dụng. *(dời sang đợt 3b: cần dữ liệu lộ trình ổn định trước)*
+- Cột mốc nhiều tầng (nỗ lực, thói quen, kiến thức, năng lực), không quy thành điểm. *(dời sang đợt 3b)*
+- Bốn chỉ số tách nhau ở màn Lộ trình: độ phủ, ghi nhớ, vận dụng, sẵn sàng thi (luôn “Chưa đánh giá”). Ngày học hết ghi là “học vững phạm vi”, kèm câu “không phải ngày chắc chắn đỗ”. *(xong)*
+- Con số có nguồn (Grounded Numbers, nhận xét vòng 3): ở màn Lộ trình và trong chat, AI được nhắc tới số liệu nhưng chỉ bằng mã tham chiếu (`fact_refs`); code điền con số thật lúc hiển thị và từ chối mã không có. Thẻ Hôm nay vẫn giữ luật "AI không viết chữ số". *(xong ở màn Lộ trình: mã viết dạng `{key}` trong câu; chat dùng lại ở đợt 4)*
 
 **Xong khi**: màn Lộ trình hiện bảng tích lũy và «thêm 1 từ» bằng số của chính sếp; mỗi con số ghi là lượng tiếp cận, không phải lượng đã thuộc; test cho phép tính tích lũy, chặn trần và dự báo lịch ôn.
+
+Trạng thái: phần code và test đã xong (test thư viện, Coach, `http_api`, `motivation`, test giao diện). Đợt 3b (Unit do AI đề xuất, bốn trạng thái node, cột mốc nhiều tầng) làm sau. Kiểm trên khung 360px, toàn bộ test và Docker Compose chạy một lần sau đợt 6 theo ý sếp.
 
 ## Đợt 4 · Chat với Coach
 

@@ -146,6 +146,16 @@ export const api = {
   placementSubmit: (id, answers) => request('POST', `/placement/${id}/submit`, { answers }),
   knownBulk: (level, kinds = []) => request('POST', '/profile/known-bulk', { level, kinds }),
   roadmap: () => request('GET', '/roadmap'),
+  roadmapForecast: () => request('GET', '/roadmap/forecast'),
+  roadmapSimulate: ({ minutes, words, days } = {}) => {
+    const q = new URLSearchParams();
+    if (minutes != null) q.set('minutes', String(minutes));
+    if (words != null) q.set('words', String(words));
+    if (days != null) q.set('days', String(days));
+    const s = q.toString();
+    return request('GET', `/roadmap/simulate${s ? `?${s}` : ''}`);
+  },
+  applyPace: (minutes) => request('POST', '/roadmap/pace', { minutes }),
   finalizeRoadmap: () => request('POST', '/roadmap/finalize'),
   today: () => request('GET', '/today'),
   planExtra: () => request('POST', '/plan/extra'),

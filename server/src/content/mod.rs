@@ -1405,8 +1405,13 @@ pub struct KanjiWordView {
     pub written: String,
     pub reading: Option<String>,
     pub meaning: Option<String>,
-    /// Cách đọc của chữ trong từ này (学 trong 学校: がっ), khi ghép được với âm On/Kun.
+    /// Cách đọc của chữ trong từ này (学 trong 学校: がっ), khi ghép được chắc chắn với âm On/Kun.
+    /// Từ đọc đặc biệt (今日, 大人) thì không có: chỉ hiện cách đọc của cả từ.
     pub kanji_reading: Option<String>,
+    /// Âm gốc trong dữ liệu (ガク) khi khác phần đọc trong từ vì biến âm: giao diện ghi «ガク → がっ»,
+    /// không coi がっ là một âm mới của chữ.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kanji_reading_base: Option<String>,
     /// Từ sếp đang học.
     pub learning: bool,
 }
@@ -1459,12 +1464,18 @@ pub fn kanji_card_words(
             }
             None => None,
         };
+        let kanji_reading_base = kanji_reading
+            .as_ref()
+            .filter(|k| k.sound_change)
+            .and_then(|k| k.base.clone());
+        let kanji_reading = kanji_reading.map(|k| k.surface);
         out.push(KanjiWordView {
             id,
             written: label.text,
             reading: label.reading,
             meaning: label.meaning,
             kanji_reading,
+            kanji_reading_base,
             learning: prefer.contains(&id),
         });
     }

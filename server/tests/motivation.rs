@@ -859,6 +859,67 @@ async fn with_ai_off_survey_roadmap_today_and_progress_still_work() {
     let (s, v) = call(addr, "GET", "/api/progress/evidence", None).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["status"], "not_enough");
+
+    // Đợt 3: dự báo lịch ôn, ba phương án, bốn chỉ số, mô phỏng tích lũy (không cần AI).
+    let (s, v) = call(addr, "GET", "/api/roadmap/forecast", None).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["forecast"]["known"].as_array().unwrap().len(), 30, "{v}");
+    let sc = v["forecast"]["scenarios"].as_array().unwrap();
+    assert_eq!(sc.len(), 3);
+    assert_eq!(sc[0]["reviews"].as_array().unwrap().len(), 30);
+    assert_eq!(
+        v["forecast"]["recall"]["observed"], false,
+        "chưa có lượt ôn"
+    );
+    let opts = v["options"].as_array().unwrap();
+    assert_eq!(opts.len(), 3);
+    assert_eq!(opts[0]["minutes"], 15);
+    assert_eq!(opts[0]["current"], true);
+    assert!(opts[1]["minutes"].as_i64() > opts[0]["minutes"].as_i64());
+    // Chưa đủ dữ liệu: lời do app soạn, không xếp việc AI.
+    assert_eq!(v["advice"]["source"], "rule", "{v}");
+    assert_eq!(v["advice"]["options"].as_array().unwrap().len(), 3);
+    assert!(!v["advice"]["options"][0]["tradeoff"]
+        .as_str()
+        .unwrap()
+        .contains('{'));
+    let m = v["metrics"]["items"].as_array().unwrap();
+    assert_eq!(
+        m.iter()
+            .map(|x| x["key"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["coverage", "retention", "application", "exam"]
+    );
+    assert!(m[3]["percent"].is_null(), "năng lực thi chưa đo");
+    assert!(m[3]["scope"].as_str().unwrap().contains("nghe"));
+    let cps = v["simulation"]["base"]["checkpoints"].as_array().unwrap();
+    assert_eq!(
+        cps.iter()
+            .map(|c| c["days"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [30, 90, 180, 365]
+    );
+    // Phạm vi chỉ có 40 từ N5: tích lũy chặn ở 40.
+    assert!(cps[3]["words"].as_i64().unwrap() <= 40, "{v}");
+    let (s, v) = call(
+        addr,
+        "GET",
+        "/api/roadmap/simulate?minutes=30&words=6&days=5",
+        None,
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["simulation"]["base"]["input"]["days_per_week"], 5);
+    assert_eq!(v["simulation"]["base"]["input"]["new_per_day"][0], 6);
+    assert_eq!(v["simulation"]["plus_one"]["input"]["new_per_day"][0], 7);
+    // Sếp chọn phương án: đổi số phút, có bản lộ trình mới.
+    let (s, v) = call(addr, "POST", "/api/roadmap/pace", Some(r#"{"minutes":30}"#)).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["changed"], true);
+    assert_eq!(v["goal"]["minutes_per_day"], 30);
+    let (s, _) = call(addr, "POST", "/api/roadmap/pace", Some(r#"{"minutes":1}"#)).await;
+    assert_eq!(s, 400);
+
     // Đổi mục tiêu không kèm lý do: bị từ chối.
     let (s, _) = call(
         addr,

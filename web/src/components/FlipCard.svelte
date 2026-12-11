@@ -4,7 +4,7 @@
   import AiNote from './AiNote.svelte';
   import { aiFieldsOfWord, aiFieldsOfKanji, aiFieldsOfGrammar } from '../ai-origin.js';
   import { rubySegments, readingLine } from '../sentence-ruby.js';
-  import { hanVietNote, highlightLiteral } from '../study-extras.js';
+  import { studyHanViet, highlightLiteral, inWordReading } from '../study-extras.js';
 
   /**
    * Thẻ lật. card: một phần tử của hàng đợi ôn (`word` cho thẻ từ, `kanji` cho thẻ kanji);
@@ -176,9 +176,11 @@
         {:else if kanji}
           <!-- 2. Âm Hán Việt và nghĩa. -->
           <div class="hanviet">
-            {#if kanji.han_viet.length}
-              {kanji.han_viet.join(', ')}
-              {#if hanVietNote(kanji)}<span class="hv-note muted small" data-testid="hv-unverified">{hanVietNote(kanji)}</span>{/if}
+            {#if studyHanViet(kanji).text}
+              {studyHanViet(kanji).text}
+            {:else if studyHanViet(kanji).unverified}
+              <!-- Âm chỉ do AI đoán: không hiện khi học (xem và sửa ở trang chữ Hán). -->
+              <span class="muted small hv-note" data-testid="hv-unverified">Âm Hán Việt: chưa xác thực</span>
             {:else if kanji.han_viet_origin}
               <span class="muted small">Không có âm Hán Việt</span>
             {:else}
@@ -211,7 +213,7 @@
                 <li>
                   <span class="ja kw">{#each highlightLiteral(w.written, kanji.literal) as p, i (i)}{#if p.hit}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}</span>
                   {#if w.reading && w.reading !== w.written}<span class="ja muted small">{w.reading}</span>{/if}
-                  {#if w.kanji_reading}<span class="ja kr small" title="Cách đọc của {kanji.literal} trong từ này">{kanji.literal} = {w.kanji_reading}</span>{/if}
+                  {#if w.kanji_reading}<span class="ja kr small" title={w.kanji_reading_base ? `Âm ${w.kanji_reading_base} biến đổi trong từ này` : `Cách đọc của ${kanji.literal} trong từ này`}>{kanji.literal}: {inWordReading(w)}</span>{/if}
                   {#if w.meaning}<span class="small">{w.meaning}</span>{/if}
                   {#if w.learning}<span class="badge small">đang học</span>{/if}
                 </li>
@@ -511,12 +513,9 @@
     border: 1px solid var(--line);
   }
   .hv-note {
-    display: block;
-    font-size: var(--fs-xs);
     font-weight: 500;
     letter-spacing: 0;
     text-transform: none;
-    color: var(--warn);
   }
   .kwords {
     margin: 0;

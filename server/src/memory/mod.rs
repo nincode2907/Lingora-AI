@@ -6,6 +6,8 @@
 
 mod scheduler;
 
+pub use scheduler::SimCard;
+
 use std::collections::HashSet;
 
 use anyhow::Result;
@@ -216,6 +218,19 @@ pub fn learned_not_due(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<Card
         "SELECT {CARD_COLUMNS} FROM review_card WHERE due > ?1 AND state <> 'new' ORDER BY due, id"
     ))?;
     let rows = stmt.query_map([db::ts(now)], read_card)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Mọi thẻ đã học (không còn là thẻ mới), cho dự báo lịch ôn.
+pub fn scheduled_cards(conn: &Connection) -> Result<Vec<CardRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CARD_COLUMNS} FROM review_card WHERE state <> 'new' ORDER BY due, id"
+    ))?;
+    let rows = stmt.query_map([], read_card)?;
     let mut out = Vec::new();
     for row in rows {
         out.push(row?);

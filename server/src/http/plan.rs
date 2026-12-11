@@ -6,7 +6,7 @@
 //! (chốt lộ trình từ mục tiêu và kết quả bài dò). Chưa chốt thì `GET /goal` trả `survey_pending` để
 //! giao diện mở lại đúng bước khi tải lại trang.
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::Utc;
@@ -27,6 +27,9 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/profile/known-bulk", post(known_bulk))
         .route("/roadmap", get(get_roadmap))
         .route("/roadmap/finalize", post(finalize_roadmap))
+        .route("/roadmap/forecast", get(get_forecast))
+        .route("/roadmap/simulate", get(get_simulation))
+        .route("/roadmap/pace", post(apply_pace))
         .route("/today", get(get_today))
         .route("/plan/extra", post(plan_extra))
         .route("/probes/{id}/answer", post(probe_answer))
@@ -427,4 +430,143 @@ async fn reject_review(
     Path(id): Path<i64>,
 ) -> Result<Json<Value>, ApiError> {
     decide(s, id, false).await
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dự báo lịch ôn, mô phỏng tích lũy, ba phương án (đợt 3)
+
+/// Dự báo lịch ôn 30 ngày (lịch đã biết và ba kịch bản mô phỏng), ba phương án nhịp học kèm lời so
+/// sánh của Coach (hoặc lời do app soạn), bốn chỉ số tách nhau và mô phỏng tích lũy theo nhịp hiện
+/// tại. Lời Coach chỉ được xếp việc ở nền (tối đa một việc mỗi mục tiêu mỗi tuần).
+async fn get_forecast(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    use roadmap::forecast;
+    let now = Utc::now();
+    let day = today();
+    let (out, queued) = with_db(&s, move |c| {
+        let Some(b) = forecast::Basis::load(c, now)? else {
+            return Ok((json!({ "forecast": null }), false));
+        };
+        let fc = forecast::forecast(&b);
+        let signal = crate::coach::pace::signal(&fc);
+        let options = forecast::pace_options(&b, signal.key == "decrease");
+        let input = crate::coach::pace::input(&b, &fc, &options, day);
+        let queued =
+            crate::coach::pace::maybe_enqueue(c, &b, &input, now, day).unwrap_or_else(|e| {
+                tracing::warn!("không xếp được việc so phương án của Coach: {e:#}");
+                false
+            });
+        let advice = crate::coach::pace::advice(c, &input)?;
+        let metrics = forecast::metrics(c, &b, now)?;
+        let simulation = forecast::simulation(&b, forecast::SimParams::default());
+        Ok((
+            json!({
+                "forecast": fc,
+                "options": options,
+                "signal": signal,
+                "advice": advice,
+                "metrics": metrics,
+                "simulation": simulation,
+            }),
+            queued,
+        ))
+    })
+    .await?;
+    if queued {
+        s.ai.wake();
+    }
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct SimQuery {
+    minutes: Option<i64>,
+    words: Option<i64>,
+    days: Option<i64>,
+}
+
+/// Mô phỏng tích lũy với tham số sếp chỉnh (phút, từ mới mỗi ngày học, ngày học mỗi tuần). Chỉ tính,
+/// không đổi mục tiêu.
+async fn get_simulation(
+    State(s): State<AppState>,
+    Query(q): Query<SimQuery>,
+) -> Result<Json<Value>, ApiError> {
+    use roadmap::forecast;
+    let now = Utc::now();
+    with_db(&s, move |c| {
+        let Some(b) = forecast::Basis::load(c, now)? else {
+            return Err(ApiError::NotFound("Chưa có mục tiêu".into()));
+        };
+        let sim = forecast::simulation(
+            &b,
+            forecast::SimParams {
+                minutes: q.minutes,
+                words: q.words,
+                days_per_week: q.days,
+            },
+        );
+        Ok(json!({ "simulation": sim }))
+    })
+    .await
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+struct PaceBody {
+    minutes: i64,
+}
+
+/// Sếp chọn một phương án: đổi số phút mỗi ngày của mục tiêu hiện hành (bản lộ trình mới, có lý do,
+/// Coach cập nhật chiến lược ở nền). Đây là bước sếp duyệt; Coach không tự đổi nhịp.
+async fn apply_pace(
+    State(s): State<AppState>,
+    Json(body): Json<PaceBody>,
+) -> Result<Json<Value>, ApiError> {
+    if !(5..=roadmap::forecast::MAX_SIM_MINUTES).contains(&body.minutes) {
+        return Err(ApiError::BadRequest(format!(
+            "Số phút mỗi ngày phải từ 5 tới {}.",
+            roadmap::forecast::MAX_SIM_MINUTES
+        )));
+    }
+    let now = Utc::now();
+    let day = today();
+    let (out, queued) = with_db(&s, move |c| {
+        let Some(g) = goal::current_goal(c)? else {
+            return Err(ApiError::NotFound("Chưa có mục tiêu".into()));
+        };
+        if g.minutes_per_day == body.minutes {
+            return Ok((
+                json!({ "goal": g, "version_id": null, "changed": false }),
+                false,
+            ));
+        }
+        let new_goal = goal::NewGoal {
+            kind: g.kind.clone(),
+            target_level: g.target_level,
+            self_level: g.self_level,
+            exam_date: g.exam_date.map(|d| d.to_string()),
+            minutes_per_day: body.minutes,
+            skipped_skills: g.skipped_skills.clone(),
+        };
+        let reason = format!(
+            "Đổi nhịp học: {} → {} phút mỗi ngày (chọn từ bảng so sánh phương án)",
+            g.minutes_per_day, body.minutes
+        );
+        let tx = c.transaction()?;
+        let version = roadmap::change_goal(&tx, &new_goal, &reason, now, day)?
+            .map_err(ApiError::BadRequest)?;
+        tx.commit()?;
+        let queued = crate::coach::trigger::on_goal_changed(c, now, day).unwrap_or_else(|e| {
+            tracing::warn!("không xếp được việc đổi mục tiêu của Coach: {e:#}");
+            false
+        });
+        Ok((
+            json!({ "goal": goal::current_goal(c)?, "version_id": version, "changed": true }),
+            queued,
+        ))
+    })
+    .await?;
+    if queued {
+        s.ai.wake();
+    }
+    Ok(Json(out))
 }

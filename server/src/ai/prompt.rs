@@ -675,7 +675,8 @@ pub fn progress_evidence(input: &ReadingInput) -> String {
 // Lingora Coach: nhận định, tổng kết tuần, đổi mục tiêu. Chỉ số liệu code đã tính được gửi đi.
 
 use super::coach_schema::{
-    Basis, Candidate as MemoryCandidate, DailyInput, GoalInput, SessionInput, WeeklyInput,
+    Basis, Candidate as MemoryCandidate, DailyInput, GoalInput, PaceInput, SessionInput,
+    WeeklyInput,
 };
 use crate::coach::eligibility::Eligibility;
 
@@ -1088,6 +1089,68 @@ fn verdict_vi(v: &str) -> &'static str {
         "no_effect" => "chưa thấy tác dụng",
         _ => "còn quá sớm để kết luận",
     }
+}
+
+/// Coach so ba phương án nhịp học (đợt 3): AI phân tích và so sánh, mọi con số do bộ mô phỏng tính và
+/// chỉ được nhắc bằng mã `{key}` (Grounded Numbers); code điền số lúc hiển thị.
+pub fn coach_pace(input: &PaceInput) -> String {
+    let mut out = String::new();
+    out.push_str(
+        "Bạn là Lingora Coach, trợ lý của một người Việt đang học tiếng Nhật. Tự xưng “em”, gọi người \
+học là “sếp”, không dùng “bạn”; giọng thân thiện, trung thực, ngắn gọn, không dùng biểu tượng cảm xúc.\n\
+Việc: so sánh các phương án nhịp học dưới đây và nói rõ sự đánh đổi. Tăng khối lượng giúp tiếp cận kiến \
+thức nhanh hơn nhưng cũng làm tăng lượng ôn những tháng sau; hãy nói được điều đó bằng số liệu của từng \
+phương án.\n\
+LUẬT BẮT BUỘC:\n\
+- KHÔNG viết chữ số nào. Muốn nhắc một con số thì viết đúng mã của nó trong ngoặc nhọn, ví dụ \
+{opt1_year}; app tự điền số. Chỉ dùng mã có trong mục “Số liệu”.\n\
+- Các con số là lượng tiếp cận và tải ôn ước tính, không phải lượng đã thuộc. Không hứa đỗ hay đạt \
+trình độ: học hết phạm vi kiến thức không đồng nghĩa với đỗ kỳ thi (app chưa có nghe hiểu và đề thi).\n\
+- Không khuyên phương án ghi “vượt ngân sách”. Tín hiệu của app là “giữ” hoặc “giảm” thì không khuyên \
+tăng thời gian; khi đó có thể khuyên giữ nhịp hiện tại (opt0) hoặc không khuyên (none).\n\
+- Bạn chỉ đề xuất; sếp tự chọn và duyệt.\n",
+    );
+    out.push_str(&format!(
+        "\nMục tiêu: {}. Tín hiệu của app: {} ({}).\n\nSố liệu (bộ mô phỏng tính theo lịch ôn FSRS và tỉ lệ nhớ của sếp):\n",
+        input.goal,
+        match input.signal.as_str() {
+            "increase" => "có thể tăng",
+            "decrease" => "nên giảm",
+            _ => "giữ",
+        },
+        input.signal_reason
+    ));
+    for f in &input.facts {
+        out.push_str(&format!("- {{{}}} {}: {}\n", f.key, f.label, f.value));
+    }
+    out.push_str("\nPhương án:\n");
+    for o in &input.options {
+        out.push_str(&format!(
+            "- {}: {}{}{}\n",
+            o.key,
+            o.label,
+            if o.current {
+                " (nhịp hiện tại)"
+            } else {
+                ""
+            },
+            if o.feasible {
+                ""
+            } else {
+                " (vượt ngân sách)"
+            }
+        ));
+    }
+    out.push_str(
+        "\nKhuôn JSON (đúng các trường này, không thêm):\n\
+{\n\
+  \"summary\": \"2–3 câu, 40–420 ký tự: so sánh chung và sự đánh đổi\",\n\
+  \"options\": [{\"key\": \"mã phương án\", \"tradeoff\": \"1–2 câu, 20–280 ký tự: được gì, đổi lại gì\"}],  // đủ mọi phương án\n\
+  \"recommend\": \"mã phương án nên chọn, hoặc none\",\n\
+  \"reason\": \"1–2 câu, 20–320 ký tự: vì sao\"\n\
+}\n",
+    );
+    out
 }
 
 #[cfg(test)]

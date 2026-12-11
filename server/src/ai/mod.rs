@@ -39,11 +39,11 @@ use client::{AiClient, AiRequest};
 use schema::{
     ContrastInput, ContrastSide, DocExtractInput, DocItemInput, DocItemResult,
     GrammarExercisesInput, GrammarInput, KanjiInput, MistakeInput, ReadingInput, ReexplainInput,
-    TopicInput, TopicWord, WordInput, KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_SESSION,
-    KIND_COACH_WEEKLY, KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH, KIND_GRAMMAR_CONTRAST,
-    KIND_GRAMMAR_ENRICH, KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS, KIND_GRAMMAR_REEXPLAIN,
-    KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE,
-    KIND_READING_PASSAGE, KIND_TOPIC_TAG, KIND_WORD_ENRICH,
+    TopicInput, TopicWord, WordInput, KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_PACE,
+    KIND_COACH_SESSION, KIND_COACH_WEEKLY, KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH,
+    KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH, KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS,
+    KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PLAN_REVIEW,
+    KIND_PROGRESS_EVIDENCE, KIND_READING_PASSAGE, KIND_TOPIC_TAG, KIND_WORD_ENRICH,
 };
 
 /// Số lần thử tối đa cho một việc trước khi dừng hẳn ở «lỗi» chờ sếp kiểm (giao diện hiện toast,
@@ -784,6 +784,26 @@ pub fn enqueue_evidence(
 }
 
 /// Khoá đầu vào của mọi việc thuộc một loại (phiên bản khuôn hiện hành).
+/// Việc đã xong gần nhất của `kind` (phiên bản hiện hành) có mã đầu vào bắt đầu bằng `key_prefix`:
+/// (đầu vào, kết quả đã kiểm, lúc xong).
+pub fn latest_done(
+    conn: &Connection,
+    kind: &str,
+    key_prefix: &str,
+) -> Result<Option<(String, String, String)>> {
+    let version = schema::version_of(kind).unwrap_or(0);
+    Ok(conn
+        .query_row(
+            "SELECT input, result, COALESCE(finished_at, updated_at) FROM ai_job
+             WHERE kind = ?1 AND schema_version = ?2 AND status = 'done' AND result IS NOT NULL
+               AND substr(input_key, 1, length(?3)) = ?3
+             ORDER BY COALESCE(finished_at, updated_at) DESC, id DESC LIMIT 1",
+            params![kind, version, key_prefix],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?)
+}
+
 pub fn job_keys(conn: &Connection, kind: &str) -> Result<std::collections::HashSet<String>> {
     let version = schema::version_of(kind).unwrap_or(0);
     let mut stmt =
@@ -1051,6 +1071,7 @@ pub fn prompt_for(kind: &str, input: &str) -> Result<String, String> {
         KIND_COACH_WEEKLY => prompt::coach_weekly(&parse_input(input)?),
         KIND_COACH_GOAL => prompt::coach_goal(&parse_input(input)?),
         KIND_COACH_DAILY => prompt::coach_daily(&parse_input(input)?),
+        KIND_COACH_PACE => prompt::coach_pace(&parse_input(input)?),
         other => return Err(format!("loại việc AI lạ: {other}")),
     })
 }
@@ -1085,6 +1106,7 @@ pub fn check_shape(kind: &str, input: &str, text: &str) -> Result<Value, String>
         KIND_COACH_WEEKLY => out(coach_schema::validate_weekly(&parse_input(input)?, value)?),
         KIND_COACH_GOAL => out(coach_schema::validate_goal(&parse_input(input)?, value)?),
         KIND_COACH_DAILY => out(coach_schema::validate_daily(&parse_input(input)?, value)?),
+        KIND_COACH_PACE => out(coach_schema::validate_pace(&parse_input(input)?, value)?),
         other => Err(format!("loại việc AI lạ: {other}")),
     }
 }
@@ -1534,6 +1556,17 @@ fn apply_result(
             };
             crate::coach::apply::daily(conn, job.id, &input, &checked, now)?;
             Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        // Lời so sánh phương án: chỉ lưu kết quả đã kiểm vào chính việc này (đọc lại ở màn Lộ trình).
+        KIND_COACH_PACE => {
+            let input: coach_schema::PaceInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            match coach_schema::validate_pace(&input, value) {
+                Ok(c) => Ok(Ok(serde_json::to_value(&c)?)),
+                Err(e) => Ok(Err(e)),
+            }
         }
         other => Ok(Err(format!("loại việc AI lạ: {other}"))),
     }

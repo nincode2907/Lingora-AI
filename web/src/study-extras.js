@@ -39,25 +39,35 @@ function meaningsOf(entry) {
 }
 
 /**
- * Khối «giảng lại» sau khi trả lời một câu Coach can thiệp: nhắc lại điều cốt lõi của mục bằng dữ liệu đã
- * lưu. Từ: cách đọc, nghĩa, câu ví dụ. Chữ Hán: Hán Việt, nghĩa, 2–4 từ chứa chữ. Ngữ pháp: giải thích đầy
- * đủ (GrammarCard tự mở) và ghi chú phân biệt nếu có. Trả null khi không phải câu can thiệp.
+ * Khối «giảng lại» sau khi trả lời một câu Coach can thiệp, bằng dữ liệu đã lưu. Vòng đầu (`restate`)
+ * nhắc lại lời giảng: từ thì cách đọc, nghĩa, câu ví dụ; chữ Hán thì Hán Việt, nghĩa, mẹo nhớ; ngữ pháp
+ * thì giải thích đầy đủ (GrammarCard tự mở). Đọc lại mà vẫn sai thì vòng sau đổi cách (`alternate`): từ
+ * thì tách từng chữ Hán; chữ Hán thì các từ chứa chữ; ngữ pháp thì cách giảng khác nếu đã có.
+ * Trả null khi không phải câu can thiệp.
  */
 export function reteachOf(card, feedback) {
   if (!feedback || card?.mode !== 'intervene') return null;
-  const note = card.intervene?.note ?? '';
+  const iv = card.intervene ?? {};
+  const note = iv.note ?? '';
+  const alternate = iv.method === 'alternate';
+  const title = alternate ? 'Em giảng theo cách khác' : 'Em giảng lại';
   if (card.grammar) {
-    return { kind: 'grammar', note, explanation: card.grammar.explanation_vi?.value ?? '' };
+    const g = card.grammar;
+    const alt = alternate ? (g.explanation_alt?.value ?? '') : '';
+    return { kind: 'grammar', note, title, alternate, explanation: alt || (g.explanation_vi?.value ?? '') };
   }
   if (card.kanji) {
     const k = card.kanji;
     return {
       kind: 'kanji',
       note,
+      title,
+      alternate,
       head: k.literal,
-      hanViet: (k.han_viet ?? []).join(', '),
+      hanViet: studyHanViet(k).text,
       meaning: meaningsOf(k),
-      words: (k.words ?? []).slice(0, 4),
+      mnemonic: alternate ? '' : (k.mnemonic?.value ?? ''),
+      words: alternate ? (k.words ?? []).slice(0, 4) : [],
     };
   }
   if (card.word) {
@@ -65,10 +75,13 @@ export function reteachOf(card, feedback) {
     return {
       kind: 'word',
       note,
+      title: alternate && iv.parts?.length ? 'Em giảng theo cách khác: tách từng chữ Hán' : title,
+      alternate,
       head: w.written,
       reading: w.reading && w.reading !== w.written ? w.reading : '',
       meaning: meaningsOf(w),
       example: exampleOf(card),
+      parts: alternate ? (iv.parts ?? []) : [],
     };
   }
   return null;
@@ -87,12 +100,21 @@ export function highlightLiteral(written, literal) {
 }
 
 /**
- * Ghi chú cho âm Hán Việt của chữ: chỉ có âm AI điền (không có trong Unihan, ví dụ chữ Nhật tạo như 働)
- * thì ghi rõ là AI đoán, để không trông như đã xác thực. Máy chủ cũ không gửi cờ thì không ghi gì.
+ * Âm Hán Việt của chữ để hiện khi học. Âm chỉ do AI điền (không có trong Unihan, ví dụ chữ Nhật tạo như
+ * 働) không hiện khi học, để không bị nhớ như kiến thức chuẩn; vẫn xem và sửa được ở trang chữ Hán.
+ * Trả { text, unverified }: `text` rỗng khi không có âm để hiện. Máy chủ cũ không gửi cờ thì hiện như cũ.
  */
-export function hanVietNote(kanji) {
-  if (!kanji?.han_viet?.length) return '';
-  return kanji.han_viet_verified === false ? 'AI đoán, chưa có trong dữ liệu gốc' : '';
+export function studyHanViet(kanji) {
+  const list = kanji?.han_viet ?? [];
+  if (!list.length) return { text: '', unverified: false };
+  if (kanji.han_viet_verified === false) return { text: '', unverified: true };
+  return { text: list.join(', '), unverified: false };
+}
+
+/** Cách đọc của chữ trong một từ: «ガク → がっ» khi biến âm, không thì chỉ phần đọc trong từ. */
+export function inWordReading(w) {
+  if (!w?.kanji_reading) return '';
+  return w.kanji_reading_base ? `${w.kanji_reading_base} → ${w.kanji_reading}` : w.kanji_reading;
 }
 
 /**

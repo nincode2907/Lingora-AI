@@ -116,3 +116,45 @@ fn to_i64<T: TryInto<i64>>(v: T) -> i64 {
 fn from_i64<T: TryFrom<i64> + Default>(v: i64) -> T {
     T::try_from(v).unwrap_or_default()
 }
+
+// ---------------------------------------------------------------------------------------------
+// Thẻ mô phỏng (dự báo lịch ôn): cùng bộ lịch FSRS với thẻ thật, chỉ chạy trong bộ nhớ.
+
+/// Một thẻ trong phép mô phỏng lịch ôn. Giữ kiểu của `rs-fsrs` bên trong tệp này.
+#[derive(Debug, Clone)]
+pub struct SimCard(Card);
+
+impl SimCard {
+    /// Thẻ mới (chưa ôn lần nào).
+    pub fn fresh(now: DateTime<Utc>) -> Self {
+        let mut c = Card::new();
+        c.due = now;
+        SimCard(c)
+    }
+
+    /// Thẻ thật đang có lịch.
+    pub fn from_row(row: &CardRow, now: DateTime<Utc>) -> Self {
+        SimCard(to_fsrs(row, now))
+    }
+
+    pub fn due(&self) -> DateTime<Utc> {
+        self.0.due
+    }
+
+    /// Ôn một lượt lúc `now`: nhớ được thì «Được», không thì «Quên». Trả hạn mới.
+    pub fn review(&mut self, recalled: bool, now: DateTime<Utc>) -> DateTime<Utc> {
+        let fsrs = FSRS::new(Parameters::default());
+        let rating = if recalled {
+            Rating::Good
+        } else {
+            Rating::Again
+        };
+        if let Some(info) = fsrs.repeat(self.0.clone(), now).get(&rating) {
+            self.0 = info.card.clone();
+        } else {
+            // Không có lịch (không xảy ra với rs-fsrs 1.x): hẹn ngày mai để vòng lặp không kẹt.
+            self.0.due = now + chrono::Duration::days(1);
+        }
+        self.0.due
+    }
+}

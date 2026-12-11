@@ -1569,6 +1569,7 @@ fn ai_kinds_are_registered_with_plain_summaries() {
         (KIND_COACH_DAILY, 2),
         (KIND_COACH_WEEKLY, 1),
         (KIND_COACH_GOAL, 1),
+        (lingora::ai::schema::KIND_COACH_PACE, 1),
     ] {
         assert_eq!(version_of(k), Some(v), "{k}");
         assert!(ALL_KINDS.contains(&k));

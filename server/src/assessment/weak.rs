@@ -127,39 +127,78 @@ pub fn weak_items(conn: &Connection, rows: &[AnswerRow], limit: usize) -> Result
 /// có nghĩa là đã khắc phục: đúng ngay sau khi xem đáp án có thể chỉ là nhớ đáp án vừa thấy.
 ///
 /// Tính trên từng kỹ năng: đúng cách đọc không đóng lỗ hổng về nghĩa. Gặp khó lại (sai, xem đáp án,
-/// đúng nhờ gợi ý) thì lỗ hổng mở lại.
+/// đúng nhờ gợi ý) thì lỗ hổng mở lại. Ghi nhớ lâu và vận dụng là hai chiều khác nhau: dùng đúng trong
+/// câu ngay sau khi được giảng chưa phải bằng chứng nhớ lâu, nên chỉ tính là vận dụng khi đã qua khoảng
+/// nghỉ như mức «nhớ lâu».
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GapStage {
     /// Trả lời sai, chưa có lượt nào sau đó.
     Open,
-    /// Đã xem đáp án (được cung cấp kiến thức), chưa tự trả lời lại.
+    /// Đã xem đáp án (đã tiếp cận), chưa tự trả lời lại.
     Exposed,
-    /// Trả lời đúng lại nhưng trong cùng ngày với lần gặp khó, hoặc nhờ gợi ý: có thể vẫn đang nhớ
-    /// đáp án vừa xem.
-    Recalled,
-    /// Tự nhớ đúng, không gợi ý, ở một ngày sau lần gặp khó: bằng chứng củng cố đáng tin.
-    Consolidated,
-    /// Đã củng cố và trả lời đúng trong ngữ cảnh câu (điền chỗ trống, sắp xếp câu, cách dùng).
+    /// Trả lời đúng lại nhưng chưa qua khoảng nghỉ (cùng ngày, hoặc chưa đủ [`RETENTION_MIN_HOURS`]
+    /// giờ), hoặc nhờ gợi ý, hoặc tự chấm «Khó»: có thể vẫn đang nhớ đáp án vừa xem.
+    ShortTerm,
+    /// Tự nhớ đúng, không gợi ý, ở ngày học sau và cách lần gặp khó ít nhất [`RETENTION_MIN_HOURS`] giờ.
+    Retained,
+    /// Như `Retained`, ở câu đặt mục trong ngữ cảnh (điền chỗ trống, sắp xếp câu, cách dùng).
     Applied,
 }
 
 impl GapStage {
-    /// Lỗ hổng coi là đã khắc phục (lời Coach về nó hết hiệu lực).
+    /// Lỗ hổng coi là đã khắc phục (lời Coach về nó hết hiệu lực, Coach thôi can thiệp).
     pub fn resolved(self) -> bool {
-        self >= GapStage::Consolidated
+        self >= GapStage::Retained
     }
 
     pub fn label(self) -> &'static str {
         match self {
             GapStage::Open => "Chưa nhớ",
             GapStage::Exposed => "Đã xem đáp án",
-            GapStage::Recalled => "Nhớ lại trong ngày, chưa chắc",
-            GapStage::Consolidated => "Đã tự nhớ ở ngày sau",
-            GapStage::Applied => "Đã dùng được trong câu",
+            GapStage::ShortTerm => "Đúng lại ngay sau đó, chưa chắc",
+            GapStage::Retained => "Đã nhớ lại sau một khoảng nghỉ",
+            GapStage::Applied => "Đã dùng đúng trong câu sau một khoảng nghỉ",
         }
     }
 }
+
+/// Loại bằng chứng của lượt đúng mạnh nhất kể từ lần gặp khó: chọn đúng trong các phương án (nhận diện)
+/// khác với tự gõ, tự sắp xếp hay tự nhớ ra (chủ động nhớ lại). Không đánh đồng hai loại.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Evidence {
+    Recognition,
+    Recall,
+}
+
+impl Evidence {
+    fn of(a: &AnswerRow) -> Evidence {
+        match a.exercise_type.as_str() {
+            "choice" | "matching" => Evidence::Recognition,
+            _ => Evidence::Recall,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Evidence::Recognition => "nhận diện trong các phương án",
+            Evidence::Recall => "tự nhớ ra",
+        }
+    }
+}
+
+/// Giai đoạn của lỗ hổng kèm loại bằng chứng mạnh nhất từ lần gặp khó gần nhất.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Gap {
+    pub stage: GapStage,
+    pub evidence: Option<Evidence>,
+}
+
+/// Khoảng nghỉ thực tế tối thiểu (giờ) giữa lần gặp khó và lượt đúng để tính là nhớ lâu. Chỉ đổi ngày
+/// thì chưa đủ: 23:59 sai và 00:01 đúng là hai ngày học nhưng cách nhau hai phút. 8 giờ bao được một
+/// đêm ngủ (học tối, ôn sáng hôm sau).
+pub const RETENTION_MIN_HOURS: i64 = 8;
 
 /// Dạng bài đặt mục trong ngữ cảnh câu.
 const CONTEXT_EXERCISES: [&str; 2] = ["cloze", "ordering"];
@@ -175,35 +214,51 @@ pub fn gap_stage(
     rows: &[&AnswerRow],
     day: impl Fn(DateTime<Utc>) -> NaiveDate,
 ) -> Option<GapStage> {
-    let mut stage: Option<GapStage> = None;
-    let mut last_trouble: Option<NaiveDate> = None;
+    gap_of(rows, day).map(|g| g.stage)
+}
+
+/// Như [`gap_stage`], kèm loại bằng chứng.
+pub fn gap_of(rows: &[&AnswerRow], day: impl Fn(DateTime<Utc>) -> NaiveDate) -> Option<Gap> {
+    let mut gap: Option<Gap> = None;
+    let mut last_trouble: Option<DateTime<Utc>> = None;
     for a in rows {
-        let d = day(a.answered_at);
-        match reason_of(a) {
-            Some(WeakReason::Wrong) => stage = Some(GapStage::Open),
-            Some(WeakReason::GaveUp) => stage = Some(GapStage::Exposed),
+        let stage = match reason_of(a) {
+            Some(WeakReason::Wrong) => GapStage::Open,
+            Some(WeakReason::GaveUp) => GapStage::Exposed,
             // Đúng nhờ gợi ý: chưa tự nhớ, cũng là một lần gặp khó.
-            Some(WeakReason::Hinted) => stage = Some(GapStage::Recalled),
+            Some(WeakReason::Hinted) => GapStage::ShortTerm,
             None => {
-                let Some(cur) = stage else { continue };
-                let later_day = last_trouble.is_some_and(|t| d > t);
+                let (Some(cur), Some(t)) = (gap, last_trouble) else {
+                    continue;
+                };
+                let rested = day(a.answered_at) > day(t)
+                    && a.answered_at - t >= chrono::Duration::hours(RETENTION_MIN_HOURS);
                 // «Khó» tự chấm ở thẻ lật: nhớ được nhưng chưa chắc.
                 let sure = a.rating >= 3;
-                stage = Some(if later_day && sure {
+                let stage = if rested && sure {
                     if in_context(a) {
                         GapStage::Applied
                     } else {
-                        cur.max(GapStage::Consolidated)
+                        cur.stage.max(GapStage::Retained)
                     }
                 } else {
-                    cur.max(GapStage::Recalled)
+                    cur.stage.max(GapStage::ShortTerm)
+                };
+                let ev = Evidence::of(a);
+                gap = Some(Gap {
+                    stage,
+                    evidence: Some(cur.evidence.map_or(ev, |e| e.max(ev))),
                 });
                 continue;
             }
-        }
-        last_trouble = Some(d);
+        };
+        gap = Some(Gap {
+            stage,
+            evidence: None,
+        });
+        last_trouble = Some(a.answered_at);
     }
-    stage
+    gap
 }
 
 /// Giai đoạn lỗ hổng của từng mục trong `ids`, xét các lượt từ `from` tới `now`. Mỗi mục lấy giai
@@ -399,11 +454,11 @@ mod gap_tests {
         rows.push(at(10, 7, "meaning", "choice", 1, 0, true));
         assert_eq!(stage(&rows), Some(GapStage::Exposed));
         rows.push(at(10, 8, "meaning", "choice", 3, 0, false));
-        assert_eq!(stage(&rows), Some(GapStage::Recalled));
+        assert_eq!(stage(&rows), Some(GapStage::ShortTerm));
         assert!(!stage(&rows).unwrap().resolved());
         // Ngày sau tự nhớ đúng, không gợi ý: đã củng cố.
         rows.push(at(11, 7, "meaning", "choice", 3, 0, false));
-        assert_eq!(stage(&rows), Some(GapStage::Consolidated));
+        assert_eq!(stage(&rows), Some(GapStage::Retained));
         assert!(stage(&rows).unwrap().resolved());
         // Gặp trong câu mới và đúng: đã vận dụng.
         rows.push(at(12, 7, "meaning", "cloze", 3, 0, false));
@@ -414,24 +469,77 @@ mod gap_tests {
     }
 
     #[test]
+    fn a_date_change_alone_is_not_retention() {
+        // 23:00 sai, 00:30 hôm sau đúng: hai ngày học nhưng chưa qua một đêm.
+        let rows = [
+            at(10, 23, "meaning", "choice", 1, 0, false),
+            at(11, 0, "meaning", "choice", 3, 0, false),
+        ];
+        assert_eq!(stage(&rows), Some(GapStage::ShortTerm));
+        // Sáng hôm sau (8 giờ sau lần sai): đã nhớ lâu.
+        let rows = [
+            at(10, 23, "meaning", "choice", 1, 0, false),
+            at(11, 7, "meaning", "choice", 3, 0, false),
+        ];
+        assert_eq!(stage(&rows), Some(GapStage::Retained));
+    }
+
+    #[test]
+    fn applying_right_after_teaching_is_not_applied() {
+        // Sai rồi điền đúng trong câu ngay trong buổi: chưa phải vận dụng.
+        let rows = [
+            at(10, 7, "usage", "choice", 1, 0, false),
+            at(10, 8, "usage", "cloze", 3, 0, false),
+        ];
+        assert_eq!(stage(&rows), Some(GapStage::ShortTerm));
+    }
+
+    #[test]
+    fn evidence_keeps_recognition_apart_from_recall() {
+        let refs = |rows: &[AnswerRow]| -> Option<Gap> {
+            let r: Vec<&AnswerRow> = rows.iter().collect();
+            gap_of(&r, |t| t.date_naive())
+        };
+        let rows = [
+            at(10, 7, "meaning", "choice", 1, 0, false),
+            at(11, 7, "meaning", "choice", 3, 0, false),
+        ];
+        let g = refs(&rows).unwrap();
+        assert_eq!(g.stage, GapStage::Retained);
+        assert_eq!(g.evidence, Some(Evidence::Recognition));
+        let rows = [
+            at(10, 7, "reading", "kana_input", 1, 0, false),
+            at(11, 7, "reading", "kana_input", 3, 0, false),
+        ];
+        assert_eq!(refs(&rows).unwrap().evidence, Some(Evidence::Recall));
+        // Gặp khó lại thì bằng chứng cũ không còn.
+        let rows = [
+            at(10, 7, "reading", "kana_input", 1, 0, false),
+            at(11, 7, "reading", "kana_input", 3, 0, false),
+            at(12, 7, "reading", "kana_input", 1, 0, false),
+        ];
+        assert_eq!(refs(&rows).unwrap().evidence, None);
+    }
+
+    #[test]
     fn hints_and_self_rated_hard_do_not_consolidate() {
         let rows = [
             at(10, 7, "meaning", "choice", 1, 0, false),
             at(11, 7, "meaning", "choice", 3, 1, false),
         ];
-        assert_eq!(stage(&rows), Some(GapStage::Recalled), "đúng nhờ gợi ý");
+        assert_eq!(stage(&rows), Some(GapStage::ShortTerm), "đúng nhờ gợi ý");
         let rows = [
             at(10, 7, "meaning", "flip", 1, 0, false),
             at(11, 7, "meaning", "flip", 2, 0, false),
         ];
-        assert_eq!(stage(&rows), Some(GapStage::Recalled), "tự chấm “Khó”");
+        assert_eq!(stage(&rows), Some(GapStage::ShortTerm), "tự chấm “Khó”");
         // Gợi ý ở ngày sau là một lần gặp khó mới: phải tự nhớ ở ngày sau nữa.
         let rows = [
             at(10, 7, "meaning", "choice", 1, 0, false),
             at(11, 7, "meaning", "choice", 3, 1, false),
             at(11, 9, "meaning", "choice", 3, 0, false),
         ];
-        assert_eq!(stage(&rows), Some(GapStage::Recalled));
+        assert_eq!(stage(&rows), Some(GapStage::ShortTerm));
     }
 
     #[test]

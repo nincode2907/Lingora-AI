@@ -58,11 +58,12 @@
           <a class="tile" href={href('kanji', g.ch)} title={g.reason}>
             <span class="ja kanji">{g.ch}</span>
             <span class="tile-text">
-              {#if g.han_viet.length}
+              <!-- Âm Hán Việt chỉ do AI đoán không hiện ở đây (học); xem và sửa ở trang chữ Hán. -->
+              {#if g.han_viet.length && g.han_viet_origin !== 'ai'}
                 <strong class="hv">{g.han_viet.join(', ')}</strong>
               {/if}
               {#if g.meaning}<span class="mean">{g.meaning}</span>{/if}
-              {#if g.han_viet.length && g.han_viet_origin}<OriginBadge origin={g.han_viet_origin} aiLabel="Lingora Coach soạn" />{/if}
+              {#if g.han_viet.length && g.han_viet_origin === 'manual'}<OriginBadge origin="manual" />{/if}
             </span>
           </a>
         </li>

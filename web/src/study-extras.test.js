@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { modeOf, wrongExample, reteachOf, highlightLiteral, hanVietNote, sessionInsight } from './study-extras.js';
+import { modeOf, wrongExample, reteachOf, highlightLiteral, studyHanViet, inWordReading, sessionInsight } from './study-extras.js';
 
 const ex = { text: '学生です。', translation_vi: { value: 'Là học sinh.' } };
 const wordCard = (extra = {}) => ({
@@ -28,30 +28,45 @@ test('câu ví dụ chỉ hiện sau khi sai, ở thẻ từ có ví dụ', () =
 });
 
 test('giảng lại chỉ ở câu Coach can thiệp, sau khi trả lời', () => {
-  const card = wordCard({ mode: 'intervene', intervene: { days: 2, skill: 'meaning', note: 'Sếp đã gặp khó…' } });
+  const card = wordCard({ mode: 'intervene', intervene: { days: 2, skill: 'meaning', round: 1, method: 'restate', note: 'Sếp đã gặp khó…' } });
   assert.equal(reteachOf(card, null), null);
   assert.equal(reteachOf(wordCard({ mode: 'review' }), { correct: false }), null);
   const r = reteachOf(card, { correct: true });
   assert.equal(r.kind, 'word');
+  assert.equal(r.title, 'Em giảng lại');
   assert.equal(r.reading, 'がくせい');
   assert.deepEqual(r.meaning, { text: 'học sinh', provisional: false });
   assert.equal(r.example, ex);
+  assert.deepEqual(r.parts, []);
   assert.equal(r.note, 'Sếp đã gặp khó…');
 
   const kana = reteachOf({ mode: 'intervene', word: { written: 'これ', reading: 'これ', meanings: ['this'] } }, { correct: false });
   assert.equal(kana.reading, '');
   assert.deepEqual(kana.meaning, { text: 'this', provisional: true });
+});
 
-  const k = reteachOf(
-    { mode: 'intervene', kanji: { literal: '学', han_viet: ['HỌC'], meanings: ['study'], words: [1, 2, 3, 4, 5] } },
-    { correct: false },
-  );
-  assert.equal(k.kind, 'kanji');
-  assert.equal(k.hanViet, 'HỌC');
-  assert.equal(k.words.length, 4);
+test('giảng lại mà vẫn sai thì vòng sau đổi cách giảng', () => {
+  const parts = [{ literal: '学', han_viet: 'HỌC', meaning: 'học' }];
+  const w = reteachOf(wordCard({ mode: 'intervene', intervene: { round: 2, method: 'alternate', parts } }), { correct: false });
+  assert.equal(w.title, 'Em giảng theo cách khác: tách từng chữ Hán');
+  assert.deepEqual(w.parts, parts);
 
-  const g = reteachOf({ mode: 'intervene', grammar: { explanation_vi: { value: 'Giải thích' } } }, { correct: false });
-  assert.deepEqual(g, { kind: 'grammar', note: '', explanation: 'Giải thích' });
+  const kanji = { literal: '学', han_viet: ['HỌC'], meanings: ['study'], mnemonic: { value: 'mẹo' }, words: [1, 2, 3, 4, 5] };
+  const k1 = reteachOf({ mode: 'intervene', intervene: { method: 'restate' }, kanji }, { correct: false });
+  assert.equal(k1.kind, 'kanji');
+  assert.equal(k1.hanViet, 'HỌC');
+  assert.equal(k1.mnemonic, 'mẹo');
+  assert.deepEqual(k1.words, []);
+  const k2 = reteachOf({ mode: 'intervene', intervene: { method: 'alternate' }, kanji }, { correct: false });
+  assert.equal(k2.words.length, 4);
+  assert.equal(k2.mnemonic, '');
+
+  const grammar = { explanation_vi: { value: 'Giải thích' }, explanation_alt: { value: 'Cách khác' } };
+  assert.equal(reteachOf({ mode: 'intervene', intervene: { method: 'restate' }, grammar }, { correct: false }).explanation, 'Giải thích');
+  assert.equal(reteachOf({ mode: 'intervene', intervene: { method: 'alternate' }, grammar }, { correct: false }).explanation, 'Cách khác');
+  // Chưa có cách giảng khác thì dùng lại giải thích đã có.
+  const g2 = { explanation_vi: { value: 'Giải thích' } };
+  assert.equal(reteachOf({ mode: 'intervene', intervene: { method: 'alternate' }, grammar: g2 }, { correct: false }).explanation, 'Giải thích');
 });
 
 test('tô chữ Hán trong từ', () => {
@@ -70,11 +85,19 @@ test('tô chữ Hán trong từ', () => {
   ]);
 });
 
-test('âm Hán Việt chỉ do AI điền thì ghi rõ', () => {
-  assert.equal(hanVietNote({ han_viet: ['ĐỘNG'], han_viet_verified: false }), 'AI đoán, chưa có trong dữ liệu gốc');
-  assert.equal(hanVietNote({ han_viet: ['HỌC'], han_viet_verified: true }), '');
-  assert.equal(hanVietNote({ han_viet: ['HỌC'] }), '');
-  assert.equal(hanVietNote({ han_viet: [], han_viet_verified: false }), '');
+test('âm Hán Việt chỉ do AI điền không hiện khi học', () => {
+  assert.deepEqual(studyHanViet({ han_viet: ['ĐỘNG'], han_viet_verified: false }), { text: '', unverified: true });
+  assert.deepEqual(studyHanViet({ han_viet: ['HỌC', 'HỘC'], han_viet_verified: true }), { text: 'HỌC, HỘC', unverified: false });
+  assert.equal(studyHanViet({ han_viet: ['HỌC'] }).text, 'HỌC');
+  assert.deepEqual(studyHanViet({ han_viet: [], han_viet_verified: false }), { text: '', unverified: false });
+  const r = reteachOf({ mode: 'intervene', kanji: { literal: '働', han_viet: ['ĐỘNG'], han_viet_verified: false, meanings: [] } }, { correct: false });
+  assert.equal(r.hanViet, '');
+});
+
+test('cách đọc trong từ: biến âm ghi kèm âm gốc', () => {
+  assert.equal(inWordReading({ kanji_reading: 'がっ', kanji_reading_base: 'ガク' }), 'ガク → がっ');
+  assert.equal(inWordReading({ kanji_reading: 'がく' }), 'がく');
+  assert.equal(inWordReading({ kanji_reading: null }), '');
 });
 
 test('nhận xét của Coach cho buổi vừa xong: sự kiện sau buổi học, tạo từ lúc bắt đầu', () => {

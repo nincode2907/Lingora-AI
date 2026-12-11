@@ -1067,3 +1067,280 @@ mod tests {
         assert!(validate_goal(&input, two).is_err());
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// `coach_pace` v1: so sánh ba phương án nhịp học bằng con số có nguồn (Grounded Numbers)
+
+pub const PACE_VERSION: i64 = 1;
+
+/// Một con số do bộ mô phỏng tính. AI chỉ được nhắc tới nó bằng mã `{key}` trong câu chữ; code điền
+/// `value` lúc hiển thị.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PaceFact {
+    pub key: String,
+    pub label: String,
+    pub value: String,
+}
+
+/// Một phương án do code tính.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PaceOptionIn {
+    pub key: String,
+    pub label: String,
+    pub minutes: i64,
+    pub current: bool,
+    /// Vượt ngân sách thời gian nhiều ngày trong mô phỏng: không được khuyên chọn.
+    pub feasible: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PaceInput {
+    pub goal_id: i64,
+    pub goal: String,
+    /// Tín hiệu do code tính: `increase`, `keep`, `decrease`.
+    pub signal: String,
+    pub signal_reason: String,
+    pub facts: Vec<PaceFact>,
+    pub options: Vec<PaceOptionIn>,
+    /// Ngày tính số liệu (YYYY-MM-DD).
+    pub as_of: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PaceTradeoff {
+    pub key: String,
+    pub tradeoff: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaceResult {
+    pub summary: String,
+    pub options: Vec<PaceTradeoff>,
+    /// Mã phương án khuyên chọn, hoặc `none`.
+    pub recommend: String,
+    pub reason: String,
+}
+
+/// Lời hứa về kỳ thi mà số mục đã học không chứng minh được.
+const EXAM_PROMISES: &[&str] = &[
+    "chắc chắn đỗ",
+    "chắc chắn đạt",
+    "đảm bảo đỗ",
+    "đảm bảo đạt",
+    "sẽ đỗ",
+    "đỗ chắc",
+];
+
+/// Thay mỗi `{key}` bằng `value` của sự kiện; mã lạ thì báo lỗi. Ngoặc nhọn lẻ cũng là lỗi.
+pub fn fill_facts(text: &str, facts: &[PaceFact]) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find('}') else {
+            return Err("ngoặc nhọn “{” không đóng".to_string());
+        };
+        let key = after[..close].trim();
+        let Some(f) = facts.iter().find(|f| f.key == key) else {
+            return Err(format!("mã số liệu “{key}” không có trong đầu vào"));
+        };
+        out.push_str(&f.value);
+        rest = &after[close + 1..];
+    }
+    if rest.contains('}') {
+        return Err("ngoặc nhọn “}” lẻ".to_string());
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Kiểm một đoạn lời của `coach_pace`: độ dài, mã số liệu hợp lệ, không có chữ số ngoài mã, câu chữ.
+fn check_pace_text(
+    text: &str,
+    what: &str,
+    (lo, hi): (usize, usize),
+    max_sentences: usize,
+    facts: &[PaceFact],
+) -> Result<String, String> {
+    let t = text.trim().to_string();
+    if !(lo..=hi).contains(&chars(&t)) {
+        return Err(format!("{what} cần {lo}–{hi} ký tự, có {}", chars(&t)));
+    }
+    // Lời không kèm số: thay mã bằng một chữ trung tính rồi mới kiểm chữ số và câu chữ.
+    let neutral = facts
+        .iter()
+        .map(|f| PaceFact {
+            value: "X".to_string(),
+            ..f.clone()
+        })
+        .collect::<Vec<_>>();
+    let bare = fill_facts(&t, &neutral).map_err(|e| format!("{what}: {e}"))?;
+    let low = bare.to_lowercase();
+    if let Some(p) = EXAM_PROMISES.iter().find(|p| low.contains(**p)) {
+        return Err(format!(
+            "{what} hứa “{p}”: học hết phạm vi không đồng nghĩa với đỗ kỳ thi"
+        ));
+    }
+    check_quality(&bare, what, max_sentences, true)?;
+    Ok(end_sentence(t))
+}
+
+/// Kiểm kết quả `coach_pace` v1.
+pub fn validate_pace(input: &PaceInput, value: Value) -> Result<PaceResult, String> {
+    let raw: PaceResult = parse(value, "coach_pace v1")?;
+    let facts = &input.facts;
+    let summary = check_pace_text(&raw.summary, "summary", (40, 420), 3, facts)?;
+    let mut seen = HashSet::new();
+    let mut options = Vec::new();
+    for o in raw.options {
+        if !input.options.iter().any(|x| x.key == o.key) {
+            return Err(format!("phương án “{}” không có trong đầu vào", o.key));
+        }
+        if !seen.insert(o.key.clone()) {
+            return Err(format!("phương án “{}” lặp lại", o.key));
+        }
+        let tradeoff = check_pace_text(
+            &o.tradeoff,
+            &format!("tradeoff của {}", o.key),
+            (20, 280),
+            2,
+            facts,
+        )?;
+        options.push(PaceTradeoff {
+            key: o.key,
+            tradeoff,
+        });
+    }
+    if options.len() != input.options.len() {
+        return Err(format!(
+            "cần lời đánh đổi cho đủ {} phương án, có {}",
+            input.options.len(),
+            options.len()
+        ));
+    }
+    let rec = raw.recommend.trim().to_string();
+    if rec != "none" {
+        let Some(opt) = input.options.iter().find(|o| o.key == rec) else {
+            return Err(format!(
+                "recommend “{rec}” không phải mã phương án hay none"
+            ));
+        };
+        if !opt.feasible {
+            return Err(format!(
+                "không được khuyên “{rec}”: phương án vượt ngân sách thời gian trong mô phỏng"
+            ));
+        }
+        let current = input
+            .options
+            .iter()
+            .find(|o| o.current)
+            .map_or(0, |o| o.minutes);
+        if input.signal != "increase" && opt.minutes > current {
+            return Err(format!(
+                "tín hiệu của app là “{}” nên không được khuyên tăng thời gian",
+                input.signal
+            ));
+        }
+    }
+    let reason = check_pace_text(&raw.reason, "reason", (20, 320), 2, facts)?;
+    Ok(PaceResult {
+        summary,
+        options,
+        recommend: rec,
+        reason,
+    })
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn input(signal: &str) -> PaceInput {
+        let fact = |k: &str, v: &str| PaceFact {
+            key: k.into(),
+            label: k.into(),
+            value: v.into(),
+        };
+        let opt = |k: &str, m: i64, cur: bool, ok: bool| PaceOptionIn {
+            key: k.into(),
+            label: k.into(),
+            minutes: m,
+            current: cur,
+            feasible: ok,
+        };
+        PaceInput {
+            goal_id: 1,
+            goal: "Thi JLPT N2".into(),
+            signal: signal.into(),
+            signal_reason: "".into(),
+            facts: vec![
+                fact("opt0_year", "1.223 từ"),
+                fact("opt1_year", "1.835 từ"),
+                fact("opt1_month12", "18 phút"),
+            ],
+            options: vec![
+                opt("opt0", 20, true, true),
+                opt("opt1", 30, false, true),
+                opt("opt2", 45, false, false),
+            ],
+            as_of: "2026-12-11".into(),
+        }
+    }
+
+    fn good(recommend: &str) -> Value {
+        json!({
+            "summary": "Em đã so ba phương án bằng lịch ôn mô phỏng. Tăng thời gian giúp sếp tiếp cận nhiều mục hơn nhưng lượt ôn những tháng sau cũng tăng.",
+            "options": [
+                {"key": "opt0", "tradeoff": "Giữ nhịp này thì sau một năm sếp tiếp cận {opt0_year}, tải ôn nhẹ."},
+                {"key": "opt1", "tradeoff": "Lên {opt1_year} nhưng tháng cuối cần khoảng {opt1_month12} mỗi ngày học."},
+                {"key": "opt2", "tradeoff": "Nhanh nhất nhưng vượt ngân sách thời gian nhiều ngày, dễ dồn thẻ."}
+            ],
+            "recommend": recommend,
+            "reason": "Tỉ lệ nhớ đang tốt và thời gian ôn còn dư nên có thể thử tăng nhẹ."
+        })
+    }
+
+    #[test]
+    fn numbers_come_from_facts_only() {
+        let r = validate_pace(&input("increase"), good("opt1")).unwrap();
+        assert_eq!(r.recommend, "opt1");
+        let shown = fill_facts(&r.options[1].tradeoff, &input("increase").facts).unwrap();
+        assert!(
+            shown.contains("1.835 từ") && shown.contains("18 phút"),
+            "{shown}"
+        );
+        // Tự viết số: bị bỏ.
+        let mut v = good("opt1");
+        v["options"][0]["tradeoff"] = json!("Giữ nhịp này thì sau một năm được 1200 từ.");
+        assert!(validate_pace(&input("increase"), v).is_err());
+        // Mã lạ: bị bỏ.
+        let mut v = good("opt1");
+        v["reason"] = json!("Theo {khong_co} thì nên tăng nhẹ thời gian học mỗi ngày.");
+        assert!(validate_pace(&input("increase"), v)
+            .unwrap_err()
+            .contains("khong_co"));
+    }
+
+    #[test]
+    fn advice_follows_the_code_signal_and_budget() {
+        assert!(validate_pace(&input("keep"), good("opt1")).is_err());
+        assert!(validate_pace(&input("decrease"), good("opt1")).is_err());
+        assert!(validate_pace(&input("decrease"), good("opt0")).is_ok());
+        assert!(validate_pace(&input("keep"), good("none")).is_ok());
+        let err = validate_pace(&input("increase"), good("opt2")).unwrap_err();
+        assert!(err.contains("ngân sách"), "{err}");
+    }
+
+    #[test]
+    fn no_exam_promises_and_every_option_covered() {
+        let mut v = good("opt0");
+        v["reason"] = json!("Giữ nhịp này thì sếp chắc chắn đỗ N2 vào cuối năm.");
+        assert!(validate_pace(&input("keep"), v).unwrap_err().contains("đỗ"));
+        let mut v = good("opt0");
+        v["options"].as_array_mut().unwrap().pop();
+        assert!(validate_pace(&input("keep"), v).is_err());
+    }
+}

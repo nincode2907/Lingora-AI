@@ -71,44 +71,78 @@ fn variants(stem: &str) -> Vec<String> {
     out
 }
 
+/// Cách đọc của một chữ Hán trong một từ cụ thể.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InWord {
+    /// Phần cách đọc của từ ứng với chữ này (学 trong 学校: がっ).
+    pub surface: String,
+    /// Âm gốc trong dữ liệu (ガク; âm Kun ghi phần gốc bằng hiragana). `None` khi nhiều âm gốc cùng cho
+    /// một kết quả.
+    pub base: Option<String>,
+    /// Âm biến đổi trong từ này (biến âm đục, âm ngắt): không phải một âm mới của chữ.
+    pub sound_change: bool,
+}
+
+/// Một âm có thể của một ký tự: phần cách đọc trong từ, âm gốc để hiển thị, có biến âm không.
+#[derive(Clone)]
+struct Cand {
+    chars: Vec<char>,
+    base: String,
+    changed: bool,
+}
+
 /// Cách đọc của chữ `target` trong từ `word` đọc là `reading`. `readings_of` trả âm On/Kun (dạng
-/// KANJIDIC2) của một chữ Hán. `None` khi không ghép được, hoặc các cách ghép cho kết quả khác nhau.
+/// KANJIDIC2) của một chữ Hán. `None` khi không ghép được, hoặc các cách ghép cho kết quả khác nhau:
+/// từ đọc đặc biệt như 今日 (きょう), 大人 (おとな), 明日 (あした) không chia được theo từng chữ, nên
+/// chỉ hiện cách đọc của cả từ.
 pub fn kanji_reading_in_word(
     word: &str,
     reading: &str,
     target: char,
     readings_of: &dyn Fn(char) -> Vec<String>,
-) -> Option<String> {
+) -> Option<InWord> {
     let chars: Vec<char> = word.chars().collect();
     if !chars.contains(&target) {
         return None;
     }
     let reading: Vec<char> = to_hiragana(reading).chars().collect();
     // Âm có thể của từng chữ Hán trong từ (々 lặp lại chữ trước).
-    let mut cands: Vec<Vec<Vec<char>>> = Vec::with_capacity(chars.len());
+    let mut cands: Vec<Vec<Cand>> = Vec::with_capacity(chars.len());
     for (i, &c) in chars.iter().enumerate() {
         if is_kana(c) {
             cands.push(Vec::new());
             continue;
         }
         let src = if c == '々' && i > 0 { chars[i - 1] } else { c };
-        let mut list: Vec<Vec<char>> = readings_of(src)
-            .iter()
-            .map(|r| reading_stem(r))
-            .filter(|s| !s.is_empty())
-            .flat_map(|s| variants(&s))
-            .map(|s| s.chars().collect())
-            .collect();
-        list.sort();
-        list.dedup();
+        let mut list: Vec<Cand> = Vec::new();
+        for r in readings_of(src) {
+            let stem = reading_stem(&r);
+            if stem.is_empty() {
+                continue;
+            }
+            // Âm On giữ katakana như dữ liệu gốc; âm Kun ghi phần gốc.
+            let base = if r.chars().any(|c| ('ァ'..='ヶ').contains(&c)) {
+                r.trim_matches('-').to_string()
+            } else {
+                stem.clone()
+            };
+            for v in variants(&stem) {
+                list.push(Cand {
+                    changed: v != stem,
+                    chars: v.chars().collect(),
+                    base: base.clone(),
+                });
+            }
+        }
         if list.is_empty() {
             return None;
         }
         cands.push(list);
     }
-    let mut found: Option<String> = None;
+    let at = chars.iter().position(|&c| c == target)?;
+    let mut found: Option<InWord> = None;
     let mut conflict = false;
-    let mut path: Vec<(usize, usize)> = Vec::new();
+    let mut path: Vec<Pick> = Vec::new();
     search(
         &chars,
         &reading,
@@ -116,16 +150,24 @@ pub fn kanji_reading_in_word(
         0,
         0,
         &mut path,
-        &mut |p: &[(usize, usize)]| {
+        &mut |p: &[Pick]| {
             // Cách đọc của chữ đích ở lần xuất hiện đầu tiên.
-            let Some(at) = chars.iter().position(|&c| c == target) else {
-                return;
+            let (start, len, k) = p[at];
+            let surface: String = reading[start..start + len].iter().collect();
+            let cand = k.map(|k| &cands[at][k]);
+            let next = InWord {
+                surface,
+                base: cand.map(|c| c.base.clone()),
+                sound_change: cand.is_some_and(|c| c.changed),
             };
-            let (start, len) = p[at];
-            let r: String = reading[start..start + len].iter().collect();
-            match &found {
-                None => found = Some(r),
-                Some(f) if *f != r => conflict = true,
+            match &mut found {
+                None => found = Some(next),
+                Some(f) if f.surface != next.surface => conflict = true,
+                // Cùng phần đọc từ hai âm gốc khác nhau: không ghi âm gốc.
+                Some(f) if f.base != next.base => {
+                    f.base = None;
+                    f.sound_change = f.sound_change && next.sound_change;
+                }
                 _ => {}
             }
         },
@@ -138,20 +180,19 @@ pub fn kanji_reading_in_word(
 }
 
 /// Các âm có thể của từng ký tự của từ (rỗng ở ký tự kana).
-type Candidates = [Vec<Vec<char>>];
-/// (vị trí bắt đầu, độ dài) phần cách đọc của một ký tự.
-type Span = (usize, usize);
+type Candidates = [Vec<Cand>];
+/// (vị trí bắt đầu, độ dài, âm đã chọn) phần cách đọc của một ký tự; kana không có âm chọn.
+type Pick = (usize, usize, Option<usize>);
 
-/// Duyệt mọi cách ghép: ký tự thứ `i` của từ bắt đầu ở vị trí `j` của cách đọc. `path[i]` là
-/// (vị trí bắt đầu, độ dài) phần cách đọc của ký tự thứ `i`.
+/// Duyệt mọi cách ghép: ký tự thứ `i` của từ bắt đầu ở vị trí `j` của cách đọc.
 fn search(
     chars: &[char],
     reading: &[char],
     cands: &Candidates,
     i: usize,
     j: usize,
-    path: &mut Vec<Span>,
-    found: &mut dyn FnMut(&[Span]),
+    path: &mut Vec<Pick>,
+    found: &mut dyn FnMut(&[Pick]),
 ) {
     if i == chars.len() {
         if j == reading.len() {
@@ -163,16 +204,16 @@ fn search(
     if is_kana(c) {
         let want = to_hiragana(&c.to_string()).chars().next().unwrap_or(c);
         if reading.get(j) == Some(&want) {
-            path.push((j, 1));
+            path.push((j, 1, None));
             search(chars, reading, cands, i + 1, j + 1, path, found);
             path.pop();
         }
         return;
     }
-    for cand in &cands[i] {
-        let end = j + cand.len();
-        if end <= reading.len() && reading[j..end] == cand[..] {
-            path.push((j, cand.len()));
+    for (k, cand) in cands[i].iter().enumerate() {
+        let end = j + cand.chars.len();
+        if end <= reading.len() && reading[j..end] == cand.chars[..] {
+            path.push((j, cand.chars.len(), Some(k)));
             search(chars, reading, cands, i + 1, end, path, found);
             path.pop();
         }
@@ -193,6 +234,19 @@ mod tests {
             '今' => &["コン", "キン", "いま"],
             '本' => &["ホン", "もと"],
             '人' => &["ジン", "ニン", "ひと", "-り", "-と"],
+            '大' => &["ダイ", "タイ", "おお-", "おお.きい", "-おお.いに"],
+            '明' => &[
+                "メイ",
+                "ミョウ",
+                "ミン",
+                "あ.かり",
+                "あか.るい",
+                "あき.らか",
+                "あ.ける",
+                "あ.く",
+                "あ.くる",
+                "あ.かす",
+            ],
             '々' => &[],
             _ => &[],
         };
@@ -200,7 +254,7 @@ mod tests {
     }
 
     fn r(w: &str, reading: &str, t: char) -> Option<String> {
-        kanji_reading_in_word(w, reading, t, &kd)
+        kanji_reading_in_word(w, reading, t, &kd).map(|x| x.surface)
     }
 
     #[test]
@@ -225,8 +279,26 @@ mod tests {
     }
 
     #[test]
+    fn sound_change_keeps_the_base_reading() {
+        let x = kanji_reading_in_word("学校", "がっこう", '学', &kd).unwrap();
+        assert_eq!(x.surface, "がっ");
+        assert_eq!(x.base.as_deref(), Some("ガク"));
+        assert!(x.sound_change, "がっ là ガク biến âm, không phải âm On mới");
+        let x = kanji_reading_in_word("学生", "がくせい", '学', &kd).unwrap();
+        assert_eq!(x.base.as_deref(), Some("ガク"));
+        assert!(!x.sound_change);
+        let x = kanji_reading_in_word("学ぶ", "まなぶ", '学', &kd).unwrap();
+        assert_eq!(x.base.as_deref(), Some("まな"));
+    }
+
+    #[test]
     fn special_readings_give_nothing() {
         assert_eq!(r("今日", "きょう", '今'), None);
+        assert_eq!(r("今日", "きょう", '日'), None);
+        assert_eq!(r("大人", "おとな", '大'), None);
+        assert_eq!(r("大人", "おとな", '人'), None);
+        assert_eq!(r("明日", "あした", '明'), None);
+        assert_eq!(r("明日", "あした", '日'), None);
         assert_eq!(r("学生", "がくせい", '本'), None, "chữ không có trong từ");
     }
 
