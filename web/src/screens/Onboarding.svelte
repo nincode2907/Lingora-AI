@@ -6,6 +6,7 @@
    * sẵn, bắt buộc ghi lý do, và không có bài dò (bài dò đầu vào làm một lần).
    * Không gọi AI: lộ trình do app tự tính.
    */
+  import { plainQuotes } from '../text-decode.js';
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
@@ -378,7 +379,7 @@
         <div class="options">
           {#each question.options as o, i (i)}
             <button class="btn opt" type="button" disabled={busy} onclick={() => choose(o)}>
-              <span class="opt-text">{o}</span>{#if i < 9}<kbd aria-hidden="true">{i + 1}</kbd>{/if}
+              <span class="opt-text">{plainQuotes(o)}</span>{#if i < 9}<kbd aria-hidden="true">{i + 1}</kbd>{/if}
             </button>
           {/each}
         </div>

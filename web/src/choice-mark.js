@@ -6,6 +6,8 @@
 // nối các nghĩa bằng "; ", mà chính một nghĩa cũng có thể chứa "; " (như "mắc lỗi; làm sai"), nên
 // khi không có danh sách thì so với cả chuỗi lẫn từng mảnh.
 
+import { plainQuotes } from './text-decode.js';
+
 export function normChoice(s) {
   // Dấu ngoặc «» / “” coi như nhau: chữ máy chủ đã đổi «» thành “” lúc hiển thị, phương án thì giữ nguyên văn.
   return String(s ?? '')
@@ -49,5 +51,6 @@ export function markChoices(options, fb) {
   });
   const anyRight = marks.includes('right');
   const shown = Array.isArray(fb.expectedList) && fb.expectedList.length ? fb.expectedList.join('; ') : String(fb.expected ?? '');
-  return { marks, missing: !fb.correct && !anyRight ? shown.trim() : '' };
+  // Chữ đáp án (danh sách đã lưu) có thể còn «»: đổi lúc hiển thị, như mọi chữ khác.
+  return { marks, missing: !fb.correct && !anyRight ? plainQuotes(shown.trim()) : '' };
 }

@@ -5,9 +5,9 @@
 //!   chưa có dữ liệu thì 12 giây một câu), giới hạn [`MIN_CARDS`]–[`MAX_CARDS`] câu.
 //! - Gói phải đủ dài đúng 5 phút (ticket #54), lấp theo thứ tự:
 //!   1. câu kiểm tra lại đã tới ngày (như ở Ôn tập), rồi thẻ đến hạn gấp nhất (hạn sớm nhất);
-//!   2. còn chỗ thì thêm mục mới, nhiều mục miễn còn trong suất từ mới của ngày
-//!      ([`roadmap::daily_quota`] trừ số đã chọn hôm nay; tối thiểu 1 mục). Thẻ mới đã đến hạn sẵn
-//!      (vừa thêm bài vào lịch) cũng tính vào suất này;
+//!   2. còn chỗ thì xếp thêm mục mới chưa có trong lịch, nhiều mục miễn còn trong suất từ mới của
+//!      ngày ([`roadmap::daily_quota`] trừ số đã chọn hôm nay; tối thiểu 1 mục). Thẻ mới đã đến hạn
+//!      sẵn (mục Hôm nay đã xếp, bài vừa thêm vào lịch) đã tính suất lúc xếp nên vào ở bước 1;
 //!   3. vẫn còn chỗ thì «ôn sớm»: thẻ đã học nhưng chưa đến hạn, độ nhớ FSRS thấp nhất trước, mỗi thẻ
 //!      gắn nhãn «Ôn sớm» trên giao diện ([`Pack::early`]).
 //! - Hết cả ba nguồn thì gói ngắn hơn cỡ ước, kèm lý do ([`Pack::short_reason`]).
@@ -115,23 +115,24 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
         {
             continue;
         }
-        // «Mới» tính theo cả mục: thẻ vừa mở của từ đã học (nhìn nghĩa nhớ từ) không chiếm suất.
+        // Thẻ mới của mục đã xếp vào lịch (Hôm nay, bài học) đã tính vào suất lúc xếp nên vào gói như
+        // thẻ đến hạn khác. «Mới» tính theo cả mục: thẻ vừa mở của từ đã học không phải mục mới.
         if c.state == "new"
             && !memory::item_reviewed(conn, c.item_id)?
             && !new_items.contains(&c.item_id)
         {
-            if new_items.len() >= new_budget {
-                continue;
-            }
             new_items.push(c.item_id);
         }
         cards.push(c);
     }
-    // Còn chỗ: thêm mục mới (từ bài đã soạn, rồi theo lộ trình) cho tới khi đủ gói hoặc hết suất.
-    while cards.len() < target && new_items.len() < new_budget {
+    // Còn chỗ: xếp thêm mục chưa có trong lịch (từ bài đã soạn, rồi theo lộ trình) cho tới khi đủ gói
+    // hoặc hết suất còn lại của ngày.
+    let mut added = 0;
+    while cards.len() < target && added < new_budget {
         let Some(item) = pick_new_item(conn, now, today)? else {
             break;
         };
+        added += 1;
         new_items.push(item);
         for c in memory::cards_of_item(conn, item)? {
             let is_word_skill = WORD_SKILLS.iter().any(|s| s.as_str() == c.skill);

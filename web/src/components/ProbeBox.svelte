@@ -4,6 +4,7 @@
    * quay lại lịch học (máy chủ làm), ở đây chỉ hỏi và báo kết quả.
    * `probeSession` là ProbeSession (probe-session.js); `ondone` gọi khi sếp bấm «Tiếp tục».
    */
+  import { plainQuotes } from '../text-decode.js';
   import AnswerOption from './AnswerOption.svelte';
   import ResultBanner from './ResultBanner.svelte';
   import { answerKeyAction, hotkeyLabel } from '../answer-keys.js';
@@ -21,7 +22,7 @@
   // Tô đúng/sai: câu đã trả lời từ trước (`already`) thì không tô.
   const marked = $derived(
     result && !result.already
-      ? markChoices(q?.options, { correct: result.correct, expected: result.expected, given })
+      ? markChoices(q?.options, { correct: result.correct, expected: result.expected, expectedList: result.expected_list, given })
       : { marks: [], missing: '' },
   );
 
@@ -82,7 +83,7 @@
             dim={result.already ? o !== result.expected && given !== o : marked.marks[i] === 'dim'}
             disabled
           >
-            {o}
+            {plainQuotes(o)}
           </AnswerOption>
         {/each}
       </div>
@@ -103,7 +104,7 @@
     {:else}
       <div class="options">
         {#each q.options as o, i (o)}
-          <AnswerOption disabled={busy} hotkey={hotkeyLabel(i)} onclick={() => pick(o)}>{o}</AnswerOption>
+          <AnswerOption disabled={busy} hotkey={hotkeyLabel(i)} onclick={() => pick(o)}>{plainQuotes(o)}</AnswerOption>
         {/each}
       </div>
       <div class="secondary">

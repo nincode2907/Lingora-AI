@@ -3,6 +3,7 @@
    * «Chọn nghĩa»: hiện từ, sếp chọn một trong các nghĩa (máy chủ soạn phương án từ nghĩa đã lưu và
    * chấm). Có kết quả thì tô phương án đúng và phương án đã chọn.
    */
+  import { plainQuotes } from '../text-decode.js';
   import AnswerOption from './AnswerOption.svelte';
   import ResultBanner from './ResultBanner.svelte';
   import AiNote from './AiNote.svelte';
@@ -46,7 +47,7 @@
         hotkey={feedback ? '' : hotkeyLabel(i)}
         onclick={() => onchoose(opt)}
       >
-        {opt}
+        {plainQuotes(opt)}
       </AnswerOption>
     {/each}
   </div>

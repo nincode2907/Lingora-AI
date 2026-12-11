@@ -7,6 +7,7 @@
    * busy, onanswer(response) với response là `{ choice }`, `{ typed }`, `{ order }` hoặc `{ pairs }`.
    * Dùng trong thẻ ôn (GrammarCard) và ở trang mẫu (thử bài, không ghi lịch).
    */
+  import { plainQuotes } from '../text-decode.js';
   import { untrack } from 'svelte';
   import {
     startOrdering,
@@ -120,7 +121,7 @@
           hotkey={hotkeys && !feedback ? hotkeyLabel(i) : ''}
           onclick={() => onanswer({ choice: opt })}
         >
-          {opt}
+          {plainQuotes(opt)}
         </AnswerOption>
       {/each}
     </div>
@@ -158,7 +159,7 @@
     >
       {#each sentence as p (p.index)}
         <button type="button" class="piece ja" disabled={locked} onclick={() => (ord = unpick(ord, p.index))}>
-          {p.text}
+          {plainQuotes(p.text)}
         </button>
       {:else}
         <span class="placeholder faint small">Chạm mảnh bên dưới để đặt vào đây</span>
@@ -168,7 +169,7 @@
       <div class="bank" aria-label="Các mảnh còn lại">
         {#each bank as p (p.index)}
           <button type="button" class="piece ja" disabled={locked} onclick={() => (ord = pick(ord, p.index))}>
-            {p.text}
+            {plainQuotes(p.text)}
           </button>
         {/each}
       </div>
@@ -205,7 +206,7 @@
             disabled={locked}
             onclick={() => (mat = tapLeft(mat, l))}
           >
-            <span class="txt">{l}</span>
+            <span class="txt">{plainQuotes(l)}</span>
             {#if l in mat.pairs}<span class="no" aria-label="cặp {pairNo[l]}">{pairNo[l]}</span>{/if}
           </button>
         {/each}
@@ -220,7 +221,7 @@
             disabled={locked}
             onclick={() => (mat = tapRight(mat, r))}
           >
-            <span class="txt">{r}</span>
+            <span class="txt">{plainQuotes(r)}</span>
             {#if owner !== null}<span class="no" aria-label="cặp {pairNo[owner]}">{pairNo[owner]}</span>{/if}
           </button>
         {/each}

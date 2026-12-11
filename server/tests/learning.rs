@@ -504,6 +504,48 @@ fn quick_pack_with_few_due_cards_fills_with_new_items_from_daily_quota() {
     );
 }
 
+/// Luồng thật: Hôm nay xếp đủ suất từ mới của ngày rồi mới bấm Quick. Thẻ mới của các từ đã xếp
+/// phải vào gói (không bị suất còn lại của ngày, lúc này bằng 0, lọc mất), gói đủ ít nhất
+/// [`quick::MIN_CARDS`] câu; không xếp thêm từ ngoài suất.
+#[test]
+fn quick_pack_after_today_screen_takes_new_cards_already_scheduled_today() {
+    let mut conn = db::open_in_memory().unwrap();
+    common::kana_words(&conn, 5, 30, 100);
+    let now = common::noon(0);
+    let today = planner::local_day(now);
+    let g = lingora::profile::goal::NewGoal {
+        kind: lingora::profile::goal::GOAL_JLPT.into(),
+        target_level: Some(5),
+        self_level: None,
+        exam_date: None,
+        minutes_per_day: 20,
+        skipped_skills: Vec::new(),
+    };
+    planner::roadmap::change_goal(&conn, &g, "Thi N5", now, today)
+        .unwrap()
+        .unwrap();
+    planner::roadmap::finalize(&conn, now, today)
+        .unwrap()
+        .unwrap();
+    planner::today::today(&mut conn, now, today).unwrap();
+    let quota = planner::roadmap::daily_quota(&conn, now, today).unwrap();
+    let picked = planner::picked_on(&conn, today).unwrap();
+    assert!(picked >= 2, "Hôm nay phải xếp từ mới trước: {picked}");
+    assert_eq!(picked, quota.words, "Hôm nay đã dùng hết suất từ mới");
+    let pack = quick::build_pack(&mut conn, now, today).unwrap();
+    assert!(
+        pack.cards.len() >= quick::MIN_CARDS,
+        "gói có {} câu",
+        pack.cards.len()
+    );
+    assert!(pack.new_items.len() >= 2, "{:?}", pack.new_items);
+    assert_eq!(
+        planner::picked_on(&conn, today).unwrap(),
+        picked,
+        "Quick không xếp thêm từ ngoài suất"
+    );
+}
+
 /// Hết suất mục mới (mọi từ đã học) và không thẻ nào đến hạn: ôn sớm thẻ đã học, độ nhớ thấp nhất
 /// trước, đủ ít nhất [`quick::MIN_CARDS`] câu.
 #[test]
@@ -632,8 +674,6 @@ fn quick_pack_after_scheduling_a_lesson_takes_new_items_within_quota() {
         .filter(|c| c.state == "new")
         .map(|c| c.item_id)
         .collect();
-    let quota = planner::roadmap::daily_quota(&conn, t0(), day()).unwrap();
-    let budget = (quota.words - planner::picked_on(&conn, day()).unwrap()).max(1) as usize;
     let pack = quick::build_pack(&mut conn, t0(), day()).unwrap();
     let new_items: std::collections::HashSet<i64> = pack
         .cards
@@ -642,7 +682,11 @@ fn quick_pack_after_scheduling_a_lesson_takes_new_items_within_quota() {
         .map(|c| c.item_id)
         .collect();
     assert!(new_items.len() > 1, "{new_items:?}");
-    assert_eq!(new_items.len(), due_new.len().min(budget), "{new_items:?}");
+    // Mục đã xếp vào lịch không bị suất của ngày lọc lại: gói lấy tới khi đủ cỡ.
+    assert!(
+        new_items.is_superset(&due_new) || pack.cards.len() >= pack.target,
+        "{new_items:?} / {due_new:?}"
+    );
     assert_eq!(pack.new_item, pack.new_items.first().copied());
     assert_eq!(new_items, pack.new_items.iter().copied().collect());
 }

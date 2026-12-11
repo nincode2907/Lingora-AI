@@ -70,3 +70,10 @@ test('plainQuotesDeep: đổi mọi chuỗi lồng nhau, giữ nguyên chất li
   // Không sửa đối tượng gốc.
   assert.equal(data.reason, 'Từ trong bài «Từ vựng N5»');
 });
+
+test('phương án đã lưu giữ nguyên ở tầng dữ liệu (gửi máy chủ chấm), chỉ đổi khi vẽ chữ', () => {
+  const data = plainQuotesDeep({ stem: '«a»', options: ['«b»'] });
+  assert.equal(data.stem, '“a”');
+  assert.deepEqual(data.options, ['«b»']);
+  assert.equal(plainQuotes(data.options[0]), '“b”');
+});

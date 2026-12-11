@@ -4,7 +4,8 @@
    * của sếp) kèm 2–3 câu hỏi chọn đáp án. Nộp là chấm ngay; kết quả vào hồ sơ «Đọc hiểu», không tạo
    * thẻ ôn.
    */
-  import { onMount } from 'svelte';
+  import { plainQuotes } from '../text-decode.js';
+  import { onMount, tick } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
   import { href } from '../router.js';
@@ -20,6 +21,9 @@
   let answeredAt = $state({});
   let result = $state(null);
   let shownAt = 0;
+  // Nút «Nộp bài»: chọn đủ câu thì tiêu điểm chuyển về đây, để Enter / Space nộp bài kể cả khi vừa
+  // bấm chuột vào phương án (tiêu điểm ở lại nút phương án thì Enter sẽ chọn lại phương án đó).
+  let submitBtn = $state(null);
 
   const POLL_MS = 5000;
   let timer = null;
@@ -52,6 +56,7 @@
     if (result) return;
     choices = { ...choices, [qid]: option };
     answeredAt = { ...answeredAt, [qid]: Date.now() - shownAt };
+    if (passage?.questions.every((q) => choices[q.id] !== undefined)) tick().then(() => submitBtn?.focus());
   }
 
   const passage = $derived(next?.passage ?? null);
@@ -200,7 +205,7 @@
                   hotkey={activeQ?.id === q.id ? hotkeyLabel(i) : ''}
                   onclick={() => pick(q.id, opt)}
                 >
-                  {opt}
+                  {plainQuotes(opt)}
                 </AnswerOption>
               {/each}
             </div>
@@ -239,7 +244,7 @@
       {:else}
         <div class="submit">
           <p class="small muted">Đã chọn {answeredCount}/{passage.questions.length} câu</p>
-          <button class="btn primary lg block" type="button" disabled={!complete || busy} onclick={submit}>
+          <button bind:this={submitBtn} class="btn primary lg block" type="button" disabled={!complete || busy} onclick={submit}>
             {busy ? 'Đang chấm…' : 'Nộp bài'}
             {#if complete && !busy}<kbd class="onprimary">Enter</kbd>{/if}
           </button>

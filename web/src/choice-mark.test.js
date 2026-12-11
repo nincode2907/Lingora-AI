@@ -56,3 +56,8 @@ test('ngoặc «» và “” coi như nhau khi so (chữ máy chủ đã đổi
   const fb = { correct: false, expected: 'nghĩa “a”', given: 'b' };
   assert.deepEqual(markChoices(['nghĩa «a»', 'b'], fb).marks, ['right', 'wrong']);
 });
+
+test('dòng đáp án dự phòng đổi «» thành ngoặc kép thường lúc hiển thị', () => {
+  const { missing } = markChoices(['a', 'b'], { correct: false, expectedList: ['«x»'], given: 'a' });
+  assert.equal(missing, '“x”');
+});

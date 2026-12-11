@@ -30,6 +30,9 @@
   const ROW = 124;
   /** Số nút hiện thêm mỗi lần bấm «Hiện thêm». */
   const PAGE = 8;
+  /** Lúc đầu chỉ hiện nút hiện tại và 2 nút kế (khối «Hành trình» vừa một màn 1440×900); phần còn lại
+   *  mở bằng «Hiện thêm». */
+  const FIRST = 2;
 
   let toggled = $state({});
   /** Số nút hiện sau nút hiện tại (hoặc từ đầu chương nếu chưa tới) của từng chương. */
@@ -76,7 +79,7 @@
     const cur = nodes.findIndex((n) => n.status === 'current');
     const start = foldedOpen[ch.level] || cur < 2 ? 0 : cur - 1;
     const base = cur >= 0 ? cur : 0;
-    const end = Math.min(nodes.length, Math.max(start, base) + 1 + (more[ch.level] ?? PAGE));
+    const end = Math.min(nodes.length, Math.max(start, base) + 1 + (more[ch.level] ?? FIRST));
     return { start, end, nodes: nodes.slice(start, end), hiddenAbove: start, hiddenBelow: nodes.length - end };
   }
 
@@ -193,7 +196,7 @@
             {/each}
           </div>
           {#if win.hiddenBelow > 0}
-            <button class="fold more" type="button" onclick={() => (more = { ...more, [ch.level]: (more[ch.level] ?? PAGE) + PAGE })}>
+            <button class="fold more" type="button" onclick={() => (more = { ...more, [ch.level]: (more[ch.level] ?? FIRST) + PAGE })}>
               Hiện thêm {Math.min(PAGE, win.hiddenBelow)} chặng · còn {win.hiddenBelow}
             </button>
           {/if}

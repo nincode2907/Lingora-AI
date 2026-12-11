@@ -84,3 +84,20 @@ export function eliminatedIndexes(options, shownHints) {
   const gone = new Set((shownHints ?? []).map((h) => h?.eliminate).filter(Boolean));
   return (options ?? []).flatMap((o, i) => (gone.has(o) ? [i] : []));
 }
+
+/**
+ * Trang có nhiều bài một lúc (trang mẫu Ngữ pháp): bài nhận phím tắt là bài `activeId` (bài vừa làm)
+ * nếu còn trên trang, không thì bài đầu tiên chưa làm. `done`: object id bài → kết quả.
+ */
+export function activeExercise(list, activeId, done) {
+  const all = list ?? [];
+  return all.find((e) => e.id === activeId) ?? all.find((e) => !done?.[e.id]) ?? null;
+}
+
+/** Bài kế tiếp chưa làm sau bài `id` (hết thì quay về đầu trang), hoặc null khi đã làm hết. */
+export function nextExercise(list, id, done) {
+  const all = list ?? [];
+  const i = all.findIndex((e) => e.id === id);
+  const open = (e) => e.id !== id && !done?.[e.id];
+  return all.slice(i + 1).find(open) ?? all.find(open) ?? null;
+}

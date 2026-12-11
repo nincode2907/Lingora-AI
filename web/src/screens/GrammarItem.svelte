@@ -16,6 +16,7 @@
   import Segmented from '../components/Segmented.svelte';
   import SourceDocs from '../components/SourceDocs.svelte';
   import { lastProblem } from '../coach.js';
+  import { activeExercise, answerKeyAction, nextExercise } from '../answer-keys.js';
 
   let { id } = $props();
 
@@ -39,6 +40,39 @@
   const shown = {};
   // Số lần «Thử lại» theo bài: đổi khoá để dựng lại bài từ đầu (xoá phần đã chọn dở).
   let attempts = $state({});
+
+  // Phím tắt chỉ tác động một bài trên trang: bài vừa làm (chuột hoặc phím), chưa có thì bài đầu tiên
+  // chưa làm. Phím 1–9 chọn phương án của bài chọn đáp án; đã chấm thì Enter / Space sang bài kế
+  // tiếp chưa làm.
+  let activeId = $state(null);
+  const practiced = $derived(
+    data?.card ? [...(data.exercises ?? []), ...(data.confusables ?? []).flatMap((c) => c.exercises)] : [],
+  );
+  const active = $derived(activeExercise(practiced, activeId, tried));
+  const nextOf = (ex) => nextExercise(practiced, ex.id, tried);
+
+  function onKey(e) {
+    const ex = active;
+    if (!ex) return;
+    const opts = ex.type === 'choice' ? (ex.options ?? []) : [];
+    const act = answerKeyAction(e, {
+      count: opts.length,
+      answered: !!tried[ex.id],
+      busy,
+      blocked: !!document.getElementById('more-sheet'),
+    });
+    if (!act) return;
+    if (act.type === 'choose') {
+      e.preventDefault();
+      tryExercise(ex, { choice: opts[act.index] });
+    } else if (act.type === 'next') {
+      const next = nextOf(ex);
+      if (!next) return;
+      e.preventDefault();
+      activeId = next.id;
+      document.getElementById(`ex-${next.id}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }
 
   // Mẫu như «〜に（destination）»: chú thích tiếng Anh trong ngoặc tách ra dòng nhỏ, tiêu đề chỉ giữ mẫu chính.
   function splitPattern(p) {
@@ -157,6 +191,7 @@
   // xếp việc phân tích lỗi (AI chạy ở nền).
   async function tryExercise(ex, response) {
     if (!data?.card) return;
+    activeId = ex.id;
     busy = true;
     error = '';
     try {
@@ -212,6 +247,7 @@
   const again = (ex) => {
     const { [ex.id]: _dropped, ...rest } = tried;
     tried = rest;
+    activeId = ex.id;
     startTimer(ex);
     attempts = { ...attempts, [ex.id]: (attempts[ex.id] ?? 0) + 1 };
   };
@@ -238,10 +274,18 @@
   });
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 {#snippet practice(ex)}
-  <div class="exercise">
+  <div class="exercise" id="ex-{ex.id}">
     {#key `${ex.id}:${attempts[ex.id] ?? 0}`}
-      <ExerciseBody data={ex} feedback={tried[ex.id] ?? null} {busy} onanswer={(r) => tryExercise(ex, r)} />
+      <ExerciseBody
+        data={ex}
+        feedback={tried[ex.id] ?? null}
+        {busy}
+        hotkeys={active?.id === ex.id}
+        onanswer={(r) => tryExercise(ex, r)}
+      />
     {/key}
     {#if tried[ex.id]}
       <OverrideBar
@@ -252,6 +296,9 @@
         oncount={(save) => countCorrect(ex, save)}
       />
       <button class="btn link" onclick={() => again(ex)}>Thử lại</button>
+      {#if active?.id === ex.id && nextOf(ex)}
+        <span class="next-key muted small"><kbd>Enter</kbd> bài tiếp</span>
+      {/if}
     {/if}
   </div>
 {/snippet}
@@ -798,6 +845,24 @@
   }
   .sec > .exercise:first-of-type {
     border-top: 0;
+  }
+  /* Gợi ý phím chỉ hiện trên máy có chuột và bàn phím (cùng quy ước với các màn học). */
+  .next-key {
+    display: none;
+    margin-left: 8px;
+  }
+  .next-key kbd {
+    padding: 0 6px;
+    border: 1px solid var(--line-strong);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    font: inherit;
+    font-weight: 600;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .next-key {
+      display: inline;
+    }
   }
 
   /* Thêm liên kết */

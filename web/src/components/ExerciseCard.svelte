@@ -298,12 +298,24 @@
   }
   /* Hàng nút dính đáy màn hình (trên thanh tab ở điện thoại) để thẻ có đáp án dài vẫn chấm được ngay,
      không phải cuộn (cả máy tính: màn 1440×900). */
+  /* Nền đặc phía trên hàng nút (cộng dải mờ dần): thẻ dài cuộn bên dưới vẫn có khoảng cách rõ với hàng
+     nút, nút không đè sát lên mép thẻ. */
   .actions.sticky {
     position: sticky;
     bottom: calc(var(--tabbar-space) + 8px);
     z-index: 2;
-    padding: 10px 0 2px;
-    background: linear-gradient(to top, var(--bg) 78%, transparent);
+    padding: 14px 0 2px;
+    background: var(--bg);
+  }
+  .actions.sticky::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 18px;
+    background: linear-gradient(to top, var(--bg), transparent);
+    pointer-events: none;
   }
 
   .grades {

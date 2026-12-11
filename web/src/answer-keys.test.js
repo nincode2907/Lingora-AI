@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { answerKeyAction, choiceOptionsOf, digitOf, eliminatedIndexes, hotkeyLabel, isControlTarget, isTypingTarget } from './answer-keys.js';
+import { activeExercise, answerKeyAction, choiceOptionsOf, digitOf, eliminatedIndexes, hotkeyLabel, isControlTarget, isTypingTarget, nextExercise } from './answer-keys.js';
 
 const BODY = { tagName: 'BODY', closest: () => null };
 const key = (k, extra = {}) => ({ key: k, code: /^[0-9]$/.test(k) ? `Digit${k}` : k === ' ' ? 'Space' : k, target: BODY, ...extra });
@@ -89,4 +89,27 @@ test('phương án của thẻ ôn: chọn nghĩa, bài ngữ pháp dạng chọ
 test('chỉ số phương án đã bị gợi ý loại', () => {
   assert.deepEqual(eliminatedIndexes(['a', 'b', 'c'], [{ eliminate: 'c' }, { text: 'gợi ý' }]), [2]);
   assert.deepEqual(eliminatedIndexes(['a'], null), []);
+});
+
+test('trang nhiều bài: phím thuộc bài vừa làm, chưa có thì bài đầu tiên chưa làm', () => {
+  const list = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  assert.equal(activeExercise(list, null, {})?.id, 1);
+  assert.equal(activeExercise(list, null, { 1: {} })?.id, 2);
+  assert.equal(activeExercise(list, 1, { 1: {} })?.id, 1, 'bài vừa chấm giữ phím để Enter sang bài tiếp');
+  assert.equal(activeExercise(list, 9, { 1: {} })?.id, 2, 'bài không còn trên trang');
+  assert.equal(activeExercise([], null, {}), null);
+});
+
+test('trang nhiều bài: Enter sang bài kế tiếp chưa làm, hết thì quay về đầu, làm hết thì không có', () => {
+  const list = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  assert.equal(nextExercise(list, 1, { 1: {} })?.id, 2);
+  assert.equal(nextExercise(list, 1, { 1: {}, 2: {} })?.id, 3);
+  assert.equal(nextExercise(list, 3, { 3: {} })?.id, 1);
+  assert.equal(nextExercise(list, 2, { 1: {}, 2: {}, 3: {} }), null);
+});
+
+test('Enter trên nút đang có tiêu điểm thuộc về nút đó (Đọc hiểu chuyển tiêu điểm tới "Nộp bài")', () => {
+  const btn = { tagName: 'BUTTON', closest: () => null };
+  assert.equal(answerKeyAction(key('Enter', { target: btn }), done), null);
+  assert.deepEqual(answerKeyAction(key('Enter'), done), { type: 'next' });
 });
