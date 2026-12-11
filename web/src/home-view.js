@@ -62,11 +62,35 @@ export function heroMethod(hero) {
   return href.startsWith('#/quick') ? 'five-minute-rule' : 'spaced-repetition';
 }
 
+/**
+ * Tiêu đề khi đã xong buổi Lingora Quick: nói số phút thật đã học hôm nay (cùng nguồn với dòng
+ * «Đã học x/y phút»), không nói «5 phút» dễ đọc nhầm là tổng thời gian.
+ */
+export function studiedTitle(today) {
+  const m = Math.max(0, Number(today?.studied_minutes) || 0);
+  return m > 0 ? `Hôm nay sếp đã học ${m} phút.` : 'Đã xong buổi học ngắn hôm nay.';
+}
+
 export function heroOf(today, goal) {
   const name = goalName(goal);
   const quick = { label: 'Bắt đầu học', href: '#/quick' };
   const levels = today?.levels ?? {};
-  if (levels.goal) {
+  // Phần bắt buộc xong hết lúc này (máy chủ tính `plan_done`); bản cũ không có thì theo mức của ngày.
+  const planDone = today?.plan_done ?? Boolean(levels.goal);
+  if (levels.goal && !planDone) {
+    // Đã đạt mục tiêu lúc trước nhưng thẻ đến hạn mới phát sinh: còn việc bắt buộc, chưa nói «đã đủ».
+    const due = dueBlock(today);
+    const mins = today?.minutes_left > 0 ? `, khoảng ${today.minutes_left} phút` : '';
+    return {
+      key: 'almost',
+      title: 'Sắp xong kế hoạch hôm nay rồi!',
+      sub: due ? `Còn ${left(due)} thẻ đến hạn${mins} là xong phần bắt buộc hôm nay.` : `Còn một chút${mins} là xong phần bắt buộc hôm nay.`,
+      primary: { label: due ? `Ôn ${left(due)} thẻ đến hạn` : 'Tiếp tục', href: due?.link || '#/review' },
+      secondary: null,
+      meta: '',
+    };
+  }
+  if (planDone && levels.goal) {
     return {
       key: 'goal',
       title: 'Hôm nay đã đủ.',
@@ -83,7 +107,7 @@ export function heroOf(today, goal) {
     if (due) {
       return {
         key: 'continue-due',
-        title: 'Đã xong 5 phút hôm nay.',
+        title: studiedTitle(today),
         sub: `Muốn đi tiếp?${mins || ' Còn thẻ đến hạn đang chờ sếp.'}`,
         primary: { label: `Ôn ${left(due)} thẻ đến hạn`, href: due.link || '#/review' },
         secondary: { label: 'Học thêm 5 phút', href: '#/quick' },
@@ -93,7 +117,7 @@ export function heroOf(today, goal) {
     if (fresh) {
       return {
         key: 'continue-new',
-        title: 'Đã xong 5 phút hôm nay.',
+        title: studiedTitle(today),
         sub: `Muốn đi tiếp?${mins || ' Còn bài mới trong kế hoạch.'}`,
         primary: { label: `Học ${left(fresh)} thẻ mới`, href: fresh.link || '#/review' },
         secondary: { label: 'Học thêm 5 phút', href: '#/quick' },
@@ -102,7 +126,7 @@ export function heroOf(today, goal) {
     }
     return {
       key: 'done-quick',
-      title: 'Đã xong 5 phút hôm nay.',
+      title: studiedTitle(today),
       sub: 'Thêm một bước tiến. Muốn học tiếp thì cứ bắt đầu thêm 5 phút nữa.',
       primary: { label: 'Học thêm 5 phút', href: '#/quick' },
       secondary: null,
@@ -165,9 +189,21 @@ export function planRows(today) {
  */
 export function planHint(today) {
   if (!today) return '';
-  if (today.levels?.goal) return 'Đã xong kế hoạch bắt buộc hôm nay.';
-  if (today.minutes_left > 0) return `Còn khoảng ${today.minutes_left} phút để hoàn thành kế hoạch bắt buộc.`;
+  const done = today.plan_done ?? Boolean(today.levels?.goal);
+  if (done) return 'Đã xong phần bắt buộc hôm nay.';
+  if (today.minutes_left > 0) return `Còn khoảng ${today.minutes_left} phút để hoàn thành phần bắt buộc.`;
   return '';
+}
+
+/**
+ * Tiến độ phần bắt buộc { done, total } (bài đọc và lô «Học thêm» không tính, để xong phần bắt buộc
+ * là đủ, không bị kéo xuống 75% vì một việc không bắt buộc). Máy chủ cũ không gửi thì đếm từ khối.
+ */
+export function planProgress(today) {
+  if (!today) return { done: 0, total: 0 };
+  if (Number.isFinite(today.required_total)) return { done: today.required_done ?? 0, total: today.required_total };
+  const req = (today.blocks ?? []).filter((b) => b.required);
+  return { done: req.filter((b) => b.done).length, total: req.length };
 }
 
 /**

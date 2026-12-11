@@ -26,6 +26,7 @@
     splitText,
     SIGNAL_LABELS,
     CONFIDENCE_TIERS,
+    loadVerdict,
   } from '../forecast-view.js';
 
   let { onchanged = () => {} } = $props();
@@ -124,8 +125,9 @@
       {#each data.metrics.items as m (m.key)}
         <li class="metric" class:none={m.percent == null}>
           <span class="m-label">{m.label}</span>
-          <strong class="m-val">{m.percent == null ? 'Chưa đánh giá' : `${m.percent}%`}</strong>
+          <strong class="m-val">{m.value ?? (m.percent == null ? 'Chưa đánh giá' : `${m.percent}%`)}</strong>
           <span class="small">{m.detail}</span>
+          {#if m.early}<span class="badge early small">{m.early}</span>{/if}
           <span class="muted small">{m.scope}</span>
         </li>
       {/each}
@@ -138,6 +140,7 @@
       <h2 id="fp-load">Phút cần mỗi ngày, 30 ngày tới</h2>
       {#if data.signal}<span class="badge {data.signal.key}">{SIGNAL_LABELS[data.signal.key] ?? ''}</span>{/if}
     </div>
+    {#if loadVerdict(fc)}<p class="verdict-line"><strong>{loadVerdict(fc)}</strong></p>{/if}
     <LoadChart {series} budget={fc.minutes_per_day} start={fc.start} />
     <p class="muted small">
       “Lịch đã biết” chỉ đếm thẻ đang có ngày hẹn. Ba đường còn lại chạy tiếp lịch ôn FSRS của từng thẻ, cộng
@@ -197,7 +200,7 @@
           </div>
           <p class="small opt-label">{o.label}</p>
           <dl>
-            <dt>Mỗi ngày học</dt><dd>{kindsLine(o.words_per_day, o.grammar_per_day, o.kanji_per_day)}</dd>
+            <dt>Nhịp trung bình mỗi ngày học</dt><dd>{kindsLine(o.words_per_day, o.grammar_per_day, o.kanji_per_day)}</dd>
             <dt>Tháng đầu</dt><dd>{splitText(o)}</dd>
             <dt>Sau một năm</dt><dd>{kindsLine(o.words_year, o.grammar_year, o.kanji_year)}</dd>
             <dt>Phút cần, tháng 3</dt><dd>{minutesText(o.minutes_month3)}</dd>
@@ -215,6 +218,7 @@
       {/each}
     </ul>
     <p class="faint small">
+      Nhịp ở đây là trung bình dài hạn của bộ mô phỏng; “Kế hoạch ngày học tới” ở mục Bài kế tiếp tính theo lịch ôn thật hôm nay nên có thể khác vài mục.
       Số mục là lượng tiếp cận (đã học lần đầu), không phải lượng đã thuộc. Ngày học hết phạm vi kiến thức không phải
       ngày chắc chắn đạt trình độ thi.
     </p>
@@ -359,6 +363,9 @@
   .badge.theme {
     background: var(--theme);
     color: #fff;
+  }
+  .verdict-line {
+    margin: 0 0 10px;
   }
   .advice {
     display: grid;
@@ -519,5 +526,9 @@
   }
   .fp-skeleton {
     min-height: 120px;
+  }
+  .metric .early {
+    justify-self: start;
+    white-space: normal;
   }
 </style>

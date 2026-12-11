@@ -340,6 +340,7 @@ export class ReviewSession {
           contrastNote: out?.contrast_note ?? '',
           // Lời phản hồi ngắn cho đúng bài vừa làm (soạn kèm bài, lưu sẵn; bài cũ có thể chưa có).
           feedbackVi: out?.feedback_vi ?? '',
+          offTarget: Boolean(out?.off_target),
           // Chấm sai thì máy chủ đã ghi «câu sai» (AI phân tích ở nền); `logId` để «tính là đúng».
           logId: out?.log_id ?? null,
           mistakeId: out?.mistake_id ?? null,

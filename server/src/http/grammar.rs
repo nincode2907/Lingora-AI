@@ -465,6 +465,7 @@ async fn practice_grammar(
             id,
             row.id,
             verdict.correct,
+            !verdict.on_target,
             &verdict.given,
             body.response_ms,
             now,
@@ -489,6 +490,7 @@ async fn practice_grammar(
             "in_review": memory::card_of(c, id, Skill::Usage)?.is_some(),
             "radar_confirmed": radar.is_some(),
             "radar_reopened": reopened,
+            "off_target": !verdict.on_target,
         }))
     })
     .await

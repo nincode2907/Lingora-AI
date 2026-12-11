@@ -27,7 +27,7 @@ pub const CHAT_ANSWER_VERSION: i64 = 1;
 /// nằm ở đây: chúng là trường `insight` và `proposal` của lời đáp, qua phần kiểm rồi code mới ghi.
 /// Lời sếp kể đã học ngoài app (trường `external`) là một dạng ghi nhận định: chỉ ghi lời kể kèm mã mục
 /// đã thấy trong kết quả công cụ, không đổi dữ liệu học.
-pub const READ_TOOLS: [(&str, &str); 16] = [
+pub const READ_TOOLS: [(&str, &str); 17] = [
     (
         "get_learner_profile",
         "hồ sơ người học: mục tiêu, số phút mỗi ngày, số ngày đã học, tỉ lệ nhớ, các số liệu đã đủ dữ liệu theo loại mục và kỹ năng",
@@ -70,7 +70,11 @@ pub const READ_TOOLS: [(&str, &str); 16] = [
     ),
     (
         "get_today_plan",
-        "kế hoạch hôm nay: thẻ ôn đến hạn, lỗ hổng cần lấp, mục mới, số phút đã chia",
+        "kế hoạch hôm nay, phần CÒN LẠI: thẻ ôn còn đến hạn, lỗ hổng còn phải lấp, mục mới còn lại, số phút đã chia (dùng cho câu hỏi còn gì phải học, nên học gì tiếp)",
+    ),
+    (
+        "get_today_log",
+        "nhật ký hôm nay, phần ĐÃ LÀM: số phút đã học, mục mới đã học (theo loại, kèm tên), thẻ đã ôn, lỗ hổng đã luyện, tỉ lệ đúng, bài đọc (dùng cho câu hỏi hôm nay đã học gì, học thế nào)",
     ),
     (
         "search_knowledge",

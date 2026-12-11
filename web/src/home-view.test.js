@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { followupOf, goalLine, goalName, heroMethod, heroOf, newItemsLabel, planHint, planRows, reasonsOf, studyLine } from './home-view.js';
+import { followupOf, goalLine, goalName, heroMethod, heroOf, newItemsLabel, planHint, planProgress, planRows, reasonsOf, studiedTitle, studyLine } from './home-view.js';
 
 const goal = { kind: 'jlpt', target_level: 2, exam_date: '2027-12-06' };
 const block = (o) => ({ key: 'new', title: 'Học mới', done_count: 0, total: 27, minutes: 17, done: false, required: true, link: '#/review', ...o });
@@ -49,6 +49,34 @@ test('hero: đã đạt mục tiêu thì nói đủ rồi', () => {
   assert.equal(h.primary.label, 'Học thêm 5 phút');
 });
 
+test('hero: đạt mục tiêu rồi mà thẻ đến hạn mới phát sinh thì chưa nói đủ', () => {
+  const t = day({
+    levels: { rhythm: true, goal: true },
+    plan_done: false,
+    minutes_left: 1,
+    blocks: [block({ key: 'review', title: 'Ôn thẻ đến hạn', total: 15, done_count: 9, minutes: 1 })],
+  });
+  const h = heroOf(t, goal);
+  assert.equal(h.key, 'almost');
+  assert.equal(h.title, 'Sắp xong kế hoạch hôm nay rồi!');
+  assert.match(h.sub, /Còn 6 thẻ đến hạn, khoảng 1 phút/);
+  assert.equal(h.primary.label, 'Ôn 6 thẻ đến hạn');
+});
+
+test('hero: xong buổi ngắn thì nói số phút thật, không nói “5 phút”', () => {
+  assert.equal(studiedTitle({ studied_minutes: 11 }), 'Hôm nay sếp đã học 11 phút.');
+  assert.equal(studiedTitle({ studied_minutes: 0 }), 'Đã xong buổi học ngắn hôm nay.');
+  const h = heroOf(day({ levels: { rhythm: true }, studied_minutes: 11 }), goal);
+  assert.equal(h.title, 'Hôm nay sếp đã học 11 phút.');
+});
+
+test('planProgress: chỉ phần bắt buộc, bài đọc không kéo tiến độ xuống', () => {
+  assert.deepEqual(planProgress({ required_done: 2, required_total: 3 }), { done: 2, total: 3 });
+  const t = day({ blocks: [block({ done: true }), block({ key: 'reading', required: false })] });
+  assert.deepEqual(planProgress(t), { done: 1, total: 1 });
+  assert.deepEqual(planProgress(null), { done: 0, total: 0 });
+});
+
 test('planRows: chỉ các khối của máy chủ (Quick không phải một việc), đếm thật', () => {
   const rows = planRows(day());
   assert.equal(rows.length, 1);
@@ -71,8 +99,10 @@ test('newItemsLabel', () => {
 });
 
 test('planHint: thời gian để xong kế hoạch bắt buộc', () => {
-  assert.equal(planHint(day()), 'Còn khoảng 17 phút để hoàn thành kế hoạch bắt buộc.');
-  assert.equal(planHint(day({ levels: { goal: true } })), 'Đã xong kế hoạch bắt buộc hôm nay.');
+  assert.equal(planHint(day()), 'Còn khoảng 17 phút để hoàn thành phần bắt buộc.');
+  assert.equal(planHint(day({ levels: { goal: true } })), 'Đã xong phần bắt buộc hôm nay.');
+  // Mức của ngày đã đạt nhưng thẻ đến hạn mới phát sinh: chưa báo «đã xong».
+  assert.equal(planHint(day({ levels: { goal: true }, plan_done: false })), 'Còn khoảng 17 phút để hoàn thành phần bắt buộc.');
   assert.equal(planHint(day({ minutes_left: 0 })), '');
 });
 
@@ -85,7 +115,7 @@ test('studyLine: phút đã học so với mục tiêu thời gian, tách khỏi
   // 5/20 phút: còn 15 phút cho mục tiêu thời gian, còn kế hoạch bắt buộc có thể chỉ còn 6 phút.
   const t = day({ studied_minutes: 5, goal_minutes: 20, goal_minutes_left: 15, minutes_left: 6 });
   assert.equal(studyLine(t).note, 'còn 15 phút để đạt mục tiêu thời gian');
-  assert.equal(planHint(t), 'Còn khoảng 6 phút để hoàn thành kế hoạch bắt buộc.');
+  assert.equal(planHint(t), 'Còn khoảng 6 phút để hoàn thành phần bắt buộc.');
   const over = studyLine(day({ studied_minutes: 25, goal_minutes: 20, goal_minutes_left: 0 }));
   assert.equal(over.pct, 1);
   assert.equal(over.note, 'đã đạt mục tiêu thời gian');

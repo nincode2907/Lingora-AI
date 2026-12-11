@@ -381,6 +381,25 @@ Nhận ra kiến thức sếp đã có mà app chưa dạy (học ngoài, học 
 
 Bảng mới (migration `0018`): `probe.purpose`, `radar_claim`, `radar_confirm`, `radar_notice`, `lesson_open`. Code: `planner::radar`, `planner::probe` (câu thăm dò), `assessment::practice::attempts`. Test: `server/tests/radar.rs`, `grammar_studio.rs` (làm thử và `/api/radar`), `ai::chat_schema` (`external`).
 
+## Experience Refinement (`nhanxet.md` 11/12/2026, sau Knowledge Radar)
+
+Không thêm tính năng lớn (phạm vi 2.0 đã chốt); chỉ sửa chỗ số liệu lệch nhau và cách giao diện truyền tải.
+
+| Mức | Vấn đề | Cách sửa |
+| --- | --- | --- |
+| P0 | Hôm nay báo xong kế hoạch dù còn thẻ bắt buộc | `Today.plan_done`, `required_done`/`required_total` (`planner::today::required_progress`) tính trực tiếp từ khối bắt buộc, không dùng mức “đạt mục tiêu” của ngày (mức đó vẫn giữ cả ngày theo ticket 45). Hero thêm trạng thái “Sắp xong kế hoạch hôm nay rồi!” khi đạt mục tiêu thời gian mà còn thẻ đến hạn; kế hoạch tách “Phần bắt buộc k/n” và “Học thêm · không bắt buộc”. |
+| P0 | Số phút Coach và Hôm nay khác nhau | Lời Coach nói “đã xong buổi học ngắn” (Lingora Quick), Hôm nay nói “sếp đã học N phút”; không còn câu “đã xong 5 phút” cạnh 13 phút. |
+| P0 | Bài điền chỗ trống nhận へ cho bài luyện ～に | `assessment::answer_on_target`: câu đúng mà không chứa đáp án mẫu (hay đáp án sếp thêm tay) là đúng nhưng **không phải bằng chứng cho mẫu đang luyện**. Lượt ôn hạ về “Khó” (thẻ sớm gặp lại); lượt làm thử ghi `practice_attempt.off_target` (migration `0019`) và không vào bằng chứng của Radar. Giao diện: “Câu của sếp đúng! Bài này đang luyện …”. |
+| P1 | Coach hiểu nhầm “đã học gì” thành “còn gì” | Công cụ chỉ đọc mới `get_today_log` (phút, mục mới theo loại, thẻ đã ôn, lỗ hổng đã luyện, bài đọc); câu gợi ý dựng sẵn “Hôm nay mình đã học được gì?” đứng đầu ở Hôm nay; lời nhắc tách “đã học” và “còn lại”. |
+| P1 | Kết luận “thêm 1 từ” trái với bảng | Câu tính từ chênh lệch theo từng loại ở mốc cuối: có thêm từ nhưng bớt mẫu và chữ Hán thì nói rõ đánh đổi. |
+| P1 | Chiến lược không đổi theo trạng thái trong ngày | `PlanCounts.new_cards_done`; chiến lược “củng cố trước”, “ôn trước”, “quan sát” hết hiệu lực khi sếp đã học mục mới hôm nay. |
+| P1 | “Vận dụng 100%” trên mẫu quá nhỏ | Chỉ số có `value` (vận dụng ghi “a/b mẫu”) và `early` (dưới 10 mẫu, dưới 50 thẻ): “Chưa đủ dữ liệu đánh giá rộng”; ghi nhớ đổi nhãn “Ghi nhớ · phần đã đo”. |
+| P2 | Màn Lộ trình thiếu thứ bậc | Thẻ chiến lược ở đầu màn (ngày thi, ngày dự kiến, lệch bao nhiêu ngày, nhận định do code soạn, độ tin cậy `Roadmap.confidence`); câu kết luận trên biểu đồ tải (`loadVerdict`); trạng thái Unit (`Path.units_status`: lộ trình cơ bản, Coach đang tổ chức, Unit do Coach nhóm, chưa thành thì về cơ bản); nhãn “Kế hoạch ngày học tới” khác “Nhịp trung bình mỗi ngày học”; ngày ở lịch sử bản lộ trình là số chụp lúc lập bản. |
+| P2 | Chat hẹp, giống bảng báo cáo | Máy tính rộng 400–480px, nền sáng; tách ba lớp: bong bóng lời Coach, thẻ số liệu, căn cứ. |
+| P2 | Radar dài khi chưa có phát hiện | Thu về một thẻ “Đang thăm dò năng lực của sếp”; có phát hiện mới mở bảng đầy đủ. |
+
+Để sau: “Science Layer rõ hơn nhưng tối giản” (nhận xét chưa nêu cụ thể chỗ nào; chờ sếp chỉ màn).
+
 ## Thứ tự và phụ thuộc
 
 1. Đợt 1 và 2 không cần gì thêm, làm ngay.

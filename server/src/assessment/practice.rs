@@ -21,22 +21,27 @@ pub struct Summary {
     pub last_at: Option<String>,
 }
 
+/// `off_target`: câu đúng nhưng không dùng mẫu đang luyện (`assessment::Verdict::on_target`).
+#[allow(clippy::too_many_arguments)]
 pub fn record(
     conn: &Connection,
     item_id: i64,
     exercise_id: i64,
     correct: bool,
+    off_target: bool,
     given: &str,
     response_ms: i64,
     now: DateTime<Utc>,
 ) -> Result<i64> {
     conn.execute(
-        "INSERT INTO practice_attempt (item_id, exercise_id, correct, given, response_ms, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO practice_attempt
+             (item_id, exercise_id, correct, off_target, given, response_ms, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             item_id,
             exercise_id,
             i64::from(correct),
+            i64::from(off_target && correct),
             given,
             response_ms.max(0),
             db::ts(now)
@@ -71,12 +76,13 @@ pub fn attempt_count(conn: &Connection) -> Result<i64> {
 pub type Attempt = (i64, String, bool, DateTime<Utc>);
 
 /// Mọi lượt làm thử của một mẫu, theo thời gian. Knowledge Radar dùng làm bằng chứng năng lực
-/// (nhanxet 3.2): làm thử không đổi lịch ôn nhưng vẫn cho Coach biết sếp làm được gì.
+/// (nhanxet 3.2): làm thử không đổi lịch ôn nhưng vẫn cho Coach biết sếp làm được gì. Lượt đúng mà
+/// không dùng mẫu đang luyện (`off_target`) bỏ ra: không đúng cũng không sai.
 pub fn attempts(conn: &Connection, item_id: i64) -> Result<Vec<Attempt>> {
     let mut stmt = conn.prepare(
         "SELECT a.exercise_id, e.kind, a.correct, a.created_at
          FROM practice_attempt a JOIN exercise e ON e.id = a.exercise_id
-         WHERE a.item_id = ?1 ORDER BY a.created_at, a.id",
+         WHERE a.item_id = ?1 AND a.off_target = 0 ORDER BY a.created_at, a.id",
     )?;
     let rows = stmt.query_map([item_id], |r| {
         Ok((

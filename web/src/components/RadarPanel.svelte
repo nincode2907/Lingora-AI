@@ -20,14 +20,17 @@
   const sections = $derived(radarSections(summary));
 </script>
 
-{#if summary}
+{#if summary && sections.length === 0}
+  <!-- Chưa có phát hiện: thẻ gọn, không giải thích dài (nhanxet mục 6). Có phát hiện thật mới mở rộng. -->
+  <section class="card radar quiet" id="radar" aria-labelledby="radar-panel-h">
+    <h2 id="radar-panel-h">Knowledge Radar</h2>
+    <p><strong>Đang thăm dò năng lực của sếp.</strong></p>
+    <p class="muted small">Em sẽ tự cập nhật khi phát hiện những kiến thức sếp đã biết ngoài lộ trình. Không cần làm thêm bài kiểm tra.</p>
+    {#if summary.stats?.answered}<p class="muted small">{exploreLine(summary.stats)}</p>{/if}
+  </section>
+{:else if summary}
   <section class="card radar" id="radar" aria-labelledby="radar-panel-h">
     <h2 id="radar-panel-h">Knowledge Radar</h2>
-    <p class="muted small">
-      Em nhận ra phần sếp đã biết mà mình chưa học cùng nhau: đúng nhiều lần cách nhau ít nhất 8 giờ (chỉ chọn đáp án thì ba lần), có ít nhất một câu
-      thăm dò, thì em bỏ phần học mới của mục đó. Mở bài giảng hay làm thử chưa phải là đã biết. Sai lại thì mục về lịch học. Sếp học thêm ở đâu thì kể
-      với Coach trong Chat.
-    </p>
     <p>{exploreLine(summary.stats)}</p>
     {#each sections as s (s.key)}
       <h3>{s.title}{#if s.key === 'confirmed' && summary.confirmed_total > s.items.length} · {summary.confirmed_total} mục{/if}</h3>
@@ -41,6 +44,13 @@
         {/each}
       </ul>
     {/each}
+    <details class="how">
+      <summary class="small">Radar xác nhận thế nào</summary>
+      <p class="muted small">
+        Đúng nhiều lần cách nhau ít nhất 8 giờ (chỉ chọn đáp án thì ba lần), có ít nhất một câu thăm dò, thì em bỏ phần học mới của mục đó. Mở bài
+        giảng hay làm thử chưa phải là đã biết. Sai lại thì mục về lịch học. Sếp học thêm ở đâu thì kể với Coach trong Chat.
+      </p>
+    </details>
   </section>
 {/if}
 
@@ -71,6 +81,13 @@
   }
   .ja {
     font-size: 1.05rem;
+  }
+  .quiet {
+    gap: 4px;
+  }
+  .how summary {
+    cursor: pointer;
+    color: var(--muted);
   }
   .note {
     font-size: 0.82rem;

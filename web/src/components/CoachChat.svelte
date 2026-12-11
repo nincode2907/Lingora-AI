@@ -217,9 +217,17 @@
         {@const a = t.answer}
         {@const state = decided[t.id] ?? proposalState(t.answer?.proposal)}
         <article class="a">
-          {#each paragraphs(a.text) as para, i (i)}<p>{para}</p>{/each}
+          <!-- Ba lớp tách nhau: lời của Coach (bong bóng), thẻ số liệu do giao diện tự dựng, rồi căn cứ. -->
+          <p class="a-who"><CoachOrb state="idle" size={18} decorative /> {name}</p>
+          <div class="msg">
+            {#each paragraphs(a.text) as para, i (i)}<p>{para}</p>{/each}
+          </div>
 
-          {#each a.blocks ?? [] as b (b.id)}<ChatBlock block={b} />{/each}
+          {#if a.blocks?.length}
+            <div class="ui">
+              {#each a.blocks as b (b.id)}<ChatBlock block={b} />{/each}
+            </div>
+          {/if}
 
           {#if a.proposal}
             <div class="proposal">
@@ -254,6 +262,7 @@
             <ScienceIndicator ids={a.methods.map((m) => m.id)} situation="coach_advice" reason="Lời tư vấn này dựa trên phương pháp học dưới đây." />
           {/if}
 
+          {#if a.evidence?.length || a.insight_saved || sourceNote(t)}<div class="sources">
           {#if a.evidence?.length}
             <details class="evidence">
               <summary>Căn cứ ({a.evidence.length})</summary>
@@ -266,6 +275,7 @@
           {/if}
           {#if a.insight_saved}<p class="meta">Em đã ghi lại một nhận định từ câu trả lời này (xem ở màn {name}).</p>{/if}
           {#if sourceNote(t)}<p class="meta">{sourceNote(t)}</p>{/if}
+          </div>{/if}
         </article>
       {/if}
     {/each}
@@ -317,7 +327,8 @@
     height: min(88dvh, 760px);
     display: grid;
     grid-template-rows: auto 1fr auto;
-    background: var(--bg);
+    /* Nền sáng như một cuộc trò chuyện; bong bóng và thẻ số liệu tách khỏi nền bằng màu và viền. */
+    background: var(--card);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     box-shadow: var(--shadow-lg);
     animation: chat-up var(--dur) var(--ease-out) backwards;
@@ -328,7 +339,8 @@
       left: auto;
       top: 0;
       height: auto;
-      width: min(440px, 100vw);
+      /* 400–480px trên máy tính: đủ chỗ cho thẻ số liệu mà không che hết màn. */
+      width: min(clamp(400px, 34vw, 480px), 100vw);
       border-radius: var(--radius-lg) 0 0 var(--radius-lg);
       animation-name: chat-side;
     }
@@ -419,6 +431,34 @@
     margin: 0;
     line-height: 1.55;
     overflow-wrap: anywhere;
+  }
+  .a-who {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: var(--fs-xs);
+    font-weight: 650;
+  }
+  .msg {
+    justify-self: start;
+    max-width: 94%;
+    display: grid;
+    gap: 8px;
+    padding: 10px 13px;
+    border-radius: 4px 16px 16px 16px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+  }
+  .ui {
+    display: grid;
+    gap: 8px;
+  }
+  .sources {
+    display: grid;
+    gap: 4px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--line);
   }
   .a.pending {
     display: flex;

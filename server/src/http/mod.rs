@@ -625,6 +625,9 @@ struct AnswerResponse {
     contrast_note: Option<String>,
     /// Xem đáp án (không phải câu sai oan nên không có «tính là đúng»).
     gave_up: bool,
+    /// Câu đúng nhưng không dùng mẫu đang luyện: giao diện nói rõ và hẹn kiểm lại bằng câu khác.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    off_target: bool,
 }
 
 fn rating_name(g: memory::Grade) -> &'static str {
@@ -648,6 +651,8 @@ struct Graded {
     given: Option<String>,
     /// Bài ngữ pháp đã chấm.
     exercise_id: Option<i64>,
+    /// Câu đúng nhưng không dùng mẫu đang luyện (xem `assessment::Verdict::on_target`).
+    off_target: bool,
 }
 
 impl Graded {
@@ -659,6 +664,7 @@ impl Graded {
             expected_list: None,
             given: Some(given),
             exercise_id: None,
+            off_target: false,
         }
     }
 
@@ -710,6 +716,7 @@ fn grade_answer(
                 expected_list: None,
                 given: None,
                 exercise_id: None,
+                off_target: false,
             })
         }
         assessment::EXERCISE_CHOICE if !is_usage => {
@@ -812,6 +819,7 @@ fn gave_up_graded(
         expected_list,
         given: Some(GAVE_UP_GIVEN.to_string()),
         exercise_id,
+        off_target: false,
     })
 }
 
@@ -907,6 +915,7 @@ fn grade_grammar(
         expected_list: None,
         given: Some(verdict.given),
         exercise_id: Some(ex_id),
+        off_target: !verdict.on_target,
     })
 }
 
@@ -1002,6 +1011,13 @@ async fn answer(
             Some(ok) => assessment::grade_with_hints(ok, &hints),
             None => graded.grade,
         };
+        // Câu đúng nhưng không dùng mẫu đang luyện: chưa chứng minh sếp nhớ mẫu, nên tối đa «Khó»
+        // (lịch ôn hẹn sớm hơn, bộ tính lỗ hổng không coi là đã nhớ lâu) và không ghi câu sai.
+        let grade = if graded.off_target && matches!(grade, memory::Grade::Good | memory::Grade::Easy) {
+            memory::Grade::Hard
+        } else {
+            grade
+        };
         let ans = memory::Answer {
             grade,
             shown_at,
@@ -1087,6 +1103,7 @@ async fn answer(
             feedback_vi,
             contrast_note,
             gave_up: body.gave_up,
+            off_target: graded.off_target,
         })
     })
     .await?;

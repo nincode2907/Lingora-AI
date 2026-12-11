@@ -109,6 +109,32 @@ pub fn stored(conn: &Connection, goal_id: i64) -> Result<Vec<Unit>> {
     Ok(out)
 }
 
+/// Lộ trình chưa có Unit nào: các chặng chia bằng code.
+pub const UNITS_BASIC: &str = "basic";
+/// Lingora Coach đang nhóm Unit cho các bài sắp tới (việc AI đang chờ hoặc đang chạy).
+pub const UNITS_ORGANIZING: &str = "organizing";
+/// Đã có Unit do Coach nhóm.
+pub const UNITS_READY: &str = "ready";
+/// Lần nhóm gần nhất không thành (đã dừng, hoặc lỗi và đang chờ thử lại) và chưa có Unit nào: vẫn
+/// dùng lộ trình cơ bản.
+pub const UNITS_FAILED: &str = "failed";
+
+/// Trạng thái nhóm Unit của mục tiêu, để màn Lộ trình nói rõ đang theo lộ trình cơ bản hay đã có
+/// Unit của Coach. Đã có Unit thì là `ready`, kể cả khi đang nhóm cửa sổ kế tiếp.
+pub fn status(conn: &Connection, goal_id: i64, has_units: bool) -> Result<&'static str> {
+    if has_units {
+        return Ok(UNITS_READY);
+    }
+    Ok(
+        match ai::latest_status(conn, KIND_PATH_UNITS, &key_prefix(goal_id))? {
+            Some((st, false)) if st == "pending" || st == "running" => UNITS_ORGANIZING,
+            Some((st, true)) if st == "pending" || st == "running" => UNITS_FAILED,
+            Some((st, _)) if st == "failed" => UNITS_FAILED,
+            _ => UNITS_BASIC,
+        },
+    )
+}
+
 /// Vị trí (chỉ số Unit trong `units`, thứ tự trong Unit) của từng mục.
 pub fn positions(units: &[Unit]) -> HashMap<i64, (usize, usize)> {
     let mut out = HashMap::new();

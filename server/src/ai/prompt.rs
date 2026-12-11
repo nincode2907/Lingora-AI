@@ -814,7 +814,7 @@ trước và vì sao\", \"evidence_keys\": [\"mã sự kiện\"]}}";
 
 /// Lưu ý về lớp số liệu trực tiếp: app hiển thị con số và nút bắt đầu ngay dưới lời của AI.
 const LIVE_NOTE: &str = "Ngay dưới lời của bạn, app tự hiển thị con số sống (thẻ đến hạn, thẻ lấp lỗ \
-hổng, bài mới theo loại, đã xong 5 phút chưa) và nút bắt đầu. Vì vậy trong `title`, `insight.text`, \
+hổng, bài mới theo loại, đã xong buổi học ngắn chưa) và nút bắt đầu. Vì vậy trong `title`, `insight.text`, \
 `strategy.text`: không viết chữ số nào (tên cấp như N2 thì được), không lặp lại con số, không viết lời \
 mời bắt đầu. Không khen chung chung (“tuyệt vời”, “cố lên”).";
 

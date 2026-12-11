@@ -173,6 +173,10 @@ pub struct PlanCounts {
     pub quick_done: bool,
     /// Đã có lượt trả lời hôm nay.
     pub studied_today: bool,
+    /// Số thẻ mới đã học hôm nay (lượt đầu của thẻ ở trạng thái «mới»). Chiến lược viết đầu ngày kiểu
+    /// «chưa vội mở bài mới» hết hợp khi sếp đã học bài mới (`coach::eligibility::strategy_holds`).
+    #[serde(default)]
+    pub new_cards_done: i64,
 }
 
 /// Kế hoạch còn lại lúc `now`. Chỉ đọc: không chọn thêm bài mới (việc đó của `GET /today`).
@@ -196,12 +200,18 @@ pub fn plan_counts(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> R
     }
     out.new_items = items_by_kind(conn, &new_items)?;
     out.quick_done = crate::motivation::quick_finished_on(conn, today)?;
-    out.studied_today = !memory::answers_between(
+    let answers = memory::answers_between(
         conn,
         day_start_utc(today),
         day_start_utc(today + Duration::days(1)),
-    )?
-    .is_empty();
+    )?;
+    out.studied_today = !answers.is_empty();
+    out.new_cards_done = answers
+        .iter()
+        .filter(|a| a.state_before == "new" && !gaps.contains(&a.item_id))
+        .map(|a| a.card_id)
+        .collect::<HashSet<_>>()
+        .len() as i64;
     Ok(out)
 }
 
@@ -219,6 +229,13 @@ pub struct Today {
     /// Mức «Học thêm» đã ghi vào lịch hôm nay (đã trả lời đủ lượt sau khi đạt mục tiêu), không phải
     /// chỉ đã bấm nút.
     pub extra: bool,
+    /// Số khối bắt buộc đang có và đã xong lúc đọc (không tính bài đọc). Khác `levels.goal` (mức đã ghi
+    /// vào lịch, giữ cả ngày): thẻ đến hạn phát sinh sau khi đạt mục tiêu làm `plan_done` thành sai,
+    /// nên màn Hôm nay không báo «đã xong» khi còn việc bắt buộc.
+    pub required_done: i64,
+    pub required_total: i64,
+    /// Phần bắt buộc đã xong hết lúc đọc (và đã có lượt trả lời hôm nay).
+    pub plan_done: bool,
     /// Số phút ước tính để xong phần bắt buộc còn lại (không tính bài đọc không bắt buộc). Khác với
     /// `goal_minutes_left`: số phút còn thiếu để đạt mục tiêu thời gian.
     pub minutes_left: i64,
@@ -570,6 +587,12 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     }
     let fill_percent = fill_percent(&w, &levels);
     let minutes_left = required_minutes_left(&blocks);
+    let (required_done, required_total) = required_progress(&blocks);
+    let plan_done = if required_total > 0 {
+        required_done == required_total && w.answers_today > 0
+    } else {
+        levels.goal
+    };
     let new_items = items_by_kind(conn, &w.new_item_ids)?;
     let studied_minutes =
         crate::motivation::time::minutes_of(crate::motivation::time::seconds_on(conn, today)?);
@@ -607,6 +630,9 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
         levels,
         extra: mark.extra,
         minutes_left,
+        required_done,
+        required_total,
+        plan_done,
         new_items,
         studied_minutes,
         goal_minutes,
@@ -651,6 +677,15 @@ pub fn why_summary(reviews: i64, gaps: i64, new_scored: i64) -> Option<String> {
         }
     };
     Some(format!("Hôm nay {list}."))
+}
+
+/// Khối bắt buộc đã xong và tổng số khối bắt buộc lúc đọc (bài đọc và thẻ mới của lô «Học thêm»
+/// không tính).
+pub fn required_progress(blocks: &[Block]) -> (i64, i64) {
+    let req = blocks.iter().filter(|b| b.required);
+    let total = req.clone().count() as i64;
+    let done = req.filter(|b| b.done).count() as i64;
+    (done, total)
 }
 
 /// Số phút còn lại của phần bắt buộc: khối không bắt buộc (bài đọc, thẻ mới sau khi đã đạt mục
@@ -722,5 +757,22 @@ mod tests {
         ];
         assert_eq!(required_minutes_left(&blocks), 0);
         assert_eq!(required_minutes_left(&[]), 0);
+    }
+
+    #[test]
+    fn required_progress_ignores_reading_and_extra_new_cards() {
+        let blocks = vec![
+            block(BLOCK_REVIEW, 1, false, true),
+            block(BLOCK_GAPS, 0, true, true),
+            block(BLOCK_NEW, 0, true, true),
+            block(BLOCK_READING, 4, false, false),
+        ];
+        assert_eq!(required_progress(&blocks), (2, 3));
+        let blocks = vec![
+            block(BLOCK_REVIEW, 0, true, true),
+            block(BLOCK_NEW, 3, false, false),
+        ];
+        assert_eq!(required_progress(&blocks), (1, 1));
+        assert_eq!(required_progress(&[]), (0, 0));
     }
 }

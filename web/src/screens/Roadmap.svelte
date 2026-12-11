@@ -23,6 +23,8 @@
     ghostPath,
     scopeCoverage,
     simVerdict,
+    strategyCard,
+    unitsStatus,
   } from '../path-view.js';
   import PathMap from '../components/PathMap.svelte';
   import PathNodeDetail from '../components/PathNodeDetail.svelte';
@@ -98,6 +100,8 @@
   const simNow = $derived(sim?.options.find((o) => o.current) ?? null);
   const simPick = $derived(sim?.options.find((o) => o.minutes === (simMinutes ?? simNow?.minutes)) ?? simNow);
   const verdict = $derived(simVerdict(simPick));
+  const strategy = $derived(strategyCard(data));
+  const unitsNote = $derived(unitsStatus(path));
 
   function pick(id) {
     selectedId = id;
@@ -327,13 +331,33 @@
         </div>
       </div>
 
-      {#if missesExam}
-        <!-- Một dòng gọn; cách xử lý nằm ở bảng thử số phút bên dưới (nút cuộn tới đó). -->
+      {#if strategy}
+        <!-- Chiến lược đến ngày thi: hai ngày, một câu nhận định do app soạn từ số liệu, độ tin cậy. -->
+        <div class="strategy" aria-label={strategy.title}>
+          <p class="eyebrow">{strategy.title}</p>
+          <div class="strat-nums">
+            <div>
+              <span class="muted small">Ngày thi mục tiêu</span>
+              <strong class="num-lg">{fullDay(strategy.exam)}</strong>
+            </div>
+            <div>
+              <span class="muted small">Dự kiến hoàn thành</span>
+              <strong class="num-lg" class:late={strategy.tone === 'late'}>{strategy.eta ? fullDay(strategy.eta) : 'Chưa ước được'}</strong>
+            </div>
+            {#if strategy.gap}<span class="badge" class:warn={strategy.late}>{strategy.gap}</span>{/if}
+          </div>
+          <p class="small strat-remark"><strong>{brand.features.coach}:</strong> {strategy.remark}</p>
+          <p class="faint small">
+            Độ tin cậy: {strategy.confidence}
+            {#if strategy.late && sim && simPick}
+              <span aria-hidden="true"> · </span>
+              <button class="btn link sm" type="button" onclick={() => document.getElementById('minutes-sim')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Thử số phút khác</button>
+            {/if}
+          </p>
+        </div>
+      {:else if missesExam}
         <p class="notice small late-line">
           <span>Theo nhịp hiện tại, ngày dự kiến <strong>{fullDay(data.eta.date)}</strong> đang sau ngày thi.</span>
-          {#if sim && simPick}
-            <button class="btn link sm" type="button" onclick={() => document.getElementById('minutes-sim')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Thử số phút khác</button>
-          {/if}
         </p>
       {/if}
     </section>
@@ -369,6 +393,11 @@
           <h2>Hành trình</h2>
           {#if chapters.length}<span class="muted small">{chapters.length} chương</span>{/if}
         </div>
+        {#if unitsNote && chapters.length}
+          <p class="units-note small" class:ready={path.units_status === 'ready'}>
+            <strong>{unitsNote.label}.</strong> <span class="muted">{unitsNote.text}</span>
+          </p>
+        {/if}
         {#if chapters.length}
           <PathMap {path} selected={viewing?.node.id ?? null} onselect={pick} />
           {@render goalEnd(data.goal)}
@@ -446,7 +475,7 @@
       <section class="card {rv}" style="--i: 5">
         <div class="head-row">
           <h2>Bài kế tiếp</h2>
-          <p class="muted small quota">Mỗi ngày {data.quota.words} từ · {data.quota.grammar} mẫu · {data.quota.kanji} chữ Hán</p>
+          <p class="muted small quota" title="Suất mục mới của ngày học tới, tính theo lịch ôn thật hôm nay; khác nhịp trung bình dài hạn ở Ba phương án.">Kế hoạch ngày học tới: {data.quota.words} từ · {data.quota.grammar} mẫu · {data.quota.kanji} chữ Hán</p>
         </div>
         {#if data.next_items.length}
           <ul class="list next">
@@ -602,7 +631,7 @@
                     <strong>{i === 0 ? 'Hiện hành' : when(v.created_at)}</strong>
                     {#if i === 0}<span class="muted small">{when(v.created_at)}</span>{/if}
                   </div>
-                  <div class="small">{v.goal_label} · {v.minutes_per_day} phút/ngày{v.eta ? ` · dự kiến ${fullDay(v.eta)}` : ''}</div>
+                  <div class="small">{v.goal_label} · {v.minutes_per_day} phút/ngày{v.eta ? ` · lúc lập bản dự kiến ${fullDay(v.eta)}` : ''}</div>
                   <div class="muted small">Lý do: {v.reason}</div>
                 </li>
               {/each}
@@ -614,14 +643,14 @@
                   {#each data.versions.slice(3) as v (v.id)}
                     <li>
                       <strong>{when(v.created_at)}</strong>
-                      <div class="small">{v.goal_label} · {v.minutes_per_day} phút/ngày{v.eta ? ` · dự kiến ${fullDay(v.eta)}` : ''}</div>
+                      <div class="small">{v.goal_label} · {v.minutes_per_day} phút/ngày{v.eta ? ` · lúc lập bản dự kiến ${fullDay(v.eta)}` : ''}</div>
                       <div class="muted small">Lý do: {v.reason}</div>
                     </li>
                   {/each}
                 </ol>
               </details>
             {/if}
-            <p class="muted small foot">Mỗi lần đổi mục tiêu hoặc thời gian học có một bản mới; bản trước vẫn ở đây.</p>
+            <p class="muted small foot">Mỗi lần đổi mục tiêu hoặc thời gian học có một bản mới; bản trước vẫn ở đây. Ngày dự kiến của mỗi bản là con số chụp lúc lập bản; ngày dự kiến ở đầu màn là dự báo tính lại theo việc học tới hôm nay, nên hai ngày có thể khác nhau.</p>
           </section>
         </div>
       </div>
@@ -655,6 +684,35 @@
   }
   .foot {
     margin: 12px 0 0;
+  }
+
+  /* ---- Chiến lược đến ngày thi ---- */
+  .strategy {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+  .strategy .eyebrow {
+    margin: 0 0 8px;
+  }
+  .strat-nums {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px 24px;
+  }
+  .strat-nums > div {
+    display: grid;
+    gap: 2px;
+  }
+  .strat-nums .late {
+    color: var(--warn);
+  }
+  .strat-remark {
+    margin: 10px 0 4px;
+  }
+  .units-note {
+    margin: -4px 0 12px;
   }
 
   /* ---- Khối đầu hành trình ---- */

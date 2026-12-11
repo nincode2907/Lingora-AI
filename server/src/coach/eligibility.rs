@@ -311,15 +311,21 @@ pub fn strategy_holds(
     unresolved_weak: bool,
     learner: &LearnerState,
 ) -> bool {
+    // Chiến lược «làm việc khác trước, bài mới để sau» viết lúc đầu ngày hết hợp khi sếp đã học bài
+    // mới trong ngày: lời khuyên đó đã bị trạng thái trong ngày vượt qua.
+    let new_started = p.new_cards_done > 0;
     match s {
         StrategyType::ConsolidateFirst => {
-            p.gap_left > 0 || (unresolved_weak && p.review_left + p.new_cards_left > 0)
+            !new_started
+                && (p.gap_left > 0 || (unresolved_weak && p.review_left + p.new_cards_left > 0))
         }
-        StrategyType::ReviewFirst => p.review_left > 0,
+        StrategyType::ReviewFirst => !new_started && p.review_left > 0,
         StrategyType::ReviewThenNew => p.review_left > 0 && p.new_cards_left > 0,
         StrategyType::LearnNew => p.new_cards_left > 0,
         StrategyType::LightReturn => learner.lifecycle == Lifecycle::Returning && work_left(p),
-        StrategyType::Observe => learner.lifecycle == Lifecycle::Starting && work_left(p),
+        StrategyType::Observe => {
+            !new_started && learner.lifecycle == Lifecycle::Starting && work_left(p)
+        }
         StrategyType::Rest => !work_left(p),
     }
 }
@@ -457,5 +463,28 @@ mod tests {
         let nothing = PlanCounts::default();
         assert!(!strategy_holds(StrategyType::LearnNew, &nothing, false, &s));
         assert!(strategy_holds(StrategyType::Rest, &nothing, false, &s));
+        // Đã học bài mới trong ngày: «ôn trước, bài mới để sau» viết đầu ngày hết hợp.
+        let after_new = PlanCounts {
+            new_cards_done: 12,
+            ..plan
+        };
+        assert!(!strategy_holds(
+            StrategyType::ReviewFirst,
+            &after_new,
+            false,
+            &s
+        ));
+        assert!(!strategy_holds(
+            StrategyType::ConsolidateFirst,
+            &after_new,
+            true,
+            &s
+        ));
+        assert!(strategy_holds(
+            StrategyType::ReviewThenNew,
+            &after_new,
+            false,
+            &s
+        ));
     }
 }

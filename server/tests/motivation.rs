@@ -312,6 +312,7 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     let t = planner::today::today(&mut conn, last_answer, day_of(d)).unwrap();
     assert!(t.levels.goal, "{:?}", t.levels);
     assert_eq!(t.fill_percent, 100);
+    assert!(t.plan_done && t.required_done == t.required_total);
     assert!(rhythm::mark_of(&conn, day_of(d)).unwrap().goal);
     // Mức tính từ việc trong ngày (không dựa vào mức đã ghi) cũng là «đạt mục tiêu».
     let quick_done = motivation::quick_finished_on(&conn, day_of(d)).unwrap();
@@ -412,6 +413,9 @@ fn learn_more_label_waits_for_answers_and_due_cards_stay_required() {
     assert!(!review.done && review.required, "{review:?}");
     let new_block = block(planner::today::BLOCK_NEW).expect("khối học mới");
     assert!(!new_block.done && !new_block.required, "{new_block:?}");
+    // Mức của ngày giữ nguyên, nhưng kế hoạch lúc này chưa xong: màn Hôm nay không báo «đã xong».
+    assert!(!v.plan_done);
+    assert_eq!((v.required_done, v.required_total), (0, 1));
 
     // Trả lời đủ lượt sau khi đạt mục tiêu thì mới thành «Học thêm».
     let mut ids = vec![again];

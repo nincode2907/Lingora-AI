@@ -72,6 +72,7 @@ test('mọi lượt gửi kèm session_id; hết gói thì có tổng kết, kh�
     hintVi: '',
     contrastNote: '',
     feedbackVi: '',
+    offTarget: false,
     logId: null,
     mistakeId: null,
     exerciseType: 'choice',

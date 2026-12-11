@@ -146,3 +146,17 @@ export function groupingLine(p, aiEnabled, coach = 'Lingora Coach') {
   if (p.failed > 0) return { text: `${done}; ${p.failed} mẫu gắn chưa được, bấm lại để thử.`, canTag: true };
   return { text: done, canTag: p.pending > 0 };
 }
+
+/**
+ * Câu đúng nhưng không dùng mẫu đang luyện (máy chủ báo `off_target`, ví dụ へ khi bài luyện に): lời
+ * giải thích ngắn. Đáp án mẫu là đáp án đầu trong `expected` («に / へ»). `null` khi không cần nói.
+ */
+export function offTargetNote(feedback) {
+  if (!feedback?.correct || !feedback.offTarget) return null;
+  const model = String(feedback.expected ?? '').split(' / ')[0].trim();
+  const given = String(feedback.given ?? '').trim();
+  return {
+    title: 'Câu của sếp đúng!',
+    text: `${model ? `Bài này đang luyện “${model}”. ` : ''}${given ? `Sếp dùng “${given}”, cũng là một cách diễn đạt tự nhiên. ` : ''}Em sẽ kiểm tra lại mẫu này bằng một câu khác.`,
+  };
+}

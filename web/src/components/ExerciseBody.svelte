@@ -34,6 +34,7 @@
   import HintLadder from './HintLadder.svelte';
   import { markChoices } from '../choice-mark.js';
   import { hotkeyLabel } from '../answer-keys.js';
+  import { offTargetNote } from '../grammar-view.js';
 
   // `ladder`: thang gợi ý của thẻ ôn (trang mẫu không có). Gợi ý loại phương án, đặt sẵn mảnh đầu
   // câu hay ghép sẵn một cặp thì áp vào đây. `hotkeys`: hiện phím 1–4 trên phương án (thẻ ôn có phím
@@ -42,6 +43,8 @@
 
   const BLANK = '＿＿';
   const locked = $derived(busy || !!feedback);
+  // Câu đúng nhưng không dùng mẫu đang luyện: nói rõ, hẹn kiểm lại bằng câu khác.
+  const offTarget = $derived(offTargetNote(feedback));
 
   let typed = $state('');
   // Sửa câu sai: mảnh sếp chọn là sai.
@@ -317,7 +320,9 @@
   <!-- Một dòng kết quả. Chọn đáp án: phương án đã có ✓ / ✕ nên không nhắc lại. Điền, sắp xếp, ghép
        cặp không có phương án để tô nên đáp án đúng hiện rõ đúng một lần khi sai. -->
   {#if feedback}
-    {#if feedback.correct}
+    {#if feedback.correct && offTarget}
+      <ResultBanner ok title={offTarget.title}>{offTarget.text}</ResultBanner>
+    {:else if feedback.correct}
       <ResultBanner ok title={feedback.overridden ? 'Đã tính là đúng theo ý sếp.' : 'Đúng rồi.'} />
     {:else if isChoice && marked.missing}
       <ResultBanner title={feedback.gaveUp ? 'Đáp án đã hiện:' : 'Chưa đúng. Đáp án:'}>

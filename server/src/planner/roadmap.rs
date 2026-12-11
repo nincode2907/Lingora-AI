@@ -1755,6 +1755,8 @@ pub struct Roadmap {
     pub quota: DailyQuota,
     pub pace: Pace,
     pub eta: Eta,
+    /// Độ tin cậy của dự báo (theo lượng dữ liệu), cho thẻ chiến lược ở đầu màn.
+    pub confidence: forecast::Confidence,
     pub coverage: Vec<CoverageView>,
     pub kanji_solid: usize,
     pub gaps: Vec<Gap>,
@@ -1879,6 +1881,7 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
         quota,
         pace,
         eta,
+        confidence: forecast::current_confidence(conn, now)?,
         coverage: coverage_view(conn)?,
         kanji_solid,
         gaps: goal::gaps(conn)?,

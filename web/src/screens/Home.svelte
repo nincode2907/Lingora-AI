@@ -17,7 +17,7 @@
   import RadarNotice from '../components/RadarNotice.svelte';
   import { actionLabel, briefHero, heroDateLine, heroEvidence, heroLayers, orbState, previousOf } from '../coach-state.js';
   import { localToday, surveyUnfinished } from '../onboarding.js';
-  import { followupOf, goalLine, heroMethod, heroOf, planHint, planRows, reasonsOf, studyLine } from '../home-view.js';
+  import { followupOf, goalLine, heroMethod, heroOf, planHint, planProgress, planRows, reasonsOf, studyLine } from '../home-view.js';
 
   // Số liệu lần trước (nếu có) hiện ngay, rồi vẫn tải bản mới; chưa có gì thì hiện khung chờ.
   const cached = {
@@ -98,13 +98,16 @@
   const surveyOpen = $derived(surveyUnfinished(today));
   const hero = $derived(today ? heroOf(today, goal) : null);
   const rows = $derived(planRows(today));
-  const doneCount = $derived(rows.filter((r) => r.done).length);
+  const progress = $derived(planProgress(today));
+  const requiredRows = $derived(rows.filter((r) => !r.optional || r.done));
+  const optionalRows = $derived(rows.filter((r) => r.optional && !r.done));
   const hint = $derived(planHint(today));
   const study = $derived(studyLine(today));
   const follow = $derived(followupOf(brief));
   const line = $derived(goalLine(goal, localToday()));
-  // Chỉ mời «Học thêm» khi đã có lộ trình và đã đạt mục tiêu: lúc đó mới là việc ngoài kế hoạch.
-  const canExtra = $derived(Boolean(today?.has_goal && !today?.survey_pending && today?.levels?.goal));
+  // Chỉ mời «Học thêm» khi đã có lộ trình và phần bắt buộc lúc này đã xong hết: lúc đó mới là việc
+  // ngoài kế hoạch (đạt mục tiêu rồi mà thẻ đến hạn mới phát sinh thì ôn trước).
+  const canExtra = $derived(Boolean(today?.has_goal && !today?.survey_pending && (today?.plan_done ?? today?.levels?.goal)));
 
   const dateLabel = (() => {
     const s = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric' }).format(new Date());
@@ -195,7 +198,7 @@
       <section class="card plan" class:reveal={!cachedToday} style="--i: 2" aria-label="Kế hoạch hôm nay">
         <div class="section-head first">
           <h2>Kế hoạch hôm nay</h2>
-          <span class="muted small">{doneCount}/{rows.length} việc xong</span>
+          {#if progress.total}<span class="muted small">Phần bắt buộc {progress.done}/{progress.total}</span>{/if}
         </div>
         {#if study}
           <div class="study" aria-label="Thời gian học hôm nay">
@@ -206,7 +209,7 @@
           </div>
         {/if}
         <ul class="blocks">
-          {#each rows as r (r.key)}
+          {#each requiredRows as r (r.key)}
             <li>
               <a class="row-link" class:done={r.done} href={r.href}>
                 <span class="tick" aria-hidden="true">{#if r.done}✓{/if}</span>
@@ -219,6 +222,23 @@
             </li>
           {/each}
         </ul>
+        {#if optionalRows.length}
+          <p class="optional-head muted small">Học thêm · không bắt buộc</p>
+          <ul class="blocks">
+            {#each optionalRows as r (r.key)}
+              <li>
+                <a class="row-link" href={r.href}>
+                  <span class="tick" aria-hidden="true"></span>
+                  <span class="block-text">
+                    <span class="title">{r.title}</span>
+                    <span class="muted small">{r.meta.replace(' · không bắt buộc', '')}</span>
+                  </span>
+                  <span class="chev" aria-hidden="true">›</span>
+                </a>
+              </li>
+            {/each}
+          </ul>
+        {/if}
         {#if hint || canExtra}
           <div class="plan-foot">
             {#if hint}<span class="muted small">{hint}</span>{/if}
@@ -891,5 +911,11 @@
   }
   .pick-meaning {
     font-size: var(--fs-sm);
+  }
+  .optional-head {
+    margin: 12px 0 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-size: var(--fs-xs, 0.75rem);
   }
 </style>

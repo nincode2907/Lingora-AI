@@ -389,6 +389,15 @@ pub fn confidence(recall: &RecallRate, study_days: usize, spaced_reviews: i64) -
     }
 }
 
+/// Độ tin cậy của dự báo theo dữ liệu hiện có, không chạy mô phỏng (cho thẻ chiến lược ở màn Lộ trình).
+pub fn current_confidence(conn: &Connection, now: DateTime<Utc>) -> Result<Confidence> {
+    Ok(confidence(
+        &recall_rate(conn, now)?,
+        study_day_count(conn, now)?,
+        memory::spaced_review_count(conn, CONFIDENCE_SPACED_GAP_DAYS)?,
+    ))
+}
+
 fn study_day_count(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
     let Some(first) = memory::first_answer_at(conn)? else {
         return Ok(0);
@@ -849,6 +858,11 @@ pub struct Measure {
     pub label: &'static str,
     /// Phần trăm, hoặc `None` khi chưa đo được.
     pub percent: Option<i64>,
+    /// Con số hiển thị: phần trăm khi mẫu đủ lớn, tỉ số («2/2 mẫu») khi mẫu còn nhỏ (tỉ số nói thật
+    /// hơn: 100% của hai mẫu dễ đọc thành «vận dụng tốt mọi thứ»), «Chưa đánh giá» khi chưa đo.
+    pub value: String,
+    /// Mẫu đo còn nhỏ: một dòng nói rõ là dữ liệu ban đầu (`None` khi đủ).
+    pub early: Option<String>,
     /// Một dòng con số làm căn cứ.
     pub detail: String,
     /// Nó đo gì và không đo gì.
@@ -858,6 +872,16 @@ pub struct Measure {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Metrics {
     pub items: Vec<Measure>,
+}
+
+/// Dưới chừng này thẻ đã học, «Ghi nhớ» ghi là dữ liệu ban đầu.
+pub const EARLY_CARDS: usize = 50;
+/// Dưới chừng này mẫu ngữ pháp đang học, «Vận dụng» hiện tỉ số thay cho phần trăm.
+pub const EARLY_PATTERNS: usize = 10;
+
+fn percent_text(p: Option<i64>) -> String {
+    p.map(|p| format!("{p}%"))
+        .unwrap_or_else(|| "Chưa đánh giá".to_string())
 }
 
 /// Độ phủ, ghi nhớ, vận dụng và năng lực thi là bốn chỉ số khác nhau: học hết phạm vi không có nghĩa
@@ -877,21 +901,32 @@ pub fn metrics(conn: &Connection, b: &Basis, now: DateTime<Utc>) -> Result<Metri
         }
     }
     let pct = |a: usize, t: usize| (t > 0).then(|| (a as f64 * 100.0 / t as f64).round() as i64);
+    let cov_pct = pct(reached, total);
     let coverage = Measure {
         key: "coverage",
         label: "Độ phủ",
-        percent: pct(reached, total),
+        percent: cov_pct,
+        value: percent_text(cov_pct),
+        early: None,
         detail: format!("{reached}/{total} từ và mẫu ngữ pháp trong phạm vi đã tiếp cận"),
         scope: "Đã gặp và bắt đầu học, chưa nói là đã nhớ.".to_string(),
     };
     // Ghi nhớ: xác suất còn nhớ (FSRS) trung bình của các thẻ đã học lúc này.
     let cards = live_cards(conn, now)?;
     let rs: Vec<f64> = cards.iter().filter_map(|c| c.retrievability(now)).collect();
+    let ret_pct =
+        (!rs.is_empty()).then(|| (rs.iter().sum::<f64>() * 100.0 / rs.len() as f64).round() as i64);
     let retention = Measure {
         key: "retention",
-        label: "Ghi nhớ",
-        percent: (!rs.is_empty())
-            .then(|| (rs.iter().sum::<f64>() * 100.0 / rs.len() as f64).round() as i64),
+        label: "Ghi nhớ · phần đã đo",
+        percent: ret_pct,
+        value: percent_text(ret_pct),
+        early: (!rs.is_empty() && rs.len() < EARLY_CARDS).then(|| {
+            format!(
+                "Dữ liệu ban đầu: mới ước trên {} thẻ, chưa nói về cả phạm vi học.",
+                rs.len()
+            )
+        }),
         detail: format!(
             "Ước theo lịch FSRS của {} thẻ đã học; tỉ lệ nhớ 30 ngày gần nhất {}",
             rs.len(),
@@ -917,10 +952,23 @@ pub fn metrics(conn: &Connection, b: &Basis, now: DateTime<Utc>) -> Result<Metri
         })
         .map(|a| a.item_id)
         .collect();
+    let app_pct = pct(applied.len(), grammar_ids.len());
+    let few = grammar_ids.len() < EARLY_PATTERNS;
     let application = Measure {
         key: "application",
         label: "Vận dụng",
-        percent: pct(applied.len(), grammar_ids.len()),
+        percent: app_pct,
+        value: if few && !grammar_ids.is_empty() {
+            format!("{}/{} mẫu", applied.len(), grammar_ids.len())
+        } else {
+            percent_text(app_pct)
+        },
+        early: (few && !grammar_ids.is_empty()).then(|| {
+            format!(
+                "Chưa đủ dữ liệu đánh giá rộng: mới có {} mẫu ngữ pháp đang học.",
+                grammar_ids.len()
+            )
+        }),
         detail: format!(
             "{}/{} mẫu ngữ pháp đang học đã dùng đúng trong câu, không nhờ gợi ý",
             applied.len(),
@@ -934,6 +982,8 @@ pub fn metrics(conn: &Connection, b: &Basis, now: DateTime<Utc>) -> Result<Metri
         key: "exam",
         label: "Năng lực thi",
         percent: None,
+        value: percent_text(None),
+        early: None,
         detail: "Chưa đánh giá".to_string(),
         scope: format!(
             "App chưa có bài theo định dạng đề JLPT và chưa có nghe hiểu, trong khi đề N{level} có phần nghe. Học hết phạm vi kiến thức không đồng nghĩa với đỗ N{level}."

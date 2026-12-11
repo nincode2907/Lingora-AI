@@ -215,6 +215,7 @@ fn run_one(conn: &Connection, call: &ToolCall, ctx: Ctx, out: &mut ToolOut) -> R
         "get_progress_evidence" => progress_evidence(conn, ctx, out),
         "get_next_milestone" => next_milestone(conn, ctx, out),
         "get_today_plan" => today_plan(conn, ctx, out),
+        "get_today_log" => today_log(conn, ctx, out),
         "search_knowledge" => search_knowledge(conn, a.query.as_deref().unwrap_or(""), out),
         "get_item_details" => item_details(conn, a.item_id.unwrap_or(0), out),
         "get_related_items" => related_items(conn, a.item_id.unwrap_or(0), out),
@@ -963,6 +964,99 @@ fn next_milestone(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()> 
     Ok(())
 }
 
+/// Nhật ký hôm nay: phần đã làm (khác `get_today_plan`, phần còn lại). Đếm từ nhật ký trả lời, cùng
+/// nguồn phút với màn Hôm nay (`motivation::time`).
+fn today_log(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()> {
+    let start = planner::day_start_utc(ctx.today);
+    let end = planner::day_start_utc(ctx.today + Duration::days(1));
+    let answers = memory::answers_between(conn, start, end)?;
+    let minutes =
+        crate::motivation::time::minutes_of(crate::motivation::time::seconds_on(conn, ctx.today)?);
+    out.fact(
+        "log_minutes",
+        "Thời gian đã học hôm nay",
+        format!("{minutes} phút"),
+    );
+    let readings = assessment::reading::attempts_between(conn, start, end)?;
+    if answers.is_empty() && readings == 0 {
+        out.note("Hôm nay sếp chưa học lượt nào.");
+        return Ok(());
+    }
+    let gaps = goal::gap_ids(conn)?;
+    let mut new_items: Vec<i64> = Vec::new();
+    let mut reviewed = std::collections::HashSet::new();
+    let mut gap_cards = std::collections::HashSet::new();
+    for a in &answers {
+        if gaps.contains(&a.item_id) {
+            gap_cards.insert(a.card_id);
+        } else if a.state_before == "new" {
+            if !new_items.contains(&a.item_id) {
+                new_items.push(a.item_id);
+            }
+        } else {
+            reviewed.insert(a.card_id);
+        }
+    }
+    let (mut w, mut k, mut g) = (0, 0, 0);
+    for id in &new_items {
+        match content::item_kind(conn, *id)?.as_deref() {
+            Some(content::KIND_WORD) => w += 1,
+            Some(content::KIND_KANJI) => k += 1,
+            Some(content::KIND_GRAMMAR) => g += 1,
+            _ => {}
+        }
+    }
+    out.fact(
+        "log_new",
+        "Mục mới đã học hôm nay",
+        format!("{} mục ({w} từ, {k} chữ Hán, {g} mẫu)", new_items.len()),
+    );
+    out.fact(
+        "log_reviewed",
+        "Thẻ đã ôn hôm nay",
+        format!("{} thẻ", reviewed.len()),
+    );
+    if !gap_cards.is_empty() {
+        out.fact(
+            "log_gaps",
+            "Thẻ lấp lỗ hổng đã luyện hôm nay",
+            format!("{} thẻ", gap_cards.len()),
+        );
+    }
+    let graded: Vec<_> = answers
+        .iter()
+        .filter(|a| a.exercise_type != "flip")
+        .collect();
+    if !graded.is_empty() {
+        let right = graded.iter().filter(|a| a.rating >= 3).count();
+        out.fact(
+            "log_correct",
+            "Câu có chấm trả lời đúng hôm nay",
+            format!("{right}/{} câu", graded.len()),
+        );
+    }
+    if readings > 0 {
+        out.fact(
+            "log_reading",
+            "Bài đọc đã làm hôm nay",
+            format!("{readings} bài"),
+        );
+    }
+    let mut cards = Vec::new();
+    for id in new_items.iter().take(8) {
+        if let Some(line) = item_line(conn, *id)? {
+            out.note(format!("Mới học hôm nay: {line}"));
+        }
+        if let Some(c) = item_card(conn, *id, Some("Mới học hôm nay".to_string()))? {
+            cards.push(c);
+        }
+    }
+    if !cards.is_empty() {
+        out.block("items", "Mục mới hôm nay", json!({ "items": cards }));
+    }
+    Ok(())
+}
+
 fn today_plan(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()> {
     let plan = planner::today::plan_counts(conn, ctx.now, ctx.today)?;
     out.fact(
@@ -993,7 +1087,7 @@ fn today_plan(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()> {
         "Hôm nay sếp chưa học lượt nào."
     });
     if plan.quick_done {
-        out.note("Buổi 5 phút hôm nay đã xong.");
+        out.note("Buổi học ngắn (Lingora Quick) hôm nay đã xong.");
     }
     let q = roadmap::daily_quota(conn, ctx.now, ctx.today)?;
     if q.has_goal {

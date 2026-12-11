@@ -1676,6 +1676,9 @@ async fn coach_groups_the_next_window_into_units_and_the_planner_follows_them() 
     assert_eq!(u.phase, "learning");
     assert!(u.can_do.starts_with("Sếp có thể"));
     assert_eq!(nodes[0].total, half);
+    // Màn Lộ trình nói rõ đã có Unit của Coach; dữ liệu còn ít nên dự báo là “Dữ liệu ban đầu”.
+    assert_eq!(r.path.units_status, units::UNITS_READY);
+    assert_eq!(r.confidence.level, "initial");
 }
 
 #[tokio::test]
@@ -1693,6 +1696,13 @@ async fn units_that_skip_an_item_are_rejected_and_the_path_stays_code_built() {
         now,
     );
     assert!(units::maybe_enqueue(&conn, now, day).unwrap());
+    let g = goal::current_goal(&conn).unwrap().unwrap();
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    assert_eq!(r.path.units_status, units::UNITS_ORGANIZING);
+    assert_eq!(
+        units::status(&conn, g.id, false).unwrap(),
+        units::UNITS_ORGANIZING
+    );
     let db = Arc::new(Mutex::new(conn));
     let bad = ScriptedAi::new(|_| {
         Ok(json!({"units": [{
@@ -1706,9 +1716,10 @@ async fn units_that_skip_an_item_are_rejected_and_the_path_stays_code_built() {
     let out = ai::run_once(&db, &bad, now).await.unwrap().unwrap();
     assert!(matches!(out, RunOutcome::Failed { .. }), "{out:?}");
     let conn = db.lock().unwrap();
-    let g = goal::current_goal(&conn).unwrap().unwrap();
     assert!(units::stored(&conn, g.id).unwrap().is_empty());
     let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    // Nhóm không thành: màn Lộ trình nói sếp tiếp tục theo lộ trình cơ bản.
+    assert_eq!(r.path.units_status, units::UNITS_FAILED);
     assert!(r
         .path
         .chapters

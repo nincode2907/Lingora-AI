@@ -1,8 +1,8 @@
 //! Thẻ «Hôm nay» của Coach (`GET /api/coach/brief`). Không bao giờ gọi AI.
 //!
 //! Thẻ có ba lớp, mỗi lớp một nguồn và một luật hết hiệu lực riêng:
-//! - Số liệu trực tiếp (`live`): code soạn lại mỗi lần đọc (thẻ đến hạn, lỗ hổng, bài mới, đã xong 5
-//!   phút chưa). AI không viết con số nào.
+//! - Số liệu trực tiếp (`live`): code soạn lại mỗi lần đọc (thẻ đến hạn, lỗ hổng, bài mới, đã xong
+//!   buổi học ngắn chưa). AI không viết con số nào.
 //! - Nhận định (`insight`): AI viết (việc `coach_daily`, `coach_session`) hoặc code soạn. Lời AI còn
 //!   dùng khi bằng chứng còn đúng: nhận định về mục sai hết hiệu lực khi các mục đó đã được trả lời đúng
 //!   lại; các loại khác dùng trong đúng ngày được viết.
@@ -199,7 +199,7 @@ pub fn live_line(p: &PlanCounts) -> Option<String> {
         }
     };
     let next = if p.quick_done {
-        "Sếp đã xong 5 phút hôm nay; phần còn lại không cần vội."
+        "Sếp đã xong buổi học ngắn hôm nay; phần còn lại không cần vội."
     } else {
         "Mình bắt đầu bằng 5 phút nhé."
     };
@@ -696,6 +696,7 @@ mod tests {
             },
             quick_done: false,
             studied_today: false,
+            new_cards_done: 0,
         }
     }
 

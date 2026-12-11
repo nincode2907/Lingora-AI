@@ -1053,6 +1053,26 @@ pub fn job_keys(conn: &Connection, kind: &str) -> Result<std::collections::HashS
     Ok(out)
 }
 
+/// Trạng thái của việc mới nhất (khuôn hiện hành) thuộc `kind` có mã bắt đầu bằng `key_prefix`:
+/// (`pending`, `running`, `done` hoặc `failed`; lần chạy trước có lỗi không). Việc lỗi còn chờ thử lại
+/// thì vẫn là `pending` nhưng có lỗi. `None` khi chưa có việc nào.
+pub fn latest_status(
+    conn: &Connection,
+    kind: &str,
+    key_prefix: &str,
+) -> Result<Option<(String, bool)>> {
+    let version = schema::version_of(kind).unwrap_or(0);
+    Ok(conn
+        .query_row(
+            "SELECT status, error IS NOT NULL FROM ai_job
+             WHERE kind = ?1 AND schema_version = ?2 AND substr(input_key, 1, length(?3)) = ?3
+             ORDER BY id DESC LIMIT 1",
+            params![kind, version, key_prefix],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
 /// Số việc thuộc một loại còn đang chờ hoặc đang chạy.
 pub fn open_jobs(conn: &Connection, kind: &str) -> Result<i64> {
     Ok(conn.query_row(

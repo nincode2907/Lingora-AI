@@ -258,6 +258,7 @@
           given: out.given ?? response.choice ?? response.typed ?? '',
           type: ex.type,
           feedbackVi: out.feedback_vi ?? '',
+          offTarget: Boolean(out.off_target),
         },
       };
       if (data) data = { ...data, practice: out.practice ?? data.practice };

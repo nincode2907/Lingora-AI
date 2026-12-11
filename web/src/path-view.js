@@ -149,6 +149,66 @@ export function simVerdict(option) {
   return { tone: 'late', text: `Dự kiến chậm ${daysLabel(-s)}` };
 }
 
+/**
+ * Thẻ chiến lược ở đầu màn Lộ trình: ngày thi, ngày dự kiến hoàn thành và một câu nhận định do app soạn
+ * từ số liệu (không gọi AI). `null` khi mục tiêu không có ngày thi.
+ * Dữ liệu còn ít («Dữ liệu ban đầu») thì không khuyên đổi lớn, chỉ chỉ chỗ thử số phút khác.
+ */
+export function strategyCard(roadmap) {
+  const g = roadmap?.goal;
+  if (!g?.exam_date) return null;
+  const scope = g.kind === 'jlpt' && g.target_level ? `N${g.target_level}` : '';
+  const title = scope ? `Chiến lược JLPT ${scope}` : 'Chiến lược đến ngày thi';
+  const what = scope ? `phạm vi kiến thức ${scope}` : 'phạm vi kiến thức của mục tiêu';
+  const eta = roadmap.eta?.date ?? null;
+  const early = (roadmap.confidence?.level ?? 'initial') !== 'personal';
+  const confidence = roadmap.confidence?.label ?? 'Dữ liệu ban đầu';
+  if (!eta) {
+    return {
+      title,
+      exam: g.exam_date,
+      eta: null,
+      tone: 'none',
+      gap: '',
+      remark: 'Em chưa ước được ngày hoàn thành vì còn thiếu dữ liệu học. Sau vài buổi em sẽ tính lại.',
+      confidence,
+      late: false,
+    };
+  }
+  const diff = daysUntil(eta, g.exam_date) ?? 0;
+  const late = diff > 0;
+  const gap = late ? `Muộn ${daysLabel(diff)}` : diff === 0 ? 'Vừa kịp ngày thi' : `Sớm ${daysLabel(-diff)}`;
+  let remark;
+  if (late) {
+    remark = `Với nhịp hiện tại, ${what} dự kiến chưa học và củng cố xong trước ngày thi.`;
+    remark += early
+      ? ' Sếp mới bắt đầu nên em chưa khuyến nghị thay đổi lớn chỉ dựa vào chừng này dữ liệu; sếp có thể xem thử số phút khác ở bảng bên dưới.'
+      : ' Sếp có thể xem thử số phút khác ở bảng bên dưới trước khi quyết định.';
+  } else {
+    remark = `Với nhịp hiện tại, ${what} dự kiến học và củng cố xong trước ngày thi. Sếp chỉ cần giữ nhịp.`;
+    if (early) remark += ' Số liệu còn ít nên em sẽ xem lại khi sếp học thêm vài tuần.';
+  }
+  return { title, exam: g.exam_date, eta, tone: late ? 'late' : 'early', gap, remark, confidence, late };
+}
+
+/** Câu trạng thái Unit của Lingora Coach trên đường đi (`path.units_status` do máy chủ tính). */
+export const UNITS_STATUS = {
+  basic: { label: 'Lộ trình cơ bản', text: 'Các chặng đang chia theo thứ tự học của app.' },
+  organizing: {
+    label: 'Coach đang tổ chức bài học sắp tới',
+    text: 'Trong lúc chờ, sếp vẫn học theo lộ trình cơ bản; không cần làm gì thêm.',
+  },
+  ready: { label: 'Unit do Coach nhóm', text: 'Chặng có tên Unit và năng lực đầu ra là do Coach nhóm từ các mục app đã chọn.' },
+  failed: {
+    label: 'Lộ trình cơ bản',
+    text: 'Lần nhóm Unit gần nhất chưa thành nên sếp tiếp tục theo lộ trình cơ bản. Em sẽ tự thử lại, sếp không cần làm gì.',
+  },
+};
+
+export function unitsStatus(path) {
+  return UNITS_STATUS[path?.units_status] ?? null;
+}
+
 /** Dòng nhỏ của Coach (tự xưng «em», gọi người học «sếp») theo nút đang xem. Không gọi AI: chọn theo trạng thái. */
 export function coachLine(node, perDay = 0) {
   if (!node) return '';

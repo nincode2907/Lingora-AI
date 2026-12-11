@@ -170,6 +170,10 @@ pub enum Response {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Verdict {
     pub correct: bool,
+    /// Câu đúng có dùng đúng mẫu đang luyện. Sai khi câu đúng nhờ một đáp án thay thế không chứa đáp
+    /// án mẫu (へ khi bài luyện に): câu hợp lệ nhưng chưa phải bằng chứng về mẫu (nhanxet mục 3).
+    /// Câu sai thì luôn `true` (không có gì để phân biệt).
+    pub on_target: bool,
     /// Đáp án để hiện lại.
     pub expected: String,
     /// Câu trả lời để lưu kèm dòng lỗi: chữ, hoặc JSON (mảng chỉ số, mảng cặp).
@@ -299,11 +303,34 @@ pub fn grade_exercise(row: &ExerciseRow, response: &Response) -> Result<Verdict,
             ))
         }
     };
+    let on_target = !correct || answer_on_target(row, &given);
     Ok(Verdict {
         correct,
+        on_target,
         expected,
         given,
     })
+}
+
+/// Câu điền đúng có chứa đáp án mẫu (đáp án đầu, hoặc cách đọc kana của nó), hay là đáp án sếp đã
+/// tự thêm. Đáp án thay thế khác (AI ghi thêm vì câu vẫn tự nhiên) chỉ chứng minh câu hợp lệ. Dạng
+/// bài khác chỉ có một đáp án nên luôn đúng mẫu.
+pub fn answer_on_target(row: &ExerciseRow, given: &str) -> bool {
+    let (answers, readings) = match &row.payload {
+        Payload::Cloze(c) => (&c.answers, &c.readings),
+        Payload::Conjugation(c) => (&c.answers, &c.readings),
+        _ => return true,
+    };
+    let g = normalize_answer(given);
+    let model = answers
+        .first()
+        .into_iter()
+        .chain(readings.first())
+        .map(|a| normalize_answer(a))
+        .filter(|a| !a.is_empty());
+    let manual = row.extra_answers.iter().map(|a| normalize_answer(a));
+    let mut model = model;
+    model.any(|m| g.contains(&m)) || manual.into_iter().any(|m| m == g)
 }
 
 #[cfg(test)]
@@ -525,5 +552,27 @@ mod tests {
         assert_eq!(grade_with_hints(false, &two), Grade::Again);
         // Xem đáp án luôn là «Quên», kể cả khi (sai quy ước) câu được báo đúng.
         assert_eq!(grade_with_hints(true, &gave_up), Grade::Again);
+    }
+
+    #[test]
+    fn an_alternative_answer_is_correct_but_not_evidence_for_the_pattern() {
+        let mut r = row(Payload::Cloze(ClozePayload {
+            stem: "あした、ともだちの家＿行きます。".into(),
+            hint_vi: "Mai tôi đến nhà bạn.".into(),
+            feedback_vi: String::new(),
+            answers: vec!["に".into(), "へ".into()],
+            readings: vec![],
+        }));
+        let v = grade_exercise(&r, &Response::Typed("に".into())).unwrap();
+        assert!(v.correct && v.on_target);
+        // へ: câu đúng, nhưng chưa chứng minh sếp nhớ に.
+        let v = grade_exercise(&r, &Response::Typed("へ".into())).unwrap();
+        assert!(v.correct && !v.on_target);
+        // Sai thì không có gì để phân biệt.
+        let v = grade_exercise(&r, &Response::Typed("で".into())).unwrap();
+        assert!(!v.correct && v.on_target);
+        // Đáp án sếp tự thêm là sếp đã duyệt: tính đúng mẫu.
+        r.extra_answers = vec!["へ".into()];
+        assert!(answer_on_target(&r, "へ"));
     }
 }

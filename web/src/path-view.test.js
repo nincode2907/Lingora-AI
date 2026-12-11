@@ -20,6 +20,8 @@ import {
   scopeCoverage,
   scopeLevels,
   simVerdict,
+  strategyCard,
+  unitsStatus,
 } from './path-view.js';
 
 test('đường uốn: vị trí lặp theo chu kỳ, luôn trong khung, đường nối đủ đoạn', () => {
@@ -162,4 +164,39 @@ test('Unit: bốn trạng thái và lời Coach khi học hết nhưng chưa v�
   assert.match(line, /không cần dừng lại/);
   assert.match(coachLine({ status: 'done', total: 36, unit: { ...unit, phase: 'solid' } }), /đã vững/);
   assert.equal(UNIT_PHASE_LABELS.consolidating, 'Đã học hết, đang củng cố');
+});
+
+test('thẻ chiến lược: muộn hơn ngày thi, dữ liệu ban đầu thì không khuyên đổi lớn', () => {
+  const base = {
+    goal: { kind: 'jlpt', target_level: 2, exam_date: '2027-12-06' },
+    eta: { date: '2029-08-19' },
+    confidence: { level: 'initial', label: 'Dữ liệu ban đầu' },
+  };
+  const c = strategyCard(base);
+  assert.equal(c.title, 'Chiến lược JLPT N2');
+  assert.equal(c.tone, 'late');
+  assert.match(c.gap, /^Muộn 622 ngày/);
+  assert.match(c.remark, /chưa khuyến nghị thay đổi lớn/);
+  assert.equal(c.confidence, 'Dữ liệu ban đầu');
+
+  const p = strategyCard({ ...base, confidence: { level: 'personal', label: 'Dự báo cá nhân hoá' } });
+  assert.doesNotMatch(p.remark, /chưa khuyến nghị/);
+
+  const ok = strategyCard({ ...base, eta: { date: '2027-10-01' } });
+  assert.equal(ok.tone, 'early');
+  assert.match(ok.gap, /^Sớm/);
+  assert.match(ok.remark, /giữ nhịp/);
+
+  const none = strategyCard({ ...base, eta: { date: null } });
+  assert.equal(none.tone, 'none');
+  assert.equal(strategyCard({ goal: { kind: 'jlpt', target_level: 2 }, eta: {} }), null);
+});
+
+test('trạng thái Unit: lộ trình cơ bản, đang tổ chức, đã có Unit, lỗi thì về cơ bản', () => {
+  assert.equal(unitsStatus({ units_status: 'basic' }).label, 'Lộ trình cơ bản');
+  assert.equal(unitsStatus({ units_status: 'organizing' }).label, 'Coach đang tổ chức bài học sắp tới');
+  assert.equal(unitsStatus({ units_status: 'ready' }).label, 'Unit do Coach nhóm');
+  assert.equal(unitsStatus({ units_status: 'failed' }).label, 'Lộ trình cơ bản');
+  assert.match(unitsStatus({ units_status: 'failed' }).text, /chưa thành/);
+  assert.equal(unitsStatus({}), null);
 });

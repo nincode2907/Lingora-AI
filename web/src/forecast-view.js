@@ -131,13 +131,31 @@ export function splitText(o) {
   return `${num(o.review_minutes_month1)} phút ôn · ${num(o.new_minutes_month1)} phút học mới`;
 }
 
-/** Câu «thêm 1 từ mỗi ngày học». */
+/**
+ * Câu «thêm 1 từ mỗi ngày học», tính theo từng loại ở mốc cuối (một năm) cho khớp bảng bên trên: thêm
+ * từ có thể làm bớt mẫu và chữ Hán vì thời gian ôn tăng, nên tổng số mục có khi không tăng dù số từ
+ * tăng. Không có mốc thì dùng `plus_one_items` (tổng) của máy chủ.
+ */
 export function plusOneText(sim) {
   if (!sim) return '';
-  const n = sim.plus_one_items ?? 0;
   const r = sim.plus_one_reviews_per_day ?? 0;
-  if (n <= 0) return 'Thêm 1 từ mỗi ngày học không đổi được gì: phạm vi đã hết từ để học hoặc thời gian ôn đã kín.';
-  return `Thêm 1 từ mỗi ngày học: sau một năm tiếp cận thêm ${num(n)} mục, đổi lại khoảng ${r.toLocaleString('vi-VN')} lượt ôn thêm mỗi ngày học.`;
+  const reviews = `khoảng ${r.toLocaleString('vi-VN')} lượt ôn thêm mỗi ngày học`;
+  const a = sim.base?.checkpoints?.at?.(-1);
+  const b = sim.plus_one?.checkpoints?.at?.(-1);
+  if (!a || !b) {
+    const n = sim.plus_one_items ?? 0;
+    if (n <= 0) return 'Thêm 1 từ mỗi ngày học không tiếp cận thêm được mục nào: phạm vi đã hết từ để học hoặc thời gian ôn đã kín.';
+    return `Thêm 1 từ mỗi ngày học: sau một năm tiếp cận thêm ${num(n)} mục, đổi lại ${reviews}.`;
+  }
+  const dw = (b.words ?? 0) - (a.words ?? 0);
+  const dOther = (b.grammar ?? 0) + (b.kanji ?? 0) - (a.grammar ?? 0) - (a.kanji ?? 0);
+  const total = dw + dOther;
+  if (dw <= 0) return 'Thêm 1 từ mỗi ngày học không tiếp cận thêm được từ nào: phạm vi đã hết từ để học hoặc thời gian ôn đã kín.';
+  if (dOther < 0) {
+    const net = total > 0 ? `tổng cộng vẫn thêm ${num(total)} mục` : total < 0 ? `tổng cộng ít hơn ${num(-total)} mục` : 'tổng số mục không đổi';
+    return `Thêm 1 từ mỗi ngày học: sau một năm thêm ${num(dw)} từ, nhưng bớt ${num(-dOther)} mẫu và chữ Hán vì thời gian ôn tăng (${reviews}); ${net}.`;
+  }
+  return `Thêm 1 từ mỗi ngày học: sau một năm tiếp cận thêm ${num(dw)} từ, đổi lại ${reviews}.`;
 }
 
 /** Chuỗi phút gọn: «12 phút». */
@@ -168,3 +186,19 @@ export const CONFIDENCE_TIERS = [
     text: 'Đã đối chiếu nhiều lần dự báo cũ với kết quả học thật. App chưa có mức này.',
   },
 ];
+
+/**
+ * Một câu kết luận đặt trên biểu đồ tải: so số ngày cần quá ngân sách của ba kịch bản mô phỏng, để sếp
+ * không phải tự đọc từng đường. `''` khi chưa có kịch bản.
+ */
+export function loadVerdict(fc) {
+  const sc = fc?.scenarios ?? [];
+  if (!sc.length) return '';
+  const over = sc.filter((s) => (s.over_budget_days ?? 0) > 0);
+  if (!over.length) return `Nhịp hiện tại vẫn nằm trong ngân sách ${fc.minutes_per_day} phút ở cả ${sc.length} kịch bản mô phỏng.`;
+  const list = over.map((s) => `“${s.label}”: ${s.over_budget_days} ngày`).join('; ');
+  if (over.length === sc.length) {
+    return `Cả ${sc.length} kịch bản đều có ngày cần quá ngân sách ${fc.minutes_per_day} phút (${list}); phần không kịp sẽ dồn thành thẻ tồn.`;
+  }
+  return `Phần lớn ngày học nằm trong ngân sách ${fc.minutes_per_day} phút; chỉ có ngày cần quá ngân sách ở kịch bản ${list}.`;
+}

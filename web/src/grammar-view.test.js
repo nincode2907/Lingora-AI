@@ -1,15 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  splitPattern,
+import { splitPattern,
   tileText,
   fold,
   matchesQuery,
   countsFor,
   translateLabel,
   translateButton,
-  progressLine,
-} from './grammar-view.js';
+  progressLine, offTargetNote } from './grammar-view.js';
 
 const subject = { pattern: '〜が（subject）', label_en: 'subject', meaning_en: 'subject marker' };
 
@@ -128,4 +126,14 @@ test('gom cách dùng cùng mẫu lõi và chia theo nhóm chức năng', async 
   assert.equal(groupingLine({ total: 4, tagged: 3, pending: 1, in_flight: 1, failed: 0 }, true).canTag, false);
   assert.match(groupingLine({ total: 4, tagged: 3, pending: 1, in_flight: 1, failed: 0 }, false).text, /chờ/);
   assert.equal(groupingLine(null, true).text, '');
+});
+
+test('offTargetNote: câu đúng mà lệch mẫu thì nói rõ, không coi là đã nhớ mẫu', () => {
+  const n = offTargetNote({ correct: true, offTarget: true, expected: 'に / へ', given: 'へ' });
+  assert.equal(n.title, 'Câu của sếp đúng!');
+  assert.match(n.text, /đang luyện “に”/);
+  assert.match(n.text, /Sếp dùng “へ”/);
+  assert.equal(offTargetNote({ correct: true, offTarget: false }), null);
+  assert.equal(offTargetNote({ correct: false, offTarget: true }), null);
+  assert.equal(offTargetNote(null), null);
 });

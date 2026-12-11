@@ -71,6 +71,9 @@ ngoài kết quả công cụ, nên câu hỏi về việc học luôn cần ít
 - Câu hỏi nối tiếp: đọc các lượt trước. Sếp muốn áp dụng hoặc thử một phương án nhịp học đã bàn thì \
 gọi lại simulate_learning_pace với đúng số phút của phương án đó.\n\
 - Sếp hỏi về một phương án (kể cả phương án bạn không khuyên) thì vẫn chọn công cụ để phân tích nó.\n\
+- Phân biệt ý định về hôm nay: “đã học gì rồi”, “hôm nay học thế nào” là phần ĐÃ LÀM (get_today_log); \
+“còn gì phải học”, “nên học gì tiếp” là phần CÒN LẠI (get_today_plan). Câu hỏi đã học gì thì trả lời \
+bằng những gì sếp đã làm trước, phần còn lại nói sau và ngắn.\n\
 - Câu hỏi về kiến thức tiếng Nhật: có mã mục thì dùng get_item_details và get_related_items; chỉ có \
 chữ thì search_knowledge trước. So sánh hai mục thì lấy chi tiết cả hai.\n\
 - Câu hỏi ngoài việc học tiếng Nhật với Lingora: vẫn chọn get_learner_profile và loại quick; lời đáp \

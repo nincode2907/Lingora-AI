@@ -201,7 +201,17 @@ async fn a_structured_lesson_is_stored_with_groups_links_and_code_derived_method
         &now_s(),
     )
     .unwrap();
-    assessment::practice::record(&c, item, ex, true, "Mai có họp quan trọng", 1000, t0()).unwrap();
+    assessment::practice::record(
+        &c,
+        item,
+        ex,
+        true,
+        false,
+        "Mai có họp quan trọng",
+        1000,
+        t0(),
+    )
+    .unwrap();
     let now_applied = applied(&c);
     assert!(now_applied.contains(&"worked-examples".to_string()));
     assert!(now_applied.contains(&"case-comparison".to_string()));

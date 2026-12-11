@@ -56,7 +56,12 @@ pub struct Suggestion {
     pub needs_item: bool,
 }
 
-pub const SUGGESTIONS: [Suggestion; 12] = [
+pub const SUGGESTIONS: [Suggestion; 13] = [
+    Suggestion {
+        id: "today_done",
+        text: "Hôm nay mình đã học được gì?",
+        needs_item: false,
+    },
     Suggestion {
         id: "why_few_new",
         text: "Tại sao hôm nay học ít mục mới?",
@@ -146,7 +151,7 @@ pub fn suggestions_for(screen: &str, has_item: bool) -> Vec<&'static Suggestion>
         &["explain_item", "related_items", "weak_where"]
     } else {
         match screen {
-            "home" => &["why_few_new", "busy_5min", "weak_where", "enough_for_goal"],
+            "home" => &["today_done", "why_few_new", "busy_5min", "weak_where"],
             "roadmap" => &["enough_for_goal", "plus_one", "current_unit", "radar"],
             "review" | "quick" => &["weak_where", "why_few_new", "which_method"],
             "progress" => &["progress_week", "radar", "weak_where", "which_method"],
@@ -1076,6 +1081,7 @@ fn suggestion_calls(id: &str, item_id: Option<i64>) -> Vec<ToolCall> {
         ],
         ("plus_one", _) => vec![call("simulate_learning_pace")],
         ("busy_5min", _) => vec![call("get_today_plan")],
+        ("today_done", _) => vec![call("get_today_log"), call("get_today_plan")],
         ("weak_where", _) => vec![call("get_knowledge_gaps"), call("get_error_patterns")],
         ("progress_week", _) => vec![call("get_progress_evidence")],
         ("current_unit", _) => vec![call("get_current_unit")],
@@ -1207,6 +1213,51 @@ fn suggestion_answer(id: &str, m: &Merged) -> Option<CodeAnswer> {
                 blocks: block_ids(m, &["table", "simulator"], 2),
                 methods: Vec::new(),
                 next: None,
+            }
+        }
+        "today_done" => {
+            if !f
+                .iter()
+                .any(|x| x.key == "log_new" || x.key == "log_reading")
+            {
+                return Some(CodeAnswer {
+                    kind: "quick",
+                    text: "Hôm nay sếp chưa học lượt nào. Mở buổi 5 phút là bắt đầu được ngay."
+                        .to_string(),
+                    keys: vec!["log_minutes".to_string()],
+                    blocks: Vec::new(),
+                    methods: Vec::new(),
+                    next: Some("Mở buổi 5 phút.".to_string()),
+                });
+            }
+            let left = ["plan_due", "plan_gaps"]
+                .iter()
+                .any(|k| lead_int(f, k).unwrap_or(0) > 0);
+            let (text, keys) = compose(
+                f,
+                &[
+                    "Hôm nay sếp đã học {log_minutes}: {log_new} mới, ôn {log_reviewed}.",
+                    "Sếp đã luyện {log_gaps} lấp lỗ hổng.",
+                    "Câu có chấm đúng {log_correct}.",
+                    "Sếp cũng đã làm {log_reading}.",
+                    if left {
+                        "Phần bắt buộc còn {plan_due} đến hạn và {plan_gaps} lỗ hổng."
+                    } else {
+                        "Phần ôn bắt buộc hôm nay đã xong."
+                    },
+                ],
+            );
+            CodeAnswer {
+                kind: "quick",
+                text,
+                keys,
+                blocks: block_ids(m, &["items"], 1),
+                methods: Vec::new(),
+                next: Some(if left {
+                    "Ôn nốt thẻ còn đến hạn để xong phần bắt buộc.".to_string()
+                } else {
+                    "Còn thời gian thì làm một bài đọc ngắn, chưa cần thêm từ mới.".to_string()
+                }),
             }
         }
         "busy_5min" => {

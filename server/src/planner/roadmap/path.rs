@@ -118,6 +118,8 @@ pub struct Path {
     /// Id nút đang ở: nút học đầu tiên chưa xong của chương đang ở.
     pub current_node: Option<String>,
     pub node_size: usize,
+    /// Trạng thái nhóm Unit ([`units::status`]): `basic`, `organizing`, `ready` hoặc `failed`.
+    pub units_status: &'static str,
 }
 
 struct Entry {
@@ -482,6 +484,7 @@ pub(super) fn build(
         current_chapter,
         current_node,
         node_size: size,
+        units_status: units::status(conn, goal.id, !unit_list.is_empty())?,
     })
 }
 

@@ -189,6 +189,8 @@ fn the_five_sample_questions_are_answered_by_code_with_real_numbers_when_ai_is_o
         ("plus_one", "một từ mỗi ngày"),
         ("busy_5min", "5 phút"),
         ("weak_where", "yếu"),
+        // «Hôm nay học gì rồi»: phần đã làm (nhật ký), không phải phần còn lại (nhanxet mục 5).
+        ("today_done", "nay"),
     ]
     .iter()
     .enumerate()
@@ -813,6 +815,7 @@ fn suggestions_follow_the_screen_and_the_item_in_view() {
             .collect()
     };
     assert!(ids("home", false).contains(&"why_few_new"));
+    assert_eq!(ids("home", false)[0], "today_done");
     assert!(ids("roadmap", false).contains(&"plus_one"));
     assert_eq!(ids("grammar", true)[0], "explain_item");
     for screen in ["home", "roadmap", "review", "progress", "khong-co"] {
