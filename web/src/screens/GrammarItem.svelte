@@ -41,8 +41,8 @@
   // Số lần «Thử lại» theo bài: đổi khoá để dựng lại bài từ đầu (xoá phần đã chọn dở).
   let attempts = $state({});
 
-  // Phím tắt chỉ tác động một bài trên trang: bài vừa làm (chuột hoặc phím), chưa có thì bài đầu tiên
-  // chưa làm. Phím 1–9 chọn phương án của bài chọn đáp án; đã chấm thì Enter / Space sang bài kế
+  // Phím tắt chỉ tác động một bài trên trang: bài đang có tiêu điểm hoặc vừa làm (chuột hoặc phím),
+  // chưa có thì bài đầu tiên chưa làm. Phím 1–9 chọn phương án của bài chọn đáp án; đã chấm thì Enter / Space sang bài kế
   // tiếp chưa làm.
   let activeId = $state(null);
   const practiced = $derived(
@@ -277,7 +277,8 @@
 <svelte:window onkeydown={onKey} />
 
 {#snippet practice(ex)}
-  <div class="exercise" id="ex-{ex.id}">
+  <!-- Tiêu điểm (Tab, bấm) vào bài nào thì phím tắt và gợi ý phím theo bài đó. -->
+  <div class="exercise" id="ex-{ex.id}" onfocusin={() => (activeId = ex.id)}>
     {#key `${ex.id}:${attempts[ex.id] ?? 0}`}
       <ExerciseBody
         data={ex}

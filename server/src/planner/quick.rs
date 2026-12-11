@@ -6,7 +6,8 @@
 //! - Gói phải đủ dài đúng 5 phút (ticket #54), lấp theo thứ tự:
 //!   1. câu kiểm tra lại đã tới ngày (như ở Ôn tập), rồi thẻ đến hạn gấp nhất (hạn sớm nhất);
 //!   2. còn chỗ thì xếp thêm mục mới chưa có trong lịch, nhiều mục miễn còn trong suất từ mới của
-//!      ngày ([`roadmap::daily_quota`] trừ số đã chọn hôm nay; tối thiểu 1 mục). Thẻ mới đã đến hạn
+//!      ngày ([`roadmap::daily_quota`] trừ số từ đã xếp hôm nay, kể cả từ Quick tự xếp; hết suất thì
+//!      chỉ còn 1 mục khi gói chưa có mục mới và hôm nay chưa xếp mục mới nào). Thẻ mới đã đến hạn
 //!      sẵn (mục Hôm nay đã xếp, bài vừa thêm vào lịch) đã tính suất lúc xếp nên vào ở bước 1;
 //!   3. vẫn còn chỗ thì «ôn sớm»: thẻ đã học nhưng chưa đến hạn, độ nhớ FSRS thấp nhất trước, mỗi thẻ
 //!      gắn nhãn «Ôn sớm» trên giao diện ([`Pack::early`]).
@@ -21,9 +22,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::Connection;
 
 use super::{
-    contrast, contrast_front, picked_on, probe, recheck_cards, record_pick, record_pick_scored,
-    roadmap, score, spread_by, undeliverable_items, unlock_recall_cards, PICK_DAILY, PICK_QUICK,
-    START_LEVEL, WORD_SKILLS,
+    contrast, contrast_front, picked_kind_on, picked_on, probe, recheck_cards, record_pick,
+    record_pick_scored, roadmap, score, spread_by, undeliverable_items, unlock_recall_cards,
+    PICK_DAILY, PICK_QUICK, START_LEVEL, WORD_SKILLS,
 };
 use crate::content::{self, lesson, LANG_JA};
 use crate::memory::{self, CardRow, MAX_COUNTED_MS};
@@ -91,12 +92,6 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     let ms_per_card = seconds_per_card_ms(&recent);
     let target = target_size(&recent);
     let hidden = undeliverable_items(conn)?;
-    // Suất mục mới của gói: số từ mới còn lại của ngày (tối thiểu 1 để buổi học luôn có thể có một
-    // mục mới, như luật cũ).
-    let quota = roadmap::daily_quota(conn, now, today)?;
-    let new_budget = usize::try_from(quota.words - picked_on(conn, today)?)
-        .unwrap_or(0)
-        .max(1);
     let mut new_items: Vec<i64> = Vec::new();
     // Câu kiểm tra lại đã tới ngày vào gói trước (kể cả thẻ chưa đến hạn FSRS), cùng quy tắc với Ôn tập.
     let mut cards: Vec<CardRow> = recheck_cards(conn, today, &hidden)?;
@@ -126,9 +121,10 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
         cards.push(c);
     }
     // Còn chỗ: xếp thêm mục chưa có trong lịch (từ bài đã soạn, rồi theo lộ trình) cho tới khi đủ gói
-    // hoặc hết suất còn lại của ngày.
+    // hoặc hết suất còn lại của ngày. Suất tính cả từ Quick đã tự xếp hôm nay (kể cả từ bài soạn sẵn).
+    let budget = new_budget(conn, now, today, new_items.is_empty())?;
     let mut added = 0;
-    while cards.len() < target && added < new_budget {
+    while cards.len() < target && added < budget {
         let Some(item) = pick_new_item(conn, now, today)? else {
             break;
         };
@@ -182,6 +178,25 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
         ms_per_card,
         probe,
         contrast: steps,
+    })
+}
+
+/// Số mục mới Quick còn được tự xếp: suất từ mới của ngày trừ số từ đã xếp hôm nay (lượt chọn hằng
+/// ngày và lượt Quick tự xếp). Hết suất thì chỉ còn tối thiểu 1 mục như luật cũ, khi gói chưa có mục
+/// mới nào và hôm nay chưa xếp mục mới nào.
+fn new_budget(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+    pack_has_no_new: bool,
+) -> Result<usize> {
+    let quota = roadmap::daily_quota(conn, now, today)?;
+    let picked = picked_on(conn, today)? + picked_kind_on(conn, today, PICK_QUICK)?;
+    let left = usize::try_from(quota.words - picked).unwrap_or(0);
+    Ok(if left == 0 && pack_has_no_new && picked == 0 {
+        1
+    } else {
+        left
     })
 }
 

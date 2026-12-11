@@ -546,6 +546,57 @@ fn quick_pack_after_today_screen_takes_new_cards_already_scheduled_today() {
     );
 }
 
+/// Hôm nay đã dùng hết suất từ mới, gói còn chỗ và còn bài từ vựng soạn sẵn chưa thêm vào lịch:
+/// Quick không tự xếp từ của bài (review 87#2).
+#[test]
+fn quick_pack_after_today_screen_skips_prepared_lesson_words_when_quota_is_used() {
+    let mut conn = db::open_in_memory().unwrap();
+    common::kana_words(&conn, 5, 30, 100);
+    let now = common::noon(0);
+    let today = planner::local_day(now);
+    let g = lingora::profile::goal::NewGoal {
+        kind: lingora::profile::goal::GOAL_JLPT.into(),
+        target_level: Some(5),
+        self_level: None,
+        exam_date: None,
+        minutes_per_day: 20,
+        skipped_skills: Vec::new(),
+    };
+    planner::roadmap::change_goal(&conn, &g, "Thi N5", now, today)
+        .unwrap()
+        .unwrap();
+    planner::roadmap::finalize(&conn, now, today)
+        .unwrap()
+        .unwrap();
+    planner::today::today(&mut conn, now, today).unwrap();
+    let quota = planner::roadmap::daily_quota(&conn, now, today).unwrap();
+    assert_eq!(planner::picked_on(&conn, today).unwrap(), quota.words);
+    let lesson_id = planner::create_lesson(&mut conn, &planner::LessonBasis::Level(5), now)
+        .unwrap()
+        .unwrap();
+    let lesson_items = lesson::lesson_items(&conn, lesson_id).unwrap();
+    assert!(!lesson_items.is_empty());
+    let pack = quick::build_pack(&mut conn, now, today).unwrap();
+    assert!(
+        pack.cards.len() < pack.target,
+        "gói phải còn chỗ thì ca này mới có nghĩa: {} / {}",
+        pack.cards.len(),
+        pack.target
+    );
+    for i in &pack.new_items {
+        assert!(
+            !lesson_items.contains(i),
+            "Quick tự xếp từ {i} của bài soạn sẵn"
+        );
+    }
+    let quick_picks = planner::picks_on(&conn, today)
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.kind == planner::PICK_QUICK)
+        .count();
+    assert_eq!(quick_picks, 0, "Quick không ghi lượt chọn từ mới nào");
+}
+
 /// Hết suất mục mới (mọi từ đã học) và không thẻ nào đến hạn: ôn sớm thẻ đã học, độ nhớ thấp nhất
 /// trước, đủ ít nhất [`quick::MIN_CARDS`] câu.
 #[test]
