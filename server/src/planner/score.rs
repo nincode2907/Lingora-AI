@@ -263,7 +263,7 @@ impl Context {
         {
             push(
                 "learning_word",
-                format!("có trong từ đang học «{word}»"),
+                format!("có trong từ đang học “{word}”"),
                 P_IN_LEARNING_WORD,
             );
         }

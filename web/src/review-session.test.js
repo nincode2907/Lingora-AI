@@ -144,7 +144,7 @@ test('bỏ từ: gỡ mọi thẻ của từ, thẻ kế chưa lật', async () 
   assert.equal(s.shownAt, c.now().toISOString());
 });
 
-test('tải lần đầu lỗi: không có thẻ, báo tải lỗi (không báo «đã ôn hết»)', async () => {
+test('tải lần đầu lỗi: không có thẻ, báo tải lỗi (không báo “đã ôn hết”)', async () => {
   const c = clock();
   const api = fakeApi({ queues: [new Error('Không kết nối được máy chủ.')] });
   const s = new ReviewSession({ api, now: c.now, perf: c.perf });
@@ -174,7 +174,7 @@ test('sửa nghĩa ngay trên thẻ: mọi thẻ của từ hiện nghĩa mới,
   assert.equal(s.cards[1].word.meanings_vi, undefined);
 });
 
-test('sửa nghĩa: câu «chọn nghĩa» sắp tới giữ dạng bài, đáp án đúng cũ được thay bằng nghĩa mới', async () => {
+test('sửa nghĩa: câu “chọn nghĩa” sắp tới giữ dạng bài, đáp án đúng cũ được thay bằng nghĩa mới', async () => {
   const c = clock();
   const choice = (id, item) => ({
     ...card(id, item),
@@ -272,7 +272,7 @@ test('thẻ ngữ pháp: cloze rỗng và sắp xếp rỗng không gửi', asyn
   assert.equal(api.calls.answer.length, 0);
 });
 
-test('«tính là đúng»: sửa câu bị chấm sai, giữ kết quả cũ khi máy chủ từ chối', async () => {
+test('“tính là đúng”: sửa câu bị chấm sai, giữ kết quả cũ khi máy chủ từ chối', async () => {
   const api = fakeApi({
     queues: [{ cards: [grammarCard(1, 10, 'cloze')], next_due: null }],
     answers: [{ correct: false, expected: '本 / 雑誌', log_id: 9, mistake_id: 4 }],
@@ -313,7 +313,7 @@ test('«tính là đúng»: sửa câu bị chấm sai, giữ kết quả cũ kh
   assert.equal(overrides.length, 2);
 });
 
-test('«tính là đúng» không áp dụng cho câu đúng', async () => {
+test('“tính là đúng” không áp dụng cho câu đúng', async () => {
   const api = fakeApi({
     queues: [{ cards: [grammarCard(1, 10, 'choice')], next_due: null }],
     answers: [{ correct: true, expected: 'から', log_id: 3 }],
@@ -389,4 +389,26 @@ test('câu dò: câu chưa trả lời được cấp lại khi tải lô sau th
   s.flip();
   await s.grade('good');
   assert.deepEqual(s.probes.map((p) => p.id), [1, 5]);
+});
+
+test('kết quả câu chọn giữ danh sách đáp án đúng của máy chủ (nghĩa có thể chứa "; ")', async () => {
+  const api = fakeApi({
+    queues: [{ cards: [grammarCard(1, 10, 'choice')], next_due: null }],
+    answers: [{ correct: false, expected: 'mắc lỗi; làm sai; nhầm lẫn', expected_list: ['mắc lỗi; làm sai', 'nhầm lẫn'], log_id: 3 }],
+  });
+  const s = new ReviewSession({ api });
+  await s.load();
+  await s.choose('から');
+  assert.deepEqual(s.feedback.expectedList, ['mắc lỗi; làm sai', 'nhầm lẫn']);
+});
+
+test('máy chủ không gửi danh sách đáp án thì expectedList là null', async () => {
+  const api = fakeApi({
+    queues: [{ cards: [grammarCard(1, 10, 'choice')], next_due: null }],
+    answers: [{ correct: false, expected: 'ので', log_id: 3 }],
+  });
+  const s = new ReviewSession({ api });
+  await s.load();
+  await s.choose('から');
+  assert.equal(s.feedback.expectedList, null);
 });

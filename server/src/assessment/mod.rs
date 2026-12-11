@@ -243,7 +243,7 @@ pub fn grade_exercise(row: &ExerciseRow, response: &Response) -> Result<Verdict,
         ),
         _ => {
             return Err(format!(
-                "câu trả lời không hợp với dạng bài «{}»",
+                "câu trả lời không hợp với dạng bài “{}”",
                 row.payload.kind()
             ))
         }

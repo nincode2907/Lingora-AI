@@ -94,7 +94,7 @@
 
   function explain(e) {
     if (e.code === 'pdf_unsupported') return `${e.message}`;
-    if (e.code === 'pdf_no_text') return `${e.message} PDF ảnh quét chưa đọc được; sếp chép chữ rồi dán vào ô «Dán chữ».`;
+    if (e.code === 'pdf_no_text') return `${e.message} PDF ảnh quét chưa đọc được; sếp chép chữ rồi dán vào ô “Dán chữ”.`;
     return e.message;
   }
 

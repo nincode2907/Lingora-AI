@@ -322,6 +322,75 @@ async fn lesson_flow_without_codex_server() {
     let _ = shared;
 }
 
+/// «Chọn nghĩa»: máy chủ trả danh sách nghĩa đúng (`expected_list`) để giao diện tô được phương án
+/// đúng kể cả khi chính một nghĩa chứa «; » (ticket #54, ảnh 1: 間違える «mắc lỗi; làm sai»).
+#[tokio::test]
+async fn choice_answer_returns_expected_list_with_semicolon_meanings() {
+    let (addr, shared, s) = start_seeded().await;
+    let meaning = {
+        let mut c = shared.lock().unwrap();
+        let now = db::ts(chrono::Utc::now());
+        for (id, m) in [
+            (s.gakusei, vec!["mắc lỗi; làm sai", "nhầm lẫn"]),
+            (s.sensei, vec!["giáo viên"]),
+            (s.watashi, vec!["tôi"]),
+            (s.hon, vec!["sách"]),
+        ] {
+            content::set_ai_field(
+                &c,
+                id,
+                "meanings_vi",
+                &serde_json::to_string(&m).unwrap(),
+                &now,
+            )
+            .unwrap();
+        }
+        let t = chrono::Utc::now() - chrono::Duration::days(3);
+        let meaning = memory::ensure_card(&c, s.gakusei, memory::Skill::Meaning, t).unwrap();
+        lingora::profile::start_learning(&c, s.gakusei, t).unwrap();
+        let ans = memory::Answer {
+            grade: memory::Grade::Good,
+            shown_at: t,
+            response_ms: 3000,
+            exercise_type: "flip".into(),
+            session_id: None,
+        };
+        memory::answer(&mut c, meaning, &ans, t).unwrap().unwrap();
+        meaning
+    };
+    let (_, queue) = call(addr, "GET", "/api/review/queue", None).await;
+    let cards = queue["cards"].as_array().unwrap();
+    let mc = cards.iter().find(|c| c["card_id"] == meaning).unwrap();
+    assert_eq!(mc["exercise"]["type"], "choice", "{mc}");
+    // Phương án đúng trên màn là nguyên nghĩa đầu, có chứa «; ».
+    let options: Vec<&str> = mc["exercise"]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o.as_str().unwrap())
+        .collect();
+    assert!(options.contains(&"mắc lỗi; làm sai"), "{options:?}");
+
+    let body = format!(
+        r#"{{"exercise_type":"choice","choice":"giáo viên","response_ms":2000,"shown_at":"{}"}}"#,
+        shown_at()
+    );
+    let (status, out) = call(
+        addr,
+        "POST",
+        &format!("/api/cards/{meaning}/answer"),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(out["correct"], false);
+    assert_eq!(out["expected"], "mắc lỗi; làm sai; nhầm lẫn");
+    assert_eq!(
+        out["expected_list"],
+        serde_json::json!(["mắc lỗi; làm sai", "nhầm lẫn"])
+    );
+}
+
 /// «Chọn nghĩa» và «gõ cách đọc» chấm ở máy chủ.
 #[tokio::test]
 async fn choice_and_kana_answers_are_graded_by_server() {
@@ -398,6 +467,7 @@ async fn choice_and_kana_answers_are_graded_by_server() {
     assert_eq!(status, 200, "{out}");
     assert_eq!(out["correct"], true);
     assert_eq!(out["rating"], "good");
+    assert!(out.get("expected_list").is_none(), "{out}");
 
     // Dạng bài không hợp kỹ năng: 400, không ghi.
     let before = memory::log_count(&shared.lock().unwrap()).unwrap();
@@ -597,7 +667,11 @@ async fn quick_session_works_without_codex_server() {
     .await;
     assert_eq!(status, 200, "{sum}");
     assert_eq!(sum["cards_reviewed"], cards.len());
-    assert_eq!(sum["new_items"], 1);
+    // Gói lấy nhiều mục mới trong suất của ngày (ticket #54); tổng kết đếm đúng số đó.
+    let new_items = start["new_items"].as_array().unwrap();
+    assert!(!new_items.is_empty());
+    assert_eq!(new_items[0], s.gakusei);
+    assert_eq!(sum["new_items"], new_items.len());
     assert_eq!(sum["minutes"], 1);
     assert_eq!(sum["outcome"], "done");
     let (status, _) = call(
@@ -672,7 +746,7 @@ async fn grammar_answer_is_graded_immediately_and_can_be_counted_as_correct() {
         let payload: Payload = serde_json::from_value(serde_json::json!({
             "type": "cloze",
             "stem": "私は毎日＿＿を読みます。",
-            "hint_vi": "Điền danh từ: «sách» hoặc «tạp chí».",
+            "hint_vi": "Điền danh từ: “sách” hoặc “tạp chí”.",
             "answers": ["本", "雑誌"],
             "readings": ["ほん", "ざっし"]
         }))

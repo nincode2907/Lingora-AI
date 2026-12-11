@@ -71,7 +71,38 @@ export function decodeJapaneseText(bytes) {
     if (!best || score > best.score) best = { text, encoding: enc, score };
   }
   if (!best) {
-    throw new Error('Không đọc được tệp: không phải chữ UTF-8, Shift_JIS hay EUC-JP. Sếp mở tệp, chép chữ rồi dán vào ô «Dán chữ».');
+    throw new Error('Không đọc được tệp: không phải chữ UTF-8, Shift_JIS hay EUC-JP. Sếp mở tệp, chép chữ rồi dán vào ô “Dán chữ”.');
   }
   return { text: best.text, encoding: best.encoding };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ngoặc hiển thị (ticket #54): chữ đã lưu (lý do chọn bài, cảnh báo Hán Việt, lời Coach…) và chữ AI
+// viết có thể còn dấu «». Đổi thành ngoặc kép thường “” LÚC HIỂN THỊ; dữ liệu trong CSDL giữ nguyên
+// (không ghi đè nội dung đã lưu).
+
+/** Đổi «x» thành “x” trong một chuỗi; giá trị khác trả nguyên. */
+export function plainQuotes(s) {
+  // \u00ab \u00bb là « », viết bằng mã để test quét chữ hiển thị không bắt nhầm.
+  if (typeof s !== 'string' || !/[\u00ab\u00bb]/.test(s)) return s;
+  return s.replace(/\u00ab\s*/g, '“').replace(/\s*\u00bb/g, '”');
+}
+
+/**
+ * Các trường là chất liệu trả lời (phương án, mảnh câu, vế ghép cặp, phương án bị gợi ý loại): giao
+ * diện gửi lại nguyên văn cho máy chủ chấm, nên không đổi ở tầng dữ liệu. Chỗ hiện các trường này tự
+ * gọi `plainQuotes`.
+ */
+export const ANSWER_KEYS = new Set(['options', 'pieces', 'lefts', 'rights', 'eliminate', 'pair', 'pairs']);
+
+/** Đổi «» trong mọi chuỗi của một giá trị JSON (mảng, đối tượng lồng nhau), trừ các trường `skip`. */
+export function plainQuotesDeep(value, skip = ANSWER_KEYS) {
+  if (typeof value === 'string') return plainQuotes(value);
+  if (Array.isArray(value)) return value.map((v) => plainQuotesDeep(v, skip));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = skip.has(k) ? v : plainQuotesDeep(v, skip);
+    return out;
+  }
+  return value;
 }

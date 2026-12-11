@@ -86,7 +86,7 @@ fn a_finished_or_failed_job_is_not_queued_again() {
     assert_eq!(
         prefetch::enqueue_shown(&conn, &ids, noon(1)).unwrap(),
         0,
-        "việc đã dừng hay đã xong chờ sếp bấm «Thử lại», không tự xếp lại"
+        "việc đã dừng hay đã xong chờ sếp bấm “Thử lại”, không tự xếp lại"
     );
     let job = ai::job_for_item(&conn, KIND_WORD_ENRICH, ids[0])
         .unwrap()

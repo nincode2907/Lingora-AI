@@ -103,10 +103,10 @@ pub async fn extract_text_with(
         Err(_) => return Err(PdfError::Timeout),
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(PdfError::Unsupported(format!(
-                "không tìm thấy chương trình «{bin}»"
+                "không tìm thấy chương trình “{bin}”"
             )))
         }
-        Ok(Err(e)) => return Err(PdfError::Failed(format!("không chạy được «{bin}»: {e}"))),
+        Ok(Err(e)) => return Err(PdfError::Failed(format!("không chạy được “{bin}”: {e}"))),
         Ok(Ok(o)) => o,
     };
     if !output.status.success() {

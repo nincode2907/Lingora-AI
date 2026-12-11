@@ -113,7 +113,7 @@ test('số có dấu', () => {
   assert.equal(signed(-2), '-2');
 });
 
-test('mốc «vững» kế tiếp', () => {
+test('mốc “vững” kế tiếp', () => {
   assert.deepEqual(nextSolidStep(0), { target: 10, left: 10, ratio: 0 });
   assert.deepEqual(nextSolidStep(145), { target: 250, left: 105, ratio: 0.58 });
   assert.equal(nextSolidStep(100).target, 250);

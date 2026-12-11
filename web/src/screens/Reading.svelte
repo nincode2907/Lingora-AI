@@ -4,12 +4,15 @@
    * của sếp) kèm 2–3 câu hỏi chọn đáp án. Nộp là chấm ngay; kết quả vào hồ sơ «Đọc hiểu», không tạo
    * thẻ ôn.
    */
-  import { onMount } from 'svelte';
+  import { plainQuotes } from '../text-decode.js';
+  import { onMount, tick } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
   import { href } from '../router.js';
   import AnswerOption from '../components/AnswerOption.svelte';
   import ResultBanner from '../components/ResultBanner.svelte';
+  import { answerKeyAction, hotkeyLabel } from '../answer-keys.js';
+  import { markChoices } from '../choice-mark.js';
 
   let next = $state(null);
   let error = $state('');
@@ -18,6 +21,9 @@
   let answeredAt = $state({});
   let result = $state(null);
   let shownAt = 0;
+  // Nút «Nộp bài»: chọn đủ câu thì tiêu điểm chuyển về đây, để Enter / Space nộp bài kể cả khi vừa
+  // bấm chuột vào phương án (tiêu điểm ở lại nút phương án thì Enter sẽ chọn lại phương án đó).
+  let submitBtn = $state(null);
 
   const POLL_MS = 5000;
   let timer = null;
@@ -50,6 +56,7 @@
     if (result) return;
     choices = { ...choices, [qid]: option };
     answeredAt = { ...answeredAt, [qid]: Date.now() - shownAt };
+    if (passage?.questions.every((q) => choices[q.id] !== undefined)) tick().then(() => submitBtn?.focus());
   }
 
   const passage = $derived(next?.passage ?? null);
@@ -78,6 +85,29 @@
   function verdict(qid) {
     return result?.answers.find((a) => a.question_id === qid) ?? null;
   }
+
+  // Tô đúng/sai các phương án của một câu sau khi chấm.
+  function marksOf(q) {
+    const v = verdict(q.id);
+    return v ? markChoices(q.options, { correct: v.correct, expected: v.expected, given: choices[q.id] }) : { marks: [], missing: '' };
+  }
+
+  // Phím 1–9 trả lời câu đầu tiên chưa chọn. Chọn đủ thì Enter / Space nộp bài; đã chấm thì sang bài tiếp.
+  const activeQ = $derived(passage && !result ? (passage.questions.find((q) => choices[q.id] === undefined) ?? null) : null);
+  function onKey(e) {
+    if (!passage) return;
+    const act = answerKeyAction(e, {
+      count: activeQ?.options.length ?? 0,
+      answered: !!result || complete,
+      busy,
+      blocked: !!document.getElementById('more-sheet'),
+    });
+    if (!act) return;
+    e.preventDefault();
+    if (act.type === 'choose') pick(activeQ.id, activeQ.options[act.index]);
+    else if (result) load();
+    else submit();
+  }
 </script>
 
 <div class="page-head">
@@ -86,6 +116,8 @@
     <p>Đọc một đoạn ngắn rồi trả lời vài câu hỏi. Kết quả vào hồ sơ kỹ năng, không tạo thẻ ôn.</p>
   </div>
 </div>
+
+<svelte:window onkeydown={onKey} />
 
 {#if error}<p class="error reveal">{error}</p>{/if}
 
@@ -152,7 +184,8 @@
       <ol class="questions">
         {#each passage.questions as q, n (q.id)}
           {@const v = verdict(q.id)}
-          <li class="card question reveal" style="--i: {n + 1}">
+          {@const m = marksOf(q)}
+          <li class="card question reveal" class:active={activeQ?.id === q.id} style="--i: {n + 1}">
             <div class="qhead">
               <span class="qno" aria-hidden="true">{n + 1}</span>
               <div>
@@ -161,17 +194,18 @@
               </div>
             </div>
             <div class="options">
-              {#each q.options as opt (opt)}
+              {#each q.options as opt, i (opt)}
                 <AnswerOption
                   ja
                   selected={!result && choices[q.id] === opt}
-                  right={!!v && opt === v.expected}
-                  wrong={!!v && !v.correct && choices[q.id] === opt}
-                  dim={!!v && opt !== v.expected && choices[q.id] !== opt}
+                  right={m.marks[i] === 'right'}
+                  wrong={m.marks[i] === 'wrong'}
+                  dim={m.marks[i] === 'dim'}
                   disabled={!!result}
+                  hotkey={activeQ?.id === q.id ? hotkeyLabel(i) : ''}
                   onclick={() => pick(q.id, opt)}
                 >
-                  {opt}
+                  {plainQuotes(opt)}
                 </AnswerOption>
               {/each}
             </div>
@@ -179,8 +213,12 @@
               {#if v.correct}
                 <ResultBanner ok title="Đúng rồi." />
               {:else}
-                <!-- Phương án đúng đã được tô ✓ nên chỉ một dòng, không nhắc lại đáp án. -->
-                <ResultBanner title="Chưa đúng." />
+                <!-- Phương án đúng đã được tô ✓ nên chỉ một dòng; không phương án nào khớp thì nhắc đáp án. -->
+                {#if m.missing}
+                  <ResultBanner title="Chưa đúng. Đáp án:"><span class="ja">{m.missing}</span></ResultBanner>
+                {:else}
+                  <ResultBanner title="Chưa đúng." />
+                {/if}
               {/if}
             {/if}
           </li>
@@ -202,12 +240,13 @@
             {/if}
           </div>
         </section>
-        <button class="btn primary lg block" type="button" onclick={load}>Bài tiếp</button>
+        <button class="btn primary lg block" type="button" onclick={load}>Bài tiếp <kbd class="onprimary">Enter</kbd></button>
       {:else}
         <div class="submit">
           <p class="small muted">Đã chọn {answeredCount}/{passage.questions.length} câu</p>
-          <button class="btn primary lg block" type="button" disabled={!complete || busy} onclick={submit}>
+          <button bind:this={submitBtn} class="btn primary lg block" type="button" disabled={!complete || busy} onclick={submit}>
             {busy ? 'Đang chấm…' : 'Nộp bài'}
+            {#if complete && !busy}<kbd class="onprimary">Enter</kbd>{/if}
           </button>
         </div>
       {/if}
@@ -311,6 +350,31 @@
   }
   .submit p {
     margin: 0;
+  }
+  /* Câu đang nhận phím 1–9 (câu đầu tiên chưa chọn): viền nhẹ màu chủ đạo, chỉ trên máy có bàn phím. */
+  @media (hover: hover) and (pointer: fine) {
+    .question.active {
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme) 30%, transparent), var(--shadow);
+    }
+  }
+  kbd {
+    display: none;
+    min-width: 1.7em;
+    margin-left: 4px;
+    padding: 0 6px;
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    font: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.5;
+    opacity: 0.85;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    kbd {
+      display: inline-block;
+    }
   }
   .wait-bar {
     width: 180px;

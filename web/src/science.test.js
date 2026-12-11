@@ -12,7 +12,7 @@ test('bộ nhãn mức bằng chứng là bộ cố định bốn nhãn', () => 
   for (const e of Object.values(EVIDENCE)) assert.ok(e.hint);
 });
 
-test('id phương pháp là duy nhất và không trùng id nhóm «đang chuẩn bị»', () => {
+test('id phương pháp là duy nhất và không trùng id nhóm “đang chuẩn bị”', () => {
   const ids = [...METHODS.map((m) => m.id), ...PLANNED.map((p) => p.id)];
   assert.equal(new Set(ids).size, ids.length);
   for (const id of ids) assert.match(id, /^[a-z][a-z0-9-]*$/, id);
@@ -74,7 +74,7 @@ test('mọi nguồn được phương pháp nhắc đều có trong SOURCES, và
   assert.deepEqual([...used].sort(), Object.keys(SOURCES).sort());
 });
 
-test('Quy tắc 5 phút là «Mẹo thực hành», không dẫn nguồn và không nói 5 phút là tối ưu', () => {
+test('Quy tắc 5 phút là “Mẹo thực hành”, không dẫn nguồn và không nói 5 phút là tối ưu', () => {
   const m = methodById('five-minute-rule');
   assert.equal(m.evidence, 'tip');
   assert.equal(evidenceLabel(m), 'Mẹo thực hành');
@@ -82,21 +82,21 @@ test('Quy tắc 5 phút là «Mẹo thực hành», không dẫn nguồn và kh�
   assert.match(m.caveat, /không có nghiên cứu nào nói 5 phút là mức tối ưu/i);
 });
 
-test('mức bằng chứng khớp loại nguồn: không «mạnh» khi không có nguồn', () => {
+test('mức bằng chứng khớp loại nguồn: không “mạnh” khi không có nguồn', () => {
   for (const m of METHODS) {
     if (m.evidence === 'strong') assert.ok(m.sources.length >= 1, m.id);
     if (!m.sources.length) assert.ok(['tip', 'framework'].includes(m.evidence), m.id);
   }
 });
 
-test('nhóm «đang chuẩn bị» không có nhãn bằng chứng, nguồn hay nhóm lọc', () => {
+test('nhóm “đang chuẩn bị” không có nhãn bằng chứng, nguồn hay nhóm lọc', () => {
   for (const p of PLANNED) {
     assert.ok(p.id && p.name && p.term && p.text, p.id);
     for (const k of ['evidence', 'sources', 'category', 'link']) assert.ok(!(k in p), `${p.id}.${k}`);
   }
 });
 
-test('lọc theo nhóm: «Tất cả» giữ đủ, mỗi nhóm có ít nhất một phương pháp', () => {
+test('lọc theo nhóm: “Tất cả” giữ đủ, mỗi nhóm có ít nhất một phương pháp', () => {
   assert.equal(byCategory('all').length, METHODS.length);
   assert.equal(byCategory().length, METHODS.length);
   let n = 0;

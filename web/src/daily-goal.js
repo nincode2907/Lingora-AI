@@ -30,7 +30,7 @@ export function clampPercent(n) {
 export function goalHint(today) {
   if (!today) return '';
   if (!today.has_goal) return 'Chưa chọn mục tiêu: dùng luật cũ (từ N5 mỗi ngày).';
-  if (today.levels?.goal) return 'Đã đạt mục tiêu hôm nay. Muốn thì bấm «Học thêm».';
+  if (today.levels?.goal) return 'Đã đạt mục tiêu hôm nay. Muốn thì bấm “Học thêm”.';
   if (today.minutes_left > 0) return `Còn khoảng ${today.minutes_left} phút để đạt mục tiêu hôm nay.`;
   return 'Gần xong rồi.';
 }

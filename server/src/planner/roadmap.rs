@@ -657,7 +657,7 @@ pub fn exam_warnings(g: &Goal) -> Vec<String> {
         .filter(|s| s.skills.iter().all(|k| g.skips(k)))
         .map(|s| {
             format!(
-                "Sếp đang bỏ hẳn phần thi «{}» của N{level}. Phần này có điểm sàn {}: không đạt điểm sàn một phần là trượt dù tổng điểm đủ.",
+                "Sếp đang bỏ hẳn phần thi “{}” của N{level}. Phần này có điểm sàn {}: không đạt điểm sàn một phần là trượt dù tổng điểm đủ.",
                 s.name, s.pass_mark
             )
         })
@@ -677,7 +677,7 @@ pub fn skill_notes(g: &Goal) -> Vec<String> {
                 .collect();
             if !skipped.is_empty() && skipped.len() < s.skills.len() {
                 out.push(format!(
-                    "Tạm bỏ {} sẽ mất điểm ở phần «{}».",
+                    "Tạm bỏ {} sẽ mất điểm ở phần “{}”.",
                     skipped.join(", "),
                     s.name
                 ));
@@ -1447,7 +1447,7 @@ fn milestone(path: &Path, today: NaiveDate) -> Option<Milestone> {
         }
     };
     Some(Milestone {
-        title: format!("Học {what} của «{}»", node.label),
+        title: format!("Học {what} của “{}”", node.label),
         stage: ch.title.clone(),
         days,
         due: today + Duration::days(days),
@@ -1812,7 +1812,7 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
         motivation::achievement::award(
             conn,
             &format!("stage:{}:{}:{}", snap.goal_id, v.index, v.name),
-            &format!("Xong chặng «{}»", v.name),
+            &format!("Xong chặng “{}”", v.name),
             &format!(
                 "Đã học hoặc đã biết mọi mục của chặng: {} từ, {} mẫu ngữ pháp, {} chữ Hán.",
                 v.words_total, v.grammar_total, v.kanji_total

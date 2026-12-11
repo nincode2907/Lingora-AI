@@ -314,7 +314,7 @@
   <div class="kz-head">
     <div>
       <h2>Chữ Hán gợi ý</h2>
-      <p class="muted small">Cùng thành phần với chữ sếp đã học. Bấm vào chữ rồi chọn «Luyện tập chữ này».</p>
+      <p class="muted small">Cùng thành phần với chữ sếp đã học. Bấm vào chữ rồi chọn “Luyện tập chữ này”.</p>
     </div>
     <form class="lookup" onsubmit={openKanji}>
       <input

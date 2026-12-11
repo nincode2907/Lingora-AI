@@ -1034,7 +1034,7 @@ fn changing_the_goal_hides_unanswered_auto_picked_cards_but_keeps_answered_ones(
         .find(|b| b.key == planner::today::BLOCK_NEW);
     assert!(
         new_block.is_none_or(|b| b.total < picked.len() as i64),
-        "khối «Học mới» không đếm thẻ đã gác: {new_block:?}"
+        "khối “Học mới” không đếm thẻ đã gác: {new_block:?}"
     );
     // Đổi lại mục tiêu: thẻ được giao lại.
     set_goal(

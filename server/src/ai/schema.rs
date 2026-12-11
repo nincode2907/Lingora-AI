@@ -306,7 +306,7 @@ pub fn check_word_han_viet(input: &WordInput, han_viet: &str) -> Result<String, 
         .collect();
     if syllables.len() != kanji.len() {
         return Err(format!(
-            "âm Hán Việt «{han_viet}» có {} tiếng nhưng từ có {} chữ Hán",
+            "âm Hán Việt “{han_viet}” có {} tiếng nhưng từ có {} chữ Hán",
             syllables.len(),
             kanji.len()
         ));
@@ -314,7 +314,7 @@ pub fn check_word_han_viet(input: &WordInput, han_viet: &str) -> Result<String, 
     for (i, (syl, ch)) in syllables.iter().zip(kanji.iter()).enumerate() {
         if !is_han_viet_syllable(syl) {
             return Err(format!(
-                "tiếng thứ {} «{syl}» không phải âm Hán Việt hợp lệ",
+                "tiếng thứ {} “{syl}” không phải âm Hán Việt hợp lệ",
                 i + 1
             ));
         }
@@ -323,7 +323,7 @@ pub fn check_word_han_viet(input: &WordInput, han_viet: &str) -> Result<String, 
             if !hint.han_viet.is_empty() && !hint.han_viet.iter().any(|h| h.to_lowercase() == *syl)
             {
                 return Err(format!(
-                    "«{syl}» không có trong âm Hán Việt của {ch} ({})",
+                    "“{syl}” không có trong âm Hán Việt của {ch} ({})",
                     hint.han_viet.join(", ")
                 ));
             }
@@ -361,7 +361,7 @@ fn check_example(
             "function" => false,
             other => {
                 return Err(format!(
-                    "câu {n}, thành phần {}: kind «{other}» phải là content hoặc function",
+                    "câu {n}, thành phần {}: kind “{other}” phải là content hoặc function",
                     i + 1
                 ))
             }
@@ -377,7 +377,7 @@ fn check_example(
             }
             if reading.is_empty() || !reading.chars().all(is_kana) {
                 return Err(format!(
-                    "câu {n}, thành phần «{}»: cách đọc phải viết bằng kana",
+                    "câu {n}, thành phần “{}”: cách đọc phải viết bằng kana",
                     t.surface
                 ));
             }
@@ -392,7 +392,7 @@ fn check_example(
     let joined: String = tokens.iter().map(|t| t.surface.as_str()).collect();
     if joined != ja {
         return Err(format!(
-            "câu {n}: ghép các thành phần ra «{joined}», khác câu gốc «{ja}»"
+            "câu {n}: ghép các thành phần ra “{joined}”, khác câu gốc “{ja}”"
         ));
     }
     // Đúng cả chữ viết lẫn cách đọc: 今日 đọc こんにち không minh hoạ cho 今日【きょう】.
@@ -401,7 +401,7 @@ fn check_example(
         .any(|t| sentence::is_target_token(t, &input.written, &input.reading))
     {
         return Err(format!(
-            "câu {n} không có thành phần nào là từ «{}【{}】» (dạng từ điển, đúng cách đọc)",
+            "câu {n} không có thành phần nào là từ “{}【{}】” (dạng từ điển, đúng cách đọc)",
             input.written, input.reading
         ));
     }
@@ -497,7 +497,7 @@ pub fn validate_kanji(input: &KanjiInput, value: Value) -> Result<KanjiAiContent
                 let list: Vec<String> = list.into_iter().map(|s| s.trim().to_lowercase()).collect();
                 let list = clean_list(list, "han_viet", MAX_HAN_VIET_PER_KANJI, 8)?;
                 if let Some(bad) = list.iter().find(|s| !is_han_viet_syllable(s)) {
-                    return Err(format!("«{bad}» không phải âm Hán Việt hợp lệ (một tiếng)"));
+                    return Err(format!("“{bad}” không phải âm Hán Việt hợp lệ (một tiếng)"));
                 }
                 Some(list)
             }
@@ -526,7 +526,7 @@ pub fn validate_topics(input: &TopicInput, value: Value) -> Result<Vec<TopicTag>
             return Err(format!("id {} bị gắn hai lần", t.id));
         }
         if !is_topic(&t.topic) {
-            return Err(format!("chủ đề «{}» không có trong danh sách", t.topic));
+            return Err(format!("chủ đề “{}” không có trong danh sách", t.topic));
         }
         out.push(TopicTag {
             id: t.id,
@@ -754,7 +754,7 @@ pub fn validate_mistake(input: &MistakeInput, value: Value) -> Result<MistakeRes
     let raw: RawMistake = serde_json::from_value(value).map_err(|e| format!("sai khuôn: {e}"))?;
     if !crate::assessment::is_category(&raw.category) {
         return Err(format!(
-            "nhóm lỗi «{}» không có trong danh sách cố định",
+            "nhóm lỗi “{}” không có trong danh sách cố định",
             raw.category
         ));
     }
@@ -769,11 +769,11 @@ pub fn validate_mistake(input: &MistakeInput, value: Value) -> Result<MistakeRes
     match (confusable, raw.confused_pattern_id) {
         (true, None) => {
             return Err(
-                "nhóm «nhầm hai mẫu» phải kèm mẫu bị nhầm (confused_pattern_id)".to_string(),
+                "nhóm “nhầm hai mẫu” phải kèm mẫu bị nhầm (confused_pattern_id)".to_string(),
             )
         }
         (false, Some(_)) => {
-            return Err("chỉ nhóm «nhầm hai mẫu» mới có confused_pattern_id".to_string())
+            return Err("chỉ nhóm “nhầm hai mẫu” mới có confused_pattern_id".to_string())
         }
         (true, Some(id)) => {
             if id == input.item_id {
@@ -976,7 +976,7 @@ pub fn validate_doc_extract(
         }
         if !is_reading_text(&reading) {
             return Err(format!(
-                "từ «{written}»: cách đọc «{}» phải viết bằng kana",
+                "từ “{written}”: cách đọc “{}” phải viết bằng kana",
                 w.reading
             ));
         }
@@ -1134,7 +1134,7 @@ pub fn validate_doc_item(input: &DocItemInput, value: Value) -> Result<DocItemRe
                 ));
             }
             if !core.is_empty() && !ja.contains(&core) {
-                return Err(format!("câu ví dụ {} không có mẫu «{core}»", i + 1));
+                return Err(format!("câu ví dụ {} không có mẫu “{core}”", i + 1));
             }
             examples.push(PlainExample {
                 ja,

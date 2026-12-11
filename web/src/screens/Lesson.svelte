@@ -349,7 +349,7 @@
                 sourceLabel="Unihan"
                 placeholder={k.han_viet_origin ? 'Không có âm Hán Việt' : 'Chưa có, cần bổ sung'}
                 onsaved={(v) => {
-                  // Nhãn «thiếu âm Hán Việt» đọc từ `k`: cập nhật cùng giá trị vừa lưu.
+                  // Nhãn “thiếu âm Hán Việt” đọc từ `k`: cập nhật cùng giá trị vừa lưu.
                   k.han_viet = v;
                   k.han_viet_origin = 'manual';
                 }}

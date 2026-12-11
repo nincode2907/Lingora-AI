@@ -26,7 +26,7 @@ test('trả lời gửi thời gian và session_id, rồi có kết quả', asyn
   assert.equal(p.result.reopened, true);
 });
 
-test('«Không biết» gửi choice null; không gửi session_id khi không có buổi', async () => {
+test('“Không biết” gửi choice null; không gửi session_id khi không có buổi', async () => {
   const api = fake({ correct: false, expected: 'x', reopened: true });
   const p = new ProbeSession({ probe: { id: 1, question: {} }, api });
   await p.answer(null);

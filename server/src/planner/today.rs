@@ -388,7 +388,7 @@ fn why(
         .count();
     if probes > 0 {
         out.push(format!(
-            "{probes} mục «đã biết» trả lời sai câu dò nên quay lại lịch học."
+            "{probes} mục “đã biết” trả lời sai câu dò nên quay lại lịch học."
         ));
     }
     if !w.reading_done && w.reading_ready {

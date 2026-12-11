@@ -29,11 +29,12 @@
   <div class="meta">
     <span class="badge">Gõ cách đọc</span>
     {#if word.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
+    {#if card.early}<span class="badge warn" title="Thẻ chưa đến hạn, ôn sớm để buổi học đủ 5 phút">Ôn sớm</span>{/if}
   </div>
   <div class="front">
     <div class="written ja" class:long>{word.written}</div>
     {#if meaning}
-      <p class="meaning">«{meaning}»{#if !vi}<span class="muted small"> (tiếng Anh, tạm)</span>{/if}</p>
+      <p class="meaning">“{meaning}”{#if !vi}<span class="muted small"> (tiếng Anh, tạm)</span>{/if}</p>
     {/if}
     <p class="muted small">Gõ cách đọc bằng hiragana hoặc katakana</p>
   </div>

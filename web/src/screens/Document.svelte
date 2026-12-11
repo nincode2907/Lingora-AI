@@ -271,7 +271,7 @@
                 </span>
                 {#if c.kind !== 'grammar' && c.group === 'reading_mismatch'}
                   <span class="small warn-t">
-                    AI đọc «<span class="ja">{c.ai_reading}</span>», từ điển «<span class="ja">{c.dict_reading}</span>»{#if c.item_id}; đã có trong kho: chọn thì chỉ ghi nguồn{/if}
+                    AI đọc “<span class="ja">{c.ai_reading}</span>”, từ điển “<span class="ja">{c.dict_reading}</span>”{#if c.item_id}; đã có trong kho: chọn thì chỉ ghi nguồn{/if}
                   </span>
                 {/if}
                 {#if c.meanings.length}

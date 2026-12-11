@@ -843,7 +843,7 @@ pub fn schedule_lesson(
                 continue;
             }
             let reason = format!(
-                "Mẫu ngữ pháp trong bài «{}», sếp thêm vào lịch ôn; không tính vào giới hạn {NEW_WORDS_PER_DAY} từ mới mỗi ngày.",
+                "Mẫu ngữ pháp trong bài “{}”, sếp thêm vào lịch ôn; không tính vào giới hạn {NEW_WORDS_PER_DAY} từ mới mỗi ngày.",
                 row.title
             );
             out.words += 1;
@@ -875,7 +875,7 @@ pub fn schedule_lesson(
         out.new_cards += created;
         if created > 0 {
             let reason = format!(
-                "Từ trong bài «{}», sếp thêm vào lịch ôn; không tính vào giới hạn {NEW_WORDS_PER_DAY} từ mới mỗi ngày.",
+                "Từ trong bài “{}”, sếp thêm vào lịch ôn; không tính vào giới hạn {NEW_WORDS_PER_DAY} từ mới mỗi ngày.",
                 row.title
             );
             record_pick(&tx, item, &reason, PICK_LESSON, now, today)?;
@@ -1004,7 +1004,7 @@ pub fn unlock_recall_cards(
                 conn,
                 id,
                 &format!(
-                    "Thẻ «hiểu nghĩa» và «đọc được» đều đã vững (lịch giãn từ {} ngày): mở thẻ «nhìn nghĩa nhớ từ».",
+                    "Thẻ “hiểu nghĩa” và “đọc được” đều đã vững (lịch giãn từ {} ngày): mở thẻ “nhìn nghĩa nhớ từ”.",
                     memory::SOLID_DAYS
                 ),
                 PICK_RECALL,
@@ -1106,7 +1106,7 @@ pub fn top_up_kanji(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> 
             .map(|key| content::split_word_key(&key).0)
             .unwrap_or_default();
         let reason = format!(
-            "Chữ có trong từ đang học «{word}»; tự mở tối đa {limit} chữ mỗi ngày, chữ thông dụng trước."
+            "Chữ có trong từ đang học “{word}”; tự mở tối đa {limit} chữ mỗi ngày, chữ thông dụng trước."
         );
         record_pick(conn, k, &reason, PICK_KANJI, now, today)?;
         ai::enqueue_kanji(conn, k, now, false)?;
@@ -1135,7 +1135,7 @@ pub fn practice_kanji(
         record_pick(
             conn,
             kanji_id,
-            "Sếp bấm «Luyện tập chữ này» trên màn hình kanji.",
+            "Sếp bấm “Luyện tập chữ này” trên màn hình kanji.",
             PICK_KANJI_MANUAL,
             now,
             today,

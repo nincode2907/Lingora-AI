@@ -63,7 +63,7 @@
         <div class="src-head"><h2>JMdict</h2><span class="badge ok">Nền của kho từ</span></div>
         <p class="what">Từ điển Nhật – Anh mở: cho nghĩa tiếng Anh và cách đọc của từng từ.</p>
         <p class="num-line"><strong>{fmt(data.counts.words)}</strong> từ trong kho · {fmt(data.import?.dict_forms)} dạng chữ viết và cách đọc</p>
-        <p class="note">Nghĩa tiếng Việt không có sẵn ở đây: do {brand.features.coach} soạn và luôn có nhãn «AI».</p>
+        <p class="note">Nghĩa tiếng Việt không có sẵn ở đây: do {brand.features.coach} soạn và luôn có nhãn “AI”.</p>
       </article>
 
       <article class="card src">
@@ -94,7 +94,7 @@
             <span class="badge {data.import.kradfile_unknown_kanji ? 'warn' : 'ok'}">{data.import.kradfile_unknown_kanji ? 'Còn chữ chưa rõ' : 'Đủ cho mọi chữ'}</span>
           {/if}
         </div>
-        <p class="what">Cho biết mỗi chữ kanji ghép từ những thành phần nào: nền của «Nhìn chữ, hiểu cấu tạo».</p>
+        <p class="what">Cho biết mỗi chữ kanji ghép từ những thành phần nào: nền của “Nhìn chữ, hiểu cấu tạo”.</p>
         <p class="num-line">
           <strong>{fmt(data.counts.components)}</strong> thành phần
           {#if data.import?.component_links}· {fmt(data.import.component_links)} liên kết chữ – thành phần{/if}
@@ -114,7 +114,7 @@
           </p>
           <div class="progress" style="--p: {ratio(uniJoyo.percent)}"></div>
         {/if}
-        <p class="note">Chữ chưa có âm hiện «chưa có dữ liệu» ở trang kanji; sếp hoặc Lingora Coach điền thêm được (có nhãn nguồn).</p>
+        <p class="note">Chữ chưa có âm hiện “chưa có dữ liệu” ở trang kanji; sếp hoặc Lingora Coach điền thêm được (có nhãn nguồn).</p>
       </article>
 
       <article class="card src">
@@ -180,13 +180,13 @@
             <details class="how">
               <summary>Chữ không có âm thì sao</summary>
               <p class="muted small">
-                Chữ không có âm trong Unihan hiện «chưa có dữ liệu» trên màn hình kanji. Nguồn âm Hán Việt bổ sung là câu
+                Chữ không có âm trong Unihan hiện “chưa có dữ liệu” trên màn hình kanji. Nguồn âm Hán Việt bổ sung là câu
                 hỏi còn mở, chưa chọn.
               </p>
             </details>
             {#if data.kanjidic2_vietnam_reference?.some((c) => c.covered > 0)}
               <details class="how">
-                <summary>Số tham khảo: âm «vietnam» trong KANJIDIC2</summary>
+                <summary>Số tham khảo: âm “vietnam” trong KANJIDIC2</summary>
                 <p class="muted small">Chưa dùng để hiển thị.</p>
                 <div class="table-wrap">
                   <table>
@@ -239,7 +239,7 @@
               <details class="how">
                 <summary>Cách đối chiếu</summary>
                 <p class="small muted">
-                  «Khớp» là dòng có đúng cặp chữ viết – cách đọc trong mục JMdict. Dòng mơ hồ (khớp nhiều mục), dòng
+                  “Khớp” là dòng có đúng cặp chữ viết – cách đọc trong mục JMdict. Dòng mơ hồ (khớp nhiều mục), dòng
                   lệch cặp (có số mục JMdict nhưng mục đó không có cặp chữ–âm của dòng) và dòng không khớp đều bị bỏ
                   qua, không tự đoán. Trùng cấp dễ hơn: {data.import.duplicates}.
                   {#if data.import.words_retired}

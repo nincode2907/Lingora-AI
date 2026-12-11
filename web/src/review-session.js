@@ -314,6 +314,8 @@ export class ReviewSession {
         this.feedback = {
           correct: Boolean(out?.correct),
           expected: out?.expected ?? '',
+          // "Chọn nghĩa": danh sách nghĩa đúng (một nghĩa có thể chứa "; ", nên không tách chuỗi `expected`).
+          expectedList: Array.isArray(out?.expected_list) ? out.expected_list : null,
           given: payload.choice ?? payload.typed ?? '',
           // Dùng gợi ý thì đúng chỉ được «Khó»; xem đáp án là «Quên» (máy chủ chấm).
           hintsUsed: hinted.hints_used ?? 0,

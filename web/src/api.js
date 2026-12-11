@@ -1,5 +1,8 @@
 // Gọi API của máy chủ. Lỗi trả về dạng { error: "...", code?: "..." } (tiếng Việt);
 // lỗi ném ra có thêm `status` (mã HTTP) và `code` để màn hình xử lý riêng từng trường hợp.
+// Chữ trả về đi qua `plainQuotesDeep`: dấu «» trong chữ đã lưu hay chữ AI viết hiện thành “” (ticket #54).
+
+import { plainQuotes, plainQuotesDeep } from './text-decode.js';
 
 async function request(method, path, body, raw) {
   const init = { method, headers: {} };
@@ -19,12 +22,12 @@ async function request(method, path, body, raw) {
   }
   let data = null;
   try {
-    data = await res.json();
+    data = plainQuotesDeep(await res.json());
   } catch {
     // Thân không phải JSON.
   }
   if (!res.ok) {
-    const err = new Error(data?.error || `Máy chủ báo lỗi ${res.status}`);
+    const err = new Error(plainQuotes(data?.error) || `Máy chủ báo lỗi ${res.status}`);
     err.status = res.status;
     err.code = data?.code ?? null;
     throw err;

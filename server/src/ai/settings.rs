@@ -68,7 +68,7 @@ fn check_model(model: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "model «{model}» không có trong danh sách: {}",
+            "model “{model}” không có trong danh sách: {}",
             MODELS.join(", ")
         ))
     }
@@ -79,7 +79,7 @@ fn check_reasoning(reasoning: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "effort «{reasoning}» không hợp lệ, chỉ nhận: {}",
+            "effort “{reasoning}” không hợp lệ, chỉ nhận: {}",
             REASONING_LEVELS.join(", ")
         ))
     }

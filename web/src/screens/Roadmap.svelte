@@ -240,7 +240,7 @@
             <h2>Làm bài dò đầu vào</h2>
             <p class="muted">Bài dò cho {brand.features.path} biết sếp đã nắm những gì, để lộ trình không bắt sếp học lại phần đã biết và nút đầu tiên bắt đầu đúng chỗ.</p>
             <a class="btn primary lg block" href="#/onboarding">Làm tiếp bài dò (~20 câu)</a>
-            <p class="faint small fine">Chọn đáp án, hoặc «Không biết» khi không chắc. Kết quả chỉ để xếp lộ trình, không chấm điểm.</p>
+            <p class="faint small fine">Chọn đáp án, hoặc “Không biết” khi không chắc. Kết quả chỉ để xếp lộ trình, không chấm điểm.</p>
           {/if}
         </div>
       </div>
@@ -284,6 +284,17 @@
         <div class="head">
           {@render heading(data.goal, true)}
           {#if data.skipped_labels.length}<p class="muted small skipped">Tạm bỏ: {data.skipped_labels.join(', ')}</p>{/if}
+          <!-- Chặng gần nhất nằm cột trái (máy tính) để hai cột cân nhau, khối hero thấp lại (ticket #54). -->
+          {#if data.milestone}
+            <div class="ms">
+              <span class="ms-ico" aria-hidden="true">{@render flag()}</span>
+              <div>
+                <span class="eyebrow">Chặng gần nhất</span>
+                <strong>{data.milestone.title}</strong>
+                <span class="muted small">trong {data.milestone.days} ngày · hạn {fullDay(data.milestone.due).slice(0, 5)}</span>
+              </div>
+            </div>
+          {/if}
         </div>
 
         <div class="stage-panel">
@@ -310,23 +321,18 @@
             <p class="muted small">Không còn mục mới trong phạm vi mục tiêu. Sếp vẫn có thể ôn và học thêm mỗi ngày.</p>
           {/if}
 
-          {#if data.milestone}
-            <div class="ms">
-              <span class="ms-ico" aria-hidden="true">{@render flag()}</span>
-              <div>
-                <span class="eyebrow">Chặng gần nhất</span>
-                <strong>{data.milestone.title}</strong>
-                <span class="muted small">trong {data.milestone.days} ngày · hạn {fullDay(data.milestone.due).slice(0, 5)}</span>
-              </div>
-            </div>
-          {/if}
-
           <a class="btn primary lg block" href="#/">Bắt đầu</a>
         </div>
       </div>
 
       {#if missesExam}
-        <p class="notice small">Theo nhịp hiện tại, ngày dự kiến ({fullDay(data.eta.date)}) đang sau ngày thi. Thử số phút khác ở bảng bên dưới để xem ngày này đổi ra sao; mục tiêu chỉ đổi khi sếp bấm «Đổi số phút mỗi ngày».</p>
+        <!-- Một dòng gọn; cách xử lý nằm ở bảng thử số phút bên dưới (nút cuộn tới đó). -->
+        <p class="notice small late-line">
+          <span>Theo nhịp hiện tại, ngày dự kiến <strong>{fullDay(data.eta.date)}</strong> đang sau ngày thi.</span>
+          {#if sim && simPick}
+            <button class="btn link sm" type="button" onclick={() => document.getElementById('minutes-sim')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Thử số phút khác</button>
+          {/if}
+        </p>
       {/if}
     </section>
 
@@ -396,7 +402,7 @@
     <div class="layout-main-side">
       <!-- Bảng «nếu học N phút mỗi ngày»: số do máy chủ tính, không đổi mục tiêu. -->
       {#if sim && simPick}
-        <section class="card sim {rv}" style="--i: 4" aria-label="Thử số phút học mỗi ngày">
+        <section id="minutes-sim" class="card sim {rv}" style="--i: 4" aria-label="Thử số phút học mỗi ngày">
           <h2>{data.goal.exam_date ? 'Sếp có kịp đến ngày thi không?' : 'Sếp học xong khi nào?'}</h2>
           <p class="muted small lead-s">Chọn số phút học mỗi ngày để xem ngày dự kiến đổi ra sao. Chỉ để xem thử, mục tiêu của sếp không đổi.</p>
           <Segmented
@@ -492,7 +498,7 @@
               <p class="muted small">
                 Nhịp: {data.pace.per_day.toFixed(1)} mục mới/ngày ({data.pace.basis === 'observed'
                   ? 'theo 7 ngày học gần nhất'
-                  : 'theo kế hoạch, chưa đủ 7 ngày học thật'}). Số mục mới mỗi ngày tính từ số phút: trừ thời gian ôn và bài đọc, mỗi thẻ mới còn kéo theo các lượt ôn những ngày sau nên số mục được giữ ở mức học đều được lâu dài. Danh sách JLPT là của cộng đồng nên tổng số mục «đáng học» có
+                  : 'theo kế hoạch, chưa đủ 7 ngày học thật'}). Số mục mới mỗi ngày tính từ số phút: trừ thời gian ôn và bài đọc, mỗi thẻ mới còn kéo theo các lượt ôn những ngày sau nên số mục được giữ ở mức học đều được lâu dài. Danh sách JLPT là của cộng đồng nên tổng số mục “đáng học” có
                 thể lệch; ngày này là ước tính.
               </p>
               {#each data.notes as n (n)}<p class="muted small">{n}</p>{/each}
@@ -694,6 +700,23 @@
   }
   .hero > .notice {
     margin: 16px 0 0;
+  }
+  .late-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px 12px;
+  }
+  .late-line .btn.link {
+    min-height: 32px;
+    padding: 0;
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+  }
+  .head .ms {
+    margin-top: 16px;
   }
 
   /* Ô «chặng đang ở» / «bước tiếp theo»: nổi trên nền bạc hà. */

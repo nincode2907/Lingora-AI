@@ -194,9 +194,9 @@ pub fn prompt(input: &GlossInput) -> String {
          Yêu cầu:\n\
          - Trả lời đúng một lần cho MỖI id ở trên, không bỏ id nào, không thêm id nào.\n\
          - meaning_vi: nghĩa ngắn (tối đa {MAX_MEANING_CHARS} ký tự), cùng nghĩa với nghĩa tiếng Anh, không giải thích dài, \
-         không thêm ví dụ. Mẫu ghi «cần meaning_vi: không» thì để null.\n\
+         không thêm ví dụ. Mẫu ghi “cần meaning_vi: không” thì để null.\n\
          - label_vi: tiếng Việt của ghi chú trong ngoặc (tối đa {MAX_LABEL_CHARS} ký tự, thường 1–4 từ, ví dụ subject → \
-         «chủ ngữ», destination → «nơi đến», place of existence → «nơi tồn tại»). Mẫu không có ghi chú cần dịch thì \
+         “chủ ngữ”, destination → “nơi đến”, place of existence → “nơi tồn tại”). Mẫu không có ghi chú cần dịch thì \
          label_vi PHẢI là null.\n\
          - Giữ nguyên chữ Nhật và ký hiệu như 〜, không thêm romaji, không chép lại tiếng Anh.\n",
     )

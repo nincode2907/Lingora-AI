@@ -140,7 +140,7 @@
         <p class="mean-main">{viMeaning.join('; ')}</p>
       {:else if data.meanings.length}
         <p class="mean-main">{data.meanings.slice(0, 3).join('; ')}</p>
-        <p class="mean-note">Nghĩa tiếng Anh từ KANJIDIC2; chưa có bản tiếng Việt, sếp có thể tự thêm ở mục «Nghĩa và cách nhớ».</p>
+        <p class="mean-note">Nghĩa tiếng Anh từ KANJIDIC2; chưa có bản tiếng Việt, sếp có thể tự thêm ở mục “Nghĩa và cách nhớ”.</p>
       {/if}
 
       <div class="readings">
