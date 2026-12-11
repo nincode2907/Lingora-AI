@@ -648,6 +648,8 @@ mod tests {
             response_ms: 3000,
             answered_at: at,
             session_id: None,
+            hints_used: 0,
+            gave_up: false,
         }
     }
 
