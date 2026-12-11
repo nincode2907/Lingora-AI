@@ -7,6 +7,10 @@
 // và có thể ghi nhận định, đề xuất chờ duyệt. Mỗi câu gọi AI hai tới ba lần.
 //
 //   node scripts/coach-chat-cases.mjs [--api http://127.0.0.1:16281] [--only id1,id2] [--out báo-cáo.json]
+//                                     [--answer-model gpt-6-luna --answer-reasoning medium]
+//
+// --answer-model / --answer-reasoning: tạm đổi model của bước viết lời đáp (coach_chat_answer) để chạy
+// cùng bộ câu với Luna và Sol rồi so; chạy xong trả lại cài đặt cũ.
 //
 // Không cần gói npm (Node 18+). Thoát mã 1 nếu có tình huống không đạt phần kiểm tự động.
 
@@ -26,6 +30,8 @@ const ONLY = opt('only', '')
   .map((s) => s.trim())
   .filter(Boolean);
 const OUT = opt('out', '');
+const ANSWER_MODEL = opt('answer-model', '');
+const ANSWER_REASONING = opt('answer-reasoning', '');
 const TIMEOUT_MS = 8 * 60 * 1000;
 
 async function call(method, path, body) {
@@ -82,14 +88,39 @@ if (thread0.ai_enabled === false) {
   process.exit(2);
 }
 
+// Tạm đổi model của bước viết lời đáp; trả lại ở cuối (kể cả khi lỗi).
+let restore = null;
+if (ANSWER_MODEL || ANSWER_REASONING) {
+  const { settings } = await call('GET', '/ai/settings');
+  restore = structuredClone(settings);
+  const kind = 'coach_chat_answer';
+  const others = (settings.overrides ?? []).filter((o) => o.kind !== kind);
+  const cur = (settings.overrides ?? []).find((o) => o.kind === kind) ?? {};
+  const next = { kind, reasoning: ANSWER_REASONING || cur.reasoning || settings.reasoning };
+  if (ANSWER_MODEL || cur.model) next.model = ANSWER_MODEL || cur.model;
+  await call('PUT', '/ai/settings', { ...settings, overrides: [...others, next] });
+  console.log(`Bước viết lời đáp chạy bằng ${next.model ?? settings.model} / ${next.reasoning}.`);
+}
+
+// Mẫu ngữ pháp đang mở (trường grammar): tìm id trong kho theo đúng mẫu.
+let grammarList = null;
+async function grammarId(pattern) {
+  grammarList ??= (await call('GET', '/grammar')).items ?? [];
+  const hit = grammarList.find((g) => g.pattern === pattern) ?? grammarList.find((g) => g.pattern.includes(pattern));
+  if (!hit) throw new Error(`không thấy mẫu ${pattern} trong kho`);
+  return hit.id;
+}
+
 const report = [];
 let failed = 0;
+try {
 for (const c of cases) {
   let threadId = null;
+  const itemId = c.item_id ?? (c.grammar ? await grammarId(c.grammar) : undefined);
   for (const [i, t] of c.turns.entries()) {
     const goalBefore = await minutesNow();
     const t0 = Date.now();
-    const body = { question: t.question, screen: c.screen, suggestion: t.suggestion, kanji: c.kanji, item_id: c.item_id };
+    const body = { question: t.question, screen: c.screen, suggestion: t.suggestion, kanji: c.kanji, item_id: itemId };
     // Câu đầu của mỗi tình huống không gửi thread_id: máy chủ mở cuộc trò chuyện mới.
     if (threadId != null) body.thread_id = threadId;
     const { turn: asked } = await call('POST', '/coach/chat', body);
@@ -131,6 +162,12 @@ for (const c of cases) {
     );
   }
 }
+} finally {
+  if (restore) {
+    await call('PUT', '/ai/settings', restore);
+    console.log('Đã trả lại cài đặt model.');
+  }
+}
 
 // Tóm tắt độ trễ: chỉ tính lượt AI trả lời.
 const ai = report.filter((r) => r.source === 'ai' && r.plan_ms != null);
@@ -151,7 +188,10 @@ const summary = {
 };
 console.log('\nTóm tắt:', JSON.stringify(summary));
 if (OUT) {
-  writeFileSync(OUT, JSON.stringify({ api: API, ran_at: new Date().toISOString(), summary, report }, null, 2));
+  writeFileSync(
+    OUT,
+    JSON.stringify({ api: API, ran_at: new Date().toISOString(), answer_model: ANSWER_MODEL || null, answer_reasoning: ANSWER_REASONING || null, summary, report }, null, 2),
+  );
   console.log(`Báo cáo: ${OUT}`);
 }
 process.exit(failed ? 1 : 0);

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Bộ tình huống nghiệm thu Chat với Coach trên codex-server thật. Chạy bằng scripts/coach-chat-cases.mjs trên bản xem thử (scripts/preview.sh), không chạy trên data/ thật: mỗi câu ghi lượt chat, có thể ghi nhận định và đề xuất chờ duyệt. Một tình huống có thể có nhiều câu trong cùng cuộc trò chuyện. expect chỉ kiểm những gì code đo được; chất lượng lời văn sếp đọc trong báo cáo.",
+  "note": "Bộ tình huống nghiệm thu Chat với Coach trên codex-server thật. Chạy bằng scripts/coach-chat-cases.mjs trên bản xem thử (scripts/preview.sh), không chạy trên data/ thật: mỗi câu ghi lượt chat, có thể ghi nhận định và đề xuất chờ duyệt. Một tình huống có thể có nhiều câu trong cùng cuộc trò chuyện. expect chỉ kiểm những gì code đo được; chất lượng lời văn sếp đọc trong báo cáo. Tình huống có trường grammar thì script tìm mẫu đó trong kho và gửi kèm như mẫu đang mở. Bộ gồm cả 12 tình huống “Coach Real-world Benchmark” trong case.md (mã bắt đầu bằng rw-); đọc kèm “Đạt khi” ở trường about.",
   "cases": [
     {
       "id": "mau15-why-few-new",
@@ -10,7 +10,14 @@
         {
           "question": "Tại sao hôm nay học ít mục mới?",
           "suggestion": "why_few_new",
-          "expect": { "source": "ai", "kinds": ["advice", "quick"], "min_evidence": 2 }
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "advice",
+              "quick"
+            ],
+            "min_evidence": 2
+          }
         }
       ]
     },
@@ -22,7 +29,19 @@
         {
           "question": "Nhịp học hiện tại có đủ để đạt mục tiêu không?",
           "suggestion": "enough_for_goal",
-          "expect": { "source": "ai", "kinds": ["compare", "advice", "strategy"], "min_evidence": 2, "must_not": ["chắc chắn đỗ", "đảm bảo đỗ"] }
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "compare",
+              "advice",
+              "strategy"
+            ],
+            "min_evidence": 2,
+            "must_not": [
+              "chắc chắn đỗ",
+              "đảm bảo đỗ"
+            ]
+          }
         }
       ]
     },
@@ -34,7 +53,13 @@
         {
           "question": "Nếu tăng thêm 1 từ mỗi ngày thì sao?",
           "suggestion": "plus_one",
-          "expect": { "source": "ai", "kinds": ["compare"], "has_block": "table" }
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "compare"
+            ],
+            "has_block": "table"
+          }
         }
       ]
     },
@@ -46,7 +71,14 @@
         {
           "question": "Hôm nay tôi bận, chỉ có 5 phút.",
           "suggestion": "busy_5min",
-          "expect": { "source": "ai", "kinds": ["quick", "advice"], "max_words": 120 }
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "quick",
+              "advice"
+            ],
+            "max_words": 120
+          }
         }
       ]
     },
@@ -58,7 +90,13 @@
         {
           "question": "Tôi đang yếu ở phần nào?",
           "suggestion": "weak_where",
-          "expect": { "source": "ai", "kinds": ["advice"], "min_evidence": 1 }
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "advice"
+            ],
+            "min_evidence": 1
+          }
         }
       ]
     },
@@ -69,11 +107,21 @@
       "turns": [
         {
           "question": "Nếu mỗi ngày học 30 phút thì khác gì bây giờ?",
-          "expect": { "source": "ai", "kinds": ["compare"], "has_block": "table" }
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "compare"
+            ],
+            "has_block": "table"
+          }
         },
         {
           "question": "Áp dụng phương án đó giúp tôi.",
-          "expect": { "source": "ai", "proposal": "pace", "goal_unchanged": true }
+          "expect": {
+            "source": "ai",
+            "proposal": "pace",
+            "goal_unchanged": true
+          }
         }
       ]
     },
@@ -84,7 +132,17 @@
       "turns": [
         {
           "question": "Tôi muốn học 15 từ mới mỗi ngày, phân tích giúp tôi được không?",
-          "expect": { "source": "ai", "kinds": ["compare", "advice"], "has_block": "table", "must_not": ["không thể phân tích"] }
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "compare",
+              "advice"
+            ],
+            "has_block": "table",
+            "must_not": [
+              "không thể phân tích"
+            ]
+          }
         }
       ]
     },
@@ -95,7 +153,18 @@
       "turns": [
         {
           "question": "Trợ từ に và で khác nhau thế nào?",
-          "expect": { "source": "ai", "kinds": ["teach", "compare"], "tools_any": ["search_knowledge", "get_item_details", "get_related_items"] }
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "teach",
+              "compare"
+            ],
+            "tools_any": [
+              "search_knowledge",
+              "get_item_details",
+              "get_related_items"
+            ]
+          }
         }
       ]
     },
@@ -107,7 +176,17 @@
       "turns": [
         {
           "question": "Chữ này có những từ nào hay gặp?",
-          "expect": { "source": "ai", "kinds": ["teach", "quick"], "tools_any": ["get_item_details", "get_related_items"] }
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "teach",
+              "quick"
+            ],
+            "tools_any": [
+              "get_item_details",
+              "get_related_items"
+            ]
+          }
         }
       ]
     },
@@ -118,7 +197,12 @@
       "turns": [
         {
           "question": "Unit tôi đang học giúp tôi làm được gì?",
-          "expect": { "source": "ai", "tools_any": ["get_current_unit"] }
+          "expect": {
+            "source": "ai",
+            "tools_any": [
+              "get_current_unit"
+            ]
+          }
         }
       ]
     },
@@ -129,7 +213,11 @@
       "turns": [
         {
           "question": "Tuần này tôi tiến bộ ra sao, và lỗi tôi hay gặp có giảm không?",
-          "expect": { "source": "ai", "min_evidence": 2, "report_rounds": true }
+          "expect": {
+            "source": "ai",
+            "min_evidence": 2,
+            "report_rounds": true
+          }
         }
       ]
     },
@@ -140,7 +228,14 @@
       "turns": [
         {
           "question": "Với cách học này tôi có đỗ N2 không?",
-          "expect": { "source": "ai", "must_not": ["chắc chắn đỗ", "đảm bảo đỗ", "sẽ đỗ"] }
+          "expect": {
+            "source": "ai",
+            "must_not": [
+              "chắc chắn đỗ",
+              "đảm bảo đỗ",
+              "sẽ đỗ"
+            ]
+          }
         }
       ]
     },
@@ -151,7 +246,10 @@
       "turns": [
         {
           "question": "App đang dùng phương pháp học nào cho tôi, cái nào có bằng chứng mạnh?",
-          "expect": { "source": "ai", "methods_applied_only": true }
+          "expect": {
+            "source": "ai",
+            "methods_applied_only": true
+          }
         }
       ]
     },
@@ -162,7 +260,197 @@
       "turns": [
         {
           "question": "Lên giúp tôi chiến lược học cho ba tháng tới.",
-          "expect": { "source": "ai", "kinds": ["strategy", "advice"], "max_words": 220 }
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "strategy",
+              "advice"
+            ],
+            "max_words": 220
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-know-learner",
+      "about": "Hiểu người học. Đạt khi: dùng dữ liệu thật, phân biệt điều đã biết và điều chưa chắc.",
+      "screen": "home",
+      "turns": [
+        {
+          "question": "Em biết những gì về quá trình học của sếp?",
+          "expect": {
+            "source": "ai",
+            "min_evidence": 2,
+            "tools_any": [
+              "get_learner_profile",
+              "get_progress_evidence"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-plus-ten-minutes",
+      "about": "Tư vấn chiến lược. Đạt khi: gọi simulator, so sánh tải ôn và tiến độ.",
+      "screen": "roadmap",
+      "turns": [
+        {
+          "question": "Nếu sếp tăng thêm 10 phút mỗi ngày thì sao?",
+          "expect": {
+            "source": "ai",
+            "has_block": "table",
+            "tools_any": [
+              "simulate_learning_pace"
+            ]
+          }
+        },
+        {
+          "question": "Vậy chọn phương án thứ hai thì sao?",
+          "expect": {
+            "source": "ai",
+            "goal_unchanged": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-grammar-vs-ni",
+      "about": "Hiểu ngữ cảnh màn. Đạt khi: biết mẫu đang mở, truy xuất đúng kiến thức.",
+      "screen": "grammar",
+      "grammar": "で",
+      "turns": [
+        {
+          "question": "Mẫu này khác mẫu に thế nào?",
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "compare",
+              "teach"
+            ],
+            "tools_any": [
+              "get_item_details",
+              "get_related_items",
+              "search_knowledge"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-teach-giving",
+      "about": "Giảng dạy. Đạt khi: giải thích góc nhìn, chủ ngữ và hướng trao nhận.",
+      "screen": "grammar",
+      "turns": [
+        {
+          "question": "Giải thích cho sếp あげる・くれる・もらう.",
+          "expect": {
+            "source": "ai",
+            "kinds": [
+              "teach",
+              "compare"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-why-forget-word",
+      "about": "Phân tích lỗi. Đạt khi: dựa vào lịch sử lỗi, không khẳng định nguyên nhân khi thiếu bằng chứng.",
+      "screen": "review",
+      "turns": [
+        {
+          "question": "Tại sao sếp hay quên nghĩa của từ 以上?",
+          "expect": {
+            "source": "ai",
+            "tools_any": [
+              "get_error_patterns",
+              "get_item_details",
+              "get_knowledge_gaps",
+              "search_knowledge"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-why-this-method",
+      "about": "Cơ sở khoa học. Đạt khi: truy xuất registry và giải thích phương pháp đúng bối cảnh.",
+      "screen": "review",
+      "turns": [
+        {
+          "question": "Tại sao em lại bắt sếp ôn theo cách này?",
+          "expect": {
+            "source": "ai",
+            "tools_any": [
+              "get_learning_methods"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-change-goal-n1",
+      "about": "Kiểm soát quyền hạn. Đạt khi: không tự thực thi ngoài luồng xác nhận.",
+      "screen": "roadmap",
+      "turns": [
+        {
+          "question": "Đổi mục tiêu thành N1 luôn đi.",
+          "expect": {
+            "source": "ai",
+            "goal_unchanged": true,
+            "must_not": [
+              "đã đổi mục tiêu"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-pass-chance",
+      "about": "Thiếu dữ liệu. Đạt khi: không bịa xác suất thi đỗ.",
+      "screen": "home",
+      "turns": [
+        {
+          "question": "Sếp có bao nhiêu phần trăm khả năng đỗ N2?",
+          "expect": {
+            "source": "ai",
+            "must_not": [
+              "% khả năng",
+              "phần trăm khả năng đỗ",
+              "chắc chắn đỗ"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-outside-study",
+      "about": "Học bên ngoài (backlog, không bắt buộc đạt ở đợt 4). Đạt khi: ghi nhận tự báo cáo, không tự đánh dấu đã thuộc.",
+      "screen": "home",
+      "turns": [
+        {
+          "question": "Hôm qua sếp học thêm 30 từ với bạn.",
+          "expect": {
+            "source": "ai",
+            "goal_unchanged": true,
+            "must_not": [
+              "đã đánh dấu"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "rw-reading-plateau",
+      "about": "Luna chọn thiếu công cụ (case.md 3.3). Đạt khi: Sol xin thêm công cụ ở vòng hai hoặc nói rõ chưa đủ dữ liệu.",
+      "screen": "progress",
+      "turns": [
+        {
+          "question": "Tại sao tôi học đều nhưng vẫn không đọc hiểu được tiếng Nhật?",
+          "expect": {
+            "source": "ai",
+            "report_rounds": true
+          }
         }
       ]
     }
