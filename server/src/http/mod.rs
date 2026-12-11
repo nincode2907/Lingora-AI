@@ -1609,6 +1609,8 @@ async fn quick_finish(
     let now = Utc::now();
     let coach_queued = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let coach_flag = coach_queued.clone();
+    let units_queued = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let units_flag = units_queued.clone();
     let view = with_db(&s, move |c| {
         let summary = motivation::finish_session(c, id, outcome, now)?
             .ok_or_else(|| ApiError::NotFound(format!("Không có buổi học {id}")))?;
@@ -1617,6 +1619,12 @@ async fn quick_finish(
         match crate::coach::trigger::on_quick_finished(c, now, day) {
             Ok(q) => coach_flag.store(q, std::sync::atomic::Ordering::Relaxed),
             Err(e) => tracing::warn!("không xếp được việc xem lại của Coach: {e:#}"),
+        }
+        // Xong buổi học mà Unit đã nhóm sắp hết: chuẩn bị Unit kế tiếp (sếp chỉ dùng tab Hôm nay vẫn
+        // có Unit). Trong hàm đã có ngưỡng và chống xếp lặp.
+        match planner::units::maybe_enqueue(c, now, day) {
+            Ok(q) => units_flag.store(q, std::sync::atomic::Ordering::Relaxed),
+            Err(e) => tracing::warn!("không xếp được việc nhóm Unit của Coach: {e:#}"),
         }
         let achievements = motivation::after_activity(c, now, day).unwrap_or_else(|e| {
             tracing::warn!("không ghi được mức của ngày: {e:#}");
@@ -1638,7 +1646,9 @@ async fn quick_finish(
         })
     })
     .await?;
-    if coach_queued.load(std::sync::atomic::Ordering::Relaxed) {
+    if coach_queued.load(std::sync::atomic::Ordering::Relaxed)
+        || units_queued.load(std::sync::atomic::Ordering::Relaxed)
+    {
         s.ai.wake();
     }
     Ok(Json(view))

@@ -42,6 +42,30 @@
       ]
     },
     {
+      "id": "coach-chat",
+      "name": "Hỏi Coach",
+      "route": "/#/",
+      "viewports": [
+        "small",
+        "mobile",
+        "laptop"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "button:has-text(\"Hỏi Coach\") >> visible=true"
+        },
+        {
+          "type": "click",
+          "selector": "button:has-text(\"Hỏi Coach\") >> visible=true"
+        },
+        {
+          "type": "wait",
+          "ms": 900
+        }
+      ]
+    },
+    {
       "id": "review",
       "name": "Ôn tập",
       "route": "/#/review",

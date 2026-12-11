@@ -327,12 +327,9 @@ pub fn gap_status_of(
     })
 }
 
-/// Lịch sử xét trạng thái lỗ hổng: dài hơn thời hạn can thiệp để lỗ hổng đã quá hạn vẫn còn đó (chưa
-/// kiểm chứng), không biến mất như đã xong.
-pub const GAP_HISTORY_DAYS: i64 = 90;
-
-/// Trạng thái lỗ hổng của từng mục trong `ids` (lịch sử [`GAP_HISTORY_DAYS`] ngày). Một mục lấy trạng
-/// thái chưa xong nếu có kỹ năng nào chưa xong.
+/// Trạng thái lỗ hổng của từng mục trong `ids`, xét toàn bộ lịch sử trả lời của các mục đó: thiếu dữ
+/// liệu không bao giờ là bằng chứng đã nhớ, nên lỗ hổng cũ bao lâu cũng vẫn “chưa kiểm chứng” cho tới
+/// khi có lượt tự nhớ lại. Một mục lấy trạng thái chưa xong nếu có kỹ năng nào chưa xong.
 pub fn gap_statuses(
     conn: &Connection,
     ids: &[i64],
@@ -343,10 +340,9 @@ pub fn gap_statuses(
     if ids.is_empty() {
         return Ok(out);
     }
-    let from = now - chrono::Duration::days(GAP_HISTORY_DAYS);
-    let rows = crate::memory::answers_between(conn, from, now + chrono::Duration::seconds(1))?;
+    let rows = crate::memory::answers_of_items(conn, ids)?;
     let mut by_card: HashMap<(i64, &str), Vec<&AnswerRow>> = HashMap::new();
-    for a in rows.iter().filter(|a| ids.contains(&a.item_id)) {
+    for a in rows.iter().filter(|a| a.answered_at <= now) {
         by_card
             .entry((a.item_id, a.skill.as_str()))
             .or_default()
@@ -600,6 +596,16 @@ mod gap_tests {
         let wrong = [at(1, 9, "meaning", "choice", 1, 0, false)];
         assert_eq!(status(&wrong, 5), Some(GapStatus::Active));
         assert_eq!(status(&wrong, 20), Some(GapStatus::Unverified));
+        // Nghỉ rất lâu (hơn 90 ngày) cũng không tự thành đã củng cố.
+        let r: Vec<&AnswerRow> = wrong.iter().collect();
+        for days in [90, 91, 400] {
+            let now = wrong[0].answered_at + chrono::Duration::days(days);
+            assert_eq!(
+                gap_status_of(&r, |t| t.date_naive(), now, 14),
+                Some(GapStatus::Unverified),
+                "{days} ngày"
+            );
+        }
         assert!(!GapStatus::Unverified.resolved());
         // Tự nhớ lại sau khoảng nghỉ: đã củng cố, dù đã lâu.
         let fixed = [

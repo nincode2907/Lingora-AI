@@ -42,7 +42,9 @@ pub const MAX_UNITS_PER_WINDOW: usize = 6;
 /// Mục chưa học trong các Unit còn dưới chừng này ngày học thì nhóm cửa sổ kế tiếp.
 pub const UNIT_REFILL_DAYS: i64 = 3;
 /// Unit coi là “đã vững” khi chừng này phần trăm mục đã vững (không cần đủ 100%: FSRS vẫn củng cố
-/// phần còn lại trong lúc sếp học tiếp).
+/// phần còn lại trong lúc sếp học tiếp). Đây là quy tắc khởi đầu của Lingora, không phải ngưỡng thành
+/// thạo đã được khoa học xác nhận. Nó chỉ để hiển thị: mẫu ngữ pháp cần biết trước vẫn bị chặn theo
+/// từng mẫu (`score::Context::missing_prereqs`), không theo tỉ lệ của Unit.
 pub const UNIT_SOLID_PCT: usize = 80;
 
 const KINDS: [&str; 3] = [KIND_WORD, KIND_GRAMMAR, KIND_KANJI];

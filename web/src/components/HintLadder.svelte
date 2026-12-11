@@ -5,9 +5,14 @@
    * (tính là «Quên»). Mở gợi ý thì thẻ quay lại sớm hơn (đúng sau gợi ý chỉ được «Khó»), có ghi nhỏ.
    * Gợi ý lấy từ dữ liệu đã lưu hoặc do code tính, không gọi AI. Phím tắt H nằm ở ExerciseCard.
    *
+   * Khi đã mở ít nhất một gợi ý, có thêm dòng ScienceIndicator nhỏ “Thang gợi ý” (chưa mở gợi ý nào thì
+   * không hiện: lúc đó phương pháp chưa được dùng).
+   *
    * Props: ladder = { shown (các gợi ý đã mở), remaining, loading, error, locked, feedback, request,
    * reveal }.
    */
+  import ScienceIndicator from './ScienceIndicator.svelte';
+
   let { ladder } = $props();
 
   const fb = $derived(ladder.feedback);
@@ -39,6 +44,9 @@
       </span>
     </div>
     {#if ladder.error}<p class="error small">{ladder.error}</p>{/if}
+    {#if ladder.shown.length}
+      <div class="science"><ScienceIndicator id="hint-ladder" situation="hint" /></div>
+    {/if}
   </div>
 {/if}
 
@@ -107,6 +115,10 @@
     kbd {
       display: inline-block;
     }
+  }
+  /* Chừa chỗ để vùng chạm của dòng khoa học không đè lên nút gợi ý phía trên. */
+  .science {
+    margin-top: 6px;
   }
   .note {
     margin: 0;

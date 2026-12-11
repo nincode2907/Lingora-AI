@@ -8,6 +8,7 @@ import {
   kindLabel,
   modelLine,
   overridesByKind,
+  modelsByKind,
   settingsPayload,
   statusLabel,
   summarizeJob,
@@ -17,8 +18,8 @@ import {
   preparingSummary,
 } from './coach.js';
 
-test('đủ tên tiếng Việt cho 18 loại việc; mã lạ giữ nguyên', () => {
-  assert.equal(Object.keys(KIND_LABELS).length, 18);
+test('đủ tên tiếng Việt cho 22 loại việc; mã lạ giữ nguyên', () => {
+  assert.equal(Object.keys(KIND_LABELS).length, 22);
   assert.equal(kindLabel('coach_weekly'), 'Tổng kết tuần');
   assert.equal(kindLabel('word_enrich'), 'Soạn từ');
   assert.equal(kindLabel('la_lam'), 'la_lam');
@@ -69,6 +70,24 @@ test('thân lưu cài đặt bỏ loại việc không đặt riêng', () => {
     reasoning: 'low',
     overrides: [{ kind: 'reading_passage', reasoning: 'high' }],
   });
+});
+
+test('model riêng theo loại việc đi và về nguyên vẹn; chỉ đặt model thì mức suy luận theo mức chung', () => {
+  const settings = {
+    overrides: [
+      { kind: 'coach_chat_answer', reasoning: 'medium', model: 'gpt-6-sol' },
+      { kind: 'reading_passage', reasoning: 'high' },
+    ],
+  };
+  assert.deepEqual(modelsByKind(settings), { coach_chat_answer: 'gpt-6-sol' });
+  const payload = settingsPayload('gpt-6-luna', 'low', overridesByKind(settings), modelsByKind(settings));
+  assert.deepEqual(payload.overrides, [
+    { kind: 'coach_chat_answer', reasoning: 'medium', model: 'gpt-6-sol' },
+    { kind: 'reading_passage', reasoning: 'high' },
+  ]);
+  assert.deepEqual(settingsPayload('gpt-6-luna', 'low', { path_units: '' }, { path_units: 'gpt-6-astra' }).overrides, [
+    { kind: 'path_units', reasoning: 'low', model: 'gpt-6-astra' },
+  ]);
 });
 
 test('tóm tắt việc bằng lời thường, không lộ danh sách mã', () => {

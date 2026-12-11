@@ -869,6 +869,24 @@ fn answer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AnswerRow> {
     })
 }
 
+/// Toàn bộ lượt trả lời (không giới hạn thời gian) của các mục `ids`, theo thứ tự ghi. Dùng khi việc
+/// thiếu dữ liệu không được coi là bằng chứng (trạng thái lỗ hổng).
+pub fn answers_of_items(conn: &Connection, ids: &[i64]) -> Result<Vec<AnswerRow>> {
+    let mut out = Vec::new();
+    for chunk in ids.chunks(400) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let mut stmt = conn.prepare(&format!(
+            "{ANSWER_ROW_SQL} WHERE c.item_id IN ({marks}) ORDER BY l.id"
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), answer_row)?;
+        for row in rows {
+            out.push(row?);
+        }
+    }
+    out.sort_by_key(|a| a.log_id);
+    Ok(out)
+}
+
 /// Lượt trả lời có `from <= answered_at < to`, theo thứ tự ghi.
 pub fn answers_between(
     conn: &Connection,

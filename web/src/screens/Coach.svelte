@@ -22,6 +22,7 @@
     kindLabel,
     modelLine,
     overridesByKind,
+    modelsByKind,
     settingsPayload,
     statusLabel,
     summarizeJob,
@@ -69,6 +70,8 @@
   let model = $state('');
   let reasoning = $state('');
   let byKind = $state({});
+  // Model riêng theo loại việc ('' = theo model chung).
+  let modelByKind = $state({});
   let error = $state('');
   let queueError = $state('');
   let notice = $state('');
@@ -197,9 +200,15 @@
     model = view.settings.model;
     reasoning = view.settings.reasoning;
     const loaded = overridesByKind(view.settings);
+    const loadedModels = modelsByKind(view.settings);
     const all = {};
-    for (const k of view.kinds) all[k] = loaded[k] ?? '';
+    const allModels = {};
+    for (const k of view.kinds) {
+      all[k] = loaded[k] ?? '';
+      allModels[k] = loadedModels[k] ?? '';
+    }
     byKind = all;
+    modelByKind = allModels;
   }
 
   if (cachedSettings) applySettings(cachedSettings);
@@ -224,7 +233,7 @@
     error = '';
     notice = '';
     try {
-      applySettings(await api.saveAiSettings(settingsPayload(model, reasoning, byKind)));
+      applySettings(await api.saveAiSettings(settingsPayload(model, reasoning, byKind, modelByKind)));
       notice = 'Đã lưu. Việc chạy sau dùng cài đặt mới; việc đã xong giữ nguyên (bấm “Soạn lại” ở từng mục nếu muốn soạn lại).';
     } catch (e) {
       error = e.message;
@@ -287,7 +296,9 @@
     return [...m.values()];
   }
   let doneShown = $state(5);
-  const customCount = $derived(Object.values(byKind).filter(Boolean).length);
+  const customCount = $derived(
+    Object.keys(byKind).filter((k) => byKind[k] || modelByKind[k]).length,
+  );
   const filterIndex = $derived(Math.max(0, filters.findIndex(([code]) => code === status)));
   const countOf = (code) => (jobs ? (code ? jobs.counts[code] : Object.values(jobs.counts).reduce((a, b) => a + b, 0)) : 0);
   // Màu huy hiệu theo trạng thái việc.
@@ -836,8 +847,11 @@
               </div>
 
               <details class="per-kind" open={customCount > 0}>
-                <summary>Mức suy luận riêng theo loại việc{customCount ? ` (${customCount} loại)` : ''}</summary>
-                <p class="muted small">Đặt mức cao hơn cho việc dài (bài đọc, đối chiếu mẫu) nếu kết quả hay sai khuôn.</p>
+                <summary>Model và mức suy luận riêng theo loại việc{customCount ? ` (${customCount} loại)` : ''}</summary>
+                <p class="muted small">
+                  Đặt mức cao hơn cho việc dài (bài đọc, đối chiếu mẫu) nếu kết quả hay sai khuôn. Việc của Coach có sẵn mức riêng:
+                  lời hằng ngày dùng model nhẹ, nhóm Unit và tư vấn nhịp cần suy luận hơn, chat dùng model mạnh hơn.
+                </p>
                 <div class="kinds">
                   {#each options.kinds as k (k)}
                     <div class="field kind">
@@ -846,6 +860,12 @@
                         <option value="">Theo mức chung ({reasoning})</option>
                         {#each options.reasoning_levels as r (r)}
                           <option value={r}>{r}</option>
+                        {/each}
+                      </select>
+                      <select aria-label="Model cho {kindLabel(k)}" bind:value={modelByKind[k]}>
+                        <option value="">Theo model chung ({model})</option>
+                        {#each options.models as m (m)}
+                          <option value={m}>{m}</option>
                         {/each}
                       </select>
                     </div>
@@ -1756,6 +1776,10 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
     align-items: center;
     gap: 10px;
+  }
+  /* Hàng hai của mỗi loại việc: ô chọn model, thẳng cột với ô mức suy luận. */
+  .field.kind select + select {
+    grid-column: 2;
   }
   .field.kind label {
     font-weight: 500;

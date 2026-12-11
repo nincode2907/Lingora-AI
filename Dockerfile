@@ -30,6 +30,7 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY assets/brand /src/assets/brand
+COPY server/science /src/server/science
 COPY web/ ./
 RUN npm run build
 

@@ -8,7 +8,7 @@
    * dần, vòng sáng «cột mốc» chỉ khi vừa đạt một cột mốc thật. Nền cực quang chỉ là CSS, rất chậm, tắt khi giảm chuyển động.
    */
   import brand from '../../../assets/brand/brand.json';
-  import MethodChip from './MethodChip.svelte';
+  import ScienceIndicator from './ScienceIndicator.svelte';
   import CountUp from './CountUp.svelte';
   import FirstSteps from './FirstSteps.svelte';
   import {
@@ -58,7 +58,7 @@
       <div>
         <p class="eyebrow">{brand.features.growth}</p>
         <h2 id="hero-title" class="title">Hành trình tiến bộ</h2>
-        <div class="method"><MethodChip id="progress-tracking" tone="dark" /></div>
+        <div class="method"><ScienceIndicator id="progress-tracking" situation="progress" tone="dark" /></div>
       </div>
       {#if mode === 'full'}
         <div class="seg" role="radiogroup" aria-label="Kỳ xem">

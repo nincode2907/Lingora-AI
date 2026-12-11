@@ -27,7 +27,7 @@
   import PathMap from '../components/PathMap.svelte';
   import PathNodeDetail from '../components/PathNodeDetail.svelte';
   import Segmented from '../components/Segmented.svelte';
-  import MethodChip from '../components/MethodChip.svelte';
+  import ScienceIndicator from '../components/ScienceIndicator.svelte';
   import ForecastPanel from '../components/ForecastPanel.svelte';
 
   // Có số cũ trong bộ nhớ thì hiện ngay, không phát lại hiệu ứng vào màn.
@@ -143,7 +143,7 @@
 {#snippet heading(g, canChange = false)}
   <p class="eyebrow path">{brand.features.path}</p>
   <h1>{goalHeadline(g)}</h1>
-  <p class="method-chip"><MethodChip id="goal-chunking" /></p>
+  <div class="method-chip"><ScienceIndicator id="goal-chunking" situation="roadmap_unit" /></div>
   <p class="meta">
     <span>{g.minutes_per_day} phút/ngày</span>
     {#if examDays !== null}<span class="dotsep" aria-hidden="true">·</span><strong class="exam-left" class:past={examDays < 0}>{examCountdown(examDays)}</strong>{/if}

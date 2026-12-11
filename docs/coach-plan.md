@@ -157,46 +157,58 @@ Nhận xét vòng 3 thêm bốn yêu cầu, đã gộp vào các dòng dưới: 
 
 ### Sửa theo nhận xét vòng 4 về đợt 3a (11/12/2026)
 
-- 3.1 Hết thời hạn can thiệp không phải đã khắc phục: thêm trạng thái lỗ hổng `GapStatus` (đang xử lý, chưa kiểm chứng, mở lại, đã củng cố, có bằng chứng vận dụng) trên lịch sử 90 ngày; nhận định về mục sai không còn coi “lâu không gặp” là xong. Ghi rõ 8 giờ là luật kỹ thuật khởi đầu. *(xong, có test)*
+- 3.1 Hết thời hạn can thiệp không phải đã khắc phục: thêm trạng thái lỗ hổng `GapStatus` (đang xử lý, chưa kiểm chứng, mở lại, đã củng cố, có bằng chứng vận dụng) trên toàn bộ lịch sử trả lời; nhận định về mục sai không còn coi “lâu không gặp” là xong. Ghi rõ 8 giờ là luật kỹ thuật khởi đầu. *(xong, có test)*
 - 3.2 Giảm tải không nhất thiết giảm phút: tín hiệu tách nguyên nhân (thẻ tồn: giữ phút, thẻ ôn trước; nhớ kém: giữ phút, bớt mục mới, xem lại cách học); bỏ phương án giảm phút; mỗi phương án hiện cơ cấu thời gian (phút ôn, phút học mới). *(xong)*
 - 3.3 Bộ mô phỏng tách phút cần, phút làm được và thẻ tồn; phần không kịp dồn sang ngày sau, ôn trễ thì dễ quên hơn. *(xong, có test)*
-- 3.4 Kiểm lời khuyên theo điều kiện học (chỉ “có thể tăng” mới được khuyên phương án khác nhịp hiện tại); lời AI giữ số của đúng lần tính, số hôm nay khác thì ghi rõ. Lớp “đánh giá chất lượng lời tư vấn” để sau. *(xong phần kiểm)*
+- 3.4 Kiểm lời khuyên theo điều kiện học (chỉ chặn khuyên tăng thời gian khi tín hiệu không cho tăng); lời AI giữ số của đúng lần tính, số hôm nay khác thì ghi rõ. Lớp “đánh giá chất lượng lời tư vấn” để sau. *(xong phần kiểm)*
 - 3.5 Độ tin cậy của dự báo: dữ liệu ban đầu / cá nhân hoá (mức “được hiệu chỉnh” chưa có: cần lưu dự báo để đối chiếu). *(xong)*
 - 3.6 Đổi chữ thành “Dự kiến hoàn thành phạm vi học và củng cố”, kèm câu không khẳng định sẽ vững hết hay đỗ. *(xong)*
 - Mục 4 (Simulator trên màn Lộ trình): bảng “hiện tại / thêm 1 từ / chênh lệch” theo mốc, kèm phút cần hai bên và bước tiếp theo (đổi số phút phải bấm chọn). *(xong)*
 
 Trạng thái: phần code và test đã xong (test thư viện, Coach, `http_api`, `motivation`, test giao diện). Kiểm trên khung 360px, toàn bộ test và Docker Compose chạy một lần sau đợt 6 theo ý sếp.
 
-## Đợt 4 · Chat với Coach
+### Sửa theo nhận xét vòng 5 về đợt 3b (11/12/2026)
 
-Mục tiêu: sếp hỏi được Coach ở mọi màn mà không phải giải thích lại ngữ cảnh.
+- 3.1 Lỗ hổng không tự thành “đã củng cố” theo thời gian: trạng thái tính trên toàn bộ lịch sử, bỏ giới hạn 90 ngày; test thêm mốc 90, 91 và 400 ngày. *(xong)*
+- 3.2 Nới luật kiểm lời khuyên nhịp: chỉ chặn khuyên tăng thời gian khi tín hiệu không cho tăng. Coach được khuyên giữ nhịp, bớt mục mới, đổi cách học; trong chat được phân tích phương án sếp hỏi dù không khuyên. *(xong)*
+- 3.3 Đúng khuôn chưa chắc có giá trị sư phạm: sau Đợt 6, xem bằng mắt khoảng 10 Unit AI thật (tên, “Sếp có thể…”, lý do) và so Luna Low với Sol Medium. Chưa thêm bộ kiểm ngữ nghĩa.
+- 3.4 Ngưỡng 80% “đã vững” là luật khởi đầu của Lingora, chỉ để hiển thị; không vượt điều kiện tiên quyết. *(ghi rõ trong mã và tài liệu)*
+- 3.5 Ổn định lộ trình: khoá việc gắn mã mục tiêu nên đổi mục tiêu không dùng nhầm Unit cũ; mục đã học trước khi AI trả về vẫn được tính trạng thái; Unit đã lưu không bị đổi tên hay nhóm lại; cửa sổ AI trả sai không xếp lại (khoá đã dùng), lộ trình giữ bản code dựng. Thêm điểm chuẩn bị Unit khi xong buổi học, không chỉ khi mở Lộ trình. *(xong)*
 
-- Luồng: câu hỏi → AI chọn công cụ (JSON) → code chạy công cụ → AI viết lời đáp kèm mã căn cứ → code kiểm rồi lưu. Tối đa hai vòng công cụ mỗi câu.
-- Bộ công cụ (đều chỉ đọc, trừ hai mục cuối):
+## Đợt 4 · Chat với Coach và Lingora Science Layer (đã làm, 11/12/2026)
 
-| Công cụ | Lấy từ |
-| --- | --- |
-| `get_learner_profile` | `coach::remember`, `profile::goal` |
-| `get_knowledge_gaps` | `profile::goal::gap_ids`, `assessment::weak` |
-| `get_goal_requirements` | `roadmap` (phạm vi, còn thiếu theo loại) |
-| `get_review_forecast` | Dự báo lịch ôn (đợt 3) |
-| `simulate_learning_pace` | Mô phỏng (đợt 3) |
-| `estimate_goal_completion` | `roadmap` (ngày dự kiến) |
-| `get_error_patterns` | `assessment::mistake`, `item_error` |
-| `get_learning_methods` | Danh sách phương pháp ở `#/science` |
-| `get_progress_evidence` | `motivation::growth` |
-| `get_next_milestone` | `roadmap` (cột mốc) |
-| `get_today_plan` | `planner::today` |
-| `save_coach_insight` | Ghi nhận định (qua phần kiểm) |
-| `propose_strategy` | Tạo đề xuất chờ duyệt |
+Mục tiêu: sếp hỏi được Coach ở mọi màn mà không phải giải thích lại ngữ cảnh; phương pháp học đang áp dụng hiện đúng chỗ, lấy từ một danh mục duy nhất.
 
-- Ngữ cảnh màn: câu hỏi gửi kèm màn đang mở và mục đang xem (chữ Hán, mẫu, bài đọc).
-- Giao diện: nút Coach ở mọi màn mở một tấm trò chuyện; 3–4 câu gợi ý theo màn; lời đáp có căn cứ bấm xem được.
-- Ngoại tuyến: các câu gợi ý được code trả lời bằng số thật, ghi rõ là lời do app soạn.
-- Giới hạn: một câu đang chờ mỗi lúc; lời đáp tối đa khoảng 120 từ; lưu lịch sử.
-- Lời đáp có số dùng `fact_refs` như đợt 3: AI viết mã, code điền số.
+### Chat với Coach
 
-**Xong khi**: năm câu hỏi trong `coach-mau.md` (mẫu 15) được trả lời bằng số thật, có căn cứ; ngắt codex-server vẫn có lời đáp do code soạn; test cho phần kiểm lời đáp và từng công cụ.
+- Luồng: câu hỏi → việc AI `coach_chat_plan` (chọn công cụ, ghi chủ đề, ý định và loại lời đáp) → code chạy công cụ → việc AI `coach_chat_answer` (viết lời đáp bằng mã căn cứ, chọn khối hiển thị) → code kiểm, điền số rồi lưu vào `coach_chat_turn`. Tối đa hai vòng công cụ mỗi câu, mỗi vòng tối đa 4 công cụ.
+- 15 công cụ chỉ đọc: `get_learner_profile`, `get_knowledge_gaps`, `get_goal_requirements`, `get_review_forecast`, `simulate_learning_pace`, `estimate_goal_completion`, `get_error_patterns`, `get_learning_methods`, `get_progress_evidence`, `get_next_milestone`, `get_today_plan`, và bốn công cụ kiến thức theo nhận xét vòng 5: `search_knowledge`, `get_item_details`, `get_related_items`, `get_current_unit`. Công cụ chạy trong một SAVEPOINT rồi hoàn tác, nên không thể đổi dữ liệu.
+- Hai quyền ghi không phải công cụ: lời đáp có thể kèm một nhận định (`insight`, lưu với sự kiện `chat`, qua cùng phần kiểm của Coach) và một đề xuất (`proposal`). Đề xuất nhịp học chỉ hiện thành thẻ để sếp bấm áp dụng; đề xuất phương pháp vào hàng chờ duyệt có sẵn. Chat không tự đổi mục tiêu, số phút hay lịch ôn.
+- Độ dài theo loại lời đáp, không còn trần 120 từ chung (nhận xét A): trả lời nhanh, lời khuyên, chiến lược, giảng giải, so sánh; mỗi loại có khoảng số từ và số câu riêng (`ANSWER_KINDS` trong `ai/chat_schema.rs`).
+- Dynamic UI (nhận xét B): công cụ dựng sẵn khối từ số thật; AI chỉ chọn tối đa 3 mã khối. Bộ khối cố định: thẻ số liệu, bảng so sánh, biểu đồ lịch ôn (dùng lại biểu đồ của Lộ trình), thẻ kiến thức, lối sang bộ mô phỏng; giao diện tự thêm thẻ đề xuất, căn cứ và phương pháp. AI không vẽ giao diện.
+- Câu hỏi nối tiếp (nhận xét C): mỗi lượt lưu chủ đề, ý định và các phương án đã nêu (`offers`); lượt sau nhận 6 lượt gần nhất nên hiểu “phương án đó”. Coach được phân tích phương án sếp hỏi dù không khuyên chọn (nhận xét 3.2).
+- Ngữ cảnh màn: câu hỏi gửi kèm màn đang mở và mục đang xem. Hiện có: mẫu ngữ pháp và chữ Hán đang mở. Chưa có: thẻ đang ôn, bài học, bài đọc.
+- Ngoại tuyến và khi AI hỏng: 11 câu gợi ý dựng sẵn được code trả lời bằng số thật, ghi rõ “Lời do app soạn từ số liệu, không qua AI”. Câu tự do khi chưa nối AI nhận lời báo kèm các câu gợi ý. Lời đáp AI sai khuôn được thử lại một lần rồi code trả lời; câu chờ quá 8 phút cũng do code chốt.
+- Giới hạn: một câu đang chờ mỗi lúc (409 `chat_busy`), câu hỏi tối đa 400 ký tự, việc chat được ưu tiên trong hàng đợi.
+- Model theo loại việc (cài đặt có sẵn, sửa được ở màn Coach): Coach hằng ngày và sau buổi học dùng Luna mức thấp; nhóm Unit, nhịp tuần và bước chọn công cụ dùng Luna mức vừa; lời đáp chat dùng Sol mức vừa. Không có bộ định tuyến AI; phép tính và lời dự phòng nằm ở Rust.
+- Giao diện: nút “Hỏi Coach” ở thanh trên cùng và ở đầu màn học; tấm trò chuyện trượt từ dưới lên ở điện thoại, thành cột bên phải ở màn rộng; hàng câu gợi ý theo màn cuộn ngang.
+
+### Lingora Science Layer (từ `phuongphaphocj.md`, phần của đợt 4)
+
+- Danh mục phương pháp duy nhất `server/science/methods.json`: giao diện và máy chủ cùng đọc. Mỗi phương pháp ghi nơi áp dụng (`applicable_to`), ai quyết định (`decided_by`, hiện đều là code), luật áp dụng và câu “vì sao ở đây” theo tình huống. Không thêm nguồn, DOI hay mức bằng chứng mới: 8 phương pháp và nguồn giữ nguyên như màn Khoa học đã có.
+- `ScienceIndicator` thay `MethodChip`: tầng 1 là biểu tượng và tên; bấm mới mở tầng 2 (vì sao dùng ở đây); tầng 3 dẫn sang màn Khoa học để xem nguồn và giới hạn. Không tự bật. Chỉ hiện phương pháp code thật sự đang áp dụng ở chỗ đó.
+- Cài đặt hiển thị ở màn Khoa học: ẩn, tối giản (mặc định), chi tiết; lưu trên máy.
+- Coach dùng danh mục qua công cụ `get_learning_methods`; lời đáp chỉ được gắn mã phương pháp có trong danh mục và đã được công cụ trả về (tối đa 2). Không gọi AI để gán nhãn phương pháp.
+
+### Chưa làm, để lại
+
+- Ngữ cảnh từ thẻ đang ôn, bài học và bài đọc.
+- Giữ tiêu điểm bàn phím trong tấm trò chuyện.
+- Chỉ báo cho cặp dễ nhầm và mục mới chưa đặt vào màn.
+- Phương pháp mới và nguồn mới: chờ kiểm nguồn. Phương pháp do AI chọn cho Unit: thuộc đợt 5 của `phuongphaphocj.md`.
+- Chạy chat với codex-server thật: test dùng máy chủ AI giả; lời đáp do code soạn đã thử trên bản sao dữ liệu thật.
+
+**Xong khi** (đã đạt trong test): năm câu hỏi của mẫu 15 được trả lời bằng số thật, có căn cứ; ngắt codex-server vẫn có lời đáp do code soạn; có test cho phần kiểm lời đáp và từng công cụ. Chạy `docker compose up` và bộ test đầy đủ để sau đợt 6 theo lời sếp.
 
 ## Đợt 5 · Grammar Studio (từ `nguphapnhanxet.md`)
 
@@ -258,7 +270,7 @@ Theo nhận xét vòng 3: mỗi chiến lược Coach đề xuất đi qua năm 
 ## Thứ tự và phụ thuộc
 
 1. Đợt 1 và 2 không cần gì thêm, làm ngay.
-2. Đợt 3 cần dự báo lịch ôn; đợt 4 dùng lại mô phỏng và dự báo của đợt 3.
+2. Đợt 3 cần dự báo lịch ôn; đợt 4 dùng lại mô phỏng và dự báo của đợt 3. Các đợt 5 và 6 của `phuongphaphocj.md` (phương pháp sư phạm có cấu trúc cho bài giảng; hiển thị toàn app và kiểm tổng thể) đi cùng đợt 5 và 6 ở đây.
 3. Đợt 5a làm song song được với đợt 2; 5b cần chốt bộ khối.
 4. Đợt 6 sau cùng.
 

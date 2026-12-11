@@ -238,7 +238,7 @@ pub struct WeeklyResult {
 // ---------------------------------------------------------------------------------------------
 // Phần kiểm chung
 
-fn chars(s: &str) -> usize {
+pub(crate) fn chars(s: &str) -> usize {
     s.chars().count()
 }
 
@@ -299,7 +299,7 @@ fn check_text(
 }
 
 /// Thêm dấu chấm khi câu thiếu dấu kết thúc (lỗi nhỏ, không đáng bỏ cả kết quả).
-fn end_sentence(t: String) -> String {
+pub(crate) fn end_sentence(t: String) -> String {
     if t.trim_end().ends_with(['.', '!', '?', '…', '”', ')', '」']) {
         t
     } else {
@@ -308,7 +308,7 @@ fn end_sentence(t: String) -> String {
 }
 
 /// Kiểm chất lượng (xem `coach::quality`); `title` thì không xét dấu kết câu.
-fn check_quality(
+pub(crate) fn check_quality(
     text: &str,
     what: &str,
     max_sentences: usize,
@@ -362,7 +362,7 @@ const RATIONALE: (usize, usize) = (20, 400);
 const REVIEW: (usize, usize) = (10, 300);
 const MAX_LIST: usize = 3;
 
-fn parse<T: serde::de::DeserializeOwned>(value: Value, what: &str) -> Result<T, String> {
+pub(crate) fn parse<T: serde::de::DeserializeOwned>(value: Value, what: &str) -> Result<T, String> {
     serde_json::from_value(value).map_err(|e| format!("sai khuôn {what}: {e}"))
 }
 
@@ -1123,7 +1123,7 @@ pub struct PaceResult {
 }
 
 /// Lời hứa về kỳ thi mà số mục đã học không chứng minh được.
-const EXAM_PROMISES: &[&str] = &[
+pub(crate) const EXAM_PROMISES: &[&str] = &[
     "chắc chắn đỗ",
     "chắc chắn đạt",
     "đảm bảo đỗ",
@@ -1237,11 +1237,12 @@ pub fn validate_pace(input: &PaceInput, value: Value) -> Result<PaceResult, Stri
             .iter()
             .find(|o| o.current)
             .map_or(0, |o| o.minutes);
-        // Kiểm lời khuyên theo điều kiện học: chỉ khi app thấy có thể tăng mới được khuyên phương án
-        // khác nhịp hiện tại (giảm tải vì thẻ tồn hay nhớ kém là giữ phút, đổi cơ cấu, không đổi tổng).
-        if input.signal != "increase" && (opt.minutes > current || !opt.current) {
+        // Kiểm lời khuyên theo điều kiện học: chỉ chặn khuyên TĂNG thời gian khi app chưa thấy đủ bằng
+        // chứng và ngân sách. Giữ nhịp, bớt mục mới hay đổi cách học thì Coach được tự do phân tích
+        // và khuyên trong lời; việc thực thi vẫn do code và sếp duyệt.
+        if input.signal != "increase" && opt.minutes > current {
             return Err(format!(
-                "tín hiệu của app là “{}” nên chỉ được khuyên giữ nhịp hiện tại hoặc none",
+                "tín hiệu của app là “{}” nên không được khuyên tăng thời gian",
                 input.signal
             ));
         }

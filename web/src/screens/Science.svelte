@@ -4,11 +4,14 @@
    * một thẻ: nguyên tắc, Lingora áp dụng thế nào (kèm liên kết tới màn đó), mức bằng chứng (bộ nhãn
    * cố định) và nguồn đã tra. Dữ liệu tĩnh ở science.js (không do AI viết). Nhóm «Đang chuẩn bị» gập,
    * chưa có trong app nên không nhãn bằng chứng. #/science#<id> cuộn tới đúng thẻ.
+   * Đầu trang có mục “Cơ sở khoa học” gập: chọn cách hiện dòng phương pháp trong bài học (ẩn, tối giản,
+   * chi tiết); lưu trong máy này (science-display).
    */
   import { tick } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import Segmented from '../components/Segmented.svelte';
-  import { CATEGORIES, EVIDENCE, HONESTY_NOTE, PLANNED, byCategory, doiUrl, fill, methodById, sourcesOf } from '../science.js';
+  import { CATEGORIES, DISPLAY_MODES, EVIDENCE, HONESTY_NOTE, PLANNED, byCategory, doiUrl, fill, methodById, sourcesOf } from '../science.js';
+  import { scienceDisplay } from '../science-display.svelte.js';
 
   let { anchor = '' } = $props();
 
@@ -16,6 +19,7 @@
   let plannedOpen = $state(false);
   let target = $state('');
 
+  const displayLabel = $derived(DISPLAY_MODES.find((m) => m.value === scienceDisplay.mode)?.label ?? '');
   const list = $derived(byCategory(category));
   const counts = $derived(CATEGORIES.map((c) => ({ ...c, sub: String(byCategory(c.value).length) })));
 
@@ -47,6 +51,22 @@
 </header>
 
 <p class="honesty" role="note">{HONESTY_NOTE}</p>
+
+<details class="display">
+  <summary>
+    <span class="d-title">Cơ sở khoa học trong bài học</span>
+    <span class="d-now small muted">{displayLabel}</span>
+  </summary>
+  <fieldset>
+    <legend class="small muted">Dòng nhỏ nói app đang dùng phương pháp nào, ngay trong lúc học. Không bao giờ tự bật cửa sổ.</legend>
+    {#each DISPLAY_MODES as o (o.value)}
+      <label class="opt" class:on={scienceDisplay.mode === o.value}>
+        <input type="radio" name="science-display" value={o.value} checked={scienceDisplay.mode === o.value} onchange={() => scienceDisplay.set(o.value)} />
+        <span>{o.label}</span>
+      </label>
+    {/each}
+  </fieldset>
+</details>
 
 <div class="filter">
   <Segmented options={counts} value={category} onchange={(v) => (category = v)} label="Lọc theo nhóm phương pháp" minItem={78} />
@@ -125,6 +145,66 @@
   }
   .filter {
     margin: 0 0 16px;
+  }
+
+  .display {
+    margin: 0 0 16px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+  }
+  .display summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0 12px;
+    min-height: 48px;
+    padding: 10px 0;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .display summary:focus-visible {
+    outline: 2px solid var(--theme);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  .d-title {
+    font-weight: 700;
+  }
+  .display fieldset {
+    margin: 0;
+    padding: 0 0 10px;
+    border: 0;
+    display: grid;
+    gap: 2px;
+  }
+  .display legend {
+    padding: 0 0 6px;
+  }
+  .opt {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .opt.on {
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+    font-weight: 650;
+  }
+  .opt input {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--theme);
   }
 
   .methods {

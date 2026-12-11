@@ -18,8 +18,10 @@
 
 pub mod apply;
 pub mod brief;
+pub mod chat;
 pub mod eligibility;
 pub mod evidence;
+pub mod methods;
 pub mod pace;
 pub mod proposal;
 pub mod quality;
@@ -247,8 +249,8 @@ pub fn goal_key(goal_id: i64) -> String {
 /// Câu tóm tắt tiếng Việt của một việc Coach cho màn Lingora Coach; `None` với loại việc khác.
 pub fn job_summary(kind: &str, key: &str) -> Option<String> {
     use crate::ai::schema::{
-        KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_PACE, KIND_COACH_SESSION, KIND_COACH_WEEKLY,
-        KIND_PATH_UNITS,
+        KIND_COACH_CHAT_ANSWER, KIND_COACH_CHAT_PLAN, KIND_COACH_DAILY, KIND_COACH_GOAL,
+        KIND_COACH_PACE, KIND_COACH_SESSION, KIND_COACH_WEEKLY, KIND_PATH_UNITS,
     };
     match kind {
         KIND_COACH_SESSION => Some("Coach xem lại buổi học vừa xong".to_string()),
@@ -266,6 +268,10 @@ pub fn job_summary(kind: &str, key: &str) -> Option<String> {
         KIND_COACH_GOAL => Some("Coach cập nhật chiến lược theo mục tiêu mới".to_string()),
         KIND_COACH_PACE => Some("Coach so sánh các phương án nhịp học".to_string()),
         KIND_PATH_UNITS => Some("Coach nhóm các bài sắp học thành Unit".to_string()),
+        KIND_COACH_CHAT_PLAN => {
+            Some("Coach đọc câu hỏi của sếp và chọn số liệu cần xem".to_string())
+        }
+        KIND_COACH_CHAT_ANSWER => Some("Coach viết lời đáp cho câu hỏi của sếp".to_string()),
         KIND_COACH_DAILY => {
             let day = key.strip_prefix("day:").unwrap_or("");
             Some(match chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") {

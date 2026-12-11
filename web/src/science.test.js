@@ -1,7 +1,30 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { METHODS, PLANNED, SOURCES, EVIDENCE, CATEGORIES, HONESTY_NOTE, fill, methodById, byCategory, sourcesOf, doiUrl, evidenceLabel } from './science.js';
+import {
+  METHODS,
+  PLANNED,
+  SOURCES,
+  EVIDENCE,
+  CATEGORIES,
+  HONESTY_NOTE,
+  VERIFIED_ON,
+  VERIFIED_VIA,
+  SITUATIONS,
+  DISPLAY_KEY,
+  DISPLAY_MODES,
+  DEFAULT_DISPLAY,
+  fill,
+  methodById,
+  methodsFor,
+  whyHere,
+  readDisplay,
+  writeDisplay,
+  byCategory,
+  sourcesOf,
+  doiUrl,
+  evidenceLabel,
+} from './science.js';
 import { parse } from './router.js';
 
 const brand = JSON.parse(readFileSync(new URL('../../assets/brand/brand.json', import.meta.url), 'utf8'));
@@ -122,4 +145,99 @@ test('tên thương hiệu trong chữ lấy từ brand.json, không còn dấu 
 test('có một dòng nói thẳng rằng Lingora không phải phương pháp đã được chứng minh', () => {
   assert.match(HONESTY_NOTE, /không phải là phương pháp đã được chứng minh khoa học/);
   for (const m of METHODS) assert.ok(!/đã được chứng minh|chứng minh khoa học/.test(`${m.principle} ${m.how}`), m.id);
+});
+
+// --- Learning Method Registry dùng chung (server/science/methods.json) ---
+
+const registry = JSON.parse(readFileSync(new URL('../../server/science/methods.json', import.meta.url), 'utf8'));
+
+test('registry JSON có đúng hình dạng cấp cao và science.js xuất lại đúng dữ liệu đó', () => {
+  assert.deepEqual(Object.keys(registry).sort(), ['categories', 'evidence', 'honesty_note', 'methods', 'sources', 'verified_on', 'verified_via']);
+  assert.equal(VERIFIED_ON, registry.verified_on);
+  assert.equal(VERIFIED_VIA, registry.verified_via);
+  assert.equal(HONESTY_NOTE, registry.honesty_note);
+  assert.deepEqual(EVIDENCE, registry.evidence);
+  assert.deepEqual(CATEGORIES, registry.categories);
+  assert.deepEqual(SOURCES, registry.sources);
+  assert.deepEqual(METHODS, registry.methods);
+});
+
+test('mỗi phương pháp có applicable_to hợp lệ, decided_by, rules và why_here khớp từng tình huống', () => {
+  const codes = Object.keys(SITUATIONS);
+  assert.deepEqual(codes, [
+    'today_plan', 'review', 'quick', 'new_item', 'wrong_answer', 'hint', 'confusable_pair', 'roadmap_unit', 'progress', 'coach_advice',
+  ]);
+  for (const c of codes) assert.ok(SITUATIONS[c].trim(), `nhãn ${c}`);
+  for (const m of METHODS) {
+    assert.ok(Array.isArray(m.applicable_to) && m.applicable_to.length > 0, `${m.id}: applicable_to`);
+    assert.equal(new Set(m.applicable_to).size, m.applicable_to.length, `${m.id}: applicable_to trùng`);
+    for (const s of m.applicable_to) assert.ok(codes.includes(s), `${m.id}: tình huống lạ ${s}`);
+    assert.ok(['code', 'ai'].includes(m.decided_by), `${m.id}: decided_by`);
+    assert.ok(typeof m.rules === 'string' && m.rules.trim(), `${m.id}: rules`);
+    assert.deepEqual(Object.keys(m.why_here).sort(), [...m.applicable_to].sort(), `${m.id}: why_here`);
+    for (const [s, text] of Object.entries(m.why_here)) {
+      assert.ok(typeof text === 'string' && text.trim(), `${m.id}.why_here.${s} trống`);
+      assert.ok(!/\d/.test(text), `${m.id}.why_here.${s}: có chữ số`);
+      assert.ok(text.split(/\s+/).length <= 30, `${m.id}.why_here.${s}: quá dài`);
+    }
+  }
+});
+
+test('methodsFor: đúng thứ tự registry, tình huống lạ thì rỗng', () => {
+  for (const s of Object.keys(SITUATIONS)) {
+    const list = methodsFor(s);
+    assert.deepEqual(list, METHODS.filter((m) => m.applicable_to.includes(s)));
+  }
+  assert.deepEqual(methodsFor('review').map((m) => m.id), ['spaced-repetition', 'active-recall', 'immediate-feedback']);
+  assert.deepEqual(methodsFor('hint').map((m) => m.id), ['hint-ladder']);
+  assert.deepEqual(methodsFor('khong-co'), []);
+  assert.deepEqual(methodsFor(), []);
+});
+
+test('whyHere: câu lý do theo tình huống, nhận object hoặc id; không áp dụng thì rỗng', () => {
+  const m = methodById('hint-ladder');
+  assert.equal(whyHere(m, 'hint'), m.why_here.hint);
+  assert.equal(whyHere('hint-ladder', 'hint'), m.why_here.hint);
+  assert.equal(whyHere(m, 'review'), '');
+  assert.equal(whyHere('khong-co', 'hint'), '');
+  assert.equal(whyHere(null, 'hint'), '');
+});
+
+function fakeStorage(init = {}) {
+  const data = { ...init };
+  return { data, getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => void (data[k] = String(v)) };
+}
+
+test('tuỳ chọn hiển thị: ba chế độ, mặc định “tối giản”, giá trị lạ về mặc định', () => {
+  assert.deepEqual(DISPLAY_MODES.map((m) => m.value), ['hide', 'minimal', 'detail']);
+  assert.deepEqual(DISPLAY_MODES.map((m) => m.label), ['Ẩn trong bài học', 'Tối giản — chỉ hiện khi phù hợp', 'Chi tiết — hiện tên và lý do áp dụng']);
+  assert.equal(DEFAULT_DISPLAY, 'minimal');
+  assert.equal(DISPLAY_KEY, 'lingora.science.display');
+  assert.equal(readDisplay(fakeStorage()), 'minimal');
+  assert.equal(readDisplay(fakeStorage({ [DISPLAY_KEY]: 'rac' })), 'minimal');
+  assert.equal(readDisplay(null), 'minimal');
+  assert.equal(readDisplay(undefined), 'minimal');
+  for (const m of DISPLAY_MODES) assert.equal(readDisplay(fakeStorage({ [DISPLAY_KEY]: m.value })), m.value);
+});
+
+test('ghi tuỳ chọn: lưu đúng khoá, chuẩn hoá giá trị lạ, chịu được storage lỗi', () => {
+  const st = fakeStorage();
+  assert.equal(writeDisplay(st, 'detail'), 'detail');
+  assert.equal(st.data['lingora.science.display'], 'detail');
+  assert.equal(readDisplay(st), 'detail');
+  assert.equal(writeDisplay(st, 'hide'), 'hide');
+  assert.equal(readDisplay(st), 'hide');
+  assert.equal(writeDisplay(st, 'bậy'), 'minimal');
+  assert.equal(st.data['lingora.science.display'], 'minimal');
+  const broken = {
+    getItem() {
+      throw new Error('chặn');
+    },
+    setItem() {
+      throw new Error('chặn');
+    },
+  };
+  assert.equal(readDisplay(broken), 'minimal');
+  assert.equal(writeDisplay(broken, 'detail'), 'detail');
+  assert.equal(writeDisplay(null, 'hide'), 'hide');
 });

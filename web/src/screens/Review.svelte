@@ -107,7 +107,7 @@
 {:else if view.current}
   <StudyHead
     label="Ôn tập"
-    methods
+    situation="review"
     count="{Math.min(total, view.reviewed + (view.feedback ? 0 : 1))}/{total}"
     done={view.reviewed}
     {total}

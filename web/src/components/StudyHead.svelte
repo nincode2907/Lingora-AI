@@ -1,17 +1,21 @@
 <script>
   /**
-   * Đầu lượt học (chế độ tập trung: điện thoại không có thanh tab): nút ✕ «Thoát» về màn hình chính,
-   * thanh tiến độ mảnh (làm tới đâu, tô tới đó) và số đếm «8/27». Không có gì khác.
+   * Đầu lượt học (chế độ tập trung: điện thoại không có thanh tab): nút ✕ “Thoát” về màn hình chính,
+   * thanh tiến độ mảnh (làm tới đâu, tô tới đó) và số đếm “8/27”. Dưới đó, nếu có `situation`, là một
+   * dòng ScienceIndicator rất nhỏ nói lượt này đang dùng phương pháp học nào.
    * Tên lượt chỉ hiện trên màn rộng (có thanh điều hướng) và làm nhãn đọc cho thanh tiến độ.
-   * Props: label, count (chữ bên phải, ví dụ «8/27»), done, total, exitHref (mặc định #/), methods
-   * (hai chip phương pháp «ôn ngắt quãng», «nhớ chủ động» dẫn tới màn Phương pháp học; chỉ hiện từ
-   * 768px trở lên, rất nhỏ và nhạt).
+   * Props: label, count (chữ bên phải, ví dụ “8/27”), done, total, exitHref (mặc định #/), situation
+   * ("review" hoặc "quick": chọn các phương pháp app thật sự dùng ở lượt đó; bỏ trống thì không hiện).
    */
-  import { methodById } from '../science.js';
+  import ScienceIndicator from './ScienceIndicator.svelte';
 
-  let { label = '', count = '', done = 0, total = 0, exitHref = '#/', methods = false } = $props();
-  // Tên lấy từ science.js để khớp màn «Phương pháp học»; giữ dạng chữ nhỏ, nhạt cho đầu lượt học.
-  const methodLinks = ['spaced-repetition', 'active-recall'].map(methodById).filter(Boolean);
+  let { label = '', count = '', done = 0, total = 0, exitHref = '#/', situation = '' } = $props();
+  // Ôn tập: lịch ôn FSRS và hỏi trước khi cho xem đáp án. Buổi 5 phút: gói ngắn, vẫn hỏi trước.
+  const METHOD_IDS = {
+    review: ['spaced-repetition', 'active-recall'],
+    quick: ['five-minute-rule', 'active-recall'],
+  };
+  const methodIds = $derived(METHOD_IDS[situation] ?? []);
 
   const p = $derived(total > 0 ? Math.min(1, Math.max(0, done / total)) : 0);
 </script>
@@ -22,13 +26,6 @@
     Thoát
   </a>
   {#if label}<span class="eyebrow label">{label}</span>{/if}
-  {#if methods}
-    <span class="methods">
-      {#each methodLinks as m (m.id)}
-        <a class="method-chip" href="#/science#{m.id}">{m.name}</a>
-      {/each}
-    </span>
-  {/if}
   <div
     class="progress"
     style="--p: {p}"
@@ -40,32 +37,43 @@
   ></div>
   <span class="count muted">{count}</span>
 </div>
+<div class="science">
+  {#if methodIds.length}<ScienceIndicator ids={methodIds} {situation} />{/if}
+  <!-- Chế độ tập trung ẩn thanh trên đầu, nên lối hỏi Coach nằm ở đây (App.svelte nghe sự kiện). -->
+  <button type="button" class="ask" onclick={() => window.dispatchEvent(new CustomEvent('lingora:coach'))}>Hỏi Coach</button>
+</div>
 
 <style>
-  .methods {
-    display: none;
+  /* Chừa chỗ để vùng chạm 44px của dòng khoa học không đè lên vùng chạm của nút Thoát phía trên. */
+  .science {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 10px 0 4px;
   }
-  @media (min-width: 768px) {
-    .methods {
-      display: inline-flex;
-      gap: 6px;
-    }
-  }
-  .method-chip {
-    padding: 1px 9px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    color: var(--faint);
+  .ask {
+    flex: none;
+    margin-left: auto;
+    min-height: 44px;
+    padding: 0 4px 0 12px;
+    border: 0;
+    background: none;
+    color: var(--theme-ink);
+    font: inherit;
     font-size: var(--fs-xs);
-    font-weight: 500;
-    line-height: 1.6;
-    text-decoration: none;
-    white-space: nowrap;
+    font-weight: 650;
+    touch-action: manipulation;
   }
-  @media (hover: hover) {
-    .method-chip:hover {
-      border-color: var(--theme);
-      color: var(--theme-ink);
+  .ask:focus-visible {
+    outline: 2px solid var(--theme);
+    outline-offset: 2px;
+    border-radius: 8px;
+  }
+  /* Màn rộng đã có nút Coach ở thanh trên đầu. */
+  @media (min-width: 768px) {
+    .ask {
+      display: none;
     }
   }
   .head {

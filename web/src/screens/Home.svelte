@@ -13,7 +13,7 @@
   import { api, peek } from '../api.js';
   import OriginBadge from '../components/OriginBadge.svelte';
   import CoachOrb from '../components/CoachOrb.svelte';
-  import MethodChip from '../components/MethodChip.svelte';
+  import ScienceIndicator from '../components/ScienceIndicator.svelte';
   import { actionLabel, briefHero, heroDateLine, heroEvidence, heroLayers, orbState, previousOf } from '../coach-state.js';
   import { localToday, surveyUnfinished } from '../onboarding.js';
   import { followupOf, goalLine, heroOf, planHint, planRows, reasonsOf, studyLine } from '../home-view.js';
@@ -166,7 +166,7 @@
       {/if}
     </div>
     {#if hero.meta}<p class="hero-meta">{hero.meta}</p>{/if}
-    <div class="hero-method"><MethodChip id="five-minute-rule" tone="dark" /></div>
+    <div class="hero-method"><ScienceIndicator id="five-minute-rule" situation="today_plan" tone="dark" /></div>
   </section>
 {:else if !error && !(hero && briefSettled)}
   <div class="hero hero-sk" aria-hidden="true">

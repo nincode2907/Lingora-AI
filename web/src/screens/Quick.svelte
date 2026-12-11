@@ -100,6 +100,7 @@
   <!-- StudyHead đã có nút «Thoát». -->
   <StudyHead
     label="{brand.features.quick} · {quickMinutesLabel(view.total, view.target, view.msPerCard)}"
+    situation="quick"
     count="{Math.min(view.total, answered + 1)}/{view.total}"
     done={answered}
     total={view.total}

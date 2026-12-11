@@ -11,6 +11,8 @@
 //! do AI soạn, không ghi đè bản sếp sửa tay hay dữ liệu học. Ngắt codex-server thì việc ôn và học
 //! nội dung đã lưu vẫn chạy: không đường nào khác trong app gọi tới đây.
 
+pub mod chat_prompt;
+pub mod chat_schema;
 pub mod client;
 pub mod coach_schema;
 pub mod gloss;
@@ -39,12 +41,12 @@ use client::{AiClient, AiRequest};
 use schema::{
     ContrastInput, ContrastSide, DocExtractInput, DocItemInput, DocItemResult,
     GrammarExercisesInput, GrammarInput, KanjiInput, MistakeInput, ReadingInput, ReexplainInput,
-    TopicInput, TopicWord, WordInput, KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_PACE,
-    KIND_COACH_SESSION, KIND_COACH_WEEKLY, KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH,
-    KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH, KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS,
-    KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PATH_UNITS,
-    KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE, KIND_READING_PASSAGE, KIND_TOPIC_TAG,
-    KIND_WORD_ENRICH,
+    TopicInput, TopicWord, WordInput, KIND_COACH_CHAT_ANSWER, KIND_COACH_CHAT_PLAN,
+    KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_PACE, KIND_COACH_SESSION, KIND_COACH_WEEKLY,
+    KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH, KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH,
+    KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS, KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH,
+    KIND_MISTAKE_ANALYSIS, KIND_PATH_UNITS, KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE,
+    KIND_READING_PASSAGE, KIND_TOPIC_TAG, KIND_WORD_ENRICH,
 };
 
 /// Số lần thử tối đa cho một việc trước khi dừng hẳn ở «lỗi» chờ sếp kiểm (giao diện hiện toast,
@@ -1035,7 +1037,7 @@ fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> 
         .query_row(
             "SELECT id, kind, schema_version, input_key, input, attempts, error FROM ai_job
              WHERE status = 'pending' AND next_try_at <= ?1
-             ORDER BY next_try_at, id LIMIT 1",
+             ORDER BY (kind LIKE 'coach_chat_%') DESC, next_try_at, id LIMIT 1",
             [&now],
             |r| {
                 Ok(Claimed {
@@ -1097,6 +1099,8 @@ pub fn prompt_for(kind: &str, input: &str) -> Result<String, String> {
         KIND_COACH_DAILY => prompt::coach_daily(&parse_input(input)?),
         KIND_COACH_PACE => prompt::coach_pace(&parse_input(input)?),
         KIND_PATH_UNITS => prompt::path_units(&parse_input(input)?),
+        KIND_COACH_CHAT_PLAN => chat_prompt::chat_plan(&parse_input(input)?),
+        KIND_COACH_CHAT_ANSWER => chat_prompt::chat_answer(&parse_input(input)?),
         other => return Err(format!("loại việc AI lạ: {other}")),
     })
 }
@@ -1133,6 +1137,8 @@ pub fn check_shape(kind: &str, input: &str, text: &str) -> Result<Value, String>
         KIND_COACH_DAILY => out(coach_schema::validate_daily(&parse_input(input)?, value)?),
         KIND_COACH_PACE => out(coach_schema::validate_pace(&parse_input(input)?, value)?),
         KIND_PATH_UNITS => out(coach_schema::validate_units(&parse_input(input)?, value)?),
+        KIND_COACH_CHAT_PLAN => out(chat_schema::validate_plan(&parse_input(input)?, value)?),
+        KIND_COACH_CHAT_ANSWER => out(chat_schema::validate_answer(&parse_input(input)?, value)?),
         other => Err(format!("loại việc AI lạ: {other}")),
     }
 }
@@ -1154,6 +1160,13 @@ fn build_request(job: &Claimed) -> Result<AiRequest, String> {
         model: job.choice.model.clone(),
         reasoning: job.choice.reasoning.clone(),
     })
+}
+
+/// Số lần chạy tối đa của một việc chat (lần hai chỉ khi lần đầu sai khuôn).
+const CHAT_MAX_ATTEMPTS: i64 = 2;
+
+fn is_chat_kind(kind: &str) -> bool {
+    kind == KIND_COACH_CHAT_PLAN || kind == KIND_COACH_CHAT_ANSWER
 }
 
 /// Tiền tố lỗi khi kết quả AI bị bỏ vì sai khuôn hay không qua phần kiểm.
@@ -1605,6 +1618,43 @@ fn apply_result(
                 Err(e) => Ok(Err(e)),
             }
         }
+        // Chat với Coach, bước một: công cụ AI chọn đã kiểm; code chạy công cụ (chỉ đọc) rồi xếp việc
+        // viết lời đáp.
+        KIND_COACH_CHAT_PLAN => {
+            let input: chat_schema::PlanInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let plan = match chat_schema::validate_plan(&input, value) {
+                Ok(p) => p,
+                Err(e) => return Ok(Err(e)),
+            };
+            let at = db::parse_ts(now)?;
+            crate::coach::chat::on_plan(conn, &input, &plan, at, crate::planner::local_day(at))?;
+            Ok(Ok(serde_json::to_value(&plan)?))
+        }
+        // Chat với Coach, bước hai: lời đáp đã kiểm (hoặc xin thêm công cụ một lần).
+        KIND_COACH_CHAT_ANSWER => {
+            let input: chat_schema::AnswerInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let res = match chat_schema::validate_answer(&input, value) {
+                Ok(r) => r,
+                Err(e) => return Ok(Err(e)),
+            };
+            let stored = serde_json::to_value(&res)?;
+            let at = db::parse_ts(now)?;
+            crate::coach::chat::on_answer(
+                conn,
+                &input,
+                res,
+                job.id,
+                at,
+                crate::planner::local_day(at),
+            )?;
+            Ok(Ok(stored))
+        }
         other => Ok(Err(format!("loại việc AI lạ: {other}"))),
     }
 }
@@ -1747,9 +1797,20 @@ fn record_failure(
     duration_ms: Option<i64>,
     now: DateTime<Utc>,
 ) -> Result<RunOutcome> {
-    let will_retry = job.attempts < MAX_ATTEMPTS;
+    // Chat: sếp đang chờ, nên chỉ thử lại ngay một lần khi kết quả sai khuôn; lỗi khác hoặc sai lần
+    // nữa thì dừng và để code trả lời thay.
+    let chat = is_chat_kind(&job.kind);
+    let will_retry = if chat {
+        error.starts_with(SHAPE_ERROR_PREFIX) && job.attempts < CHAT_MAX_ATTEMPTS
+    } else {
+        job.attempts < MAX_ATTEMPTS
+    };
     let status = if will_retry { "pending" } else { "failed" };
-    let next = now + chrono::Duration::seconds(RETRY_DELAY_SECS);
+    let next = if chat {
+        now
+    } else {
+        now + chrono::Duration::seconds(RETRY_DELAY_SECS)
+    };
     let error: String = error.chars().take(2000).collect();
     conn.execute(
         "UPDATE ai_job SET status = ?2, error = ?3, next_try_at = ?4, updated_at = ?5,
@@ -1770,6 +1831,15 @@ fn record_failure(
         job.kind,
         job.attempts
     );
+    if chat && !will_retry {
+        crate::coach::chat::on_failure(
+            conn,
+            &job.input_key,
+            &error,
+            now,
+            crate::planner::local_day(now),
+        )?;
+    }
     Ok(RunOutcome::Failed {
         job_id: job.id,
         error,

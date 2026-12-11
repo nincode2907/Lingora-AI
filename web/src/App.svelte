@@ -24,6 +24,9 @@
   import Progress from './screens/Progress.svelte';
   import Coach from './screens/Coach.svelte';
   import Science from './screens/Science.svelte';
+  import CoachChat from './components/CoachChat.svelte';
+  import CoachOrb from './components/CoachOrb.svelte';
+  import { chatAvailable } from './coach-chat.js';
 
   let route = $state(parse(location.hash));
   // Mở ở màn chính thì chờ `/goal` rồi mới dựng Home, để khi kho trống không thấy Home nháy lên trước khảo sát.
@@ -58,6 +61,19 @@
   let mainEl = $state(null);
   // Trình duyệt không có View Transitions: màn mới tự mờ dần lên.
   const hasVT = typeof document !== 'undefined' && 'startViewTransition' in document;
+
+  // Tấm Chat với Coach: mở từ nút ở thanh trên đầu, hoặc từ nút “Hỏi Coach” của màn học (StudyHead).
+  let chatOpen = $state(false);
+  let chatOpener = null;
+  function openChat(e) {
+    chatOpener = e?.currentTarget ?? document.activeElement;
+    moreOpen = false;
+    chatOpen = true;
+  }
+  function closeChat() {
+    chatOpen = false;
+    chatOpener?.focus?.();
+  }
 
   function toggleMore(e) {
     opener = e.currentTarget;
@@ -135,9 +151,11 @@
     };
     const onWide = () => (wideNav = wideQuery.matches);
     window.addEventListener('hashchange', onHash);
+    window.addEventListener('lingora:coach', openChat);
     wideQuery?.addEventListener('change', onWide);
     return () => {
       window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('lingora:coach', openChat);
       wideQuery?.removeEventListener('change', onWide);
     };
   });
@@ -170,6 +188,12 @@
       <svg viewBox="0 0 24 24" aria-hidden="true" class:open={moreOpen}><path d="m6 9 6 6 6-6" /></svg>
     </button>
   </nav>
+  {#if chatAvailable(route.name)}
+    <button type="button" class="ask-coach" aria-haspopup="dialog" aria-expanded={chatOpen} onclick={openChat}>
+      <CoachOrb state="idle" size={22} decorative />
+      <span>Hỏi Coach</span>
+    </button>
+  {/if}
 </header>
 
 {#if failedJobs > dismissedAt}
@@ -262,6 +286,10 @@
       {/each}
     </ul>
   </div>
+{/if}
+
+{#if chatOpen && chatAvailable(route.name)}
+  <CoachChat {route} onclose={closeChat} />
 {/if}
 
 <nav class="tabbar" aria-label="Điều hướng chính">
@@ -364,6 +392,35 @@
   @media (min-width: 768px) {
     .topnav {
       display: flex;
+    }
+  }
+  /* Nút mở Chat với Coach: điện thoại nằm bên phải thanh thương hiệu, laptop nằm sau thanh điều hướng. */
+  .ask-coach {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 44px;
+    margin-left: auto;
+    padding: 0 12px 0 8px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--theme-ink);
+    font: inherit;
+    font-size: var(--fs-sm);
+    font-weight: 650;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .ask-coach:focus-visible {
+    outline: 2px solid var(--theme);
+    outline-offset: 2px;
+  }
+  @media (min-width: 768px) {
+    .ask-coach {
+      min-height: 38px;
+      margin-left: 8px;
     }
   }
   /* Máy tính bảng (chạm) dùng thanh trên đầu: ô bấm đủ 44px. */

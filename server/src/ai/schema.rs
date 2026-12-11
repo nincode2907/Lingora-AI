@@ -53,6 +53,10 @@ pub const KIND_COACH_PACE: &str = "coach_pace";
 /// Lingora Coach: nhóm các mục code đã chọn (cửa sổ vài ngày tới) thành Unit có tên, năng lực đầu ra và
 /// lý do (đợt 3b).
 pub const KIND_PATH_UNITS: &str = "path_units";
+/// Chat với Coach, bước một: AI chọn công cụ cho câu sếp hỏi.
+pub const KIND_COACH_CHAT_PLAN: &str = "coach_chat_plan";
+/// Chat với Coach, bước hai: AI viết lời đáp từ kết quả công cụ.
+pub const KIND_COACH_CHAT_ANSWER: &str = "coach_chat_answer";
 
 pub const WORD_ENRICH_VERSION: i64 = 1;
 pub const KANJI_ENRICH_VERSION: i64 = 1;
@@ -74,9 +78,11 @@ pub const COACH_GOAL_VERSION: i64 = super::coach_schema::GOAL_VERSION;
 pub const COACH_DAILY_VERSION: i64 = super::coach_schema::DAILY_VERSION;
 pub const COACH_PACE_VERSION: i64 = super::coach_schema::PACE_VERSION;
 pub const PATH_UNITS_VERSION: i64 = super::coach_schema::UNITS_VERSION;
+pub const COACH_CHAT_PLAN_VERSION: i64 = super::chat_schema::CHAT_PLAN_VERSION;
+pub const COACH_CHAT_ANSWER_VERSION: i64 = super::chat_schema::CHAT_ANSWER_VERSION;
 
 /// Mọi loại việc AI (theo thứ tự các mốc). Thêm loại mới thì thêm cả ở [`version_of`].
-pub const ALL_KINDS: [&str; 20] = [
+pub const ALL_KINDS: [&str; 22] = [
     KIND_WORD_ENRICH,
     KIND_KANJI_ENRICH,
     KIND_TOPIC_TAG,
@@ -97,6 +103,8 @@ pub const ALL_KINDS: [&str; 20] = [
     KIND_COACH_DAILY,
     KIND_COACH_PACE,
     KIND_PATH_UNITS,
+    KIND_COACH_CHAT_PLAN,
+    KIND_COACH_CHAT_ANSWER,
 ];
 
 /// Phiên bản khuôn hiện hành của một loại việc.
@@ -122,6 +130,8 @@ pub fn version_of(kind: &str) -> Option<i64> {
         KIND_COACH_DAILY => Some(COACH_DAILY_VERSION),
         KIND_COACH_PACE => Some(COACH_PACE_VERSION),
         KIND_PATH_UNITS => Some(PATH_UNITS_VERSION),
+        KIND_COACH_CHAT_PLAN => Some(COACH_CHAT_PLAN_VERSION),
+        KIND_COACH_CHAT_ANSWER => Some(COACH_CHAT_ANSWER_VERSION),
         _ => None,
     }
 }

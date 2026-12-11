@@ -35,6 +35,8 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/coach/proposals/{id}/accept", post(coach_accept))
         .route("/coach/proposals/{id}/reject", post(coach_reject))
         .route("/coach/memory", get(coach_memory))
+        .route("/coach/chat", get(chat_thread).post(chat_ask))
+        .route("/coach/chat/turns/{id}", get(chat_turn))
 }
 
 #[derive(Deserialize)]
@@ -284,6 +286,132 @@ async fn coach_memory(State(s): State<AppState>) -> Result<Json<Value>, ApiError
         let g = evidence::gather(c, now, day, false)?;
         let (profile, needs) = remember::profile_view(c, &g.snap, &g.extras, now, day)?;
         Ok(json!({ "profile": profile, "needs": needs }))
+    })
+    .await
+    .map(Json)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Chat với Coach
+
+#[derive(Deserialize)]
+struct ChatQuery {
+    thread: Option<i64>,
+    screen: Option<String>,
+    item_id: Option<i64>,
+    /// Chữ Hán đang xem (màn chữ Hán mở theo chữ, không theo mã mục).
+    kanji: Option<String>,
+}
+
+/// Mục đang xem: mã mục, hoặc chữ Hán đổi ra mã mục.
+fn item_in_view(
+    c: &rusqlite::Connection,
+    item_id: Option<i64>,
+    kanji: Option<&str>,
+) -> Result<Option<i64>, ApiError> {
+    if let Some(id) = item_id {
+        return Ok(crate::content::item_exists(c, id)?.then_some(id));
+    }
+    match kanji {
+        Some(ch) => Ok(crate::content::item_id(
+            c,
+            crate::content::LANG_JA,
+            crate::content::KIND_KANJI,
+            ch,
+        )?),
+        None => Ok(None),
+    }
+}
+
+/// Cuộc trò chuyện gần nhất (hoặc `thread`), kèm câu gợi ý cho màn đang mở.
+async fn chat_thread(
+    State(s): State<AppState>,
+    Query(q): Query<ChatQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    let day = today();
+    let ai_enabled = s.ai.is_enabled();
+    with_db(&s, move |c| {
+        let turns = coach::chat::thread(c, q.thread, now, day)?;
+        let has_item = item_in_view(c, q.item_id, q.kanji.as_deref())?.is_some();
+        let suggestions: Vec<Value> =
+            coach::chat::suggestions_for(q.screen.as_deref().unwrap_or("other"), has_item)
+                .into_iter()
+                .map(|x| json!({ "id": x.id, "text": x.text }))
+                .collect();
+        Ok(json!({
+            "thread_id": turns.last().map(|t| t.thread_id),
+            "turns": turns,
+            "suggestions": suggestions,
+            "ai_enabled": ai_enabled,
+            "max_question_chars": coach::chat::MAX_QUESTION_CHARS,
+        }))
+    })
+    .await
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+struct ChatAskBody {
+    question: String,
+    screen: Option<String>,
+    item_id: Option<i64>,
+    kanji: Option<String>,
+    suggestion: Option<String>,
+    thread_id: Option<i64>,
+}
+
+/// Sếp gửi một câu hỏi. AI bật thì lượt ở trạng thái `pending` (giao diện hỏi lại
+/// `/coach/chat/turns/{id}`); AI tắt thì code trả lời ngay.
+async fn chat_ask(
+    State(s): State<AppState>,
+    Json(b): Json<ChatAskBody>,
+) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    let day = today();
+    let ai_enabled = s.ai.is_enabled();
+    let asked = with_db(&s, move |c| {
+        let req = coach::chat::Ask {
+            question: b.question,
+            screen: b.screen,
+            item_id: item_in_view(c, b.item_id, b.kanji.as_deref())?,
+            suggestion: b.suggestion,
+            thread_id: b.thread_id,
+        };
+        match coach::chat::ask(c, &req, ai_enabled, now, day)? {
+            Ok(a) => Ok(a),
+            Err(coach::chat::AskError::Empty) => {
+                Err(ApiError::BadRequest("câu hỏi còn trống".to_string()))
+            }
+            Err(coach::chat::AskError::TooLong) => Err(ApiError::BadRequest(format!(
+                "câu hỏi dài quá {} ký tự",
+                coach::chat::MAX_QUESTION_CHARS
+            ))),
+            Err(coach::chat::AskError::Busy(_)) => Err(ApiError::Conflict {
+                code: "chat_busy",
+                message: "Coach đang trả lời câu trước, sếp chờ một chút rồi gửi tiếp".to_string(),
+            }),
+        }
+    })
+    .await?;
+    if asked.queued {
+        s.ai.wake();
+    }
+    Ok(Json(json!({ "turn": asked.turn })))
+}
+
+async fn chat_turn(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    let day = today();
+    with_db(&s, move |c| {
+        coach::chat::settle_stale(c, now, day)?;
+        match coach::chat::turn_view(c, id)? {
+            Some(t) => Ok(json!({ "turn": t })),
+            None => Err(ApiError::NotFound(format!("không có lượt hỏi {id}"))),
+        }
     })
     .await
     .map(Json)

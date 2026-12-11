@@ -6,6 +6,7 @@
    */
   import brand from '../../../assets/brand/brand.json';
   import OriginBadge from './OriginBadge.svelte';
+  import ScienceIndicator from './ScienceIndicator.svelte';
   import {
     chapterEyebrow,
     coachLine,
@@ -47,6 +48,7 @@
         {/each}
       </ul>
       <p class="faint small">Các số có thể giao nhau. Unit không khoá: mục chưa vững vẫn được ôn trong lúc sếp học tiếp.</p>
+      <ScienceIndicator id="goal-chunking" situation="roadmap_unit" />
     </div>
   {/if}
 

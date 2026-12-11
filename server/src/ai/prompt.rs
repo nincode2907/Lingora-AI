@@ -1106,8 +1106,9 @@ LUẬT BẮT BUỘC:\n\
 {opt1_year}; app tự điền số. Chỉ dùng mã có trong mục “Số liệu”.\n\
 - Các con số là lượng tiếp cận và tải ôn ước tính, không phải lượng đã thuộc. Không hứa đỗ hay đạt \
 trình độ: học hết phạm vi kiến thức không đồng nghĩa với đỗ kỳ thi (app chưa có nghe hiểu và đề thi).\n\
-- Không khuyên phương án ghi “vượt ngân sách”. Chỉ khi tín hiệu là “có thể tăng” mới được khuyên phương \
-án khác nhịp hiện tại; các tín hiệu khác thì khuyên giữ nhịp hiện tại (opt0) hoặc không khuyên (none).\n\
+- Không khuyên phương án ghi “vượt ngân sách”. Chỉ khi tín hiệu là “có thể tăng” mới được khuyên tăng \
+thời gian; các tín hiệu khác thì recommend là opt0 hoặc none, nhưng bạn vẫn được phân tích mọi phương \
+án và khuyên giữ nhịp, bớt kiến thức mới hoặc đổi cách học trong lời.\n\
 - Giảm tải không có nghĩa là giảm số phút. Quá tải vì thẻ tồn: giữ số phút, thẻ ôn đi trước, app tự bớt \
 mục mới (giảm phút lúc đó làm thẻ tồn nhiều thêm); dùng mã cơ cấu thời gian (…_split) để nói phút ôn \
 và phút học mới. Tỉ lệ nhớ giảm: giữ số phút, bớt mục mới, xem lại cách học.\n\

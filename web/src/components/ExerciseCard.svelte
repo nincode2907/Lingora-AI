@@ -16,6 +16,8 @@
   import EditableField from './EditableField.svelte';
   import OverrideBar from './OverrideBar.svelte';
   import ItemMenu from './ItemMenu.svelte';
+  import ScienceIndicator from './ScienceIndicator.svelte';
+  import { scienceDisplay } from '../science-display.svelte.js';
   import { href } from '../router.js';
   import { modeOf, wrongExample, reteachOf, highlightLiteral } from '../study-extras.js';
   import { rubySegments, readingLine } from '../sentence-ruby.js';
@@ -128,8 +130,8 @@
       return;
     }
     if (!card || view.busy || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    // Menu ba chấm tự xử lý phím của nó.
-    if (e.target.closest?.('.item-menu')) return;
+    // Menu ba chấm và dòng khoa học tự xử lý phím của chúng.
+    if (e.target.closest?.('.item-menu, .sci')) return;
     // H: gợi ý kế tiếp (chỉ khi không đang gõ).
     if (!view.feedback && type !== 'flip' && (e.key === 'h' || e.key === 'H') && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
@@ -206,6 +208,12 @@
             onflip={() => session.flip()}
             onmeaningsaved={(v, id) => session.updateMeaning(id, v)}
           />
+        {/if}
+
+        <!-- Trả lời sai: dòng khoa học “Phản hồi ngay” chỉ ở chế độ chi tiết, vì đầu lượt (StudyHead) đã có dòng
+             khoa học nên chế độ tối giản không lặp lại ở đây. -->
+        {#if fb && !fb.correct && !fb.gaveUp && scienceDisplay.mode === 'detail'}
+          <ScienceIndicator id="immediate-feedback" situation="wrong_answer" />
         {/if}
 
         <!-- Trả lời sai: câu ví dụ đã lưu của từ, ngay dưới đáp án đúng (không gọi AI). -->

@@ -156,6 +156,17 @@ export const api = {
     return request('GET', `/roadmap/simulate${s ? `?${s}` : ''}`);
   },
   applyPace: (minutes) => request('POST', '/roadmap/pace', { minutes }),
+  // Chat với Coach: `ctx` là { screen, item_id?, kanji? } (coach-chat.js). Gửi câu hỏi thì lượt trả về
+  // có thể còn `pending`; hỏi lại bằng chatTurn cho tới khi xong.
+  chatThread: (ctx = {}, thread) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(ctx)) if (v != null && v !== '') q.set(k, String(v));
+    if (thread != null) q.set('thread', String(thread));
+    const s = q.toString();
+    return request('GET', `/coach/chat${s ? `?${s}` : ''}`);
+  },
+  chatAsk: (body) => request('POST', '/coach/chat', body),
+  chatTurn: (id) => request('GET', `/coach/chat/turns/${id}`),
   finalizeRoadmap: () => request('POST', '/roadmap/finalize'),
   today: () => request('GET', '/today'),
   planExtra: () => request('POST', '/plan/extra'),

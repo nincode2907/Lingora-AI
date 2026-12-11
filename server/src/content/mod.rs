@@ -761,6 +761,45 @@ pub fn item_label(conn: &Connection, id: i64) -> Result<Option<ItemLabel>> {
     }))
 }
 
+/// Tìm từ, chữ Hán, mẫu ngữ pháp theo chữ viết, cách đọc hoặc nghĩa tiếng Việt (so khớp chuỗi con,
+/// không gọi AI). Khớp đúng cả chữ xếp trước, rồi khớp đầu chữ, rồi mục thông dụng và cấp dễ hơn.
+pub fn search(conn: &Connection, lang: &str, query: &str, limit: usize) -> Result<Vec<ItemLabel>> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let esc = q
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
+    let any = format!("%{esc}%");
+    let word = format!("{esc}|%");
+    let prefix = format!("{esc}%");
+    let mut stmt = conn.prepare(
+        "SELECT id FROM knowledge_item
+         WHERE lang = ?1 AND retired_at IS NULL AND kind IN ('word', 'kanji', 'grammar')
+           AND (key LIKE ?2 ESCAPE '\\'
+                OR id IN (SELECT item_id FROM item_field
+                          WHERE field IN ('reading', 'pattern', 'meanings_vi', 'gloss_vi', 'label_vi')
+                            AND value LIKE ?2 ESCAPE '\\'))
+         ORDER BY (key = ?3 OR key LIKE ?4 ESCAPE '\\') DESC, (key LIKE ?5 ESCAPE '\\') DESC,
+                  COALESCE(is_common, 0) DESC, COALESCE(jlpt_level, 0) DESC, sort_rank, id
+         LIMIT ?6",
+    )?;
+    let ids = stmt
+        .query_map(params![lang, any, q, word, prefix, limit as i64], |r| {
+            r.get::<_, i64>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    let mut out = Vec::new();
+    for id in ids {
+        if let Some(l) = item_label(conn, id)? {
+            out.push(l);
+        }
+    }
+    Ok(out)
+}
+
 /// Tách khoá của từ `chữ viết|cách đọc`.
 pub fn split_word_key(key: &str) -> (String, String) {
     key.split_once('|')

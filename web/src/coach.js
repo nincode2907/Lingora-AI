@@ -1,7 +1,7 @@
 // Logic thuần của màn Lingora Coach (#/ai): tên loại việc, định dạng thời gian, gom việc theo loại,
 // dựng thân lưu cài đặt model/effort. Không gọi API ở đây để test được bằng `node --test`.
 
-/** Tên tiếng Việt của 17 loại việc AI (mã giữ nguyên ở máy chủ). */
+/** Tên tiếng Việt của các loại việc AI (mã giữ nguyên ở máy chủ). */
 export const KIND_LABELS = {
   word_enrich: 'Soạn từ',
   kanji_enrich: 'Soạn kanji',
@@ -21,6 +21,10 @@ export const KIND_LABELS = {
   coach_weekly: 'Tổng kết tuần',
   coach_goal: 'Nhận định khi đổi mục tiêu',
   coach_daily: 'Lời chào đầu ngày',
+  coach_pace: 'Tư vấn nhịp học',
+  path_units: 'Nhóm bài thành Unit',
+  coach_chat_plan: 'Chat: chọn số liệu cần xem',
+  coach_chat_answer: 'Chat: viết lời đáp',
 };
 
 export const STATUS_LABELS = {
@@ -108,11 +112,29 @@ export function overridesByKind(settings) {
   return out;
 }
 
-/** Thân `PUT /api/ai/settings`: bỏ loại việc để trống (`''` = theo mức chung). */
-export function settingsPayload(model, reasoning, byKind) {
+/** Model riêng theo loại việc từ cài đặt đã tải: `{ kind: model }` (loại không đặt model thì không có). */
+export function modelsByKind(settings) {
+  const out = {};
+  for (const o of settings?.overrides ?? []) {
+    if (o.model) out[o.kind] = o.model;
+  }
+  return out;
+}
+
+/**
+ * Thân `PUT /api/ai/settings`: bỏ loại việc để trống cả hai (`''` = theo mức chung). Loại chỉ đặt
+ * model riêng thì mức suy luận ghi theo mức chung lúc lưu (máy chủ cần mức suy luận ở mỗi dòng riêng).
+ */
+export function settingsPayload(model, reasoning, byKind, modelByKind = {}) {
   const overrides = [];
-  for (const [kind, reasoning] of Object.entries(byKind ?? {})) {
-    if (reasoning) overrides.push({ kind, reasoning });
+  const kinds = new Set([...Object.keys(byKind ?? {}), ...Object.keys(modelByKind ?? {})]);
+  for (const kind of kinds) {
+    const r = byKind?.[kind] || '';
+    const m = modelByKind?.[kind] || '';
+    if (!r && !m) continue;
+    const o = { kind, reasoning: r || reasoning };
+    if (m) o.model = m;
+    overrides.push(o);
   }
   return { model, reasoning, overrides };
 }
@@ -139,6 +161,10 @@ const PLAIN_TITLES = {
   coach_weekly: 'Viết tổng kết tuần',
   coach_goal: 'Xem lại chiến lược sau khi đổi mục tiêu',
   coach_daily: 'Chuẩn bị lời chào và kế hoạch hôm nay',
+  coach_pace: 'So sánh các phương án nhịp học',
+  path_units: 'Nhóm các bài sắp học thành Unit',
+  coach_chat_plan: 'Đọc câu hỏi của sếp và chọn số liệu cần xem',
+  coach_chat_answer: 'Viết lời đáp cho câu hỏi của sếp',
 };
 
 /**
