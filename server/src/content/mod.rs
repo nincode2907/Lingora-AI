@@ -709,6 +709,51 @@ struct ItemRow {
     is_common: bool,
 }
 
+/// Nhãn ngắn để hiện một mục trong danh sách: chữ, cách đọc (từ), nghĩa ngắn.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ItemLabel {
+    pub item_id: i64,
+    pub kind: String,
+    pub text: String,
+    /// Cách đọc của từ (bỏ khi trùng chữ viết).
+    pub reading: Option<String>,
+    /// Nghĩa tiếng Việt đầu tiên nếu có, không thì nghĩa tiếng Anh đầu tiên của dữ liệu gốc.
+    pub meaning: Option<String>,
+}
+
+/// Nhãn ngắn của một mục, đọc từ trường đã lưu (không gọi AI). Mục không tồn tại thì `None`.
+pub fn item_label(conn: &Connection, id: i64) -> Result<Option<ItemLabel>> {
+    let (Some(kind), Some(key)) = (item_kind(conn, id)?, item_key(conn, id)?) else {
+        return Ok(None);
+    };
+    let f = fields(conn, id)?;
+    let first = |name: &str| -> Option<String> {
+        let v = f.get(name)?;
+        match serde_json::from_str::<Vec<String>>(v) {
+            Ok(list) => list.into_iter().find(|m| !m.trim().is_empty()),
+            Err(_) => (!v.trim().is_empty()).then(|| v.clone()),
+        }
+    };
+    let meaning = ["meanings_vi", "gloss_vi", "meanings_en", "meaning_en", "meanings"]
+        .iter()
+        .find_map(|n| first(n));
+    let (text, reading) = if kind == KIND_WORD {
+        let (text, reading) = split_word_key(&key);
+        let reading = f.get("reading").cloned().unwrap_or(reading);
+        let reading = (reading != text && !reading.is_empty()).then_some(reading);
+        (text, reading)
+    } else {
+        (key, None)
+    };
+    Ok(Some(ItemLabel {
+        item_id: id,
+        kind,
+        text,
+        reading,
+        meaning,
+    }))
+}
+
 /// Tách khoá của từ `chữ viết|cách đọc`.
 pub fn split_word_key(key: &str) -> (String, String) {
     key.split_once('|')
