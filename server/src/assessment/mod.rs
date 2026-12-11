@@ -16,6 +16,7 @@
 pub mod mistake;
 pub mod placement;
 pub mod reading;
+pub mod weak;
 
 use crate::content::exercise::{self, ExerciseRow, Payload};
 use crate::memory::{self, Grade};
