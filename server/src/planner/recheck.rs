@@ -80,6 +80,15 @@ fn insert(conn: &Connection, r: &NewRecheck, source: &str, now: DateTime<Utc>) -
 
 /// Cặp (`a`, `b`) đã có lần hẹn `drill` chưa làm, hoặc đã có từ ngày `since` trở đi (đã làm hôm nay
 /// thì hôm nay không xếp lại), theo cả hai chiều.
+/// Số bước đối chiếu cặp dễ nhầm code đã xếp (luyện đan xen đã thật sự diễn ra với sếp).
+pub fn drill_count(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM recheck WHERE source = 'drill'",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn drill_pending_or_recent(
     conn: &Connection,
     a: i64,

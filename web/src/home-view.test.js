@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { followupOf, goalLine, goalName, heroOf, newItemsLabel, planHint, planRows, reasonsOf, studyLine } from './home-view.js';
+import { followupOf, goalLine, goalName, heroMethod, heroOf, newItemsLabel, planHint, planRows, reasonsOf, studyLine } from './home-view.js';
 
 const goal = { kind: 'jlpt', target_level: 2, exam_date: '2027-12-06' };
 const block = (o) => ({ key: 'new', title: 'Học mới', done_count: 0, total: 27, minutes: 17, done: false, required: true, link: '#/review', ...o });
@@ -123,4 +123,11 @@ test('reasonsOf: ba tầng lý do (tóm tắt, dòng lý do, chi tiết điểm)
   assert.deepEqual(r.picks[1].parts, []);
   assert.deepEqual(reasonsOf(null), { summary: '', lines: [], picks: [] });
   assert.equal(reasonsOf(day({ why_summary: null })).summary, '');
+});
+
+test('chỉ báo phương pháp ở thẻ Hôm nay đi theo việc nút chính mở', () => {
+  assert.equal(heroMethod({ primary: { href: '#/quick' } }), 'five-minute-rule');
+  assert.equal(heroMethod({ primary: { href: '#/review' } }), 'spaced-repetition');
+  assert.equal(heroMethod({ primary: { href: '#/review?mode=new' } }), 'spaced-repetition');
+  assert.equal(heroMethod(null), null);
 });

@@ -155,7 +155,8 @@ export const api = {
     const s = q.toString();
     return request('GET', `/roadmap/simulate${s ? `?${s}` : ''}`);
   },
-  applyPace: (minutes) => request('POST', '/roadmap/pace', { minutes }),
+  // `from = 'coach_chat'` khi sếp bấm áp dụng trên thẻ đề xuất trong chat (lịch sử ghi rõ nguồn).
+  applyPace: (minutes, from) => request('POST', '/roadmap/pace', from ? { minutes, from } : { minutes }),
   // Chat với Coach: `ctx` là { screen, item_id?, kanji? } (coach-chat.js). Gửi câu hỏi thì lượt trả về
   // có thể còn `pending`; hỏi lại bằng chatTurn cho tới khi xong.
   chatThread: (ctx = {}, thread) => {

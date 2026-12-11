@@ -917,6 +917,29 @@ async fn with_ai_off_survey_roadmap_today_and_progress_still_work() {
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["changed"], true);
     assert_eq!(v["goal"]["minutes_per_day"], 30);
+    assert!(
+        v["goal"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("bảng so sánh phương án"),
+        "{v}"
+    );
+    // Áp dụng từ thẻ đề xuất trong chat: lịch sử ghi rõ sếp đồng ý đề xuất của Coach.
+    let (s, v) = call(
+        addr,
+        "POST",
+        "/api/roadmap/pace",
+        Some(r#"{"minutes":35,"from":"coach_chat"}"#),
+    )
+    .await;
+    assert_eq!(s, 200, "{v}");
+    assert!(
+        v["goal"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("đề xuất của Coach trong chat"),
+        "{v}"
+    );
     let (s, _) = call(addr, "POST", "/api/roadmap/pace", Some(r#"{"minutes":1}"#)).await;
     assert_eq!(s, 400);
 

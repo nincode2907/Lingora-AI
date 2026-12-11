@@ -38,6 +38,15 @@ pub const MAX_CARDS: usize = 30;
 pub const RESPONSE_SAMPLE: i64 = 200;
 
 /// Thời gian mỗi câu (mili giây): trung vị của các lượt gần nhất, mỗi lượt tính tối đa 60 giây.
+/// Số buổi Lingora Quick sếp đã mở.
+pub fn session_count(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM study_session WHERE kind = 'quick'",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn seconds_per_card_ms(recent_ms: &[i64]) -> i64 {
     if recent_ms.is_empty() {
         return DEFAULT_SECONDS_PER_CARD * 1000;

@@ -52,6 +52,16 @@ export function newBlock(today) {
  * - đã đạt mục tiêu: «Hôm nay đã đủ.», nút chính là học thêm 5 phút.
  * Trả { key, title, sub, primary: {label, href}, secondary: {label, href}|null, meta }.
  */
+/**
+ * Phương pháp mà nút chính của thẻ Hôm nay thật sự mở: gói 5 phút (Quick) là “Quy tắc 5 phút”;
+ * ôn thẻ đến hạn hay học thẻ mới ở màn Ôn tập là lịch ôn ngắt quãng. Không có nút chính thì không có.
+ */
+export function heroMethod(hero) {
+  const href = hero?.primary?.href ?? '';
+  if (!href) return null;
+  return href.startsWith('#/quick') ? 'five-minute-rule' : 'spaced-repetition';
+}
+
 export function heroOf(today, goal) {
   const name = goalName(goal);
   const quick = { label: 'Bắt đầu học', href: '#/quick' };

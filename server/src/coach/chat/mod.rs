@@ -175,6 +175,12 @@ pub struct TurnView {
     pub answer: Option<Value>,
     pub created_at: String,
     pub answered_at: Option<String>,
+    /// Thời gian gọi AI của từng bước (mili giây, lần chạy gần nhất của mỗi việc): `plan_ms` và
+    /// `answer_ms` theo vòng. Dùng để đo độ trễ thật trước khi tính tối ưu; không có khi code trả lời.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing: Option<Value>,
+    /// Công cụ code đã chạy cho lượt này, theo vòng (`{name, round}`).
+    pub tools: Vec<Value>,
 }
 
 struct Turn {
@@ -234,6 +240,12 @@ fn view(t: Turn, source: Option<String>, answered_at: Option<String>) -> TurnVie
         answer: t.answer,
         created_at: t.created_at,
         answered_at,
+        timing: None,
+        tools: t
+            .tools
+            .iter()
+            .map(|o| json!({ "name": o.name, "round": o.round }))
+            .collect(),
     }
 }
 
@@ -249,14 +261,91 @@ fn load_turn(conn: &Connection, id: i64) -> Result<Option<Turn>> {
 }
 
 pub fn turn_view(conn: &Connection, id: i64) -> Result<Option<TurnView>> {
-    Ok(conn
-        .query_row(
-            &format!("SELECT {TURN_COLS} FROM coach_chat_turn WHERE id = ?1"),
-            [id],
-            read_turn,
-        )
-        .optional()?
-        .map(|(t, s, a)| view(t, s, a)))
+    conn.query_row(
+        &format!("SELECT {TURN_COLS} FROM coach_chat_turn WHERE id = ?1"),
+        [id],
+        read_turn,
+    )
+    .optional()?
+    .map(|(t, s, a)| enrich(conn, view(t, s, a)))
+    .transpose()
+}
+
+/// Trạng thái hiện tại của thẻ đề xuất trong lời đáp, đọc lại mỗi lần xem để tải lại trang vẫn đúng:
+/// đề xuất phương pháp theo `coach_proposal` (chờ, đã nhận, đã bỏ, đã hết hạn…); đề xuất nhịp là
+/// `applied` khi mục tiêu hiện hành đã đúng số phút đó, còn lại `open`.
+fn enrich(conn: &Connection, v: TurnView) -> Result<TurnView> {
+    let mut v = with_decision(conn, v)?;
+    v.timing = timing(conn, v.id)?;
+    Ok(v)
+}
+
+fn timing(conn: &Connection, turn_id: i64) -> Result<Option<Value>> {
+    let mut stmt = conn.prepare(
+        "SELECT input_key, duration_ms, model, reasoning FROM ai_job
+         WHERE (input_key = ?1 OR input_key LIKE ?2) AND duration_ms IS NOT NULL ORDER BY input_key",
+    )?;
+    let rows = stmt
+        .query_map(
+            params![plan_key(turn_id), format!("{}:%", plan_key(turn_id))],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let mut plan = Value::Null;
+    let mut answers = Vec::new();
+    for (key, ms, model, reasoning) in rows {
+        let step = json!({ "ms": ms, "model": model, "reasoning": reasoning });
+        if key == plan_key(turn_id) {
+            plan = step;
+        } else {
+            answers.push(step);
+        }
+    }
+    Ok(Some(json!({ "plan": plan, "answer": answers })))
+}
+
+fn with_decision(conn: &Connection, mut v: TurnView) -> Result<TurnView> {
+    let Some(p) = v
+        .answer
+        .as_mut()
+        .and_then(|a| a.get_mut("proposal"))
+        .and_then(Value::as_object_mut)
+    else {
+        return Ok(v);
+    };
+    let status = match p.get("type").and_then(Value::as_str) {
+        Some("method") => match p.get("id").and_then(Value::as_i64) {
+            Some(id) => proposal::get(conn, id)?.map(|x| x.status),
+            None => None,
+        },
+        Some("pace") => {
+            let minutes = p.get("minutes").and_then(Value::as_i64);
+            let current = crate::profile::goal::current_goal(conn)?.map(|g| g.minutes_per_day);
+            Some(
+                if minutes.is_some() && minutes == current {
+                    "applied"
+                } else {
+                    "open"
+                }
+                .to_string(),
+            )
+        }
+        _ => None,
+    };
+    if let Some(s) = status {
+        p.insert("status".into(), Value::String(s));
+    }
+    Ok(v)
 }
 
 fn latest_thread(conn: &Connection) -> Result<Option<i64>> {
@@ -285,7 +374,10 @@ pub fn thread(
     let mut out = stmt
         .query_map(params![thread_id, THREAD_LIMIT], read_turn)?
         .map(|r| r.map(|(t, s, a)| view(t, s, a)))
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .map(|v| enrich(conn, v))
+        .collect::<Result<Vec<_>>>()?;
     out.reverse();
     Ok(out)
 }
@@ -519,6 +611,8 @@ struct Merged {
     offers: Vec<Offer>,
     signal: Option<String>,
     current_minutes: Option<i64>,
+    /// Phương pháp đã áp dụng với sếp mà công cụ trả về (`get_learning_methods`).
+    methods: Vec<MethodIn>,
 }
 
 /// Đặt mã `b1`, `b2`… cho các khối chưa có mã (mã không đổi giữa hai vòng công cụ).
@@ -563,20 +657,27 @@ fn merge(outs: &[ToolOut]) -> Merged {
         if o.current_minutes.is_some() {
             m.current_minutes = o.current_minutes;
         }
+        for x in &o.methods {
+            if !m.methods.iter().any(|y| y.id == x.id) {
+                m.methods.push(x.clone());
+            }
+        }
     }
     m
 }
 
-fn registry_methods() -> Vec<MethodIn> {
-    methods::all()
-        .iter()
-        .map(|m| MethodIn {
-            id: m.id.clone(),
-            name: m.name.clone(),
-            evidence: methods::evidence_label(m).to_string(),
-            rule: m.rules.clone(),
+/// Phương pháp lời đáp được gắn: chỉ những phương pháp đã áp dụng với sếp (có dấu vết trong dữ liệu
+/// học), không phải cả kho.
+fn applied_methods(conn: &Connection) -> Result<Vec<MethodIn>> {
+    Ok(methods::applied(conn)?
+        .into_iter()
+        .map(|a| MethodIn {
+            id: a.method.id.clone(),
+            name: a.method.name.clone(),
+            evidence: methods::evidence_label(a.method).to_string(),
+            rule: a.method.rules.clone(),
         })
-        .collect()
+        .collect())
 }
 
 fn save_tools(conn: &Connection, turn_id: i64, outs: &[ToolOut], m: &Merged) -> Result<()> {
@@ -632,7 +733,7 @@ fn answer_input(
             })
             .collect(),
         offers,
-        methods: registry_methods(),
+        methods: applied_methods(conn)?,
         can_propose_method: !proposal::has_pending(conn)?,
         signal: m.signal.clone(),
         current_minutes,
@@ -1039,7 +1140,11 @@ fn suggestion_answer(id: &str, m: &Merged) -> Option<CodeAnswer> {
             .collect::<Vec<_>>()
             .join(" ");
             let mut blocks = block_ids(m, &["metrics"], 1);
-            if let Some(b) = m.blocks.iter().find(|b| b.title.starts_with("Các phương án")) {
+            if let Some(b) = m
+                .blocks
+                .iter()
+                .find(|b| b.title.starts_with("Các phương án"))
+            {
                 blocks.push(b.id.clone());
             }
             CodeAnswer {
@@ -1217,17 +1322,32 @@ fn suggestion_answer(id: &str, m: &Merged) -> Option<CodeAnswer> {
                 next: None,
             }
         }
-        "which_method" => CodeAnswer {
-            kind: "quick",
-            text: format!(
-                "App đang áp dụng {} phương pháp học dưới đây; mỗi phương pháp ghi rõ mức bằng chứng, bấm vào để xem nguồn nghiên cứu và giới hạn. Các nghiên cứu nói về nguyên tắc học nói chung, chưa có nghiên cứu nào kiểm chứng riêng Lingora.",
-                methods::all().len()
-            ),
-            keys: f.iter().map(|x| x.key.clone()).take(2).collect(),
-            blocks: Vec::new(),
-            methods: methods::all().iter().map(|x| x.id.clone()).collect(),
-            next: None,
-        },
+        "which_method" => {
+            // Chỉ kể phương pháp đã áp dụng với sếp (do công cụ lọc theo dấu vết trong dữ liệu học).
+            let ids: Vec<String> = m.methods.iter().map(|x| x.id.clone()).collect();
+            let text = if ids.is_empty() {
+                "Sếp chưa có lượt học nào nên app chưa áp dụng phương pháp nào với sếp. Khi sếp bắt đầu ôn, các phương pháp đang dùng sẽ hiện ở đây kèm mức bằng chứng.".to_string()
+            } else {
+                let unused = methods::all().len().saturating_sub(ids.len());
+                let rest = if unused > 0 {
+                    format!(" Còn {unused} phương pháp khác có trong app nhưng sếp chưa gặp; xem đủ ở màn Khoa học.")
+                } else {
+                    String::new()
+                };
+                format!(
+                    "Với sếp, app đã áp dụng {} phương pháp học dưới đây; mỗi phương pháp ghi rõ mức bằng chứng, bấm vào để xem nguồn nghiên cứu và giới hạn.{rest} Các nghiên cứu nói về nguyên tắc học nói chung, chưa có nghiên cứu nào kiểm chứng riêng Lingora.",
+                    ids.len()
+                )
+            };
+            CodeAnswer {
+                kind: "quick",
+                text,
+                keys: f.iter().map(|x| x.key.clone()).take(2).collect(),
+                blocks: Vec::new(),
+                methods: ids,
+                next: None,
+            }
+        }
         "explain_item" | "related_items" => {
             // Lời là chính các dòng đã lưu trong kho (bỏ mã số trong ngoặc vuông ở đầu dòng).
             let lines: Vec<String> = m

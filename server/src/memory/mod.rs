@@ -673,6 +673,15 @@ pub fn log_count(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT COUNT(*) FROM review_log", [], |r| r.get(0))?)
 }
 
+/// Số lượt trả lời có mở gợi ý hoặc xem đáp án (thang gợi ý đã thật sự được dùng).
+pub fn hinted_answer_count(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM review_log WHERE hints_used > 0 OR gave_up = 1",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 /// Thời gian trả lời của tối đa `limit` lượt gần nhất (mới trước).
 pub fn recent_response_ms(conn: &Connection, limit: i64) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare(

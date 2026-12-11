@@ -68,6 +68,46 @@ pub fn evidence_label(m: &Method) -> &'static str {
         .map_or("", |e| e.label.as_str())
 }
 
+/// Một phương pháp đã thật sự được áp dụng với sếp, kèm dấu vết code đếm được.
+#[derive(Debug, Clone)]
+pub struct Applied {
+    pub method: &'static Method,
+    /// Căn cứ ngắn, ví dụ “412 lượt trả lời”.
+    pub trace: String,
+}
+
+/// Phương pháp đã áp dụng với sếp: chỉ phương pháp có dấu vết trong dữ liệu học mới được gắn chỉ
+/// báo ở lời Coach. Phương pháp có trong app mà sếp chưa gặp (chưa mở gợi ý, chưa có cặp dễ nhầm…)
+/// không tính.
+pub fn applied(conn: &rusqlite::Connection) -> anyhow::Result<Vec<Applied>> {
+    let answers = crate::memory::log_count(conn)?;
+    let hinted = crate::memory::hinted_answer_count(conn)?;
+    let quick = crate::planner::quick::session_count(conn)?;
+    let drills = crate::planner::recheck::drill_count(conn)?;
+    let goal = crate::profile::goal::current_goal(conn)?.is_some();
+    let mut out = Vec::new();
+    for m in all() {
+        let trace = match m.id.as_str() {
+            "spaced-repetition" | "active-recall" | "immediate-feedback" | "progress-tracking"
+                if answers > 0 =>
+            {
+                Some(format!("{answers} lượt trả lời"))
+            }
+            "five-minute-rule" if quick > 0 => Some(format!("{quick} buổi Lingora Quick")),
+            "goal-chunking" if goal => Some("mục tiêu đã chia chặng và cột mốc".to_string()),
+            "hint-ladder" if hinted > 0 => Some(format!("{hinted} lượt có mở gợi ý")),
+            "interleaving-confusables" if drills > 0 => {
+                Some(format!("{drills} lần đối chiếu cặp dễ nhầm"))
+            }
+            _ => None,
+        };
+        if let Some(trace) = trace {
+            out.push(Applied { method: m, trace });
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

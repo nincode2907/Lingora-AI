@@ -25,6 +25,7 @@
     sourceNote,
     paceProposalText,
     canSend,
+    proposalState,
   } from '../coach-chat.js';
 
   let { route, onclose } = $props();
@@ -138,7 +139,7 @@
     const p = turn.answer.proposal;
     decided = { ...decided, [turn.id]: 'working' };
     try {
-      await api.applyPace(p.minutes);
+      await api.applyPace(p.minutes, 'coach_chat');
       decided = { ...decided, [turn.id]: 'applied' };
     } catch (e) {
       decided = { ...decided, [turn.id]: e.message };
@@ -177,7 +178,7 @@
     };
   });
 
-  const DONE = { applied: 'Đã áp dụng nhịp mới.', accepted: 'Đã nhận, bắt đầu từ hôm nay.', rejected: 'Đã bỏ qua đề xuất.', later: 'Để sau. Sếp áp dụng được ở Lộ trình bất cứ lúc nào.' };
+  const DONE = { applied: 'Đã áp dụng nhịp mới.', accepted: 'Đã nhận, bắt đầu từ hôm nay.', rejected: 'Đã bỏ qua đề xuất.', later: 'Để sau. Sếp áp dụng được ở Lộ trình bất cứ lúc nào.', closed: 'Đề xuất này đã khép lại.' };
 </script>
 
 <button class="scrim" type="button" tabindex="-1" aria-label="Đóng trò chuyện" onclick={() => onclose?.()}></button>
@@ -214,7 +215,7 @@
         </div>
       {:else if t.answer}
         {@const a = t.answer}
-        {@const state = decided[t.id] ?? ''}
+        {@const state = decided[t.id] ?? proposalState(t.answer?.proposal)}
         <article class="a">
           {#each paragraphs(a.text) as para, i (i)}<p>{para}</p>{/each}
 

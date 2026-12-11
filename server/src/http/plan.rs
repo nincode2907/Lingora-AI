@@ -518,6 +518,9 @@ async fn get_simulation(
 #[derive(Deserialize)]
 struct PaceBody {
     minutes: i64,
+    /// `coach_chat` khi sếp bấm áp dụng trên thẻ đề xuất trong chat; để trống là chọn ở Lộ trình.
+    #[serde(default)]
+    from: Option<String>,
 }
 
 /// Sếp chọn một phương án: đổi số phút mỗi ngày của mục tiêu hiện hành (bản lộ trình mới, có lý do,
@@ -552,8 +555,13 @@ async fn apply_pace(
             minutes_per_day: body.minutes,
             skipped_skills: g.skipped_skills.clone(),
         };
+        let place = if body.from.as_deref() == Some("coach_chat") {
+            "sếp đồng ý đề xuất của Coach trong chat"
+        } else {
+            "chọn từ bảng so sánh phương án"
+        };
         let reason = format!(
-            "Đổi nhịp học: {} → {} phút mỗi ngày (chọn từ bảng so sánh phương án)",
+            "Đổi nhịp học: {} → {} phút mỗi ngày ({place})",
             g.minutes_per_day, body.minutes
         );
         let tx = c.transaction()?;

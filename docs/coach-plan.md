@@ -208,6 +208,15 @@ Mục tiêu: sếp hỏi được Coach ở mọi màn mà không phải giải 
 - Phương pháp mới và nguồn mới: chờ kiểm nguồn. Phương pháp do AI chọn cho Unit: thuộc đợt 5 của `phuongphaphocj.md`.
 - Chạy chat với codex-server thật: test dùng máy chủ AI giả; lời đáp do code soạn đã thử trên bản sao dữ liệu thật.
 
+### Kiểm sau checkpoint (nhận xét 11/12/2026)
+
+- Công cụ chỉ đọc: test chụp toàn bộ nội dung mọi bảng, lược đồ và `user_version` trước và sau (không chỉ đếm dòng), chạy từng công cụ và từng nhóm bốn công cụ. Ngoài database: module công cụ không đọc ghi tệp, không gọi mạng, không đánh thức hàng đợi AI.
+- Vòng hai: chính bước viết lời đáp (Sol) xin thêm công cụ; không quay lại bước chọn công cụ (Luna). Có test kiểm thứ tự việc và model của từng bước.
+- Độ trễ: mỗi lượt chat trả `timing` (thời gian, model, mức suy luận của bước chọn công cụ và từng vòng viết lời đáp) và `tools` (công cụ theo vòng). Chưa có số thật; tối ưu “Fast Path” chỉ bàn sau khi đo trên codex-server thật.
+- Đề xuất → duyệt → thực thi: lời đáp không đổi gì; sếp bấm mới đổi. Thẻ đề xuất đọc lại trạng thái mỗi lần tải (nhịp: `applied` khi mục tiêu đã đúng số phút; phương pháp: theo `coach_proposal`), nên tải lại trang không hiện lại nút đã bấm. Áp dụng nhịp từ chat ghi lý do “sếp đồng ý đề xuất của Coach trong chat” trong lịch sử mục tiêu.
+- ScienceIndicator: Coach chỉ được gắn phương pháp có dấu vết áp dụng với sếp (`coach::methods::applied`: có lượt trả lời, có buổi Lingora Quick, có mục tiêu, có lượt mở gợi ý, có bước đối chiếu cặp dễ nhầm). Thẻ Hôm nay hiện phương pháp của việc mà nút chính mở (gói 5 phút hay ôn thẻ).
+- Bộ tình huống nghiệm thu với codex-server thật: `scripts/coach-chat-cases.json` (14 tình huống, gồm năm câu của mẫu 15, câu nối tiếp, phân tích phương án không khuyên, câu kiến thức, câu cần vòng hai, không hứa thi đỗ). Chạy `node scripts/coach-chat-cases.mjs --api http://127.0.0.1:16281 --out báo-cáo.json` trên bản xem thử, không chạy trên `data/` thật. Script in độ trễ p50/p90 của từng bước.
+
 **Xong khi** (đã đạt trong test): năm câu hỏi của mẫu 15 được trả lời bằng số thật, có căn cứ; ngắt codex-server vẫn có lời đáp do code soạn; có test cho phần kiểm lời đáp và từng công cụ. Chạy `docker compose up` và bộ test đầy đủ để sau đợt 6 theo lời sếp.
 
 ## Đợt 5 · Grammar Studio (từ `nguphapnhanxet.md`)

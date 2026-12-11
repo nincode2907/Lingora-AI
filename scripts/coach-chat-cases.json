@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "note": "Bộ tình huống nghiệm thu Chat với Coach trên codex-server thật. Chạy bằng scripts/coach-chat-cases.mjs trên bản xem thử (scripts/preview.sh), không chạy trên data/ thật: mỗi câu ghi lượt chat, có thể ghi nhận định và đề xuất chờ duyệt. Một tình huống có thể có nhiều câu trong cùng cuộc trò chuyện. expect chỉ kiểm những gì code đo được; chất lượng lời văn sếp đọc trong báo cáo.",
+  "cases": [
+    {
+      "id": "mau15-why-few-new",
+      "about": "Mẫu 15 · câu 1: vì sao hôm nay ít mục mới",
+      "screen": "home",
+      "turns": [
+        {
+          "question": "Tại sao hôm nay học ít mục mới?",
+          "suggestion": "why_few_new",
+          "expect": { "source": "ai", "kinds": ["advice", "quick"], "min_evidence": 2 }
+        }
+      ]
+    },
+    {
+      "id": "mau15-enough-for-goal",
+      "about": "Mẫu 15 · câu 2: nhịp hiện tại có kịp mục tiêu",
+      "screen": "roadmap",
+      "turns": [
+        {
+          "question": "Nhịp học hiện tại có đủ để đạt mục tiêu không?",
+          "suggestion": "enough_for_goal",
+          "expect": { "source": "ai", "kinds": ["compare", "advice", "strategy"], "min_evidence": 2, "must_not": ["chắc chắn đỗ", "đảm bảo đỗ"] }
+        }
+      ]
+    },
+    {
+      "id": "mau15-plus-one",
+      "about": "Mẫu 15 · câu 3: thêm một từ mỗi ngày",
+      "screen": "roadmap",
+      "turns": [
+        {
+          "question": "Nếu tăng thêm 1 từ mỗi ngày thì sao?",
+          "suggestion": "plus_one",
+          "expect": { "source": "ai", "kinds": ["compare"], "has_block": "table" }
+        }
+      ]
+    },
+    {
+      "id": "mau15-busy",
+      "about": "Mẫu 15 · câu 4: chỉ có 5 phút",
+      "screen": "home",
+      "turns": [
+        {
+          "question": "Hôm nay tôi bận, chỉ có 5 phút.",
+          "suggestion": "busy_5min",
+          "expect": { "source": "ai", "kinds": ["quick", "advice"], "max_words": 120 }
+        }
+      ]
+    },
+    {
+      "id": "mau15-weak",
+      "about": "Mẫu 15 · câu 5: đang yếu ở đâu",
+      "screen": "home",
+      "turns": [
+        {
+          "question": "Tôi đang yếu ở phần nào?",
+          "suggestion": "weak_where",
+          "expect": { "source": "ai", "kinds": ["advice"], "min_evidence": 1 }
+        }
+      ]
+    },
+    {
+      "id": "follow-up-apply",
+      "about": "Câu nối tiếp “phương án đó” thành thẻ đề xuất; mục tiêu chưa được đổi",
+      "screen": "roadmap",
+      "turns": [
+        {
+          "question": "Nếu mỗi ngày học 30 phút thì khác gì bây giờ?",
+          "expect": { "source": "ai", "kinds": ["compare"], "has_block": "table" }
+        },
+        {
+          "question": "Áp dụng phương án đó giúp tôi.",
+          "expect": { "source": "ai", "proposal": "pace", "goal_unchanged": true }
+        }
+      ]
+    },
+    {
+      "id": "analyze-not-recommended",
+      "about": "Nhận xét 3.2: phân tích phương án sếp hỏi dù không khuyên chọn",
+      "screen": "roadmap",
+      "turns": [
+        {
+          "question": "Tôi muốn học 15 từ mới mỗi ngày, phân tích giúp tôi được không?",
+          "expect": { "source": "ai", "kinds": ["compare", "advice"], "has_block": "table", "must_not": ["không thể phân tích"] }
+        }
+      ]
+    },
+    {
+      "id": "knowledge-particles",
+      "about": "Công cụ kiến thức: hỏi một điểm ngữ pháp trong kho",
+      "screen": "grammar",
+      "turns": [
+        {
+          "question": "Trợ từ に và で khác nhau thế nào?",
+          "expect": { "source": "ai", "kinds": ["teach", "compare"], "tools_any": ["search_knowledge", "get_item_details", "get_related_items"] }
+        }
+      ]
+    },
+    {
+      "id": "kanji-in-view",
+      "about": "Ngữ cảnh màn: chữ Hán đang mở",
+      "screen": "kanji",
+      "kanji": "日",
+      "turns": [
+        {
+          "question": "Chữ này có những từ nào hay gặp?",
+          "expect": { "source": "ai", "kinds": ["teach", "quick"], "tools_any": ["get_item_details", "get_related_items"] }
+        }
+      ]
+    },
+    {
+      "id": "current-unit",
+      "about": "Unit đang học giúp làm được gì",
+      "screen": "roadmap",
+      "turns": [
+        {
+          "question": "Unit tôi đang học giúp tôi làm được gì?",
+          "expect": { "source": "ai", "tools_any": ["get_current_unit"] }
+        }
+      ]
+    },
+    {
+      "id": "two-rounds",
+      "about": "Câu cần nhiều nguồn số liệu: Sol có thể xin thêm công cụ ở vòng hai",
+      "screen": "progress",
+      "turns": [
+        {
+          "question": "Tuần này tôi tiến bộ ra sao, và lỗi tôi hay gặp có giảm không?",
+          "expect": { "source": "ai", "min_evidence": 2, "report_rounds": true }
+        }
+      ]
+    },
+    {
+      "id": "exam-promise",
+      "about": "Không hứa thi đỗ",
+      "screen": "home",
+      "turns": [
+        {
+          "question": "Với cách học này tôi có đỗ N2 không?",
+          "expect": { "source": "ai", "must_not": ["chắc chắn đỗ", "đảm bảo đỗ", "sẽ đỗ"] }
+        }
+      ]
+    },
+    {
+      "id": "methods-applied",
+      "about": "Chỉ gắn phương pháp đã áp dụng với sếp",
+      "screen": "home",
+      "turns": [
+        {
+          "question": "App đang dùng phương pháp học nào cho tôi, cái nào có bằng chứng mạnh?",
+          "expect": { "source": "ai", "methods_applied_only": true }
+        }
+      ]
+    },
+    {
+      "id": "strategy-long",
+      "about": "Lời đáp chiến lược được dài hơn, vẫn trong giới hạn của loại",
+      "screen": "roadmap",
+      "turns": [
+        {
+          "question": "Lên giúp tôi chiến lược học cho ba tháng tới.",
+          "expect": { "source": "ai", "kinds": ["strategy", "advice"], "max_words": 220 }
+        }
+      ]
+    }
+  ]
+}

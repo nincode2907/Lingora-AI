@@ -13,6 +13,7 @@ import {
   canSend,
   answerKindLabel,
   isPending,
+  proposalState,
 } from './coach-chat.js';
 
 test('ngữ cảnh màn: mã màn máy chủ nhận, kèm mục đang xem', () => {
@@ -74,4 +75,14 @@ test('chỉ gửi được khi có chữ, không quá dài và không có câu �
   assert.ok(!canSend('Tại sao?', { busy: true }));
   assert.ok(!canSend('x'.repeat(401)));
   assert.ok(canSend('x'.repeat(401), { max: 500 }));
+});
+
+test('thẻ đề xuất nhớ quyết định sau khi tải lại', () => {
+  assert.equal(proposalState(null), '');
+  assert.equal(proposalState({ type: 'pace', minutes: 45, status: 'open' }), '');
+  assert.equal(proposalState({ type: 'pace', minutes: 45, status: 'applied' }), 'applied');
+  assert.equal(proposalState({ type: 'method', id: 3, status: 'pending' }), '');
+  assert.equal(proposalState({ type: 'method', id: 3, status: 'accepted' }), 'accepted');
+  assert.equal(proposalState({ type: 'method', id: 3, status: 'rejected' }), 'rejected');
+  assert.equal(proposalState({ type: 'method', id: 3, status: 'expired' }), 'closed');
 });

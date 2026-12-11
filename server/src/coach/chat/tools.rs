@@ -828,11 +828,14 @@ fn error_patterns(conn: &Connection, out: &mut ToolOut) -> Result<()> {
 }
 
 fn learning_methods(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()> {
-    for m in methods::all() {
+    // Chỉ phương pháp có dấu vết áp dụng với sếp mới được gắn vào lời đáp (chỉ báo khoa học).
+    let applied = methods::applied(conn)?;
+    for a in &applied {
+        let m = a.method;
         let label = methods::evidence_label(m);
         out.note(format!(
-            "Phương pháp {} · {} ({label}): {} Giới hạn: {}",
-            m.id, m.name, m.rules, m.caveat
+            "Đã áp dụng với sếp ({}): phương pháp {} · {} ({label}): {} Giới hạn: {}",
+            a.trace, m.id, m.name, m.rules, m.caveat
         ));
         out.methods.push(MethodIn {
             id: m.id.clone(),
@@ -840,6 +843,17 @@ fn learning_methods(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()
             evidence: label.to_string(),
             rule: m.rules.clone(),
         });
+    }
+    let unused: Vec<&str> = methods::all()
+        .iter()
+        .filter(|m| !applied.iter().any(|a| a.method.id == m.id))
+        .map(|m| m.name.as_str())
+        .collect();
+    if !unused.is_empty() {
+        out.note(format!(
+            "Có trong app nhưng chưa áp dụng với sếp (không gắn vào lời đáp như đang dùng): {}.",
+            unused.join(", ")
+        ));
     }
     out.note(
         "Các nghiên cứu nói về nguyên tắc học nói chung; chưa có nghiên cứu nào kiểm chứng riêng Lingora.",

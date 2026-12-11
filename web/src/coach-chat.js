@@ -90,6 +90,26 @@ export function paceProposalText(p) {
   return `Đổi nhịp học từ ${p.current_minutes} ${dir} ${p.minutes} phút mỗi ngày`;
 }
 
+/**
+ * Trạng thái thẻ đề xuất do máy chủ đọc lại mỗi lần tải (`proposal.status`), đổi sang khoá hiển thị
+ * của thẻ. Rỗng: còn chờ sếp quyết.
+ */
+export function proposalState(p) {
+  if (!p) return '';
+  if (p.type === 'pace') return p.status === 'applied' ? 'applied' : '';
+  switch (p.status) {
+    case 'accepted':
+      return 'accepted';
+    case 'rejected':
+      return 'rejected';
+    case 'expired':
+    case 'evaluated':
+      return 'closed';
+    default:
+      return '';
+  }
+}
+
 const ITEM_KIND = { word: 'Từ', kanji: 'Chữ Hán', grammar: 'Ngữ pháp' };
 
 /** Nhãn nhỏ của một thẻ kiến thức: loại và cấp JLPT. */

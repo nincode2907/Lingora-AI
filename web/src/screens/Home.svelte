@@ -16,7 +16,7 @@
   import ScienceIndicator from '../components/ScienceIndicator.svelte';
   import { actionLabel, briefHero, heroDateLine, heroEvidence, heroLayers, orbState, previousOf } from '../coach-state.js';
   import { localToday, surveyUnfinished } from '../onboarding.js';
-  import { followupOf, goalLine, heroOf, planHint, planRows, reasonsOf, studyLine } from '../home-view.js';
+  import { followupOf, goalLine, heroMethod, heroOf, planHint, planRows, reasonsOf, studyLine } from '../home-view.js';
 
   // Số liệu lần trước (nếu có) hiện ngay, rồi vẫn tải bản mới; chưa có gì thì hiện khung chờ.
   const cached = {
@@ -166,7 +166,7 @@
       {/if}
     </div>
     {#if hero.meta}<p class="hero-meta">{hero.meta}</p>{/if}
-    <div class="hero-method"><ScienceIndicator id="five-minute-rule" situation="today_plan" tone="dark" /></div>
+    {#if heroMethod(hero)}<div class="hero-method"><ScienceIndicator id={heroMethod(hero)} situation="today_plan" tone="dark" /></div>{/if}
   </section>
 {:else if !error && !(hero && briefSettled)}
   <div class="hero hero-sk" aria-hidden="true">

@@ -128,6 +128,51 @@ fn rows(conn: &Connection, table: &str) -> i64 {
         .unwrap()
 }
 
+/// Toàn bộ nội dung database (mọi bảng, mọi dòng, mọi cột, theo thứ tự rowid) và lược đồ, dạng chữ để
+/// so trước và sau: bắt cả lệnh UPDATE không đổi số dòng.
+fn snapshot(conn: &Connection) -> String {
+    let mut out = String::new();
+    let tables: Vec<(String, String)> = conn
+        .prepare("SELECT name, COALESCE(sql, '') FROM sqlite_master WHERE type IN ('table', 'index', 'trigger', 'view') ORDER BY type, name")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    for (name, sql) in &tables {
+        out.push_str(&format!("## {name}\n{sql}\n"));
+        let is_table: bool = conn
+            .query_row(
+                "SELECT type = 'table' FROM sqlite_master WHERE name = ?1",
+                [name],
+                |r| r.get(0),
+            )
+            .unwrap();
+        if !is_table {
+            continue;
+        }
+        let without_rowid = sql.to_uppercase().contains("WITHOUT ROWID");
+        let order = if without_rowid { "" } else { " ORDER BY rowid" };
+        let mut stmt = conn
+            .prepare(&format!("SELECT * FROM \"{name}\"{order}"))
+            .unwrap();
+        let n = stmt.column_count();
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(r) = rows.next().unwrap() {
+            for i in 0..n {
+                let v: rusqlite::types::Value = r.get(i).unwrap();
+                out.push_str(&format!("{v:?}|"));
+            }
+            out.push('\n');
+        }
+    }
+    let uv: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    out.push_str(&format!("user_version={uv}\n"));
+    out
+}
+
 fn text_of(t: &chat::TurnView) -> String {
     t.answer.as_ref().unwrap()["text"]
         .as_str()
@@ -181,15 +226,11 @@ fn a_free_question_without_ai_says_so_and_points_to_the_suggestions() {
 fn every_tool_returns_data_and_leaves_no_trace() {
     let w = world();
     roadmap::finalize(&w.conn, at(DAY, 0), d(DAY)).unwrap();
-    let tables = [
-        "plan_day",
-        "ai_job",
-        "coach_insight",
-        "coach_proposal",
-        "review_log",
-        "learner_goal",
-    ];
-    let before: Vec<i64> = tables.iter().map(|t| rows(&w.conn, t)).collect();
+    let before = snapshot(&w.conn);
+    assert!(
+        before.contains("## review_log"),
+        "ảnh chụp phải có các bảng"
+    );
     let calls: Vec<ToolCall> = READ_TOOLS
         .iter()
         .map(|(name, _)| ToolCall {
@@ -240,8 +281,19 @@ fn every_tool_returns_data_and_leaves_no_trace() {
             assert!(!f.value.trim().is_empty(), "{}", f.key);
         }
     }
-    let after: Vec<i64> = tables.iter().map(|t| rows(&w.conn, t)).collect();
-    assert_eq!(before, after, "công cụ chat phải chỉ đọc");
+    // So từng ô của mọi bảng, không chỉ số dòng: một lệnh UPDATE lọt ra ngoài cũng bị bắt.
+    let after = snapshot(&w.conn);
+    assert!(
+        before == after,
+        "công cụ chat phải chỉ đọc: nội dung database đã đổi"
+    );
+    // Chạy cả bốn công cụ trong một vòng như khi AI chọn: vẫn không để lại dấu.
+    tools::run(&w.conn, &calls[..4], 1, ctx).unwrap();
+    tools::run(&w.conn, &calls[4..8], 2, ctx).unwrap();
+    assert!(
+        snapshot(&w.conn) == before,
+        "một vòng nhiều công cụ cũng phải chỉ đọc"
+    );
 
     // Vài công cụ cụ thể.
     let one = |name: &str, args: ToolArgs| {
@@ -285,7 +337,43 @@ fn every_tool_returns_data_and_leaves_no_trace() {
     assert!(fc.signal.is_some());
     assert!(fc.blocks.iter().any(|b| b.kind == "chart"));
     let methods = one("get_learning_methods", ToolArgs::default());
-    assert!(methods.methods.iter().any(|m| m.id == "spaced-repetition"));
+    let ids: Vec<&str> = methods.methods.iter().map(|m| m.id.as_str()).collect();
+    // Chỉ phương pháp có dấu vết áp dụng: sếp đã trả lời và có mục tiêu, nhưng chưa mở gợi ý,
+    // chưa mở buổi 5 phút, chưa có bước đối chiếu cặp dễ nhầm.
+    assert!(ids.contains(&"spaced-repetition"), "{ids:?}");
+    assert!(ids.contains(&"goal-chunking"), "{ids:?}");
+    for not_yet in [
+        "hint-ladder",
+        "five-minute-rule",
+        "interleaving-confusables",
+    ] {
+        assert!(
+            !ids.contains(&not_yet),
+            "{not_yet} chưa áp dụng mà vẫn được gắn: {ids:?}"
+        );
+    }
+    assert!(methods
+        .notes
+        .iter()
+        .any(|n| n.contains("chưa áp dụng với sếp")));
+
+    // Lời do code soạn cho “app đang dùng phương pháp nào” cũng chỉ kể phương pháp đã áp dụng.
+    let t = ask_q(
+        &w,
+        "App đang dùng phương pháp học nào cho tôi?",
+        Some("which_method"),
+        false,
+        40,
+    );
+    let shown: Vec<String> = t.answer.as_ref().unwrap()["methods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!shown.is_empty());
+    assert!(!shown.iter().any(|x| x == "hint-ladder"), "{shown:?}");
+    assert!(text_of(&t).contains("chưa gặp"), "{}", text_of(&t));
     let detail = one(
         "get_item_details",
         ToolArgs {
@@ -363,6 +451,12 @@ async fn a_free_question_runs_two_ai_steps_and_stores_a_grounded_answer() {
     let t = turn(&db, t.id);
     assert_eq!(t.status, "done");
     assert_eq!(t.source.as_deref(), Some("ai"));
+    // Độ trễ từng bước được ghi để đo khi chạy codex-server thật.
+    let timing = t.timing.clone().unwrap();
+    assert_eq!(timing["plan"]["model"], "gpt-6-luna");
+    assert!(timing["plan"]["ms"].as_i64().is_some());
+    assert_eq!(timing["answer"].as_array().unwrap().len(), 1);
+    assert_eq!(timing["answer"][0]["model"], "gpt-6-sol");
     assert_eq!(
         t.intent.as_deref(),
         Some("Sếp hỏi vì sao hôm nay ít mục mới.")
@@ -559,8 +653,143 @@ async fn a_second_tool_round_an_insight_and_a_method_proposal_are_stored() {
     let insights = store::list_insights(&c, 5).unwrap();
     assert_eq!(insights[0].event, "chat");
     assert_eq!(insights[0].evidence[0]["value"], "2 mục");
-    // Vòng hai không còn được xin thêm công cụ.
-    assert!(!ai.requests()[2].prompt.contains("xin thêm công cụ MỘT lần"));
+    // Chính bước viết lời đáp (Sol) xin thêm công cụ; không quay lại bước chọn công cụ (Luna).
+    let reqs = ai.requests();
+    let kinds: Vec<&str> = reqs.iter().map(|r| r.kind.as_str()).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            KIND_COACH_CHAT_PLAN,
+            KIND_COACH_CHAT_ANSWER,
+            KIND_COACH_CHAT_ANSWER
+        ]
+    );
+    assert_eq!(
+        (reqs[1].model.as_str(), reqs[2].model.as_str()),
+        ("gpt-6-sol", "gpt-6-sol")
+    );
+    assert_eq!(reqs[0].model, "gpt-6-luna");
+    // Vòng một được mời xin thêm; vòng hai có số liệu của công cụ mới và không còn được xin thêm.
+    assert!(reqs[1].prompt.contains("xin thêm công cụ MỘT lần"));
+    assert!(reqs[2].prompt.contains("{gaps_repeat}"));
+    assert!(!reqs[2].prompt.contains("xin thêm công cụ MỘT lần"));
+}
+
+/// Đề xuất → sếp duyệt → thực thi: lời đáp chỉ tạo thẻ (nhịp) hoặc đề xuất chờ duyệt (phương pháp);
+/// không gì đổi cho tới khi sếp bấm; sau khi sếp quyết, thẻ đọc lại đúng trạng thái.
+#[tokio::test]
+async fn proposals_change_nothing_until_approved_and_remember_the_decision() {
+    let w = world();
+    let pace_q = ask_q(&w, "Học 45 phút mỗi ngày được không?", None, true, 0);
+    // Lời nhắc của câu sau có cả lượt trước, nên nhận câu theo nội dung riêng của nó.
+    let ai = ScriptedAi::new(|req| {
+        let method = req.prompt.contains("Mấy từ hay quên");
+        Ok(if req.kind == KIND_COACH_CHAT_PLAN {
+            if method {
+                json!({"topic": "Cách học", "intent": "Sếp hỏi cách học mục khó.", "kind": "advice",
+                       "tools": [{"name": "get_knowledge_gaps"}]})
+            } else {
+                json!({"topic": "Nhịp học", "intent": "Sếp muốn đổi sang bốn mươi lăm phút.", "kind": "compare",
+                       "tools": [{"name": "simulate_learning_pace", "args": {"minutes": 45}}]})
+            }
+            .to_string()
+        } else if req.prompt.contains("{gaps_repeat}") {
+            json!({"text": "Có {gaps_repeat} sếp gặp khó ở nhiều ngày học, nên em đề xuất thử một cách ôn khác cho nhóm này.",
+                   "blocks": [], "proposal": {"type": "method", "text": "Nói to câu ví dụ trước khi lật thẻ với các mục gặp khó lặp lại."}})
+            .to_string()
+        } else {
+            json!({"text": "Với {sim45_minutes}, mô phỏng có {sim45_over_days} vượt ngân sách, nên nhịp này vẫn nằm trong sức sếp. Em chuẩn bị sẵn thẻ đề xuất để sếp tự duyệt.",
+                   "blocks": ["b2"], "proposal": {"type": "pace", "offer": "pace_45"}})
+            .to_string()
+        })
+    });
+    let db = Arc::new(Mutex::new(w.conn));
+    drain(&db, &ai, at(DAY, 5)).await;
+
+    // Nhịp học: thẻ còn mở, mục tiêu chưa đổi, không có bản lộ trình mới.
+    let versions = |c: &Connection| rows(c, "learner_goal");
+    let (goals_before, t) = {
+        let c = db.lock().unwrap();
+        (
+            versions(&c),
+            chat::turn_view(&c, pace_q.id).unwrap().unwrap(),
+        )
+    };
+    let p = &t.answer.as_ref().unwrap()["proposal"];
+    assert_eq!(p["type"], "pace", "{:?}", t.answer);
+    assert_eq!(p["status"], "open");
+    {
+        let c = db.lock().unwrap();
+        assert_eq!(goal::current_goal(&c).unwrap().unwrap().minutes_per_day, 30);
+        // Sếp bấm áp dụng: cùng đường với POST /api/roadmap/pace.
+        let g = goal::current_goal(&c).unwrap().unwrap();
+        let ng = NewGoal {
+            kind: g.kind.clone(),
+            target_level: g.target_level,
+            self_level: g.self_level,
+            exam_date: g.exam_date.map(|d| d.to_string()),
+            minutes_per_day: 45,
+            skipped_skills: g.skipped_skills.clone(),
+        };
+        roadmap::change_goal(
+            &c,
+            &ng,
+            "Đổi nhịp học: 30 → 45 phút mỗi ngày (sếp đồng ý đề xuất của Coach trong chat)",
+            at(DAY, 30),
+            d(DAY),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(goal::current_goal(&c).unwrap().unwrap().minutes_per_day, 45);
+        assert_eq!(versions(&c), goals_before + 1);
+        // Tải lại cuộc trò chuyện: thẻ ghi đã áp dụng.
+        let t = chat::turn_view(&c, pace_q.id).unwrap().unwrap();
+        assert_eq!(t.answer.unwrap()["proposal"]["status"], "applied");
+    }
+
+    // Phương pháp: vào hàng chờ duyệt, trạng thái đọc từ coach_proposal.
+    let method_q = {
+        let c = db.lock().unwrap();
+        chat::ask(
+            &c,
+            &Ask {
+                question: "Mấy từ hay quên thì học sao?".into(),
+                thread_id: Some(pace_q.thread_id),
+                ..Ask::default()
+            },
+            true,
+            at(DAY, 60),
+            d(DAY),
+        )
+        .unwrap()
+        .unwrap()
+        .turn
+    };
+    drain(&db, &ai, at(DAY, 65)).await;
+    let c = db.lock().unwrap();
+    let t = chat::turn_view(&c, method_q.id).unwrap().unwrap();
+    let p = t.answer.unwrap()["proposal"].clone();
+    assert_eq!(p["type"], "method");
+    assert_eq!(p["status"], "pending");
+    let id = p["id"].as_i64().unwrap();
+    proposal::accept(&c, id, at(DAY, 70), d(DAY))
+        .unwrap()
+        .unwrap();
+    let thread = chat::thread(&c, Some(pace_q.thread_id), at(DAY, 71), d(DAY)).unwrap();
+    let last = thread.last().unwrap();
+    assert_eq!(
+        last.answer.as_ref().unwrap()["proposal"]["status"],
+        "accepted"
+    );
+    // Lượt trước vẫn ghi đã áp dụng nhịp.
+    assert_eq!(
+        thread[0].answer.as_ref().unwrap()["proposal"]["status"],
+        "applied"
+    );
+    // Đề xuất đã quyết không quyết lại được.
+    assert!(proposal::reject(&c, id, at(DAY, 72), d(DAY))
+        .unwrap()
+        .is_err());
 }
 
 #[test]

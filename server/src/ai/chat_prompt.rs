@@ -136,8 +136,9 @@ thẻ để sếp bấm duyệt); muốn gợi ý thử một cách học thì p
 proposal là null.\n\
 - insight chỉ ghi khi câu trả lời cho thấy một điều đáng nhớ lâu về cách học của sếp, có mã căn cứ; \
 thường là null.\n\
-- methods: chỉ ghi mã phương pháp trong “Kho phương pháp” mà lời khuyên của bạn thật sự dựa vào; \
-không thì để rỗng.\n",
+- methods: chỉ ghi mã phương pháp trong “Phương pháp đã áp dụng với sếp” mà lời khuyên của bạn thật \
+sự dựa vào; không thì để rỗng. Phương pháp không có trong danh sách đó thì sếp chưa gặp: không gắn, \
+dù có thể nhắc tới bằng lời nếu sếp hỏi.\n",
     );
     out.push_str(&format!(
         "- Độ dài text: {lo}–{hi} từ (loại “{}”). Kết bằng một việc làm được ngay hoặc một lựa chọn, đặt ở next.\n",
@@ -202,7 +203,12 @@ không thì để rỗng.\n",
             ));
         }
     }
-    out.push_str("\nKho phương pháp (mã · tên · mức bằng chứng · cách app áp dụng):\n");
+    out.push_str(
+        "\nPhương pháp đã áp dụng với sếp (mã · tên · mức bằng chứng · cách app áp dụng):\n",
+    );
+    if input.methods.is_empty() {
+        out.push_str("- (chưa có: sếp chưa có lượt học nào)\n");
+    }
     for m in &input.methods {
         out.push_str(&format!(
             "- {} · {} · {} · {}\n",
