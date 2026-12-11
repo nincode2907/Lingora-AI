@@ -76,6 +76,13 @@ test('mục đang sáng theo màn hiện tại, kể cả màn con', () => {
   assert.equal(activeKey(items, parse('#/document/4').name), 'documents');
   assert.equal(activeKey(items, parse('#/onboarding').name), 'roadmap');
   assert.equal(activeKey(items, parse('#/ai/failed').name), 'coach');
+  // Coach đợt 6: phần kỹ thuật tách sang Quản trị AI; đường dẫn lọc cũ mở màn đó, mục Coach vẫn sáng.
+  assert.deepEqual(parse('#/ai/failed'), { name: 'ai-admin', status: 'failed' });
+  assert.deepEqual(parse('#/ai-admin'), { name: 'ai-admin', status: '' });
+  assert.deepEqual(parse('#/ai-admin/bogus'), { name: 'ai-admin', status: '' });
+  assert.deepEqual(parse('#/ai'), { name: 'ai' });
+  assert.deepEqual(parse('#/coach'), { name: 'ai' });
+  assert.equal(activeKey(items, 'ai-admin'), 'coach');
   assert.equal(activeKey(items, parse('#/quick').name), 'home');
   assert.equal(activeKey(items, parse('').name), 'home');
   assert.equal(activeKey(items, parse('#/kanji/学').name), null);

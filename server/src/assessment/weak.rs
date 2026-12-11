@@ -174,7 +174,13 @@ pub enum Evidence {
 
 impl Evidence {
     fn of(a: &AnswerRow) -> Evidence {
-        match a.exercise_type.as_str() {
+        Evidence::of_exercise(&a.exercise_type)
+    }
+
+    /// Loại bằng chứng của một dạng bài. Knowledge Radar dùng cùng cách phân loại này cho câu thăm dò
+    /// (chọn đáp án) và lượt làm thử.
+    pub fn of_exercise(exercise_type: &str) -> Evidence {
+        match exercise_type {
             "choice" | "matching" => Evidence::Recognition,
             _ => Evidence::Recall,
         }

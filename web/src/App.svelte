@@ -23,6 +23,7 @@
   import Roadmap from './screens/Roadmap.svelte';
   import Progress from './screens/Progress.svelte';
   import Coach from './screens/Coach.svelte';
+  import AiAdmin from './screens/AiAdmin.svelte';
   import Science from './screens/Science.svelte';
   import CoachChat from './components/CoachChat.svelte';
   import CoachOrb from './components/CoachOrb.svelte';
@@ -200,7 +201,7 @@
   <div class="toast" role="alert">
     <span>
       {brand.features.coach}: {failedJobs} việc soạn lỗi sau nhiều lần tự thử lại, đã dừng, chờ sếp kiểm tra.
-      <a href="#/ai/failed">Xem hàng đợi</a>
+      <a href="#/ai-admin/failed">Xem hàng đợi</a>
     </span>
     <button type="button" aria-label="Đóng" onclick={() => (dismissedAt = failedJobs)}>×</button>
   </div>
@@ -253,7 +254,9 @@
       {:else if route.name === 'progress'}
         <Progress />
       {:else if route.name === 'ai'}
-        <Coach status={route.status} />
+        <Coach />
+      {:else if route.name === 'ai-admin'}
+        <AiAdmin status={route.status} />
       {:else if route.name === 'science'}
         <Science anchor={route.anchor} />
       {:else if ready}

@@ -54,11 +54,27 @@ fn questions() -> Value {
     ])
 }
 
-fn document_reply() -> String {
+/// Tách đoạn văn thành câu theo «。» cho khuôn v2 (bản dịch giả).
+fn sentences(text: &str) -> Vec<Value> {
+    text.split_inclusive('。')
+        .filter(|s| !s.trim().is_empty())
+        .map(|ja| json!({ "ja": ja.trim(), "vi": "câu" }))
+        .collect()
+}
+
+/// Bài trích tài liệu: AI chép nguyên văn từng câu của đoạn trích (đọc từ lời nhắc).
+fn document_reply(prompt: &str) -> String {
+    let excerpt = prompt
+        .split_once("<<<\n")
+        .and_then(|(_, rest)| rest.split_once("\n>>>"))
+        .map(|(e, _)| e)
+        .expect("lời nhắc có đoạn trích");
     json!({
         "title": "毎日の文",
         "translation_vi": "Hôm nay là câu thứ mấy. Học sinh đọc sách mỗi ngày.",
-        "questions": questions()
+        "sentences": sentences(excerpt),
+        "questions": questions(),
+        "evidence": [0, 1]
     })
     .to_string()
 }
@@ -72,7 +88,9 @@ fn learned_reply(passage: &str) -> String {
         "title": "学生と先生",
         "passage": passage,
         "translation_vi": "Học sinh và thầy giáo đọc sách.",
-        "questions": questions()
+        "sentences": sentences(passage),
+        "questions": questions(),
+        "evidence": [0, 1]
     })
     .to_string()
 }
@@ -110,7 +128,7 @@ async fn document_passage_is_a_verbatim_excerpt_and_answers_are_append_only() {
         0
     );
 
-    let good = ScriptedAi::new(|_| Ok(document_reply()));
+    let good = ScriptedAi::new(|req| Ok(document_reply(&req.prompt)));
     let later = t0() + Duration::hours(1);
     let out = ai::run_once(&db, &good, later).await.unwrap().unwrap();
     assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
@@ -531,4 +549,187 @@ async fn http_pdf_without_extractor_reports_unsupported() {
     .await;
     assert_eq!(status, 501, "{body}");
     assert_eq!(body["code"], "pdf_unsupported");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reading Studio (Coach đợt 6): câu, tra từ trong kho, tô mục đã học, câu dẫn chứng sau khi nộp.
+
+#[tokio::test]
+async fn studio_passage_has_sentences_word_lookup_marks_and_evidence() {
+    use lingora::content::exercise::{ChoicePayload, Payload};
+    use lingora::content::reading::{Sentence, Word};
+    use lingora::content::{self, ItemSpec, KIND_GRAMMAR, LANG_JA};
+    use lingora::memory::{self, Skill};
+
+    let conn = db::open_in_memory().unwrap();
+    let s = seed(&conn);
+    // 学生 đã có thẻ ôn (đã học); 先生 có nghĩa tiếng Việt đã soạn; 本 là mục bài này dùng.
+    memory::create_card_if_missing(&conn, s.gakusei, Skill::Meaning, t0()).unwrap();
+    content::set_ai_field(
+        &conn,
+        s.sensei,
+        "meanings_vi",
+        r#"["giáo viên"]"#,
+        &db::ts(t0()),
+    )
+    .unwrap();
+    let teiru = content::upsert_item(
+        &conn,
+        &ItemSpec {
+            lang: LANG_JA,
+            kind: KIND_GRAMMAR,
+            key: "〜ています",
+            jlpt_level: Some(5),
+            is_common: true,
+            sort_rank: Some(1),
+            source_ref: None,
+        },
+        &db::ts(t0()),
+    )
+    .unwrap();
+    memory::create_card_if_missing(&conn, teiru, Skill::Usage, t0()).unwrap();
+
+    let qs: Vec<ChoicePayload> = serde_json::from_value::<Vec<Payload>>(questions())
+        .unwrap()
+        .into_iter()
+        .map(|p| match p {
+            Payload::Choice(c) => c,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let body = "学生と先生は本を読んでいます。大学は大きいです。";
+    let id = reading_content::insert_passage(
+        &conn,
+        &reading_content::NewPassage {
+            source: reading_content::SOURCE_LEARNED,
+            document_id: None,
+            title: "学生と先生",
+            body,
+            translation_vi: Some("Học sinh và giáo viên đang đọc sách. Trường đại học thì lớn."),
+            item_ids: &[s.hon],
+            input_key: "test:studio",
+            questions: &qs,
+        },
+        &db::ts(t0()),
+    )
+    .unwrap();
+    let w = |surface: &str, base: &str, reading: &str| Word {
+        surface: surface.into(),
+        base: base.into(),
+        reading: reading.into(),
+    };
+    let sentences = vec![
+        Sentence {
+            ja: "学生と先生は本を読んでいます。".into(),
+            vi: "Học sinh và giáo viên đang đọc sách.".into(),
+            words: vec![
+                w("学生", "学生", "がくせい"),
+                w("先生", "先生", "せんせい"),
+                w("本", "本", "ほん"),
+            ],
+        },
+        Sentence {
+            ja: "大学は大きいです。".into(),
+            vi: "Trường đại học thì lớn.".into(),
+            words: vec![w("大学", "大学", "だいがく")],
+        },
+    ];
+    reading_content::store_structure(&conn, id, &sentences, &[0, 1]).unwrap();
+    // Gọi lại không ghi đè (cùng khoá việc là cùng nội dung).
+    reading_content::store_structure(&conn, id, &[], &[1, 0]).unwrap();
+    let card_count = |c: &Connection| count(c, "SELECT COUNT(*) FROM review_card");
+    let cards_before = card_count(&conn);
+
+    let (addr, shared) = start(conn).await;
+    let (status, next) = call(addr, "GET", "/api/reading/next", None).await;
+    assert_eq!(status, 200, "{next}");
+    assert_eq!(next["passage"]["id"], id);
+    let ss = next["passage"]["sentences"].as_array().unwrap();
+    assert_eq!(ss.len(), 2);
+    assert_eq!(ss[0]["vi"], "Học sinh và giáo viên đang đọc sách.");
+    let words = ss[0]["words"].as_array().unwrap();
+    assert_eq!(words[0]["surface"], "学生");
+    assert_eq!(words[0]["item_id"], s.gakusei);
+    assert_eq!(words[0]["mark"], "learned");
+    assert_eq!(
+        words[0]["meaning"], "student",
+        "chưa có nghĩa Việt: nghĩa Anh của kho"
+    );
+    assert_eq!(words[0]["meaning_vi"], false);
+    assert_eq!(words[1]["meaning"], "giáo viên");
+    assert_eq!(words[1]["meaning_vi"], true);
+    assert_eq!(words[1]["mark"], "");
+    assert_eq!(words[2]["mark"], "focus", "mục bài này dùng");
+    let daigaku = &ss[1]["words"][0];
+    assert!(daigaku["item_id"].is_null() && daigaku["meaning"].is_null());
+    let grammar = next["passage"]["grammar"].as_array().unwrap();
+    assert_eq!(grammar.len(), 1, "{grammar:?}");
+    assert_eq!(grammar[0]["core"], "でいます", "biến âm て → で");
+    assert_eq!(grammar[0]["mark"], "learned");
+    // Câu hỏi chưa lộ câu dẫn chứng lẫn đáp án.
+    let qs = next["passage"]["questions"].as_array().unwrap();
+    assert!(qs.iter().all(|q| q.get("evidence").is_none()));
+
+    let answers: Vec<Value> = qs
+        .iter()
+        .map(|q| json!({ "question_id": q["id"], "choice": q["options"][0], "response_ms": 500 }))
+        .collect();
+    let req = json!({ "answers": answers, "response_ms": 2000 }).to_string();
+    let (status, res) = call(
+        addr,
+        "POST",
+        &format!("/api/reading/{id}/answer"),
+        Some(&req),
+    )
+    .await;
+    assert_eq!(status, 200, "{res}");
+    let ev = res["evidence"].as_array().unwrap();
+    assert_eq!(ev.len(), 2);
+    assert_eq!(ev[0]["question_id"], qs[0]["id"]);
+    assert_eq!(ev[0]["sentence"], 0);
+    assert_eq!(ev[1]["sentence"], 1);
+    // Tra từ và tô mục chỉ đọc: không tạo thẻ, không gọi AI.
+    let c = shared.lock().unwrap();
+    assert_eq!(card_count(&c), cards_before);
+}
+
+#[tokio::test]
+async fn old_v1_passage_still_serves_without_studio_parts() {
+    let conn = db::open_in_memory().unwrap();
+    conn.execute(
+        "INSERT INTO reading_passage (lang, source, title, body, input_key, schema_version, created_at)
+         VALUES ('ja', 'learned', '古い', '古い文です。', 'old:1', 1, '2026-01-01T00:00:00Z')",
+        [],
+    )
+    .unwrap();
+    let pid = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO reading_question (passage_id, position, payload) VALUES (?1, 0, ?2)",
+        rusqlite::params![
+            pid,
+            json!({"type": "choice", "stem": "何ですか。", "hint_vi": "Gì?", "correct": "文",
+                   "distractors": ["本", "人", "木"]})
+            .to_string()
+        ],
+    )
+    .unwrap();
+    let (addr, _) = start(conn).await;
+    let (status, next) = call(addr, "GET", "/api/reading/next", None).await;
+    assert_eq!(status, 200, "{next}");
+    assert_eq!(next["passage"]["id"], pid);
+    assert!(next["passage"]["sentences"].is_null());
+    let qid = next["passage"]["questions"][0]["id"].clone();
+    let req = json!({ "answers": [{"question_id": qid, "choice": "文", "response_ms": 10}],
+                      "response_ms": 100 })
+    .to_string();
+    let (status, res) = call(
+        addr,
+        "POST",
+        &format!("/api/reading/{pid}/answer"),
+        Some(&req),
+    )
+    .await;
+    assert_eq!(status, 200, "{res}");
+    assert_eq!(res["correct"], 1);
+    assert_eq!(res["evidence"], json!([]));
 }

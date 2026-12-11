@@ -806,9 +806,9 @@ async fn retry_after_a_rejected_passage_tells_the_model_what_was_wrong() {
     let (db, _) = setup();
     let short = json!({
         "title": "bài",
-        "passage": "あ".repeat(85),
-        "translation_vi": "dịch",
+        "sentences": [{ "ja": "あ".repeat(85), "vi": "dịch" }],
         "questions": [],
+        "evidence": [],
     })
     .to_string();
     let fake = ScriptedAi::new(move |_| Ok(short.clone()));

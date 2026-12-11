@@ -7,6 +7,9 @@
 //! thẻ đã học thì đến hạn ngay như sau một lượt «Quên», nhật ký ôn cũ giữ nguyên), ghi lý do vào
 //! `plan_pick`, và mục thành lỗ hổng cho tới khi vững lại.
 //!
+//! Câu thăm dò (Knowledge Radar, `purpose = explore`): cùng bảng, hỏi mục chưa học do
+//! `planner::radar` chọn. Sai không tính là lỗi: không đưa mục vào lịch học, không thành lỗ hổng.
+//!
 //! Bảng: `probe`.
 
 use std::collections::HashSet;
@@ -29,19 +32,26 @@ pub const PROBES_PER_SESSION: usize = 2;
 pub const PROBE_AGAIN_AFTER_DAYS: i64 = 30;
 /// Loại lần chọn khi câu dò sai đưa mục về lịch học.
 pub const PICK_PROBE: &str = "probe";
+/// Câu dò lại mục «đã biết».
+pub const PURPOSE_VERIFY: &str = "verify";
+/// Câu thăm dò mục chưa học (Knowledge Radar).
+pub const PURPOSE_EXPLORE: &str = "explore";
 
 /// Một câu dò đang mở, như giao diện cần.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ProbeCard {
     pub id: i64,
     pub question: PublicQuestion,
+    /// [`PURPOSE_VERIFY`] hoặc [`PURPOSE_EXPLORE`].
+    pub purpose: &'static str,
 }
 
-fn open_today(conn: &Connection, today: NaiveDate) -> Result<Vec<(i64, Question)>> {
+fn open_today(conn: &Connection, today: NaiveDate, purpose: &str) -> Result<Vec<(i64, Question)>> {
     let mut stmt = conn.prepare(
-        "SELECT id, question FROM probe WHERE local_day = ?1 AND answered_at IS NULL ORDER BY id",
+        "SELECT id, question FROM probe WHERE local_day = ?1 AND answered_at IS NULL AND purpose = ?2
+         ORDER BY id",
     )?;
-    let rows = stmt.query_map([day_key(today)], |r| {
+    let rows = stmt.query_map(params![day_key(today), purpose], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
     })?;
     let mut out = Vec::new();
@@ -100,18 +110,43 @@ pub fn todays(
     today: NaiveDate,
     want: usize,
 ) -> Result<Vec<ProbeCard>> {
-    let mut out: Vec<ProbeCard> = open_today(conn, today)?
+    let candidates = candidates(conn, now, today)?;
+    open_or_add(conn, now, today, want, PURPOSE_VERIFY, &candidates)
+}
+
+/// Câu thăm dò cho một buổi, tối đa `want` câu, từ các mục `items` (thứ tự ưu tiên do
+/// `planner::radar` chọn): câu đã xếp hôm nay mà chưa trả lời được hỏi trước.
+pub fn explore_todays(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+    want: usize,
+    items: &[i64],
+) -> Result<Vec<ProbeCard>> {
+    open_or_add(conn, now, today, want, PURPOSE_EXPLORE, items)
+}
+
+fn open_or_add(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+    want: usize,
+    purpose: &'static str,
+    candidates: &[i64],
+) -> Result<Vec<ProbeCard>> {
+    let mut out: Vec<ProbeCard> = open_today(conn, today, purpose)?
         .into_iter()
         .map(|(id, q)| ProbeCard {
             id,
             question: q.public(),
+            purpose,
         })
         .collect();
     if out.len() >= want {
         out.truncate(want);
         return Ok(out);
     }
-    for item in candidates(conn, now, today)? {
+    for &item in candidates {
         if out.len() >= want {
             break;
         }
@@ -121,17 +156,20 @@ pub fn todays(
             continue;
         };
         conn.execute(
-            "INSERT INTO probe (item_id, local_day, question, created_at) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO probe (item_id, local_day, question, created_at, purpose)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 item,
                 day_key(today),
                 serde_json::to_string(&q)?,
-                db::ts(now)
+                db::ts(now),
+                purpose
             ],
         )?;
         out.push(ProbeCard {
             id: conn.last_insert_rowid(),
             question: q.public(),
+            purpose,
         });
     }
     Ok(out)
@@ -148,6 +186,10 @@ pub struct ProbeOutcome {
     pub expected_list: Vec<String>,
     /// Câu sai: mục đã quay lại lịch học.
     pub reopened: bool,
+    /// [`PURPOSE_VERIFY`] hoặc [`PURPOSE_EXPLORE`].
+    pub purpose: String,
+    /// Câu thăm dò này làm Knowledge Radar xác nhận mục (người gọi điền).
+    pub radar_confirmed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,14 +210,14 @@ pub fn answer(
     now: DateTime<Utc>,
     today: NaiveDate,
 ) -> Result<std::result::Result<ProbeOutcome, ProbeError>> {
-    let row: Option<(i64, String, Option<String>)> = conn
+    let row: Option<(i64, String, Option<String>, String)> = conn
         .query_row(
-            "SELECT item_id, question, answered_at FROM probe WHERE id = ?1",
+            "SELECT item_id, question, answered_at, purpose FROM probe WHERE id = ?1",
             [probe_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()?;
-    let Some((item, q, answered)) = row else {
+    let Some((item, q, answered, purpose)) = row else {
         return Ok(Err(ProbeError::NotFound));
     };
     if answered.is_some() {
@@ -197,8 +239,16 @@ pub fn answer(
         ],
     )?;
     let mut reopened = false;
-    if !correct {
-        reopened = reopen(conn, item, &q, now, today)?;
+    // Câu thăm dò sai: mục chưa học thì chưa biết là bình thường, không đưa vào lịch học.
+    if !correct && purpose == PURPOSE_VERIFY {
+        let reason = format!(
+            "Câu dò sai: “{}” trước đó đánh dấu “đã biết”, nay quay lại lịch học và là lỗ hổng cần lấp.",
+            q.prompt
+        );
+        reopened = reopen_item(conn, item, &q.kind, &reason, now, today)?;
+        if reopened {
+            super::radar::note_reopened(conn, item, now)?;
+        }
     }
     Ok(Ok(ProbeOutcome {
         probe_id,
@@ -207,16 +257,20 @@ pub fn answer(
         expected: q.expected,
         expected_list: q.accepted,
         reopened,
+        purpose,
+        radar_confirmed: false,
     }))
 }
 
-/// Đưa mục về lịch học sau câu dò sai: thẻ chưa có thì tạo (đến hạn ngay); thẻ đã học (kể cả thẻ
-/// đang hẹn lịch dài) đến hạn ngay và không còn «vững» (`memory::lapse_card`), nhật ký cũ giữ nguyên.
-/// Mục đã bị bỏ thì giữ nguyên.
-fn reopen(
+/// Đưa một mục «đã biết» về lịch học sau một lỗi mới (câu dò sai, hay làm thử sai ở mục Knowledge
+/// Radar đã xác nhận): thẻ chưa có thì tạo (đến hạn ngay); thẻ đã học (kể cả thẻ đang hẹn lịch dài)
+/// đến hạn ngay và không còn «vững» (`memory::lapse_card`), nhật ký cũ giữ nguyên. Ghi `reason` vào
+/// `plan_pick`. Mục đã bị bỏ thì giữ nguyên.
+pub fn reopen_item(
     conn: &Connection,
     item: i64,
-    q: &Question,
+    kind: &str,
+    reason: &str,
     now: DateTime<Utc>,
     today: NaiveDate,
 ) -> Result<bool> {
@@ -224,7 +278,7 @@ fn reopen(
         return Ok(false);
     }
     profile::set_state(conn, item, ItemState::Learning, now)?;
-    let skills: &[Skill] = match q.kind.as_str() {
+    let skills: &[Skill] = match kind {
         KIND_WORD => &WORD_SKILLS,
         KIND_GRAMMAR => &[Skill::Usage],
         KIND_KANJI => &[Skill::Kanji],
@@ -237,18 +291,16 @@ fn reopen(
             }
         }
     }
-    let reason = format!(
-        "Câu dò sai: “{}” trước đó đánh dấu “đã biết”, nay quay lại lịch học và là lỗ hổng cần lấp.",
-        q.prompt
-    );
-    record_pick(conn, item, &reason, PICK_PROBE, now, today)?;
+    record_pick(conn, item, reason, PICK_PROBE, now, today)?;
     Ok(true)
 }
 
-/// Mọi câu dò đã trả lời: (mục, đúng, lúc trả lời). Dùng để tính lỗ hổng.
+/// Mọi câu dò lại mục «đã biết» đã trả lời: (mục, đúng, lúc trả lời). Dùng để tính lỗ hổng; câu
+/// thăm dò không tính (sai ở mục chưa học không phải lỗ hổng).
 pub fn results(conn: &Connection) -> Result<Vec<(i64, bool, String)>> {
     let mut stmt = conn.prepare(
-        "SELECT item_id, correct, answered_at FROM probe WHERE answered_at IS NOT NULL
+        "SELECT item_id, correct, answered_at FROM probe
+         WHERE answered_at IS NOT NULL AND purpose = 'verify'
          ORDER BY answered_at, id",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -305,4 +357,64 @@ pub fn answered_on(conn: &Connection, today: NaiveDate) -> Result<i64> {
         [day_key(today)],
         |r| r.get(0),
     )?)
+}
+
+/// Một lượt trả lời câu thăm dò: (mục, đúng, lúc trả lời, ngày học).
+pub type ExploreResult = (i64, bool, DateTime<Utc>, String);
+
+/// Các câu thăm dò đã trả lời từ `since` (cả mọi mục), theo thời gian.
+pub fn explore_results(conn: &Connection, since: DateTime<Utc>) -> Result<Vec<ExploreResult>> {
+    let mut stmt = conn.prepare(
+        "SELECT item_id, correct, answered_at, local_day FROM probe
+         WHERE purpose = 'explore' AND answered_at IS NOT NULL AND answered_at >= ?1
+         ORDER BY answered_at, id",
+    )?;
+    let rows = stmt.query_map([db::ts(since)], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, bool>(1)?,
+            db::ts_col(r, 2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Mục đã có câu thăm dò từ `since` (đã hoặc chưa trả lời).
+pub fn explored_since(conn: &Connection, since: DateTime<Utc>) -> Result<HashSet<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT item_id FROM probe WHERE purpose = 'explore' AND created_at >= ?1",
+    )?;
+    let rows = stmt.query_map([db::ts(since)], |r| r.get::<_, i64>(0))?;
+    let mut out = HashSet::new();
+    for row in rows {
+        out.insert(row?);
+    }
+    Ok(out)
+}
+
+/// Các câu thăm dò đã trả lời của một mục, theo thời gian.
+pub fn explore_results_of(conn: &Connection, item: i64) -> Result<Vec<ExploreResult>> {
+    let mut stmt = conn.prepare(
+        "SELECT item_id, correct, answered_at, local_day FROM probe
+         WHERE purpose = 'explore' AND answered_at IS NOT NULL AND item_id = ?1
+         ORDER BY answered_at, id",
+    )?;
+    let rows = stmt.query_map([item], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, bool>(1)?,
+            db::ts_col(r, 2)?,
+            r.get::<_, String>(3)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
 }

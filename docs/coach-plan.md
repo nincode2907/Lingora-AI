@@ -317,6 +317,14 @@ Nhận xét chấm thấp nhất: tính trực quan 3,5; cảm giác học cùng
   - chấm câu tự do bằng AI (để sau);
   - đổi nhịp học vẫn cần sếp duyệt như cũ.
 
+### Sửa theo nhận xét về đợt 5 (11/12/2026, `nhanxet.md` mục 3)
+
+- 3.1 Một mẫu không bị ép một cách giảng: cách dạy là phương pháp chính, không loại trừ. Phần kiểm chỉ đòi khối chính của cách dạy đã chọn, các khối khác trong bộ 9 khối vẫn được thêm; lời nhắc nói rõ (〜たら vừa dòng thời gian vừa logic điều kiện). Test `a_lesson_may_mix_blocks_of_two_skills`.
+- 3.2 Làm thử không đổi FSRS nhưng là bằng chứng năng lực: lượt làm thử đi vào Knowledge Radar (mục dưới). Làm thử một mình không bao giờ xác nhận «đã biết»: làm thử ngay sau khi đọc bài giảng là đang học trong app, cần thêm một câu thăm dò ở buổi sau.
+- 3.4 ScienceIndicator theo hoạt động: ở bài giảng, phương pháp suy từ khối thật có trong bài (hiện khi bài hiện). Phần Coach kể «phương pháp đã áp dụng với sếp» tính mẫu sếp đã bấm «Bắt đầu học» (bảng `lesson_open`) hoặc đã làm thử, không tính việc chỉ có thẻ ôn.
+- 3.5 Kiểm ví dụ nhận dạng chia của đuôi mẫu: たい → 食べたくない, 食べたかった; そうだ → おいしそうです, おいしそうな; わけにはいかない → いかなかった; ている → しています, 降っていた; て/た → で/だ khi biến âm; tên thể («て形») tìm phần kana. Test trong `ai::lesson_schema`.
+- Model soạn bài giảng: Sol medium (migration `0016`, `gpt-6-sol` cho tới khi codex-server gọi được `gpt-6.2-sol`).
+
 **Xong khi**: mở あげる・くれる・もらう thấy sơ đồ hướng thay cho đoạn văn; mở ～わけにはいかない thấy bảng so sánh; làm bài được khi chưa thêm vào lịch ôn; mẫu có liên kết AI đề xuất vẫn được lộ trình chọn; test cho khuôn từng khối và luật chặn.
 
 ## Đợt 6 · Reading Studio và tách quản trị AI
@@ -325,9 +333,53 @@ Nhận xét chấm thấp nhất: tính trực quan 3,5; cảm giác học cùng
 - Hai chế độ: học (được tra) và luyện thi (không tra, tính giờ).
 - Tách `#/ai`: «Lingora Coach» cho người học (hiểu gì về sếp, chiến lược, đề xuất, trò chuyện) và «Quản trị AI» trong phần nâng cao (hàng đợi, model, mức suy luận, dịch hàng loạt). Thêm số lần soạn lại và thời gian xử lý trung vị theo loại việc.
 
+### Đã làm (11/12/2026, chưa nghiệm thu trên điện thoại)
+
+- Khuôn `reading_passage` lên v2 (cả `progress_evidence`, cùng khuôn):
+  - đoạn văn trả theo từng câu: câu tiếng Nhật, bản dịch, các từ (dạng trong câu, dạng từ điển, cách đọc);
+  - mỗi câu hỏi có một câu dẫn chứng (`evidence`).
+- Phần kiểm ở máy chủ:
+  - các câu ghép lại phải đúng đoạn văn (bài trích tài liệu: đúng nguyên văn đoạn trích);
+  - câu dẫn chứng phải nằm trong bài;
+  - từ không khớp câu hoặc cách đọc không phải kana thì bỏ riêng từ đó, không bỏ cả bài.
+- Bài cũ (khuôn v1) vẫn đọc và làm được; giao diện ẩn furigana, tra từ, dịch từng câu và câu dẫn chứng.
+- Migration `0017`: cột `reading_passage.sentences`, `reading_question.evidence`; `ai_job.regenerations`, `ai_job.total_attempts`.
+- Màn Đọc hiểu:
+  - chế độ Học: bật tắt furigana (chỉ ghi trên chữ Hán, bỏ okurigana), chạm từ để tra nghĩa đã lưu trong kho (không gọi AI), dịch từng câu;
+  - tô từ và mẫu ngữ pháp sếp đang học (mục bài này dùng) hoặc đã học (có thẻ ôn), mẫu dẫn sang trang ngữ pháp;
+  - chế độ Luyện thi: không furigana, không tra, không dịch, có đồng hồ; nộp xong xem lại đầy đủ;
+  - sau khi nộp, mỗi câu hỏi chỉ câu dẫn chứng, câu đó được tô trong đoạn văn.
+- Tách `#/ai`:
+  - màn Lingora Coach chỉ còn phần người học, cuối trang có thẻ dẫn sang Quản trị AI kèm tình trạng kết nối;
+  - màn Quản trị AI (`#/ai-admin`, đường dẫn cũ `#/ai/failed` mở màn này): kết nối, việc đang chuẩn bị, soạn hàng loạt cho Ngữ pháp, hàng đợi, mô hình AI, cấu hình máy chủ;
+  - bảng theo loại việc do máy chủ tính (`GET /api/ai/stats`): xong, lỗi, số lần soạn lại, số lần thử lại, thời gian xử lý trung vị.
+- Chạy thử với codex-server thật (`ai_probe --kinds reading_passage,progress_evidence`, `gpt-6-luna` low): 4/4 qua kiểm khuôn v2, 24–32 giây mỗi bài; tách câu, từ và câu dẫn chứng đúng chỗ.
+- Bài đọc vẫn nối với kiến thức đã học như trước: bài "từ mục đã học" dùng mục sếp đang học; nay thêm tô mục đó và mẫu ngữ pháp đã học trong bài.
+
 ## Về sau · Vòng kiểm chứng chiến lược
 
 Theo nhận xét vòng 3: mỗi chiến lược Coach đề xuất đi qua năm bước quan sát → giả thuyết → can thiệp → kiểm chứng → kết luận. Code thu số liệu trước và sau thời gian áp dụng (tỷ lệ nhớ, số lỗ hổng còn mở, thời gian ôn); AI đọc kết quả, kết luận giữ, chỉnh hay bỏ. Dựa trên việc "Coach nhớ đề xuất và đánh giá lại" đã có; làm sau đợt 4, khi đủ vài tuần dữ liệu.
+
+## Knowledge Radar MVP (trước khi merge, `nhanxet.md` mục 5 và `radaridea.md`)
+
+Nhận ra kiến thức sếp đã có mà app chưa dạy (học ngoài, học cùng bạn), kiểm chứng nhẹ rồi để lộ trình tự rút phần học lại. Chạy hoàn toàn bằng code và dữ liệu đã lưu; AI chỉ dùng khi sếp kể qua Chat. Không xây Learner Memory Engine mới: Radar đổ bằng chứng vào trạng thái «biết từ trước» và câu dò sẵn có (Mốc 5).
+
+| Chức năng | Làm thế nào |
+| --- | --- |
+| Câu thăm dò kiến thức chưa học | Mỗi buổi «Ôn tập» xen khoảng 5% số thẻ (1–2 câu) câu chọn đáp án dựng từ dữ liệu đã lưu (`probe.purpose = explore`). Thứ tự: mục sếp kể, mục đã đúng một ngày, mục ở các Unit sắp tới (bỏ phần sẽ học trong 2 ngày). Sai không tính là lỗi, không thành lỗ hổng, không vào lịch học; 30 ngày sau mới hỏi lại. 5% là đề xuất thử nghiệm ban đầu. |
+| Phát hiện kết quả tốt ngoài dự kiến | 14 ngày gần nhất có ít nhất 4 câu thăm dò và đúng từ 70% (đoán bừa chỉ khoảng 25%). |
+| Tận dụng làm thử ngữ pháp | Một ngày tính là đúng khi lượt đầu của ít nhất hai bài khác nhau đều đúng; có lượt đầu sai là ngày sai. |
+| Ghi nhận học bên ngoài qua chat | Trường `external` của lời đáp: mã mục phải có trong kết quả công cụ của lượt đó (AI không bịa mã), lời kể 5–120 ký tự; code ghi `radar_claim` «chưa kiểm chứng». Lời kể chỉ đẩy mục lên đầu hàng thăm dò. Công cụ chỉ đọc `get_knowledge_radar`; câu gợi ý dựng sẵn «Tôi có tiến bộ nào ngoài lộ trình không?» code tự trả lời khi codex-server ngắt. |
+| Kiểm chứng qua các buổi sau | Dùng chung luật bằng chứng với bộ tính lỗ hổng (`assessment::weak`): lượt có gợi ý không tính là đúng; nhận diện (chọn đáp án, ghép cặp) khác tự nhớ (gõ, sắp xếp); hai lần đúng chỉ tính là hai khi cách nhau ít nhất 8 giờ thật (23:59 rồi 00:01 là một lần). Xác nhận khi kể từ lần sai gần nhất đúng ở ít nhất 2 lần như vậy nếu có bằng chứng tự nhớ, 3 lần nếu chỉ nhận diện (đoán trúng hai câu bốn phương án còn khoảng 6%), trong đó có ít nhất một câu thăm dò. Theo từng mục, không bao giờ theo cả Unit hay cả cấp. |
+| Tách giai đoạn học | `radar::Stage`: chưa gặp, mới mở bài giảng, đã tiếp cận (làm thử hay câu thăm dò), đã tự nhớ được (đúng dạng tự nhớ sau 8 giờ kể từ lần gặp đầu), đang học, biết từ trước, thành thạo. Chỉ biết từ trước và thành thạo làm lộ trình bỏ phần học mới; mở bài hay làm thử không bao giờ đủ. |
+| Mở lại khi có lỗi mới | Mục Radar đã xác nhận mà câu dò lại sai hoặc làm thử sai thì về lịch học (`probe::reopen_item`: thẻ đến hạn ngay, ghi lý do), `radar_confirm.reopened_at` được ghi, bảng Radar có nhóm «Sai lại sau khi xác nhận». Mục sếp tự đánh dấu hay đúng ở bài dò đầu vào giữ luật cũ (chỉ câu dò lại mở). |
+| Tự giảm ưu tiên kiến thức đã xác nhận | Mục thành «biết từ trước»: lộ trình bỏ phần học mới. Không tạo thẻ, không ghi lịch sử ôn giả. Câu dò «đã biết» hỏi lại sau 30 ngày; sai thì mục về lịch học như cũ. |
+| Tính lại dự báo lộ trình | Lúc xác nhận, code tính ngày dự kiến ngay trước và ngay sau khi đánh dấu bằng chính simulator lộ trình, trong cùng giao dịch, lưu kèm (`radar_confirm`). Số ngày rút ngắn của thông báo là tổng các chênh lệch đó (`radar::days_saved`), nên không lẫn với việc sếp học thêm hay đổi nhịp giữa hai lần xác nhận. Không có chênh lệch thì thông báo không nói gì về lộ trình. |
+| Coach thông báo phát hiện tiến bộ | Thẻ trên màn Hôm nay khi có ít nhất 3 mục mới xác nhận chưa báo, hoặc có tín hiệu thăm dò mà chưa đóng trong 14 ngày. Lời do code soạn: số câu, số mục, và chỉ khi simulator tính ra chênh lệch thì số ngày sớm lên cùng ngày dự kiến mới; chỉ hỏi «Gần đây sếp có học thêm ở đâu không?», không đoán sếp học ở đâu. Màn Lộ trình có bảng Radar (đã xác nhận, chờ thêm bằng chứng, sếp kể). |
+
+Để sau (theo bảng phạm vi): tự phân tích video YouTube, IRT và Bayesian Knowledge Tracing, đánh giá lại toàn bộ trình độ, các tình huống đời sống khác. Rút gọn cả một Unit, bỏ cả cấp JLPT, đổi mục tiêu vẫn cần sếp duyệt như cũ.
+
+Bảng mới (migration `0018`): `probe.purpose`, `radar_claim`, `radar_confirm`, `radar_notice`, `lesson_open`. Code: `planner::radar`, `planner::probe` (câu thăm dò), `assessment::practice::attempts`. Test: `server/tests/radar.rs`, `grammar_studio.rs` (làm thử và `/api/radar`), `ai::chat_schema` (`external`).
 
 ## Thứ tự và phụ thuộc
 

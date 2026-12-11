@@ -33,6 +33,8 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/today", get(get_today))
         .route("/plan/extra", post(plan_extra))
         .route("/probes/{id}/answer", post(probe_answer))
+        .route("/radar", get(get_radar))
+        .route("/radar/notice/dismiss", post(dismiss_radar_notice))
         .route("/plan/reviews", get(list_reviews))
         .route("/plan/reviews/{id}/approve", post(approve_review))
         .route("/plan/reviews/{id}/reject", post(reject_review))
@@ -351,7 +353,7 @@ async fn probe_answer(
             }
         }
         let tx = c.transaction()?;
-        let out = match probe::answer(
+        let mut out = match probe::answer(
             &tx,
             id,
             body.choice.as_deref(),
@@ -371,9 +373,35 @@ async fn probe_answer(
                 })
             }
         };
+        // Câu thăm dò: bằng chứng cho Knowledge Radar (đủ số lần đúng cách nhau thật thì mục thành “biết từ trước”).
+        if out.purpose == probe::PURPOSE_EXPLORE {
+            out.radar_confirmed =
+                crate::planner::radar::after_evidence(&tx, out.item_id, now, day)?.is_some();
+        }
         tx.commit()?;
         note_activity(c, now, day);
         Ok(out)
+    })
+    .await
+    .map(Json)
+}
+
+/// Knowledge Radar: câu thăm dò, mục sếp kể đã học, mục đang chờ đủ bằng chứng, mục đã xác nhận và
+/// thông báo của Coach (nếu đủ căn cứ).
+async fn get_radar(
+    State(s): State<AppState>,
+) -> Result<Json<crate::planner::radar::Summary>, ApiError> {
+    let now = Utc::now();
+    with_db(&s, move |c| Ok(crate::planner::radar::summary(c, now)?))
+        .await
+        .map(Json)
+}
+
+async fn dismiss_radar_notice(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    with_db(&s, move |c| {
+        crate::planner::radar::dismiss_notice(c, now)?;
+        Ok(json!({ "ok": true }))
     })
     .await
     .map(Json)

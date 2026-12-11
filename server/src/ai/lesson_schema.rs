@@ -43,6 +43,8 @@ pub const LOGIC_ROLES: [&str; 4] = ["condition", "cause", "result", "contrast"];
 const MAX_OBJECTIVE: usize = 80;
 const MAX_CORE: usize = 120;
 const MAX_PART: usize = 32;
+/// Số phần tối đa của một dòng công thức (mẫu gồm nhiều động từ như あげる・くれる・もらう cần nhiều phần).
+const MAX_FORMULA_PARTS: usize = 8;
 const MAX_FORMULA_MEANING: usize = 60;
 const MAX_JA: usize = 60;
 const MAX_VI: usize = 100;
@@ -318,6 +320,7 @@ pub fn pattern_needles(pattern: &str) -> Vec<String> {
         if cs.len() >= 6 {
             forms.push(cs[..cs.len() - 3].iter().collect());
         }
+        forms.extend(inflected(&cs));
         for f in forms {
             if let Some(voiced) = voiced_start(&f) {
                 out.push(voiced);
@@ -326,6 +329,33 @@ pub fn pattern_needles(pattern: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Dạng chia của đuôi mẫu: thân + kana của hàng biến đổi (たい → たく, たか; ている → ていま;
+/// そうだ → そうな, そうで). Cần cho mẫu ngắn, nơi bỏ ký tự cuối sẽ còn quá ít để kiểm.
+fn inflected(cs: &[char]) -> Vec<String> {
+    let Some((last, stem)) = cs.split_last() else {
+        return Vec::new();
+    };
+    if stem.is_empty() {
+        return Vec::new();
+    }
+    let row: &[char] = match last {
+        'い' => &['く', 'か', 'け', 'さ', 'そ'],
+        'る' => &['ら', 'り', 'れ', 'ろ', 'っ', 'て', 'た', 'ま', 'な', 'よ'],
+        'だ' => &['な', 'で', 'じ', 'っ'],
+        'く' => &['き', 'か', 'け', 'こ', 'い'],
+        'ぐ' => &['ぎ', 'が', 'げ', 'ご', 'い'],
+        'す' => &['し', 'さ', 'せ', 'そ'],
+        'つ' => &['ち', 'た', 'て', 'と', 'っ'],
+        'ぬ' => &['に', 'な', 'ね', 'の', 'ん'],
+        'ぶ' => &['び', 'ば', 'べ', 'ぼ', 'ん'],
+        'む' => &['み', 'ま', 'め', 'も', 'ん'],
+        'う' => &['い', 'わ', 'え', 'お', 'っ'],
+        _ => &[],
+    };
+    let stem: String = stem.iter().collect();
+    row.iter().map(|k| format!("{stem}{k}")).collect()
 }
 
 fn is_hiragana(c: char) -> bool {
@@ -384,7 +414,7 @@ fn check_block(
         Block::Formula { rows } => {
             count(rows.len(), 1, 3, "formula.rows")?;
             for r in rows {
-                count(r.parts.len(), 1, 6, "formula.parts")?;
+                count(r.parts.len(), 1, MAX_FORMULA_PARTS, "formula.parts")?;
                 for p in &mut r.parts {
                     text(p, "formula.parts", MAX_PART)?;
                 }
@@ -489,7 +519,7 @@ fn check_block(
                     return Err("direction: mũi tên trỏ về chính nút đó".to_string());
                 }
                 text(&mut a.label_ja, "direction.arrows.label_ja", MAX_SHORT)?;
-                opt_text(&mut a.note_vi, "direction.arrows.note_vi", MAX_SHORT)?;
+                opt_text(&mut a.note_vi, "direction.arrows.note_vi", MAX_USE)?;
             }
             Ok(())
         }
@@ -712,7 +742,9 @@ pub fn prompt(input: &LessonInput) -> String {
         or_none(&input.explanation_vi),
     ));
     out.push_str(
-        "Bước 1: chọn MỘT cách dạy theo bản chất của mẫu (không dùng một khuôn cho mọi mẫu):\n",
+        "Bước 1: chọn một cách dạy chính theo bản chất của mẫu (không dùng một khuôn cho mọi mẫu). \
+         Cách dạy chính không loại trừ cách khác: mẫu có nhiều cách dùng (như 〜たら vừa là thời điểm vừa là \
+         điều kiện) thì thêm khối chính của cách dạy thứ hai khi cần.\n",
     );
     out.push_str(&skills.join("\n"));
     if let Some(avoid) = &input.avoid_skill {
@@ -747,9 +779,9 @@ pub fn prompt(input: &LessonInput) -> String {
            \"related_ids\": [tối đa {MAX_RELATED_IDS} id mẫu liên quan nên xem cùng],\n\
            \"extension_ids\": [tối đa {MAX_EXTENSION_IDS} id mẫu nâng cao xây trên mẫu này]\n\
          }}\n\
-         Các dạng khối (mọi chữ là nhãn hoặc câu ngắn: formula.parts tối đa {MAX_PART} ký tự và là ký hiệu như \"N\", \"Vる\", không phải câu mô tả; role_vi, label_vi, group_vi tối đa {MAX_ROLE}; use_vi tối đa {MAX_USE}; point_vi, why_vi, viewpoint_vi, note_vi tối đa {MAX_NOTE}):\n\
+         Các dạng khối (mọi chữ là nhãn hoặc câu ngắn: formula.parts tối đa {MAX_PART} ký tự và là ký hiệu như \"N\", \"Vる\", không phải câu mô tả; role_vi, label_vi, group_vi tối đa {MAX_ROLE}; use_vi và note_vi của mũi tên tối đa {MAX_USE}; label_ja, form_vi, rule_vi, timeline.ja tối đa {MAX_SHORT}; point_vi, why_vi, viewpoint_vi, note_vi của khối tối đa {MAX_NOTE}):\n\
          {{\"type\": \"core\", \"text_vi\": \"ý cốt lõi một câu, tối đa {MAX_CORE} ký tự\"}}\n\
-         {{\"type\": \"formula\", \"rows\": [{{\"parts\": [\"Vる\", \"わけにはいかない\"], \"meaning_vi\": \"không thể làm\"}}]}} — 1–3 dòng, mỗi dòng 1–6 phần\n\
+         {{\"type\": \"formula\", \"rows\": [{{\"parts\": [\"Vる\", \"わけにはいかない\"], \"meaning_vi\": \"không thể làm\"}}]}} — 1–3 dòng, mỗi dòng 1–{MAX_FORMULA_PARTS} phần\n\
          {{\"type\": \"examples\", \"items\": [{{\"ja\": \"câu tiếng Nhật\", \"vi\": \"nghĩa\", \"use_vi\": \"trường hợp dùng (không bắt buộc)\", \"parts\": [{{\"text\": \"電車\", \"role_vi\": \"phương tiện\"}}, {{\"text\": \"で\", \"role_vi\": \"trợ từ\"}}]}}]}} — 2–4 câu; parts không bắt buộc, nếu có thì ghép lại phải đúng nguyên câu ja\n\
          {{\"type\": \"comparison\", \"items\": [{{\"pattern_id\": id, \"use_vi\": \"sắc thái chính\", \"example_ja\": \"câu ngắn (không bắt buộc)\"}}], \"point_vi\": \"tiêu chí phân biệt\"}} — 2–4 mẫu, phải có chính mẫu này (id {id})\n\
          {{\"type\": \"pitfall\", \"wrong_ja\": \"câu sai hay gặp\", \"right_ja\": \"câu đúng\", \"why_vi\": \"vì sao\"}}\n\
@@ -848,6 +880,37 @@ mod tests {
     }
 
     #[test]
+    fn a_lesson_may_mix_blocks_of_two_skills() {
+        // nhanxet 3.1: 〜たら dạy chính bằng logic, thêm dòng thời gian cho cách dùng «khi đã xảy ra».
+        let v = json!({
+            "skill": "logic",
+            "objective_vi": "Dùng 〜たら cho điều kiện và cho việc xảy ra sau",
+            "groups": ["condition", "time_order"],
+            "blocks": [
+                {"type": "core", "text_vi": "〜たら nối điều kiện hoặc mốc đã xảy ra với vế sau."},
+                {"type": "logic", "steps": [
+                    {"role": "condition", "text_vi": "nếu trời mưa", "ja": "雨が降ったら"},
+                    {"role": "result", "text_vi": "thì không đi", "ja": "行きません"}
+                ]},
+                {"type": "timeline", "events": [
+                    {"label_vi": "về đến nhà", "ja": "家に帰ったら"},
+                    {"label_vi": "gọi điện", "ja": "電話します"}
+                ], "note_vi": "Việc trước xong rồi mới đến việc sau."},
+                {"type": "examples", "items": [
+                    {"ja": "雨が降ったら、行きません。", "vi": "Nếu mưa thì tôi không đi."},
+                    {"ja": "家に帰ったら、電話します。", "vi": "Về đến nhà tôi sẽ gọi điện."}
+                ]}
+            ]
+        });
+        let l = validate(&input("〜たら"), v).unwrap();
+        assert_eq!(l.skill, "logic");
+        assert_eq!(
+            l.block_types(),
+            vec!["core", "logic", "timeline", "examples"]
+        );
+    }
+
+    #[test]
     fn a_contrast_lesson_passes_and_fills_pattern_text_and_methods() {
         let l = validate(&input("〜わけにはいかない"), lesson()).unwrap();
         assert_eq!(l.skill, "nuance-contrast");
@@ -922,6 +985,21 @@ mod tests {
         assert!(!contains_pattern("本を読みます。", "〜て形"));
         assert!(contains_pattern("毎日本を読む。", "辞書形"));
         assert!(!contains_pattern("友達に会いました。", "〜てあげる"));
+        // Đuôi mẫu được chia (nhanxet 3.5).
+        assert!(contains_pattern("今日は何も食べたくない。", "〜たい"));
+        assert!(contains_pattern("食べたかったです。", "〜たい"));
+        assert!(contains_pattern(
+            "このケーキはおいしそうです。",
+            "〜そうだ（có vẻ）"
+        ));
+        assert!(contains_pattern("おいしそうなケーキ", "〜そうだ（có vẻ）"));
+        assert!(contains_pattern(
+            "昨日は休むわけにはいかなかった。",
+            "〜わけにはいかない"
+        ));
+        assert!(contains_pattern("日本語を勉強しています。", "〜ている"));
+        assert!(contains_pattern("雨が降っていた。", "〜ている"));
+        assert!(!contains_pattern("ご飯を食べます。", "〜たい"));
 
         // Thành phần thiếu dấu câu vẫn ghép đúng câu; sai chữ thì vẫn trượt.
         assert_eq!(

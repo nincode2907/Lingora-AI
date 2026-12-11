@@ -21,6 +21,7 @@ pub mod lesson_schema;
 pub mod prompt;
 pub mod schema;
 pub mod settings;
+pub mod stats;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -185,6 +186,7 @@ pub fn enqueue(
              model = NULL,
              reasoning = NULL,
              duration_ms = NULL,
+             regenerations = ai_job.regenerations + (ai_job.status = 'done'),
              next_try_at = excluded.next_try_at,
              updated_at = excluded.updated_at
          WHERE ?6 = 1 AND ai_job.status != 'running'",
@@ -491,14 +493,12 @@ pub fn stored_lesson(
         .and_then(|(v, origin)| Some((serde_json::from_str(v).ok()?, origin.clone()))))
 }
 
-/// Phương pháp khoa học của bài giảng mà sếp đã thật sự học qua (mẫu có bài giảng và đã làm thử hoặc
-/// đã vào lịch ôn), kèm số mẫu. Dùng cho «phương pháp đã áp dụng với sếp» của Coach.
+/// Phương pháp khoa học của bài giảng mà sếp đã thật sự học qua (mẫu có bài giảng, sếp đã bấm «Bắt đầu
+/// học» hoặc đã làm thử; có thẻ ôn thôi thì không tính, nhanxet 3.4), kèm số mẫu. Dùng cho «phương pháp đã áp dụng với sếp» của Coach.
 pub fn studied_lesson_methods(conn: &Connection) -> Result<Vec<(String, usize)>> {
     let mut counts: Vec<(String, usize)> = Vec::new();
     for id in content::items_with_field(conn, content::FIELD_LESSON)? {
-        let studied = assessment::practice::summary(conn, id)?.attempts > 0
-            || crate::memory::card_of(conn, id, crate::memory::Skill::Usage)?.is_some();
-        if !studied {
+        if !assessment::practice::lesson_studied(conn, id)? {
             continue;
         }
         let Some((lesson, _)) = stored_lesson(conn, id, content::FIELD_LESSON)? else {
@@ -1271,7 +1271,8 @@ fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> 
     job.choice = settings::choice_for(conn, &job.kind)?;
     conn.execute(
         "UPDATE ai_job SET status = 'running', attempts = ?2, updated_at = ?3, model = ?4,
-             reasoning = ?5, duration_ms = NULL, error = NULL
+             reasoning = ?5, duration_ms = NULL, error = NULL,
+             total_attempts = total_attempts + 1
          WHERE id = ?1",
         params![
             job.id,
@@ -1741,6 +1742,7 @@ fn apply_result(
                 },
                 now,
             )?;
+            reading_content::store_structure(conn, id, &checked.sentences, &checked.evidence)?;
             let mut out = serde_json::to_value(&checked)?;
             out["passage_id"] = Value::from(id);
             Ok(Ok(out))
@@ -1785,6 +1787,7 @@ fn apply_result(
                 },
                 now,
             )?;
+            reading_content::store_structure(conn, id, &checked.sentences, &checked.evidence)?;
             let mut out = serde_json::to_value(&checked)?;
             out["passage_id"] = Value::from(id);
             Ok(Ok(out))

@@ -56,7 +56,7 @@ pub struct Suggestion {
     pub needs_item: bool,
 }
 
-pub const SUGGESTIONS: [Suggestion; 11] = [
+pub const SUGGESTIONS: [Suggestion; 12] = [
     Suggestion {
         id: "why_few_new",
         text: "Tại sao hôm nay học ít mục mới?",
@@ -103,6 +103,11 @@ pub const SUGGESTIONS: [Suggestion; 11] = [
         needs_item: false,
     },
     Suggestion {
+        id: "radar",
+        text: "Tôi có tiến bộ nào ngoài lộ trình không?",
+        needs_item: false,
+    },
+    Suggestion {
         id: "explain_item",
         text: "Giải thích mục này giúp tôi.",
         needs_item: true,
@@ -142,14 +147,9 @@ pub fn suggestions_for(screen: &str, has_item: bool) -> Vec<&'static Suggestion>
     } else {
         match screen {
             "home" => &["why_few_new", "busy_5min", "weak_where", "enough_for_goal"],
-            "roadmap" => &[
-                "enough_for_goal",
-                "plus_one",
-                "current_unit",
-                "next_milestone",
-            ],
+            "roadmap" => &["enough_for_goal", "plus_one", "current_unit", "radar"],
             "review" | "quick" => &["weak_where", "why_few_new", "which_method"],
-            "progress" => &["progress_week", "weak_where", "which_method"],
+            "progress" => &["progress_week", "radar", "weak_where", "which_method"],
             _ => &["weak_where", "enough_for_goal", "plus_one", "which_method"],
         }
     };
@@ -926,6 +926,16 @@ pub fn on_answer(
         }
     }
 
+    // Sếp kể đã học ngoài app: ghi lời kể chưa kiểm chứng (Knowledge Radar ưu tiên thăm dò các mục này).
+    let mut external_saved = 0usize;
+    if let Some(e) = &res.external {
+        for id in &e.item_ids {
+            if crate::planner::radar::add_claim(conn, *id, &e.note, now)? {
+                external_saved += 1;
+            }
+        }
+    }
+
     let answer = json!({
         "kind": input.kind,
         "text": fill(&res.text)?,
@@ -935,6 +945,7 @@ pub fn on_answer(
         "next": match &res.next { Some(n) => Some(fill(n)?), None => None },
         "proposal": proposal_view,
         "insight_saved": insight_saved,
+        "external_saved": external_saved,
     });
     let (model, reasoning): (Option<String>, Option<String>) = conn
         .query_row(
@@ -1070,6 +1081,7 @@ fn suggestion_calls(id: &str, item_id: Option<i64>) -> Vec<ToolCall> {
         ("current_unit", _) => vec![call("get_current_unit")],
         ("next_milestone", _) => vec![call("get_next_milestone")],
         ("which_method", _) => vec![call("get_learning_methods")],
+        ("radar", _) => vec![call("get_knowledge_radar")],
         ("explain_item", Some(i)) => vec![item_call("get_item_details", i)],
         ("related_items", Some(i)) => vec![item_call("get_related_items", i)],
         _ => Vec::new(),
@@ -1306,6 +1318,37 @@ fn suggestion_answer(id: &str, m: &Merged) -> Option<CodeAnswer> {
                 blocks: block_ids(m, &["metrics", "items"], 2),
                 methods: unit_methods,
                 next: None,
+            }
+        }
+        "radar" => {
+            let mut sentences = vec![
+                "Trong hai tuần qua em hỏi thử {radar_explored} về phần mình chưa học cùng nhau, sếp đúng {radar_explored_correct}.",
+                "Em đã xác nhận {radar_confirmed} sếp biết từ trước, mỗi mục đúng nhiều lần cách nhau ít nhất 8 giờ và có câu thăm dò ngoài bài học.",
+                "Còn {radar_pending} đã đúng nhưng em cần hỏi thêm, và {radar_claims} sếp kể đã học mà em chưa kiểm chứng.",
+            ];
+            if f.iter().any(|x| x.key == "radar_reopened") {
+                sentences
+                    .push("Có {radar_reopened} sai lại sau khi xác nhận, em đã đưa về lịch học.");
+            }
+            if f.iter().any(|x| x.key == "radar_days_saved") {
+                sentences.push(
+                    "Bộ tính lộ trình cho ngày dự kiến đạt mục tiêu sớm hơn {radar_days_saved}, nay là {radar_eta_after}.",
+                );
+            }
+            let (mut text, keys) = compose(f, &sentences);
+            if let Some(n) = notes_with(m, "Tín hiệu:").into_iter().next() {
+                text.push(' ');
+                text.push_str(n.trim_start_matches("Tín hiệu: "));
+            }
+            CodeAnswer {
+                kind: "quick",
+                text: if keys.is_empty() { missing() } else { text },
+                keys,
+                blocks: block_ids(m, &["items"], 1),
+                methods: Vec::new(),
+                next: Some(
+                    "Sếp học thêm ở đâu thì kể với em, em sẽ ưu tiên hỏi thử phần đó.".to_string(),
+                ),
             }
         }
         "next_milestone" => {

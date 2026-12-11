@@ -228,8 +228,12 @@ dù có thể nhắc tới bằng lời nếu sếp hỏi.\n",
   \"next\": \"một câu 10–160 ký tự: việc làm được ngay hoặc lựa chọn; hoặc null\",\n\
   \"proposal\": null | {\"type\": \"pace\", \"offer\": \"mã phương án\"} | {\"type\": \"method\", \"text\": \"cách học muốn thử, 20–200 ký tự\"},\n\
   \"insight\": null | {\"kind\": \"strength | weakness | habit | method | progress\", \"text\": \"20–220 ký tự, không chữ số\", \"evidence_keys\": [\"1–3 mã\"]},\n\
+  \"external\": null | {\"item_ids\": [\"mã mục dạng [mã] trong ghi chú công cụ\"], \"note\": \"lời kể tóm tắt, 5–120 ký tự\"},\n\
   \"more_tools\": []\n\
-}\n",
+}\n\
+Sếp kể vừa học gì ở ngoài app (học cùng bạn, xem video, giáo trình): tìm mục bằng search_knowledge (vòng 1 chưa có thì xin ở more_tools), \
+điền external với các mã mục đã thấy; nói rõ em ghi nhận là chưa kiểm chứng và sẽ hỏi thử ở các buổi sau. \
+Không nói sếp đã biết, không tự rút gọn lộ trình. Không có mã mục khớp thì để external là null.\n",
     );
     out
 }

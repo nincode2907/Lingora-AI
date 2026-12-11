@@ -192,7 +192,7 @@
     {:else}
       <span>
         {brand.features.coach} chưa kết nối: bài vẫn tạo và học được ngay từ dữ liệu JLPT; nghĩa tiếng Việt và câu ví dụ sẽ được soạn khi kết nối.
-        <a href="#/ai">Kiểm tra kết nối</a>
+        <a href="#/ai-admin">Kiểm tra kết nối</a>
       </span>
     {/if}
   </p>

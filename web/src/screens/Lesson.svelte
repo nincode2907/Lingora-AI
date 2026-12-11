@@ -185,7 +185,7 @@
   {#if !data.ai_enabled}
     <p class="status">
       <i class="dot" aria-hidden="true"></i>
-      <span>{brand.features.coach} chưa kết nối: nội dung do Coach soạn sẽ hiện khi kết nối. Bài vẫn thêm vào lịch ôn được. <a href="#/ai">Kiểm tra kết nối</a></span>
+      <span>{brand.features.coach} chưa kết nối: nội dung do Coach soạn sẽ hiện khi kết nối. Bài vẫn thêm vào lịch ôn được. <a href="#/ai-admin">Kiểm tra kết nối</a></span>
     </p>
   {/if}
 

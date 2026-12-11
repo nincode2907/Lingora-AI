@@ -2,6 +2,8 @@
   /**
    * Câu dò cho mục «đã biết» (Mốc 5): một câu chọn đáp án xen vào buổi học. Trả lời sai thì mục đó
    * quay lại lịch học (máy chủ làm), ở đây chỉ hỏi và báo kết quả.
+   * Câu thăm dò của Knowledge Radar (`purpose = 'explore'`): hỏi phần chưa học cùng nhau; sai không
+   * tính là lỗi, đúng đủ số lần cách nhau thật thì máy chủ xác nhận mục đã biết (`radar_confirmed`).
    * `probeSession` là ProbeSession (probe-session.js); `ondone` gọi khi sếp bấm «Tiếp tục».
    */
   import { plainQuotes } from '../text-decode.js';
@@ -19,6 +21,7 @@
   let given = $state(null);
 
   const q = $derived(probeSession.probe?.question);
+  const explore = $derived(probeSession.probe?.purpose === 'explore');
   // Tô đúng/sai: câu đã trả lời từ trước (`already`) thì không tô.
   const marked = $derived(
     result && !result.already
@@ -64,8 +67,13 @@
 {#if q}
   <section class="card raised probe" aria-live="polite">
     <div class="meta">
-      <span class="badge">Câu dò nhanh</span>
-      <span class="muted small">mục sếp đã đánh dấu “đã biết”</span>
+      {#if explore}
+        <span class="badge">Câu thăm dò</span>
+        <span class="muted small">phần mình chưa học cùng nhau, chưa biết cũng không sao</span>
+      {:else}
+        <span class="badge">Câu dò nhanh</span>
+        <span class="muted small">mục sếp đã đánh dấu “đã biết”</span>
+      {/if}
     </div>
     <div class="ask">
       <p class="prompt ja">{q.prompt}</p>
@@ -89,8 +97,19 @@
       </div>
       {#if result.already}
         <p class="muted">Câu này đã được trả lời rồi.</p>
+      {:else if result.correct && explore}
+        <ResultBanner ok title="Đúng rồi.">
+          {#if result.radar_confirmed}
+            Sếp đúng mục này đủ số lần, cách nhau ít nhất 8 giờ: em ghi nhận sếp đã biết và bỏ phần học mới của nó.
+          {:else}
+            Em sẽ hỏi lại ở một buổi khác để chắc chắn không phải đoán trúng.
+          {/if}
+        </ResultBanner>
       {:else if result.correct}
         <ResultBanner ok title="Đúng rồi.">Mục này giữ nguyên “đã biết”.</ResultBanner>
+      {:else if explore}
+        <ResultBanner title="Mục này mình chưa học.">{#if marked.missing}Đáp án: {marked.missing}{/if}</ResultBanner>
+        <p class="muted small">Không tính là lỗi và không đổi lịch học.</p>
       {:else}
         <!-- Phương án đúng đã được tô ✓ nên chỉ một dòng; không phương án nào khớp thì nhắc đáp án. -->
         {#if marked.missing}

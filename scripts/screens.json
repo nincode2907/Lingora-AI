@@ -167,6 +167,25 @@
       ]
     },
     {
+      "id": "reading-exam",
+      "name": "Đọc hiểu · Luyện thi",
+      "route": "/#/reading",
+      "viewports": [
+        "small",
+        "mobile"
+      ],
+      "actions": [
+        {
+          "type": "waitFor",
+          "selector": "button[role=\"radio\"]:has-text(\"Luyện thi\")"
+        },
+        {
+          "type": "click",
+          "selector": "button[role=\"radio\"]:has-text(\"Luyện thi\")"
+        }
+      ]
+    },
+    {
       "id": "profile",
       "name": "Hồ sơ kỹ năng",
       "route": "/#/profile",
@@ -232,6 +251,16 @@
         "tablet",
         "laptop",
         "desktop"
+      ]
+    },
+    {
+      "id": "ai-admin",
+      "name": "Quản trị AI",
+      "route": "/#/ai-admin",
+      "viewports": [
+        "small",
+        "mobile",
+        "laptop"
       ]
     }
   ]

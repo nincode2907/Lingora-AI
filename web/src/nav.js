@@ -27,7 +27,7 @@ export function navItems(brand) {
     { key: 'documents', label: 'Tài liệu', href: '#/documents', routes: ['documents', 'document'] },
     { key: 'reading', label: 'Đọc hiểu', href: '#/reading', routes: ['reading'] },
     { key: 'profile', label: 'Hồ sơ', href: '#/profile', routes: ['profile'] },
-    { key: 'coach', label: brand?.features?.coach ?? 'Coach', href: '#/ai', routes: ['ai'] },
+    { key: 'coach', label: brand?.features?.coach ?? 'Coach', href: '#/ai', routes: ['ai', 'ai-admin'] },
     { key: 'science', label: 'Phương pháp học', href: '#/science', routes: ['science'] },
     { key: 'sources', label: 'Nguồn', href: '#/sources', routes: ['sources'] },
   ];
@@ -77,6 +77,7 @@ const WIDE_ROUTES = [
   'component',
   'sources',
   'ai',
+  'ai-admin',
   'science',
 ];
 

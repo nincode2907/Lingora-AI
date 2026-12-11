@@ -548,6 +548,13 @@ async fn learning_now_and_practice_never_touch_the_review_schedule() {
     assert_eq!(v["correct"], true);
     assert_eq!(v["practice"]["attempts"], 2);
     assert_eq!(v["practice"]["correct"], 1);
+    // Làm thử là bằng chứng cho Knowledge Radar nhưng chưa đủ để xác nhận (lượt đầu sai, cần câu thăm
+    // dò ở buổi sau); mẫu vẫn chưa có trạng thái nên vẫn tự thêm vào lịch ôn được.
+    assert_eq!(v["radar_confirmed"], false);
+    let (status, radar) = call(addr, "GET", "/api/radar", None).await;
+    assert_eq!(status, 200, "{radar}");
+    assert_eq!(radar["confirmed_total"], 0);
+    assert!(radar["notice"].is_null());
 
     // Không thẻ, không lượt ôn, không câu sai chờ AI; chỉ hai lượt làm thử. Bài của mẫu khác thì
     // từ chối.
@@ -557,6 +564,13 @@ async fn learning_now_and_practice_never_touch_the_review_schedule() {
         assert_eq!(count(&c, "SELECT COUNT(*) FROM review_log"), 0);
         assert_eq!(count(&c, "SELECT COUNT(*) FROM mistake"), 0);
         assert_eq!(count(&c, "SELECT COUNT(*) FROM practice_attempt"), 2);
+        // «Bắt đầu học» ghi một lần mở bài (phương pháp tính theo hoạt động thật, nhanxet 3.4).
+        assert_eq!(count(&c, "SELECT COUNT(*) FROM lesson_open"), 1);
+        assert_eq!(
+            lingora::profile::state_of(&c, item).unwrap(),
+            None,
+            "làm thử không tự đổi trạng thái mẫu"
+        );
         pattern(&c, "〜ので", 4, 1)
     };
     let body = json!({"exercise_id": ex, "typed": "書いて"}).to_string();

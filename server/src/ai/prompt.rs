@@ -544,19 +544,32 @@ pub fn reading_passage(input: &ReadingInput) -> String {
         "- 2 đến 3 câu hỏi đọc hiểu, mỗi câu đúng một đáp án dựa vào nội dung đoạn văn; \
          câu hỏi viết bằng tiếng Nhật dễ (stem), hint_vi là bản dịch tiếng Việt của câu hỏi.\n";
     let question_schema = "{\"type\": \"choice\", \"stem\": \"câu hỏi\", \"hint_vi\": \"câu hỏi bằng tiếng Việt\", \"correct\": \"đáp án đúng\", \"distractors\": [\"đúng 3 phương án sai, khác nhau, khác đáp án đúng\"]}";
+    // Khuôn v2: đoạn văn trả theo từng câu (bản dịch, từ để tra và furigana) và câu dẫn chứng.
+    let sentence_schema = "{\"ja\": \"một câu tiếng Nhật\", \"vi\": \"bản dịch tiếng Việt của câu\", \"words\": [{\"surface\": \"từ đúng như viết trong câu\", \"base\": \"dạng từ điển\", \"reading\": \"cách đọc của surface bằng hiragana\"}]}";
+    let sentence_rule = format!(
+        "- sentences: chia đoạn văn thành từng câu theo đúng thứ tự (tối đa {max} câu, mỗi câu tối đa {ja_max} ký tự); ghép các ja lại phải ra đúng đoạn văn.\n\
+         - words: các từ có nghĩa trong câu (danh từ, động từ, tính từ, phó từ; bỏ trợ từ), theo thứ tự xuất hiện, tối đa {words} từ mỗi câu; ưu tiên từ có chữ Hán. surface viết đúng như trong câu (kể cả dạng đã chia), base là dạng từ điển (食べました → 食べる), reading là cách đọc của surface bằng hiragana (食べました → たべました).\n\
+         - evidence: với mỗi câu hỏi theo thứ tự, chỉ số câu (đếm từ 0 trong sentences) chứa thông tin để trả lời.\n",
+        max = crate::content::reading::MAX_SENTENCES,
+        ja_max = crate::ai::schema::MAX_READING_SENTENCE_CHARS,
+        words = crate::content::reading::MAX_WORDS_PER_SENTENCE,
+    );
     if let Some(excerpt) = &input.excerpt {
-        out.push_str("\n\nĐoạn văn trích từ tài liệu của người học (giữ nguyên, không sửa, không chép lại):\n<<<\n");
+        out.push_str(
+            "\n\nĐoạn văn trích từ tài liệu của người học (giữ nguyên, không sửa):\n<<<\n",
+        );
         out.push_str(excerpt);
         out.push_str("\n>>>\n\n");
         out.push_str(&format!(
             "Khuôn JSON:\n\
              {{\n\
                \"title\": \"tên bài ngắn\",\n\
-               \"translation_vi\": \"bản dịch tiếng Việt của cả đoạn\",\n\
-               \"questions\": [{question_schema}]\n\
+               \"sentences\": [{sentence_schema}],\n\
+               \"questions\": [{question_schema}],\n\
+               \"evidence\": [chỉ số câu dẫn chứng của từng câu hỏi]\n\
              }}\n\n\
-             Yêu cầu:\n{question_rule}\
-             - Không có trường passage.\n"
+             Yêu cầu:\n{question_rule}{sentence_rule}\
+             - Chép nguyên văn từng câu của đoạn trích vào sentences, không sửa chữ nào. Không có trường passage.\n"
         ));
     } else {
         let items: Vec<String> = input
@@ -580,15 +593,15 @@ pub fn reading_passage(input: &ReadingInput) -> String {
             "Khuôn JSON:\n\
              {{\n\
                \"title\": \"tên bài ngắn\",\n\
-               \"passage\": \"đoạn văn {MIN_PASSAGE_CHARS}–{MAX_PASSAGE_CHARS} ký tự\",\n\
-               \"translation_vi\": \"bản dịch tiếng Việt của cả đoạn\",\n\
-               \"questions\": [{question_schema}]\n\
+               \"sentences\": [{sentence_schema}],\n\
+               \"questions\": [{question_schema}],\n\
+               \"evidence\": [chỉ số câu dẫn chứng của từng câu hỏi]\n\
              }}\n\n\
              Yêu cầu:\n\
-             - ĐỘ DÀI BẮT BUỘC: trường passage phải có từ {MIN_PASSAGE_CHARS} đến {MAX_PASSAGE_CHARS} ký tự tiếng Nhật (mỗi chữ Hán, mỗi chữ kana, mỗi dấu câu đếm là 1 ký tự). Ít hơn {MIN_PASSAGE_CHARS} ký tự thì app BỎ cả kết quả. Hãy viết khoảng {PASSAGE_TARGET_LOW}–{PASSAGE_TARGET_HIGH} ký tự (khoảng 8–12 câu ngắn) để chắc chắn nằm trong khoảng; đoạn một hai câu là sai.\n\
+             - ĐỘ DÀI BẮT BUỘC: các câu ghép lại (đoạn văn) phải có từ {MIN_PASSAGE_CHARS} đến {MAX_PASSAGE_CHARS} ký tự tiếng Nhật (mỗi chữ Hán, mỗi chữ kana, mỗi dấu câu đếm là 1 ký tự). Ít hơn {MIN_PASSAGE_CHARS} ký tự thì app BỎ cả kết quả. Hãy viết khoảng {PASSAGE_TARGET_LOW}–{PASSAGE_TARGET_HIGH} ký tự (khoảng 8–12 câu ngắn) để chắc chắn nằm trong khoảng; đoạn một hai câu là sai.\n\
              - Ngoài các mục trong danh sách, được dùng thêm trợ từ, です/ます và từ rất cơ bản thuộc cấp JLPT {level} hoặc dễ hơn (từ có trong từ điển thông dụng) để đủ độ dài và tự nhiên; không bịa từ, không dùng chữ Hán hay mẫu ngữ pháp khó hơn cấp đó.\n\
              - Đoạn văn tự nhiên, từ vựng dễ; dùng ĐỦ MỌI mục trong danh sách trên; mỗi mục có ít nhất một lần viết đúng nguyên dạng như trong danh sách (chữ viết hoặc cách đọc trong ngoặc), động từ và tính từ giữ dạng từ điển ở lần đó, không chia (ví dụ 行く: 学校に行くのが好きです).\n\
-             {question_rule}",
+             {question_rule}{sentence_rule}",
             level = easy_level,
         ));
     }

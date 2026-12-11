@@ -14,6 +14,7 @@
   import OriginBadge from '../components/OriginBadge.svelte';
   import CoachOrb from '../components/CoachOrb.svelte';
   import ScienceIndicator from '../components/ScienceIndicator.svelte';
+  import RadarNotice from '../components/RadarNotice.svelte';
   import { actionLabel, briefHero, heroDateLine, heroEvidence, heroLayers, orbState, previousOf } from '../coach-state.js';
   import { localToday, surveyUnfinished } from '../onboarding.js';
   import { followupOf, goalLine, heroMethod, heroOf, planHint, planRows, reasonsOf, studyLine } from '../home-view.js';
@@ -296,6 +297,9 @@
         <p class="muted small">Các mục này sẽ quay lại sớm trong lượt ôn để kiểm tra sếp có tự nhớ được không.</p>
       </section>
     {/if}
+
+    <!-- Knowledge Radar: Coach báo khi đủ căn cứ về tiến bộ ngoài lộ trình. -->
+    <RadarNotice />
 
     <!-- Đề xuất đang chờ sếp duyệt: chỉ báo, duyệt ở màn Lingora Coach. -->
     {#if pendingProposal}

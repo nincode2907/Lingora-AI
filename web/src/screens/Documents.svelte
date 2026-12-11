@@ -191,7 +191,7 @@
     <i class="dot" aria-hidden="true"></i>
     <span>
       {brand.features.coach} chưa kết nối: tài liệu vẫn lưu được, sẽ chờ và được xử lý ngay khi kết nối.
-      <a href="#/ai">Kiểm tra kết nối</a>
+      <a href="#/ai-admin">Kiểm tra kết nối</a>
     </span>
   </p>
 {/if}

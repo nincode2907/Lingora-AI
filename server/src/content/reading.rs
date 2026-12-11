@@ -5,12 +5,16 @@
 //! thẻ ôn; lượt làm bài ghi ở `assessment::reading`.
 //!
 //! Bảng: `reading_passage`, `reading_question`.
+//!
+//! Khuôn v2 (Reading Studio, Coach đợt 6) lưu thêm cách tách câu ([`Sentence`]: bản dịch từng câu,
+//! các từ để bật furigana và chạm tra) và câu dẫn chứng của từng câu hỏi. Bài v1 không có hai phần
+//! này; giao diện ẩn tính năng tương ứng.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::document::sentence_spans;
 use super::exercise::{shuffled, ChoicePayload, Payload};
@@ -18,8 +22,29 @@ use super::LANG_JA;
 
 pub const SOURCE_LEARNED: &str = "learned";
 pub const SOURCE_DOCUMENT: &str = "document";
-/// Phiên bản khuôn bài đọc lưu kèm từng bài.
-pub const SCHEMA_VERSION: i64 = 1;
+/// Phiên bản khuôn bài đọc lưu kèm từng bài (v2: có tách câu và câu dẫn chứng).
+pub const SCHEMA_VERSION: i64 = 2;
+/// Số câu tối đa của một bài khuôn v2.
+pub const MAX_SENTENCES: usize = 24;
+/// Số từ tối đa ghi cho một câu (từ để tra và furigana).
+pub const MAX_WORDS_PER_SENTENCE: usize = 16;
+
+/// Một từ trong câu: dạng đúng như trong câu, dạng từ điển và cách đọc (kana) của dạng trong câu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Word {
+    pub surface: String,
+    pub base: String,
+    pub reading: String,
+}
+
+/// Một câu của bài khuôn v2: câu tiếng Nhật, bản dịch, các từ theo thứ tự xuất hiện.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sentence {
+    pub ja: String,
+    pub vi: String,
+    #[serde(default)]
+    pub words: Vec<Word>,
+}
 /// Độ dài đoạn văn (ký tự).
 pub const MIN_PASSAGE_CHARS: usize = 150;
 pub const MAX_PASSAGE_CHARS: usize = 400;
@@ -94,13 +119,16 @@ pub struct PassageRow {
     pub translation_vi: Option<String>,
     pub item_ids: Vec<i64>,
     pub created_at: String,
+    /// Cách tách câu (khuôn v2); `None` với bài v1.
+    pub sentences: Option<Vec<Sentence>>,
 }
 
 const PASSAGE_COLUMNS: &str =
-    "id, source, document_id, title, body, translation_vi, item_ids, created_at";
+    "id, source, document_id, title, body, translation_vi, item_ids, created_at, sentences";
 
 fn read_passage(r: &rusqlite::Row<'_>) -> rusqlite::Result<PassageRow> {
     let ids: String = r.get(6)?;
+    let sentences: Option<String> = r.get(8)?;
     Ok(PassageRow {
         id: r.get(0)?,
         source: r.get(1)?,
@@ -110,7 +138,123 @@ fn read_passage(r: &rusqlite::Row<'_>) -> rusqlite::Result<PassageRow> {
         translation_vi: r.get(5)?,
         item_ids: serde_json::from_str(&ids).unwrap_or_default(),
         created_at: r.get(7)?,
+        sentences: sentences.and_then(|s| serde_json::from_str(&s).ok()),
     })
+}
+
+/// Ghi cách tách câu và câu dẫn chứng (khuôn v2) cho bài `passage_id`, theo thứ tự câu hỏi. Bài đã
+/// có cách tách câu thì giữ nguyên (cùng khoá việc AI là cùng nội dung).
+pub fn store_structure(
+    conn: &Connection,
+    passage_id: i64,
+    sentences: &[Sentence],
+    evidence: &[usize],
+) -> Result<()> {
+    let n = conn.execute(
+        "UPDATE reading_passage SET sentences = ?2 WHERE id = ?1 AND sentences IS NULL",
+        params![passage_id, serde_json::to_string(sentences)?],
+    )?;
+    if n == 0 {
+        return Ok(());
+    }
+    for (position, e) in evidence.iter().enumerate() {
+        conn.execute(
+            "UPDATE reading_question SET evidence = ?3 WHERE passage_id = ?1 AND position = ?2",
+            params![passage_id, position as i64, *e as i64],
+        )?;
+    }
+    Ok(())
+}
+
+/// Câu dẫn chứng của các câu hỏi một bài: id câu hỏi → chỉ số câu. Bài v1 trả rỗng.
+pub fn evidence_of(conn: &Connection, passage_id: i64) -> Result<HashMap<i64, i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, evidence FROM reading_question WHERE passage_id = ?1 AND evidence IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([passage_id], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (id, e) = row?;
+        out.insert(id, e);
+    }
+    Ok(out)
+}
+
+/// Một từ của bài đã tra trong kho: để giao diện hiện nghĩa khi chạm và tô từ sếp đã học.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WordInfo {
+    /// Mục từ trong kho (nếu có).
+    pub item_id: Option<i64>,
+    /// Cách đọc dạng từ điển (theo kho hoặc JMdict).
+    pub base_reading: Option<String>,
+    /// Nghĩa ngắn: tiếng Việt đã lưu, không thì nghĩa tiếng Anh của JMdict.
+    pub meaning: Option<String>,
+    /// Nghĩa là tiếng Việt (đã soạn hoặc sếp sửa) hay tiếng Anh tạm.
+    pub meaning_vi: bool,
+}
+
+fn first_of_list(value: &str) -> Option<String> {
+    serde_json::from_str::<Vec<String>>(value)
+        .ok()
+        .and_then(|v| v.into_iter().find(|m| !m.trim().is_empty()))
+}
+
+/// Tra một từ theo dạng từ điển: mục trong kho trước (nghĩa tiếng Việt nếu có), không có thì
+/// JMdict. Chỉ đọc dữ liệu đã lưu, không gọi AI.
+pub fn lookup_word(conn: &Connection, base: &str) -> Result<WordInfo> {
+    let base = base.trim();
+    let mut out = WordInfo {
+        item_id: None,
+        base_reading: None,
+        meaning: None,
+        meaning_vi: false,
+    };
+    if base.is_empty() {
+        return Ok(out);
+    }
+    if let Some((id, reading)) = super::words_by_written(conn, LANG_JA, base)?
+        .into_iter()
+        .next()
+    {
+        out.item_id = Some(id);
+        out.base_reading = Some(reading);
+        let mut stmt = conn.prepare_cached(
+            "SELECT field, value FROM item_field
+             WHERE item_id = ?1 AND field IN ('meanings_vi', 'meanings_en')",
+        )?;
+        let rows = stmt.query_map([id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut vi = None;
+        let mut en = None;
+        for row in rows {
+            let (field, value) = row?;
+            if field == "meanings_vi" {
+                vi = first_of_list(&value);
+            } else {
+                en = first_of_list(&value);
+            }
+        }
+        if vi.is_some() {
+            out.meaning = vi;
+            out.meaning_vi = true;
+            return Ok(out);
+        }
+        out.meaning = en;
+        if out.meaning.is_some() {
+            return Ok(out);
+        }
+    }
+    if let Some(f) = super::dictionary::forms_by_written(conn, base)?
+        .into_iter()
+        .next()
+    {
+        out.base_reading.get_or_insert(f.reading);
+        out.meaning = f.meanings_en.into_iter().next();
+    }
+    Ok(out)
 }
 
 pub fn passage(conn: &Connection, id: i64) -> Result<Option<PassageRow>> {

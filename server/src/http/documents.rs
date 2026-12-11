@@ -4,7 +4,7 @@
 //! Không route nào gọi AI: rút từ, soạn theo tài liệu và soạn bài đọc đều là việc nền. AI tắt thì
 //! tài liệu vẫn lưu, việc nằm chờ; bài đọc đã có vẫn làm được.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, State};
@@ -22,7 +22,7 @@ use crate::content::document::{self, CandidateRow, DocumentRef, DocumentRow, New
 use crate::content::reading::{self as reading_content, PublicQuestion};
 use crate::content::{self, dictionary, pdf};
 use crate::planner::document::{self as plan_doc, AcceptOutcome};
-use crate::{ai, db, profile};
+use crate::{ai, db, memory, profile};
 
 pub(super) fn routes() -> Router<AppState> {
     Router::new()
@@ -519,6 +519,125 @@ struct PassageView {
     body: String,
     document: Option<DocumentRef>,
     questions: Vec<PublicQuestion>,
+    /// Các câu (khuôn v2) kèm từ đã tra trong kho; `None` với bài v1 (giao diện ẩn furigana, tra từ,
+    /// dịch từng câu và câu dẫn chứng).
+    sentences: Option<Vec<SentenceView>>,
+    /// Mẫu ngữ pháp sếp đang học hoặc đã học có mặt trong đoạn văn (để tô).
+    grammar: Vec<GrammarMark>,
+}
+
+/// Mục bài này dùng (bài «từ mục đã học») hay mục sếp đã có thẻ ôn.
+const MARK_FOCUS: &str = "focus";
+const MARK_LEARNED: &str = "learned";
+
+#[derive(Serialize)]
+struct SentenceView {
+    ja: String,
+    vi: String,
+    words: Vec<ReadingWordView>,
+}
+
+#[derive(Serialize)]
+struct ReadingWordView {
+    surface: String,
+    /// Cách đọc của dạng trong câu (furigana).
+    reading: String,
+    base: String,
+    #[serde(flatten)]
+    info: reading_content::WordInfo,
+    /// `focus`, `learned` hoặc rỗng.
+    mark: &'static str,
+}
+
+#[derive(Serialize)]
+struct GrammarMark {
+    id: i64,
+    pattern: String,
+    /// Phần lõi để tìm trong câu (bỏ «〜» và ghi chú).
+    core: String,
+    mark: &'static str,
+}
+
+fn mark_of(id: Option<i64>, focus: &[i64], learned: &HashSet<i64>) -> &'static str {
+    match id {
+        Some(i) if focus.contains(&i) => MARK_FOCUS,
+        Some(i) if learned.contains(&i) => MARK_LEARNED,
+        _ => "",
+    }
+}
+
+/// Câu của bài kèm từ đã tra (mỗi dạng từ điển tra một lần) và mẫu ngữ pháp cần tô.
+fn studio_parts(
+    c: &Connection,
+    p: &reading_content::PassageRow,
+) -> anyhow::Result<(Option<Vec<SentenceView>>, Vec<GrammarMark>)> {
+    let learned = memory::items_with_cards(c)?;
+    let mut grammar = Vec::new();
+    let mut seen = HashSet::new();
+    let ids = p.item_ids.iter().chain(learned.iter());
+    for &id in ids {
+        if !seen.insert(id) || content::item_kind(c, id)?.as_deref() != Some(content::KIND_GRAMMAR)
+        {
+            continue;
+        }
+        let Some(label) = content::item_label(c, id)? else {
+            continue;
+        };
+        let core = content::grammar::core_of(&label.text);
+        if core.chars().count() < 2 {
+            continue;
+        }
+        // Mẫu mở đầu bằng て/た cũng gặp dạng biến âm で/だ (読んでいます, 飲んだら).
+        let voiced = match core.chars().next() {
+            Some('て') => Some(format!("で{}", &core['て'.len_utf8()..])),
+            Some('た') => Some(format!("だ{}", &core['た'.len_utf8()..])),
+            _ => None,
+        };
+        let found = std::iter::once(core)
+            .chain(voiced)
+            .find(|n| p.body.contains(n.as_str()));
+        if let Some(core) = found {
+            grammar.push(GrammarMark {
+                id,
+                pattern: label.text,
+                core,
+                mark: mark_of(Some(id), &p.item_ids, &learned),
+            });
+        }
+    }
+    // Mẫu dài trước để giao diện tô mẫu dài trước mẫu ngắn trùng phần đầu.
+    grammar.sort_by_key(|g| std::cmp::Reverse(g.core.chars().count()));
+    let Some(sentences) = &p.sentences else {
+        return Ok((None, grammar));
+    };
+    let mut cache: HashMap<String, reading_content::WordInfo> = HashMap::new();
+    let mut out = Vec::new();
+    for s in sentences {
+        let mut words = Vec::new();
+        for w in &s.words {
+            let info = match cache.get(&w.base) {
+                Some(i) => i.clone(),
+                None => {
+                    let i = reading_content::lookup_word(c, &w.base)?;
+                    cache.insert(w.base.clone(), i.clone());
+                    i
+                }
+            };
+            words.push(ReadingWordView {
+                surface: w.surface.clone(),
+                reading: w.reading.clone(),
+                base: w.base.clone(),
+                mark: mark_of(info.item_id, &p.item_ids, &learned),
+                info,
+            });
+        }
+        out.push(SentenceView {
+            ja: s.ja.clone(),
+            vi: s.vi.clone(),
+            words,
+        });
+    }
+    Ok((Some(out), grammar))
 }
 
 #[derive(Serialize)]
@@ -541,6 +660,7 @@ fn passage_view(c: &Connection, id: i64) -> anyhow::Result<Option<PassageView>> 
         None => None,
     };
     let questions = reading_content::public_questions(&reading_content::questions(c, id)?);
+    let (sentences, grammar) = studio_parts(c, &p)?;
     Ok(Some(PassageView {
         id: p.id,
         source: p.source,
@@ -548,6 +668,8 @@ fn passage_view(c: &Connection, id: i64) -> anyhow::Result<Option<PassageView>> 
         body: p.body,
         document,
         questions,
+        sentences,
+        grammar,
     }))
 }
 
@@ -599,6 +721,14 @@ struct ReadingAnswerView {
     result: AttemptResult,
     /// Bản dịch tiếng Việt, hiện sau khi nộp.
     translation_vi: Option<String>,
+    /// Câu dẫn chứng của từng câu hỏi (chỉ số câu), chỉ bài khuôn v2; hiện sau khi nộp.
+    evidence: Vec<EvidenceView>,
+}
+
+#[derive(Serialize)]
+struct EvidenceView {
+    question_id: i64,
+    sentence: i64,
 }
 
 async fn answer_reading(
@@ -630,6 +760,14 @@ async fn answer_reading(
             .ok_or_else(|| ApiError::NotFound(format!("Không có bài đọc {id}")))?
             .map_err(ApiError::BadRequest)?;
         let translation_vi = reading_content::passage(&tx, id)?.and_then(|p| p.translation_vi);
+        let mut evidence: Vec<EvidenceView> = reading_content::evidence_of(&tx, id)?
+            .into_iter()
+            .map(|(question_id, sentence)| EvidenceView {
+                question_id,
+                sentence,
+            })
+            .collect();
+        evidence.sort_by_key(|e| e.question_id);
         // Chuẩn bị sẵn bài sau (chỉ xếp việc, không gọi AI).
         plan_doc::ensure_reading_ready(&tx, now)?;
         tx.commit()?;
@@ -637,6 +775,7 @@ async fn answer_reading(
         Ok(ReadingAnswerView {
             result,
             translation_vi,
+            evidence,
         })
     })
     .await?;

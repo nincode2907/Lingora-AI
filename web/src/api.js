@@ -84,6 +84,7 @@ export const api = {
   tagTopics: (level) => request('POST', '/topics/tag', { level }),
   aiJobs: (status) => request('GET', `/ai/jobs${status ? `?status=${enc(status)}` : ''}`),
   retryJob: (id) => request('POST', `/ai/jobs/${id}/retry`),
+  aiStats: () => request('GET', '/ai/stats'),
   // Lingora Coach: cài đặt model/effort, trạng thái kết nối codex-server (không gọi AI).
   aiSettings: () => request('GET', '/ai/settings'),
   saveAiSettings: (body) => request('PUT', '/ai/settings', body),
@@ -179,6 +180,8 @@ export const api = {
   today: () => request('GET', '/today'),
   planExtra: () => request('POST', '/plan/extra'),
   probeAnswer: (id, body) => request('POST', `/probes/${id}/answer`, body),
+  radar: () => request('GET', '/radar'),
+  dismissRadarNotice: () => request('POST', '/radar/notice/dismiss'),
   approveReview: (id) => request('POST', `/plan/reviews/${id}/approve`),
   rejectReview: (id) => request('POST', `/plan/reviews/${id}/reject`),
   progress: () => request('GET', '/progress'),

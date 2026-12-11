@@ -29,6 +29,7 @@
   import Segmented from '../components/Segmented.svelte';
   import ScienceIndicator from '../components/ScienceIndicator.svelte';
   import ForecastPanel from '../components/ForecastPanel.svelte';
+  import RadarPanel from '../components/RadarPanel.svelte';
 
   // Có số cũ trong bộ nhớ thì hiện ngay, không phát lại hiệu ứng vào màn.
   const cached = peek('/roadmap');
@@ -437,6 +438,9 @@
           </div>
         </section>
       {/if}
+
+      <!-- Knowledge Radar: phần đã biết mà mình chưa học cùng nhau. -->
+      <RadarPanel />
 
       <!-- Bài kế tiếp: việc cụ thể sắp học. -->
       <section class="card {rv}" style="--i: 5">

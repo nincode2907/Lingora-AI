@@ -43,6 +43,7 @@ pub mod hint;
 pub mod prefetch;
 pub mod probe;
 pub mod quick;
+pub mod radar;
 pub mod recheck;
 pub mod review;
 pub mod roadmap;
@@ -617,7 +618,14 @@ pub fn review_queue(
     let probes = if cards.is_empty() {
         Vec::new()
     } else {
-        probe::todays(conn, now, today, probe::PROBES_PER_SESSION)?
+        let mut p = probe::todays(conn, now, today, probe::PROBES_PER_SESSION)?;
+        // Knowledge Radar: vài câu thăm dò phần chưa học (khoảng 5% số thẻ).
+        let want = radar::explore_count(cards.len());
+        if want > 0 {
+            let items = radar::explore_candidates(conn, now, today)?;
+            p.extend(probe::explore_todays(conn, now, today, want, &items)?);
+        }
+        p
     };
     Ok(Queue {
         cards,

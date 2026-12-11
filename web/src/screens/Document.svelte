@@ -196,7 +196,7 @@
           {#if page.ai_enabled}
             {brand.features.coach} đang rút từ: xong {page.progress.done}/{page.progress.chunks} đoạn.
           {:else}
-            {brand.features.coach} chưa kết nối: tài liệu đã lưu, {page.progress.pending} đoạn đang chờ và sẽ được rút ngay khi kết nối. <a href="#/ai">Kiểm tra kết nối</a>
+            {brand.features.coach} chưa kết nối: tài liệu đã lưu, {page.progress.pending} đoạn đang chờ và sẽ được rút ngay khi kết nối. <a href="#/ai-admin">Kiểm tra kết nối</a>
           {/if}
         </span>
         <span class="badge warn">{page.ai_enabled ? 'Đang rút' : 'Đang chờ'}</span>

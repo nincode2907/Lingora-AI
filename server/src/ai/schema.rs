@@ -73,9 +73,11 @@ pub const GRAMMAR_REEXPLAIN_VERSION: i64 = 1;
 pub const GRAMMAR_GLOSS_VERSION: i64 = 1;
 pub const DOC_EXTRACT_VERSION: i64 = 1;
 pub const DOC_ITEM_ENRICH_VERSION: i64 = 1;
-pub const READING_PASSAGE_VERSION: i64 = 1;
+/// v2 (Coach đợt 6): đoạn văn trả theo từng câu (bản dịch, từ để tra) và câu dẫn chứng của từng câu hỏi.
+pub const READING_PASSAGE_VERSION: i64 = 2;
 pub const PLAN_REVIEW_VERSION: i64 = 1;
-pub const PROGRESS_EVIDENCE_VERSION: i64 = 1;
+/// Cùng khuôn với `reading_passage` nên lên v2 cùng lúc.
+pub const PROGRESS_EVIDENCE_VERSION: i64 = 2;
 pub const COACH_SESSION_VERSION: i64 = super::coach_schema::SESSION_VERSION;
 pub const COACH_WEEKLY_VERSION: i64 = super::coach_schema::WEEKLY_VERSION;
 pub const COACH_GOAL_VERSION: i64 = super::coach_schema::GOAL_VERSION;
@@ -931,6 +933,11 @@ pub const MIN_DOC_EXERCISES: usize = 2;
 pub const MAX_DOC_EXERCISES: usize = 4;
 pub const MAX_READING_TITLE_CHARS: usize = 60;
 pub const MAX_READING_TRANSLATION_CHARS: usize = 1500;
+/// Độ dài một câu của bài đọc (ký tự) và bản dịch của câu đó.
+pub const MAX_READING_SENTENCE_CHARS: usize = 120;
+pub const MAX_READING_SENTENCE_VI_CHARS: usize = 300;
+/// Dạng từ điển của một từ để tra.
+pub const MAX_READING_BASE_CHARS: usize = 20;
 /// Cần ít nhất chừng này mục đang học mới soạn bài «từ mục đã học»; đoạn văn phải dùng đủ mọi mục
 /// đã gửi.
 pub const READING_MIN_ITEMS: usize = 3;
@@ -1262,8 +1269,28 @@ struct RawReading {
     title: String,
     #[serde(default)]
     passage: Option<String>,
-    translation_vi: String,
+    #[serde(default)]
+    translation_vi: Option<String>,
+    sentences: Vec<RawReadingSentence>,
     questions: Vec<Payload>,
+    evidence: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawReadingSentence {
+    ja: String,
+    vi: String,
+    #[serde(default)]
+    words: Vec<RawReadingWord>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawReadingWord {
+    surface: String,
+    base: String,
+    reading: String,
 }
 
 /// Bài đọc đã kiểm.
@@ -1276,6 +1303,73 @@ pub struct ReadingResult {
     pub questions: Vec<exercise::ChoicePayload>,
     /// Mục đã học có mặt trong đoạn văn.
     pub item_ids: Vec<i64>,
+    /// Các câu của đoạn văn, ghép lại đúng đoạn văn (bỏ qua khoảng trắng).
+    pub sentences: Vec<crate::content::reading::Sentence>,
+    /// Câu dẫn chứng của từng câu hỏi (chỉ số trong `sentences`), cùng thứ tự với `questions`.
+    pub evidence: Vec<usize>,
+}
+
+fn without_spaces(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+/// Kiểm các câu của bài đọc: 1–[`MAX_SENTENCES`] câu không rỗng, có bản dịch. Từ để tra phải xuất
+/// hiện đúng như viết trong câu, theo thứ tự, cách đọc chỉ gồm kana; từ sai khuôn bị bỏ (chỉ mất
+/// furigana và tra từ ở chỗ đó), không bỏ cả bài.
+fn check_reading_sentences(
+    raw: Vec<RawReadingSentence>,
+) -> Result<Vec<crate::content::reading::Sentence>, String> {
+    use crate::content::reading::{Sentence, Word, MAX_SENTENCES, MAX_WORDS_PER_SENTENCE};
+    if raw.is_empty() || raw.len() > MAX_SENTENCES {
+        return Err(format!("cần 1–{MAX_SENTENCES} câu, có {}", raw.len()));
+    }
+    let mut out = Vec::new();
+    for (i, s) in raw.into_iter().enumerate() {
+        let n = i + 1;
+        let ja = s.ja.trim().to_string();
+        let vi = s.vi.trim().to_string();
+        if ja.is_empty() || chars(&ja) > MAX_READING_SENTENCE_CHARS {
+            return Err(format!(
+                "câu {n} rỗng hoặc dài quá {MAX_READING_SENTENCE_CHARS} ký tự"
+            ));
+        }
+        if vi.is_empty() || chars(&vi) > MAX_READING_SENTENCE_VI_CHARS {
+            return Err(format!(
+                "bản dịch câu {n} rỗng hoặc dài quá {MAX_READING_SENTENCE_VI_CHARS} ký tự"
+            ));
+        }
+        let mut words = Vec::new();
+        let mut pos = 0;
+        for w in s.words {
+            if words.len() >= MAX_WORDS_PER_SENTENCE {
+                break;
+            }
+            let surface = w.surface.trim();
+            let base = w.base.trim();
+            let reading = w.reading.trim();
+            if surface.is_empty() {
+                continue;
+            }
+            let Some(at) = ja[pos..].find(surface) else {
+                continue;
+            };
+            if base.is_empty()
+                || chars(base) > MAX_READING_BASE_CHARS
+                || reading.is_empty()
+                || !reading.chars().all(|c| is_kana(c) || c == 'ー')
+            {
+                continue;
+            }
+            pos += at + surface.len();
+            words.push(Word {
+                surface: surface.to_string(),
+                base: base.to_string(),
+                reading: sentence::to_hiragana(reading),
+            });
+        }
+        out.push(Sentence { ja, vi, words });
+    }
+    Ok(out)
 }
 
 /// Mục có mặt trong đoạn văn: đúng nguyên dạng như đã gửi (chữ viết, hoặc cách đọc từ 2 ký tự),
@@ -1290,34 +1384,50 @@ pub fn item_appears(passage: &str, item: &ReadingItem) -> bool {
         || (chars(&item.reading) >= 2 && passage.contains(&item.reading))
 }
 
-/// Kiểm kết quả `reading_passage` v1: 2–3 câu dạng `choice` đúng khuôn, câu hỏi không trùng; bài
-/// `learned` có đoạn văn 150–400 ký tự chứa đủ mọi mục đã gửi; bài `document` không được trả đoạn văn
-/// (app giữ nguyên đoạn trích).
+/// Kiểm kết quả `reading_passage` v2: 2–3 câu dạng `choice` đúng khuôn, câu hỏi không trùng, mỗi
+/// câu hỏi có một câu dẫn chứng trong đoạn; đoạn văn trả theo từng câu (`sentences`) có bản dịch.
+/// Bài `learned`: các câu ghép lại thành đoạn văn 150–400 ký tự chứa đủ mọi mục đã gửi (`passage`
+/// nếu có thì phải trùng). Bài `document`: không được trả `passage`, các câu ghép lại phải đúng đoạn
+/// trích (app giữ nguyên đoạn trích). Bản dịch cả đoạn không có thì ghép từ bản dịch từng câu.
 pub fn validate_reading(input: &ReadingInput, value: Value) -> Result<ReadingResult, String> {
     use crate::content::reading::{
         MAX_PASSAGE_CHARS, MAX_QUESTIONS, MIN_PASSAGE_CHARS, MIN_QUESTIONS, SOURCE_DOCUMENT,
         SOURCE_LEARNED,
     };
     let raw: RawReading =
-        serde_json::from_value(value).map_err(|e| format!("sai khuôn reading_passage v1: {e}"))?;
+        serde_json::from_value(value).map_err(|e| format!("sai khuôn reading_passage v2: {e}"))?;
     let title = raw.title.trim().to_string();
     if title.is_empty() || chars(&title) > MAX_READING_TITLE_CHARS {
         return Err(format!(
             "tên bài rỗng hoặc dài quá {MAX_READING_TITLE_CHARS} ký tự"
         ));
     }
-    let translation_vi = raw.translation_vi.trim().to_string();
-    if translation_vi.is_empty() || chars(&translation_vi) > MAX_READING_TRANSLATION_CHARS {
+    let sentences = check_reading_sentences(raw.sentences)?;
+    let joined: String = sentences.iter().map(|s| s.ja.as_str()).collect();
+    let translation_vi = match raw.translation_vi.map(|t| t.trim().to_string()) {
+        Some(t) if !t.is_empty() => t,
+        _ => sentences
+            .iter()
+            .map(|s| s.vi.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+    };
+    if chars(&translation_vi) > MAX_READING_TRANSLATION_CHARS {
         return Err(format!(
-            "bản dịch rỗng hoặc dài quá {MAX_READING_TRANSLATION_CHARS} ký tự"
+            "bản dịch dài quá {MAX_READING_TRANSLATION_CHARS} ký tự"
         ));
     }
     let (passage, item_ids) = match input.mode.as_str() {
         SOURCE_LEARNED => {
-            let passage = raw
-                .passage
-                .map(|p| p.trim().to_string())
-                .ok_or_else(|| "thiếu passage".to_string())?;
+            let passage = match raw.passage.map(|p| p.trim().to_string()) {
+                Some(p) if !p.is_empty() => {
+                    if without_spaces(&p) != without_spaces(&joined) {
+                        return Err("các câu ghép lại không đúng passage".to_string());
+                    }
+                    p
+                }
+                _ => joined.clone(),
+            };
             let n = chars(&passage);
             if !(MIN_PASSAGE_CHARS..=MAX_PASSAGE_CHARS).contains(&n) {
                 return Err(format!(
@@ -1348,6 +1458,12 @@ pub fn validate_reading(input: &ReadingInput, value: Value) -> Result<ReadingRes
                 .excerpt
                 .clone()
                 .ok_or_else(|| "đầu vào thiếu đoạn trích".to_string())?;
+            if without_spaces(&excerpt) != without_spaces(&joined) {
+                return Err(
+                    "các câu ghép lại không đúng đoạn trích (phải chép nguyên văn từng câu)"
+                        .to_string(),
+                );
+            }
             (excerpt, Vec::new())
         }
         other => return Err(format!("mode lạ: {other}")),
@@ -1370,12 +1486,32 @@ pub fn validate_reading(input: &ReadingInput, value: Value) -> Result<ReadingRes
         }
         questions.push(c);
     }
+    if raw.evidence.len() != questions.len() {
+        return Err(format!(
+            "evidence cần đúng {} chỉ số câu (mỗi câu hỏi một), có {}",
+            questions.len(),
+            raw.evidence.len()
+        ));
+    }
+    let mut evidence = Vec::new();
+    for (i, e) in raw.evidence.into_iter().enumerate() {
+        if e < 0 || e as usize >= sentences.len() {
+            return Err(format!(
+                "câu hỏi {}: câu dẫn chứng {e} không có trong {} câu (đếm từ 0)",
+                i + 1,
+                sentences.len()
+            ));
+        }
+        evidence.push(e as usize);
+    }
     Ok(ReadingResult {
         title,
         passage,
         translation_vi,
         questions,
         item_ids,
+        sentences,
+        evidence,
     })
 }
 
@@ -1691,14 +1827,15 @@ mod tests {
         let reply = |passage: &str| {
             json!({
                 "title": "学生と先生",
-                "passage": passage,
+                "sentences": reading_sentences(passage),
                 "translation_vi": "Học sinh và thầy giáo.",
                 "questions": [
                     {"type": "choice", "stem": "学生は何をしますか。", "hint_vi": "Học sinh làm gì?",
                      "correct": "本を読みます", "distractors": ["寝ます", "走ります", "泳ぎます"]},
                     {"type": "choice", "stem": "先生はどこにいますか。", "hint_vi": "Thầy ở đâu?",
                      "correct": "学校", "distractors": ["家", "駅", "店"]}
-                ]
+                ],
+                "evidence": [0, 0]
             })
         };
         // Chỉ dùng 3/5 mục, và 食事 / 休日 chỉ trùng chữ Hán với 食べる / 休む: bị loại.
@@ -1712,5 +1849,94 @@ mod tests {
         let full = "学生と先生は本を読む。ご飯を食べる。少し休む。".repeat(7);
         let ok = validate_reading(&input, reply(&full)).unwrap();
         assert_eq!(ok.item_ids, vec![1, 2, 3, 4, 5]);
+    }
+
+    /// Tách một đoạn văn mẫu thành câu theo «。» cho khuôn v2 (bản dịch giả).
+    fn reading_sentences(passage: &str) -> Vec<Value> {
+        passage
+            .split_inclusive('。')
+            .map(|ja| json!({"ja": ja, "vi": "câu"}))
+            .collect()
+    }
+
+    fn doc_input(excerpt: &str) -> ReadingInput {
+        ReadingInput {
+            mode: crate::content::reading::SOURCE_DOCUMENT.into(),
+            level: Some(5),
+            items: vec![],
+            document_id: Some(9),
+            excerpt: Some(excerpt.into()),
+        }
+    }
+
+    fn two_questions() -> Value {
+        json!([
+            {"type": "choice", "stem": "どこへ行きましたか。", "hint_vi": "Đi đâu?",
+             "correct": "公園", "distractors": ["駅", "店", "家"]},
+            {"type": "choice", "stem": "何を食べましたか。", "hint_vi": "Ăn gì?",
+             "correct": "昼ご飯", "distractors": ["パン", "すし", "りんご"]}
+        ])
+    }
+
+    #[test]
+    fn reading_v2_keeps_sentences_words_and_evidence_and_drops_bad_words() {
+        let excerpt = "日曜日は公園へ行きました。\n公園で昼ご飯を食べました。";
+        let v = json!({
+            "title": "日曜日",
+            "sentences": [
+                {"ja": "日曜日は公園へ行きました。", "vi": "Chủ nhật tôi đã đi công viên.",
+                 "words": [
+                    {"surface": "日曜日", "base": "日曜日", "reading": "にちようび"},
+                    {"surface": "公園", "base": "公園", "reading": "コウエン"},
+                    {"surface": "行きました", "base": "行く", "reading": "いきました"},
+                    {"surface": "学校", "base": "学校", "reading": "がっこう"},
+                    {"surface": "へ", "base": "へ", "reading": "he"}
+                 ]},
+                {"ja": "公園で昼ご飯を食べました。", "vi": "Tôi ăn trưa ở công viên."}
+            ],
+            "questions": two_questions(),
+            "evidence": [0, 1]
+        });
+        let r = validate_reading(&doc_input(excerpt), v).unwrap();
+        assert_eq!(r.passage, excerpt, "bài trích giữ nguyên đoạn trích");
+        assert_eq!(r.sentences.len(), 2);
+        let words: Vec<&str> = r.sentences[0]
+            .words
+            .iter()
+            .map(|w| w.surface.as_str())
+            .collect();
+        // 学校 không có trong câu, «he» không phải kana: bị bỏ; katakana đổi sang hiragana.
+        assert_eq!(words, ["日曜日", "公園", "行きました"]);
+        assert_eq!(r.sentences[0].words[1].reading, "こうえん");
+        assert_eq!(r.evidence, vec![0, 1]);
+        assert_eq!(
+            r.translation_vi, "Chủ nhật tôi đã đi công viên. Tôi ăn trưa ở công viên.",
+            "không có bản dịch cả đoạn thì ghép từ từng câu"
+        );
+    }
+
+    #[test]
+    fn reading_v2_rejects_changed_excerpt_bad_evidence_and_v1_shape() {
+        let excerpt = "日曜日は公園へ行きました。公園で昼ご飯を食べました。";
+        let base = |sentences: Value, evidence: Value| {
+            json!({"title": "日曜日", "sentences": sentences, "questions": two_questions(),
+                   "evidence": evidence})
+        };
+        let good = json!([{"ja": "日曜日は公園へ行きました。", "vi": "a"},
+                          {"ja": "公園で昼ご飯を食べました。", "vi": "b"}]);
+        let changed = json!([{"ja": "日曜日は公園に行った。", "vi": "a"},
+                             {"ja": "公園で昼ご飯を食べました。", "vi": "b"}]);
+        let err = validate_reading(&doc_input(excerpt), base(changed, json!([0, 1]))).unwrap_err();
+        assert!(err.contains("đoạn trích"), "{err}");
+        let err =
+            validate_reading(&doc_input(excerpt), base(good.clone(), json!([0]))).unwrap_err();
+        assert!(err.contains("evidence"), "{err}");
+        let err =
+            validate_reading(&doc_input(excerpt), base(good.clone(), json!([0, 2]))).unwrap_err();
+        assert!(err.contains("dẫn chứng"), "{err}");
+        // Khuôn v1 (passage + translation_vi, không có sentences) không còn được nhận.
+        let v1 = json!({"title": "日曜日", "translation_vi": "dịch", "questions": two_questions()});
+        assert!(validate_reading(&doc_input(excerpt), v1).is_err());
+        assert!(validate_reading(&doc_input(excerpt), base(good, json!([0, 1]))).is_ok());
     }
 }

@@ -25,7 +25,9 @@ pub const CHAT_ANSWER_VERSION: i64 = 1;
 
 /// Công cụ chỉ đọc mà AI được chọn. Hai việc có ghi (“ghi nhận định”, “tạo đề xuất chờ duyệt”) không
 /// nằm ở đây: chúng là trường `insight` và `proposal` của lời đáp, qua phần kiểm rồi code mới ghi.
-pub const READ_TOOLS: [(&str, &str); 15] = [
+/// Lời sếp kể đã học ngoài app (trường `external`) là một dạng ghi nhận định: chỉ ghi lời kể kèm mã mục
+/// đã thấy trong kết quả công cụ, không đổi dữ liệu học.
+pub const READ_TOOLS: [(&str, &str); 16] = [
     (
         "get_learner_profile",
         "hồ sơ người học: mục tiêu, số phút mỗi ngày, số ngày đã học, tỉ lệ nhớ, các số liệu đã đủ dữ liệu theo loại mục và kỹ năng",
@@ -81,6 +83,10 @@ pub const READ_TOOLS: [(&str, &str); 15] = [
     (
         "get_related_items",
         "các mục liên quan của một mục: dễ nhầm, điều kiện tiên quyết, chữ Hán trong từ, bộ phận (args: item_id)",
+    ),
+    (
+        "get_knowledge_radar",
+        "Knowledge Radar: câu thăm dò phần chưa học (đúng bao nhiêu), mục sếp kể đã học ngoài app, mục đang chờ đủ bằng chứng, mục đã xác nhận biết từ trước và ngày dự kiến trước, sau khi xác nhận",
     ),
     (
         "get_current_unit",
@@ -380,6 +386,18 @@ pub struct InsightOut {
     pub evidence_keys: Vec<String>,
 }
 
+/// Sếp kể đã học một số mục ở ngoài app: mã mục (phải có trong kết quả công cụ của lượt này) và lời
+/// kể tóm tắt. Code ghi thành lời kể chưa kiểm chứng (`planner::radar`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalOut {
+    pub item_ids: Vec<i64>,
+    pub note: String,
+}
+
+/// Số mục tối đa của một lời kể.
+pub const MAX_EXTERNAL_ITEMS: usize = 8;
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnswerResult {
@@ -397,6 +415,8 @@ pub struct AnswerResult {
     pub proposal: Option<ProposalOut>,
     #[serde(default)]
     pub insight: Option<InsightOut>,
+    #[serde(default)]
+    pub external: Option<ExternalOut>,
     /// Chỉ ở vòng 1: xin chạy thêm công cụ (khi đó các trường khác bị bỏ qua).
     #[serde(default)]
     pub more_tools: Vec<ToolCall>,
@@ -599,6 +619,11 @@ pub fn validate_answer(input: &AnswerInput, value: Value) -> Result<AnswerResult
         None => None,
     };
 
+    let external = match raw.external {
+        Some(e) => Some(check_external(input, e)?),
+        None => None,
+    };
+
     Ok(AnswerResult {
         text,
         blocks,
@@ -607,7 +632,41 @@ pub fn validate_answer(input: &AnswerInput, value: Value) -> Result<AnswerResult
         next,
         proposal,
         insight,
+        external,
         more_tools: Vec::new(),
+    })
+}
+
+/// Lời kể học ngoài app: 1–[`MAX_EXTERNAL_ITEMS`] mã mục khác nhau, mỗi mã phải hiện dạng `[mã]` trong
+/// ghi chú công cụ của lượt này (AI không tự bịa mã); lời kể 5–120 ký tự, không mã số liệu.
+fn check_external(input: &AnswerInput, e: ExternalOut) -> Result<ExternalOut, String> {
+    let mut ids: Vec<i64> = Vec::new();
+    for id in e.item_ids {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() || ids.len() > MAX_EXTERNAL_ITEMS {
+        return Err(format!(
+            "external cần 1–{MAX_EXTERNAL_ITEMS} mã mục, có {}",
+            ids.len()
+        ));
+    }
+    for id in &ids {
+        let tag = format!("[{id}]");
+        if !input.notes.iter().any(|n| n.contains(&tag)) {
+            return Err(format!(
+                "external: mục {id} không có trong kết quả công cụ của lượt này"
+            ));
+        }
+    }
+    let note = e.note.trim().to_string();
+    if !(5..=120).contains(&chars(&note)) || note.contains('{') {
+        return Err("external.note cần 5–120 ký tự, không có mã số liệu".to_string());
+    }
+    Ok(ExternalOut {
+        item_ids: ids,
+        note,
     })
 }
 
@@ -823,6 +882,27 @@ mod tests {
         let mut second = input("quick");
         second.round = 2;
         assert!(validate_answer(&second, more).is_err());
+    }
+
+    #[test]
+    fn external_learning_only_names_items_seen_in_tool_notes() {
+        let mut i = input("advice");
+        i.notes = vec!["Kết quả tìm “て形”: [77] mẫu ngữ pháp 〜て形: thể て".to_string()];
+        let with = |e: Value| json!({"text": GOOD, "external": e});
+        let ok = validate_answer(
+            &i,
+            with(json!({"item_ids": [77, 77], "note": "học cùng bạn"})),
+        )
+        .unwrap();
+        assert_eq!(ok.external.unwrap().item_ids, vec![77]);
+        // Mã không có trong kết quả công cụ: AI không được bịa.
+        assert!(
+            validate_answer(&i, with(json!({"item_ids": [78], "note": "học cùng bạn"}))).is_err()
+        );
+        assert!(
+            validate_answer(&i, with(json!({"item_ids": [], "note": "học cùng bạn"}))).is_err()
+        );
+        assert!(validate_answer(&i, with(json!({"item_ids": [77], "note": "ok"}))).is_err());
     }
 
     #[test]

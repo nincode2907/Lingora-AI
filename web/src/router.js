@@ -16,11 +16,13 @@
 //   #/onboarding       khảo sát mục tiêu, bài dò đầu vào (cũng dùng để đổi mục tiêu)
 //   #/roadmap          lộ trình: mục tiêu, độ phủ, lỗ hổng, chặng, cột mốc, các bản trước
 //   #/progress         tiến bộ: ba thẻ, lịch ô màu, chuỗi ngày, thành tựu, thời gian học
-//   #/ai               Lingora Coach: kết nối, hàng đợi việc AI, cài đặt model và effort
+//   #/ai               Lingora Coach: lời hôm nay, đề xuất, tổng kết tuần, nhận định, trí nhớ
 //   #/coach            cùng màn Lingora Coach (đường dẫn gọn cho thẻ ở màn Hôm nay)
+//   #/ai-admin         Quản trị AI: kết nối, hàng đợi việc AI, thống kê, cài đặt model và effort
 //   #/science          Khoa học đằng sau Lingora (phương pháp học app áp dụng, nguồn nghiên cứu)
 //   #/science#<id>     như trên, cuộn tới thẻ phương pháp có id đó (chip «phương pháp» ở các màn)
-//   #/ai/failed        như trên, chỉ hiện việc lỗi (pending, running, done, failed)
+//   #/ai-admin/failed  Quản trị AI, chỉ hiện việc lỗi (pending, running, done, failed)
+//   #/ai/failed        đường dẫn cũ, mở Quản trị AI với bộ lọc đó
 
 const AI_STATUSES = ['pending', 'running', 'done', 'failed'];
 
@@ -72,9 +74,11 @@ export function parse(hash) {
     case 'science':
       return { name: 'science', anchor };
     case 'coach':
-      return { name: 'ai', status: '' };
+      return { name: 'ai' };
     case 'ai':
-      return { name: 'ai', status: AI_STATUSES.includes(arg) ? arg : '' };
+      return AI_STATUSES.includes(arg) ? { name: 'ai-admin', status: arg } : { name: 'ai' };
+    case 'ai-admin':
+      return { name: 'ai-admin', status: AI_STATUSES.includes(arg) ? arg : '' };
     default:
       return { name: 'home' };
   }

@@ -219,6 +219,7 @@ fn run_one(conn: &Connection, call: &ToolCall, ctx: Ctx, out: &mut ToolOut) -> R
         "get_item_details" => item_details(conn, a.item_id.unwrap_or(0), out),
         "get_related_items" => related_items(conn, a.item_id.unwrap_or(0), out),
         "get_current_unit" => current_unit(conn, ctx, out),
+        "get_knowledge_radar" => knowledge_radar(conn, ctx, out),
         other => {
             out.note(format!("Không có công cụ {other}."));
             Ok(())
@@ -1320,6 +1321,84 @@ fn current_unit(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()> {
     );
     if !cards.is_empty() {
         out.block("items", "Một số mục trong Unit", json!({ "items": cards }));
+    }
+    Ok(())
+}
+
+fn knowledge_radar(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()> {
+    let r = planner::radar::summary(conn, ctx.now)?;
+    let st = &r.stats;
+    out.fact(
+        "radar_explored",
+        format!("Câu thăm dò phần chưa học, {} ngày qua", st.window_days),
+        format!("{} câu", st.answered),
+    );
+    out.fact(
+        "radar_explored_correct",
+        format!("Câu thăm dò trả lời đúng, {} ngày qua", st.window_days),
+        format!("{} câu", st.correct),
+    );
+    out.fact(
+        "radar_confirmed",
+        "Mục Radar đã xác nhận biết từ trước",
+        format!("{} mục", r.confirmed_total),
+    );
+    out.fact(
+        "radar_claims",
+        "Mục sếp kể đã học ngoài app, chưa kiểm chứng",
+        format!("{} mục", r.claims.len()),
+    );
+    out.fact(
+        "radar_pending",
+        "Mục đã đúng nhưng chưa đủ bằng chứng",
+        format!("{} mục", r.pending.len()),
+    );
+    if st.signal {
+        out.note(
+            "Tín hiệu: tỉ lệ đúng của câu thăm dò cao hơn hẳn mức đoán, có thể sếp đã học thêm ở đâu đó (app không biết là ở đâu).",
+        );
+    } else if st.answered < planner::radar::SIGNAL_MIN_PROBES {
+        out.note(format!(
+            "Chưa đủ câu thăm dò để nói về tiến bộ ngoài lộ trình (cần ít nhất {}).",
+            planner::radar::SIGNAL_MIN_PROBES
+        ));
+    }
+    if !r.reopened.is_empty() {
+        out.fact(
+            "radar_reopened",
+            "Mục Radar đã xác nhận nhưng sai mới nên về lịch học",
+            format!("{} mục", r.reopened.len()),
+        );
+    }
+    // Chỉ nói lộ trình ngắn lại khi simulator tính ra chênh lệch ngay lúc xác nhận.
+    if let Some(n) = &r.notice {
+        if let (Some(d), Some(a)) = (n.days_saved, n.eta_after) {
+            out.fact(
+                "radar_days_saved",
+                "Số ngày ngày dự kiến sớm lên nhờ các mục Radar mới xác nhận (simulator tính)",
+                format!("{d} ngày"),
+            );
+            out.fact("radar_eta_after", "Ngày dự kiến hiện nay", date(a));
+        }
+    }
+    let mut cards = Vec::new();
+    for (label, list) in [
+        ("Radar đã xác nhận", &r.confirmed),
+        ("Chờ thêm bằng chứng", &r.pending),
+        ("Sếp kể đã học", &r.claims),
+        ("Sai mới, đã về lịch học", &r.reopened),
+    ] {
+        for it in list.iter().take(6) {
+            if let Some(line) = item_line(conn, it.item_id)? {
+                out.note(format!("{label}: {line} — {}", it.note));
+            }
+            if let Some(c) = item_card(conn, it.item_id, Some(format!("{label}: {}", it.note)))? {
+                cards.push(c);
+            }
+        }
+    }
+    if !cards.is_empty() {
+        out.block("items", "Knowledge Radar", json!({ "items": cards }));
     }
     Ok(())
 }

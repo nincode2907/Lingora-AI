@@ -418,6 +418,7 @@ async fn learn_grammar(
     let ai_enabled = s.ai.is_enabled();
     let (page, queued) = with_db(&s, move |c| {
         ensure_grammar(c, id)?;
+        assessment::practice::record_lesson_open(c, id, now)?;
         let queued = ai::enqueue_grammar_learning(c, id, now)?;
         Ok((grammar_page(c, id, ai_enabled)?, queued))
     })
@@ -445,6 +446,7 @@ async fn practice_grammar(
     Json(body): Json<PracticeBody>,
 ) -> Result<Json<Value>, ApiError> {
     let now = Utc::now();
+    let day = today();
     with_db(&s, move |c| {
         ensure_grammar(c, id)?;
         let row = exercise::exercise(c, body.exercise_id)?
@@ -457,8 +459,9 @@ async fn practice_grammar(
         }
         let response = super::exercise_response(&body.answer, row.payload.kind())?;
         let verdict = assessment::grade_exercise(&row, &response).map_err(ApiError::BadRequest)?;
+        let tx = c.transaction()?;
         assessment::practice::record(
-            c,
+            &tx,
             id,
             row.id,
             verdict.correct,
@@ -466,6 +469,11 @@ async fn practice_grammar(
             body.response_ms,
             now,
         )?;
+        // Làm thử không đổi lịch ôn nhưng là bằng chứng năng lực cho Knowledge Radar (nhanxet 3.2).
+        // Sai ở mục Radar đã xác nhận thì mục về lịch học.
+        let reopened = !verdict.correct && planner::radar::after_error(&tx, id, now, day)?;
+        let radar = planner::radar::after_evidence(&tx, id, now, day)?;
+        tx.commit()?;
         let contrast_note = match row.contrast_with {
             Some(other) => grammar::contrast_note(c, id, other)?,
             None => None,
@@ -479,6 +487,8 @@ async fn practice_grammar(
             "contrast_note": contrast_note,
             "practice": assessment::practice::summary(c, id)?,
             "in_review": memory::card_of(c, id, Skill::Usage)?.is_some(),
+            "radar_confirmed": radar.is_some(),
+            "radar_reopened": reopened,
         }))
     })
     .await

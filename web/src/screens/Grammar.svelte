@@ -171,7 +171,7 @@
         <i class="dot" aria-hidden="true"></i>
         <span>
           {brand.features.coach} chưa kết nối: mẫu vẫn xem và thêm vào lịch ôn được; giải thích tiếng Việt và bài tập sẽ được soạn khi
-          kết nối. Giải thích sếp tự viết thì dùng được ngay. <a href="#/ai">Kiểm tra kết nối</a>
+          kết nối. Giải thích sếp tự viết thì dùng được ngay. <a href="#/ai-admin">Kiểm tra kết nối</a>
         </span>
       </p>
     {/if}
@@ -197,10 +197,10 @@
         hiện tiếng Anh (có dấu <span class="en">EN</span>). Bài giảng đầy đủ xem trong từng mẫu.
       {:else}
         Chưa có bản dịch: danh sách đang hiện nghĩa tiếng Anh của OpenJLPT (dấu <span class="en">EN</span>). Dịch hàng loạt ở
-        <a href="#/ai">màn {brand.features.coach}</a>; bài giảng đầy đủ soạn khi mở học từng mẫu.
+        <a href="#/ai-admin">màn Quản trị AI</a>; bài giảng đầy đủ soạn khi mở học từng mẫu.
       {/if}
       {#if view === 'group' && !tagged}
-        Chưa mẫu nào được gắn nhóm: gắn hàng loạt ở <a href="#/ai">màn {brand.features.coach}</a>.
+        Chưa mẫu nào được gắn nhóm: gắn hàng loạt ở <a href="#/ai-admin">màn Quản trị AI</a>.
       {/if}
     </p>
 

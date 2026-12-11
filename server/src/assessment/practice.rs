@@ -66,3 +66,71 @@ pub fn summary(conn: &Connection, item_id: i64) -> Result<Summary> {
 pub fn attempt_count(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT COUNT(*) FROM practice_attempt", [], |r| r.get(0))?)
 }
+
+/// Một lượt làm thử: (bài, dạng bài, đúng, lúc làm).
+pub type Attempt = (i64, String, bool, DateTime<Utc>);
+
+/// Mọi lượt làm thử của một mẫu, theo thời gian. Knowledge Radar dùng làm bằng chứng năng lực
+/// (nhanxet 3.2): làm thử không đổi lịch ôn nhưng vẫn cho Coach biết sếp làm được gì.
+pub fn attempts(conn: &Connection, item_id: i64) -> Result<Vec<Attempt>> {
+    let mut stmt = conn.prepare(
+        "SELECT a.exercise_id, e.kind, a.correct, a.created_at
+         FROM practice_attempt a JOIN exercise e ON e.id = a.exercise_id
+         WHERE a.item_id = ?1 ORDER BY a.created_at, a.id",
+    )?;
+    let rows = stmt.query_map([item_id], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, bool>(2)?,
+            db::ts_col(r, 3)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Lần đầu sếp mở học bài giảng của mẫu.
+pub fn first_lesson_open(conn: &Connection, item_id: i64) -> Result<Option<DateTime<Utc>>> {
+    let mut stmt = conn.prepare(
+        "SELECT opened_at FROM lesson_open WHERE item_id = ?1 ORDER BY opened_at LIMIT 1",
+    )?;
+    let mut rows = stmt.query_map([item_id], |r| db::ts_col(r, 0))?;
+    Ok(rows.next().transpose()?)
+}
+
+/// Sếp bấm «Bắt đầu học» ở trang mẫu (bảng `lesson_open`, migration 0018).
+pub fn record_lesson_open(conn: &Connection, item_id: i64, now: DateTime<Utc>) -> Result<()> {
+    conn.execute(
+        "INSERT INTO lesson_open (item_id, opened_at) VALUES (?1, ?2)",
+        params![item_id, db::ts(now)],
+    )?;
+    Ok(())
+}
+
+/// Sếp đã mở học bài giảng của mẫu hoặc đã làm thử: phương pháp của bài giảng tính là đã áp dụng theo
+/// hoạt động thật (nhanxet 3.4), không theo việc có thẻ ôn.
+pub fn lesson_studied(conn: &Connection, item_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM lesson_open WHERE item_id = ?1)
+             OR EXISTS (SELECT 1 FROM practice_attempt WHERE item_id = ?1)",
+        [item_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Mẫu đã làm thử, kèm lần làm gần nhất.
+pub fn practiced_items(conn: &Connection) -> Result<Vec<(i64, DateTime<Utc>)>> {
+    let mut stmt = conn.prepare(
+        "SELECT item_id, MAX(created_at) FROM practice_attempt GROUP BY item_id ORDER BY 2",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, db::ts_col(r, 1)?)))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}

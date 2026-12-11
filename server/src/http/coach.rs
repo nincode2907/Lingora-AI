@@ -25,6 +25,7 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/ai/jobs", get(ai_jobs))
         .route("/ai/jobs/{id}/retry", post(retry_job))
+        .route("/ai/stats", get(ai_stats))
         .route("/ai/settings", get(get_settings).put(put_settings))
         .route("/ai/health", get(health))
         .route("/coach/brief", get(coach_brief))
@@ -71,6 +72,13 @@ async fn ai_jobs(
     })
     .await
     .map(Json)
+}
+
+/// Màn Quản trị AI: số liệu theo loại việc (soạn lại, thử lại, thời gian trung vị). Chỉ đọc.
+async fn ai_stats(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    with_db(&s, move |c| Ok(json!({ "kinds": ai::stats::by_kind(c)? })))
+        .await
+        .map(Json)
 }
 
 async fn retry_job(

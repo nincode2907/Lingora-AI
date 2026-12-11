@@ -282,6 +282,45 @@ Mọi kết quả qua `deny_unknown_fields` và kiểm riêng trong `server/src/
   - `groups` (danh sách nhóm cố định) và `grouping` (tiến độ).
 - Model soạn bài giảng (migration `0016`): mức riêng `grammar_lesson` = `gpt-6-sol` / `medium`, sếp chọn sau benchmark ngày 11/12/2026 (kết quả trong `docs/coach-plan.md`, Đợt 5). `INSERT OR IGNORE`, nên mức sếp đã đặt được giữ; đổi sang `gpt-6.2-sol` trong màn cài đặt AI khi codex-server gọi được model đó.
 
+### Knowledge Radar (vòng sau đợt 5, migration `0018`)
+
+Module `planner::radar`; chạy bằng code, không gọi AI. Kế hoạch và lý do: `docs/coach-plan.md`, mục «Knowledge Radar MVP».
+
+- Câu thăm dò dùng chung bảng `probe` (cột mới `purpose`: `verify` như cũ, `explore` cho phần chưa học). `planner::review_queue` thêm `radar::explore_count(số thẻ)` câu (khoảng 5%, 1–2) sau câu dò «đã biết». `probe::answer` không đưa mục vào lịch học khi câu thăm dò sai; `probe::results` (dùng để tính lỗ hổng) chỉ đọc câu `verify`.
+- Bằng chứng của một mục chưa có trạng thái (`radar::Evidence`: lúc, nguồn, loại `weak::Evidence::of_exercise` nhận diện hay tự nhớ, kỹ năng, có gợi ý, đúng): câu thăm dò đã trả lời và lượt làm thử (`assessment::practice::attempts`, lượt đầu của từng bài trong ngày). `radar::occasions` đếm lần đúng không gợi ý cách nhau từ `weak::RETENTION_MIN_HOURS` giờ kể từ lần sai gần nhất; `radar::needed` là 2 khi có tự nhớ, 3 khi chỉ nhận diện; `radar::enough` cần thêm ít nhất một câu thăm dò. `radar::stage_of` tách mới mở bài, đã tiếp cận, đã tự nhớ, đang học, biết từ trước, thành thạo. `radar::after_evidence` chạy trong giao dịch của `POST /api/probes/{id}/answer` (câu `explore`) và `POST /api/grammar/{id}/practice`; đủ điều kiện thì gọi `profile::mark_known`, lưu căn cứ và ngày dự kiến trước, sau (`roadmap::roadmap_eta`) vào `radar_confirm`, đóng lời kể (`radar_claim.status = verified`). Câu thăm dò sai đặt lời kể đang mở thành `not_yet`. Lỗi mới ở mục đã xác nhận: `radar::after_error` (làm thử sai) và câu dò `verify` sai gọi `probe::reopen_item` rồi `radar::note_reopened` (`radar_confirm.reopened_at`); mục không do Radar xác nhận chỉ mở lại qua câu dò như cũ.
+- Lời kể: `radar_claim` (chỉ ghi từ trường `external` của Chat với Coach, sau phần kiểm `chat_schema::check_external`). Mục đã có trạng thái hoặc đã có lời kể đang mở thì không ghi.
+- Thông báo: `radar::notice` (điều kiện trong kế hoạch; `days_saved` là tổng chênh lệch simulator của từng lần xác nhận, chỉ có khi lớn hơn 0, và chỉ khi đó lời mới nói lộ trình ngắn lại), đóng bằng `POST /api/radar/notice/dismiss` (đặt `radar_confirm.notified_at`, thêm dòng `radar_notice`).
+- API: `GET /api/radar` trả `stats` (câu thăm dò 14 ngày), `claims`, `pending`, `confirmed` (tối đa 20, kèm `confirmed_total`), `reopened` và `notice`; mỗi mục có `stage`, `stage_label`. `ProbeOutcome` thêm `purpose`, `radar_confirmed`; `ProbeCard` thêm `purpose`; lời đáp làm thử thêm `radar_confirmed`, `radar_reopened`.
+- `lesson_open` ghi mỗi lần «Bắt đầu học» (`POST /api/grammar/{id}/learn`); `ai::studied_lesson_methods` tính mẫu có `lesson_open` hoặc lượt làm thử.
+
+### Reading Studio (Coach đợt 6)
+
+- Khuôn `reading_passage` v2 (`server/src/ai/schema.rs`, `validate_reading`), dùng chung cho `progress_evidence` (cũng lên v2):
+
+  ```json
+  {
+    "title": "…",
+    "sentences": [{"ja": "…", "vi": "…", "words": [{"surface": "食べました", "base": "食べる", "reading": "たべました"}]}],
+    "questions": [{"type": "choice", "stem": "…", "hint_vi": "…", "correct": "…", "distractors": ["…", "…", "…"]}],
+    "evidence": [0, 2]
+  }
+  ```
+
+  - 1–24 câu, mỗi câu tối đa 120 ký tự, bản dịch tối đa 300 ký tự.
+  - Các câu ghép lại (bỏ khoảng trắng) phải đúng đoạn văn. Bài `learned`: đoạn văn chính là các câu ghép lại, vẫn 150–400 ký tự, đủ mọi mục đã gửi; `passage` nếu có phải trùng. Bài `document`: không được trả `passage`, các câu phải chép nguyên văn đoạn trích.
+  - `words`: tối đa 16 từ một câu, đúng thứ tự xuất hiện; cách đọc chỉ gồm kana (katakana đổi sang hiragana). Từ sai khuôn bị bỏ riêng, không bỏ cả bài.
+  - `evidence`: đúng một chỉ số câu cho mỗi câu hỏi.
+  - `translation_vi` cả đoạn không bắt buộc; thiếu thì ghép từ bản dịch từng câu.
+- Lưu (migration `0017`): `reading_passage.sentences` (JSON các câu, NULL với bài v1), `reading_question.evidence` (chỉ số câu, NULL với bài v1). Ghi bằng `content::reading::store_structure` ngay sau `insert_passage`; bài đã có cách tách câu thì giữ nguyên.
+- `GET /api/reading/next`: `passage.sentences` (NULL với bài v1) kèm từ đã tra lúc phục vụ (`content::reading::lookup_word`: mục trong kho trước, nghĩa tiếng Việt nếu có, không thì nghĩa tiếng Anh; không có trong kho thì JMdict); `mark` = `focus` (mục bài này dùng), `learned` (mục có thẻ ôn) hoặc rỗng. `passage.grammar`: mẫu ngữ pháp của bài hoặc đã có thẻ ôn mà phần lõi có trong đoạn văn (nhận cả biến âm て/た → で/だ). Chỉ đọc, không tạo thẻ, không gọi AI.
+- `POST /api/reading/{id}/answer` trả thêm `evidence: [{question_id, sentence}]` (rỗng với bài v1). Lượt làm ghi như cũ.
+- Giao diện (`web/src/screens/Reading.svelte`, phần tính ở `web/src/reading-view.js`): chế độ Học và Luyện thi lưu ở `localStorage`; Luyện thi không furigana, không tra, không dịch, có đồng hồ (chỉ ở giao diện, không gửi máy chủ ngoài `response_ms` như cũ).
+
+### Quản trị AI (Coach đợt 6)
+
+- `#/ai` chỉ còn phần người học của Lingora Coach; phần kỹ thuật nằm ở `#/ai-admin` (`web/src/screens/AiAdmin.svelte`). `#/ai/<trạng thái>` cũ mở `#/ai-admin/<trạng thái>`.
+- `GET /api/ai/stats` (`ai::stats::by_kind`): theo loại việc: `total`, `done`, `failed`, `open`, `regenerations` (số lần «Soạn lại» một việc đã xong: `enqueue` với `force` trên việc `done`), `calls` (tổng lần gọi AI, `ai_job.total_attempts` tăng mỗi lần nhận việc, không đặt lại khi soạn lại hay thử lại), `retries` (= `calls` − số việc đã chạy − `regenerations`), `median_ms` (trung vị `duration_ms` của việc đã xong). Migration `0017` gán `total_attempts = attempts` cho việc cũ.
+
 ### Chọn model, theo dõi hàng đợi (mục #40, migration `0010`)
 
 - Bảng `ai_setting`: dòng `kind = '*'` là mức chung, dòng khác là effort riêng của một loại việc (cột `model` NULL: model luôn theo mức chung). Cài đặt đọc lại mỗi lần nhận việc nên đổi xong có hiệu lực ngay; việc đã xong không chạy lại (không đổi `schema_version`), chỉ «Soạn lại» mới chạy với cài đặt mới.

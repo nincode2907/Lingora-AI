@@ -40,6 +40,8 @@
   let linkTarget = $state('');
   // Kết quả làm thử theo id bài: { correct, expected, given, type, feedbackVi }.
   let tried = $state({});
+  let radarConfirmed = $state(false);
+  let radarReopened = $state(false);
   // Lúc bài hiện lên (đo thời gian trả lời), theo id bài; không cần phản ứng nên là object thường.
   const shown = {};
   // Số lần «Thử lại» theo bài: đổi khoá để dựng lại bài từ đầu (xoá phần đã chọn dở).
@@ -259,6 +261,8 @@
         },
       };
       if (data) data = { ...data, practice: out.practice ?? data.practice };
+      if (out.radar_confirmed) radarConfirmed = true;
+      if (out.radar_reopened) radarReopened = true;
     } catch (e) {
       error = e.message;
     } finally {
@@ -413,7 +417,7 @@
           <i class="dot" aria-hidden="true"></i>
           <span>
             {brand.features.coach} chưa kết nối: bài giảng và bài tập do Coach soạn sẽ hiện khi kết nối. Sếp tự viết giải
-            thích thì dùng được ngay; thêm vào lịch ôn vẫn ôn được bằng thẻ lật. <a href="#/ai">Kiểm tra kết nối</a>
+            thích thì dùng được ngay; thêm vào lịch ôn vẫn ôn được bằng thẻ lật. <a href="#/ai-admin">Kiểm tra kết nối</a>
           </span>
         </p>
       {/if}
@@ -532,8 +536,14 @@
             </div>
             {#if data.exercises.length}
               <p class="hint">
-                Làm thử ở đây không tính vào lịch ôn.{data.card ? '' : ' Thêm vào lịch ôn để được nhắc ôn đúng lúc.'}
+                Làm thử ở đây không tính vào lịch ôn, nhưng Lingora Coach vẫn ghi nhận sếp làm được gì.{data.card ? '' : ' Thêm vào lịch ôn để được nhắc ôn đúng lúc.'}
               </p>
+              {#if radarReopened}
+                <p class="hint">Mẫu này Coach từng xác nhận sếp đã biết, nhưng sếp vừa làm sai: mẫu quay lại lịch học để củng cố.</p>
+              {/if}
+              {#if radarConfirmed}
+                <p class="hint ok">Sếp đã đúng mẫu này đủ số lần cách nhau thật, có cả câu thăm dò: Coach ghi nhận sếp đã biết và bỏ phần học mới của nó trên lộ trình.</p>
+              {/if}
               {#each data.exercises as ex (ex.id)}
                 {@render practice(ex)}
               {/each}
