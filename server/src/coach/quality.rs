@@ -1,0 +1,189 @@
+//! Kiểm chất lượng lời Coach (không chỉ khuôn): dùng cho lời AI trước khi lưu và cho lời do code soạn
+//! trong test. Mỗi lỗi là một điều văn mẫu `docs/coach-mau.md` đã nói «không nói».
+//!
+//! Đây là phần kiểm câu chữ. Phần «được nhận định về chủ đề gì» kiểm bằng loại nhận định và căn cứ
+//! (`coach::eligibility`), không bằng danh sách từ khoá.
+
+/// Một lỗi chất lượng.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Issue {
+    /// Gọi người học là «bạn».
+    WrongAddress,
+    /// Khen chung chung («tuyệt vời», «cố lên»): khen phải chỉ ra điều cụ thể.
+    EmptyPraise(&'static str),
+    /// Nhận xét về giai đoạn trước khi sếp dùng app.
+    BeforeApp(&'static str),
+    /// Một câu lặp lại nguyên văn.
+    RepeatedSentence,
+    /// Ngoặc rỗng, dấu cách đôi, dấu câu đôi: dấu vết của chỗ điền bị trống.
+    Broken(&'static str),
+    /// Không kết thúc bằng dấu câu.
+    NoEndPunctuation,
+    /// Quá nhiều câu cho một lớp lời.
+    TooManySentences(usize),
+    /// Có chữ số (con số sống phải do code hiển thị, không nằm trong chữ của AI). «N5»…«N1» không tính.
+    LiveNumber,
+}
+
+const PRAISE: [&str; 7] = [
+    "tuyệt vời",
+    "xuất sắc",
+    "giỏi lắm",
+    "rất giỏi",
+    "làm rất tốt",
+    "cố lên",
+    "quá đỉnh",
+];
+
+const BEFORE_APP: [&str; 4] = [
+    "trước khi dùng app",
+    "trước khi dùng lingora",
+    "trước đây sếp",
+    "trước khi bắt đầu dùng",
+];
+
+/// Tách câu theo «.», «!», «?», «…» (không tách trong số thập phân vì lời AI không có số).
+pub fn sentences(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for c in text.chars() {
+        cur.push(c);
+        if matches!(c, '.' | '!' | '?' | '…' | '。') {
+            let s = cur.trim().to_string();
+            if s.chars().any(char::is_alphanumeric) {
+                out.push(s);
+            }
+            cur.clear();
+        }
+    }
+    let rest = cur.trim();
+    if rest.chars().any(char::is_alphanumeric) {
+        out.push(rest.to_string());
+    }
+    out
+}
+
+/// Có chữ số ngoài tên cấp JLPT («N5»).
+pub fn has_live_number(text: &str) -> bool {
+    let mut prev: Option<char> = None;
+    for c in text.chars() {
+        if c.is_ascii_digit() && !matches!(prev, Some('N' | 'n')) {
+            return true;
+        }
+        prev = Some(c);
+    }
+    false
+}
+
+/// Các lỗi câu chữ chung (không tính số câu và chữ số, xem [`lint_ai`]).
+pub fn lint(text: &str) -> Vec<Issue> {
+    let mut out = Vec::new();
+    let low = text.to_lowercase();
+    if crate::ai::coach_schema::uses_wrong_address(text) {
+        out.push(Issue::WrongAddress);
+    }
+    if let Some(p) = PRAISE.iter().find(|p| low.contains(**p)) {
+        out.push(Issue::EmptyPraise(p));
+    }
+    if let Some(p) = BEFORE_APP.iter().find(|p| low.contains(**p)) {
+        out.push(Issue::BeforeApp(p));
+    }
+    let list = sentences(text);
+    let mut seen = std::collections::HashSet::new();
+    if list.iter().any(|s| !seen.insert(s.to_lowercase())) {
+        out.push(Issue::RepeatedSentence);
+    }
+    for (bad, what) in [
+        ("()", "ngoặc rỗng"),
+        ("( )", "ngoặc rỗng"),
+        ("  ", "dấu cách đôi"),
+        ("..", "dấu chấm đôi"),
+        (" ,", "dấu phẩy sau dấu cách"),
+        (" .", "dấu chấm sau dấu cách"),
+        (",.", "dấu câu đôi"),
+    ] {
+        if text.contains(bad) && !text.contains("...") {
+            out.push(Issue::Broken(what));
+            break;
+        }
+    }
+    if !text
+        .trim_end()
+        .ends_with(['.', '!', '?', '…', '»', ')', '」'])
+    {
+        out.push(Issue::NoEndPunctuation);
+    }
+    out
+}
+
+/// Kiểm một lớp lời do AI viết: các lỗi chung, không có chữ số, tối đa `max_sentences` câu.
+pub fn lint_ai(text: &str, max_sentences: usize) -> Vec<Issue> {
+    let mut out = lint(text);
+    let n = sentences(text).len();
+    if n > max_sentences {
+        out.push(Issue::TooManySentences(n));
+    }
+    if has_live_number(text) {
+        out.push(Issue::LiveNumber);
+    }
+    out
+}
+
+/// Câu tiếng Việt mô tả một lỗi (để báo lại cho AI khi thử lại).
+pub fn describe(i: &Issue) -> String {
+    match i {
+        Issue::WrongAddress => "gọi người học là «bạn» (phải gọi «sếp»)".into(),
+        Issue::EmptyPraise(p) => format!("khen chung chung «{p}» (khen phải chỉ ra điều cụ thể)"),
+        Issue::BeforeApp(p) => format!("nhận xét về giai đoạn trước khi dùng app («{p}»)"),
+        Issue::RepeatedSentence => "có câu lặp lại".into(),
+        Issue::Broken(w) => format!("câu bị hỏng ({w})"),
+        Issue::NoEndPunctuation => "không kết thúc bằng dấu câu".into(),
+        Issue::TooManySentences(n) => format!("quá nhiều câu ({n})"),
+        Issue::LiveNumber => {
+            "có chữ số: con số do app tự hiển thị, chữ của Coach không viết số".into()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn good_coach_lines_pass() {
+        for ok in [
+            "Buổi hôm qua sếp còn chưa nhớ nghĩa của 以上; em sẽ cho từ này quay lại sớm trong lượt ôn.",
+            "Em muốn xử lý phần lấp lỗ hổng trước khi mở rộng kiến thức mới.",
+            "Mục tiêu JLPT N2 vẫn giữ nguyên.",
+        ] {
+            assert_eq!(lint_ai(ok, 2), vec![], "{ok}");
+        }
+    }
+
+    #[test]
+    fn bad_coach_lines_are_caught() {
+        assert!(lint("Cố lên, bạn làm rất tốt!").contains(&Issue::WrongAddress));
+        assert!(matches!(
+            lint("Hôm nay sếp làm tuyệt vời.")[0],
+            Issue::EmptyPraise(_)
+        ));
+        assert!(matches!(
+            lint("Trước đây sếp học không đều.")[0],
+            Issue::BeforeApp(_)
+        ));
+        assert!(lint("Ôn trước. Ôn trước.").contains(&Issue::RepeatedSentence));
+        assert!(lint("Buổi hôm qua còn mục cần củng cố ().")
+            .iter()
+            .any(|i| matches!(i, Issue::Broken(_))));
+        assert!(lint("Mình bắt đầu nhé").contains(&Issue::NoEndPunctuation));
+        assert!(lint_ai("Còn 14 thẻ đến hạn.", 2).contains(&Issue::LiveNumber));
+        assert!(lint_ai("Một. Hai. Ba.", 2).contains(&Issue::TooManySentences(3)));
+    }
+
+    #[test]
+    fn jlpt_levels_are_not_live_numbers() {
+        assert!(!has_live_number("Hành trình N2 và N5"));
+        assert!(has_live_number("ngày 2"));
+        assert_eq!(sentences("Một câu. Câu hai!"), vec!["Một câu.", "Câu hai!"]);
+    }
+}

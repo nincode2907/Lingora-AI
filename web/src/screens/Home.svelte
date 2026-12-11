@@ -1,36 +1,34 @@
 <script>
   /**
    * Màn Hôm nay: trả lời «giờ mình nên làm gì?» trong một cái nhìn.
-   * Hero = thẻ Lingora Coach khi brief đã sẵn sàng và có lời (AI hoặc luật; chỉ lời AI mới có nhãn «Lingora Coach soạn»);
-   * không có brief, brief chưa có lời, thiếu dữ liệu hoặc ngoại tuyến thì giữ hero Lingora Quick
+   * Hero = thẻ Lingora Coach khi brief có lời (AI hoặc luật, kể cả lúc ngắt codex-server vì lời luật do code soạn;
+   * chỉ lời AI mới có nhãn «Lingora Coach soạn»); không có brief, brief chưa có lời hoặc thiếu dữ liệu thì giữ hero Lingora Quick
    * (một nút «Bắt đầu»; xong buổi 5 phút thì nút chuyển sang việc kế tiếp). Coach chỉ đọc kết quả đã lưu, không gọi AI ở đây.
-   * Dưới hero: kế hoạch hôm nay (danh sách việc, số thẻ thật), mục tiêu + lời nhắc làm bài dò nếu
-   * lộ trình chưa chốt (việc phụ, không chặn học), rồi chữ Hán gợi ý ở hàng riêng, nhẹ hơn.
+   * Dưới hero: kế hoạch hôm nay (danh sách việc, số thẻ và số mục mới theo loại, số phút đã học),
+   * «Tiếp nối từ buổi trước» khi buổi gần nhất có mục cần củng cố, mục tiêu + lời nhắc làm bài dò nếu
+   * lộ trình chưa chốt. Chữ Hán gợi ý và tra chữ nằm ở «Bài học».
    */
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
-  import { href } from '../router.js';
   import OriginBadge from '../components/OriginBadge.svelte';
   import CoachOrb from '../components/CoachOrb.svelte';
   import MethodChip from '../components/MethodChip.svelte';
-  import { actionLabel, briefHero, orbState } from '../coach-state.js';
+  import { actionLabel, briefHero, heroDateLine, heroEvidence, heroLayers, orbState, previousOf } from '../coach-state.js';
   import { localToday, surveyUnfinished } from '../onboarding.js';
-  import { goalLine, heroOf, planHint, planRows } from '../home-view.js';
+  import { followupOf, goalLine, heroOf, planHint, planRows, reasonsOf, studyLine } from '../home-view.js';
 
   // Số liệu lần trước (nếu có) hiện ngay, rồi vẫn tải bản mới; chưa có gì thì hiện khung chờ.
   const cached = {
     summary: peek('/summary') ?? null,
     today: peek('/today') ?? null,
     goal: peek('/goal') ?? null,
-    suggestions: peek('/kanji/suggestions')?.suggestions ?? null,
     brief: peek('/coach/brief') ?? null,
     proposals: peek('/coach/proposals') ?? null,
   };
   let summary = $state(cached.summary);
   let today = $state(cached.today);
   let goalMeta = $state(cached.goal);
-  let suggestions = $state(cached.suggestions);
   // Coach: mọi lệnh chỉ đọc kết quả đã lưu. Máy chủ chưa có (404) hay lỗi thì coi như chưa có Coach.
   let brief = $state(cached.brief);
   let proposals = $state(cached.proposals);
@@ -38,25 +36,29 @@
   let coachJobs = $state(peek('/ai/jobs') ?? null);
   let briefSettled = $state(cached.brief !== null);
   let error = $state('');
-  let lookup = $state('');
   let extraBusy = $state(false);
   let extraNote = $state('');
 
   // Có số cũ thì không chạy lại hiệu ứng hiện ra khi số mới về.
   const cachedToday = cached.today !== null;
-  const cachedSugg = cached.suggestions !== null;
+
+  // /today chọn bài mới của ngày (và xếp lời chào đầu ngày của Coach), nên thẻ Coach đọc sau nó để
+  // đếm đúng số mục mới.
+  let todayLoad = Promise.resolve();
 
   onMount(async () => {
-    // Các lệnh tải song song; mục tiêu, tổng quan kho và gợi ý kanji không bắt buộc nên lỗi bị bỏ qua.
-    const [t, s, g, k] = await Promise.allSettled([api.today(), api.summary(), api.goal(), api.kanjiSuggestions()]);
+    // Các lệnh tải song song; mục tiêu và tổng quan kho không bắt buộc nên lỗi bị bỏ qua.
+    const tp = api.today();
+    todayLoad = tp.catch(() => {});
+    const [t, s, g] = await Promise.allSettled([tp, api.summary(), api.goal()]);
     if (t.status === 'fulfilled') today = t.value;
     else error = t.reason.message;
     if (s.status === 'fulfilled') summary = s.value;
     if (g.status === 'fulfilled') goalMeta = g.value;
-    suggestions = k.status === 'fulfilled' ? k.value.suggestions : (suggestions ?? []);
   });
 
   onMount(async () => {
+    await todayLoad;
     const [b, p, i, j] = await Promise.allSettled([api.coachBrief(), api.coachProposals(), api.coachInsights(5), api.aiJobs('')]);
     brief = b.status === 'fulfilled' ? b.value : null;
     proposals = p.status === 'fulfilled' ? p.value : null;
@@ -85,6 +87,10 @@
   }
 
   const coachHero = $derived(briefHero(brief));
+  const heroChips = $derived(heroEvidence(coachHero));
+  const layers = $derived(heroLayers(coachHero));
+  const prev = $derived(previousOf(brief));
+  const reasons = $derived(reasonsOf(today));
   const orb = $derived(orbState(brief, coachJobs, coachInsights, proposals));
   const pendingProposal = $derived((proposals?.pending ?? [])[0] ?? null);
   const goal = $derived(goalMeta?.goal ?? null);
@@ -93,6 +99,8 @@
   const rows = $derived(planRows(today));
   const doneCount = $derived(rows.filter((r) => r.done).length);
   const hint = $derived(planHint(today));
+  const study = $derived(studyLine(today));
+  const follow = $derived(followupOf(brief));
   const line = $derived(goalLine(goal, localToday()));
   // Chỉ mời «Học thêm» khi đã có lộ trình và đã đạt mục tiêu: lúc đó mới là việc ngoài kế hoạch.
   const canExtra = $derived(Boolean(today?.has_goal && !today?.survey_pending && today?.levels?.goal));
@@ -101,50 +109,41 @@
     const s = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric' }).format(new Date());
     return s.charAt(0).toUpperCase() + s.slice(1);
   })();
-
-  function openKanji(event) {
-    event.preventDefault();
-    const ch = [...lookup.trim()][0];
-    if (ch) location.hash = href('kanji', ch);
-  }
 </script>
 
 {#if error}
   <p class="error">{error}</p>
 {/if}
 
-<!-- Hero: thẻ Lingora Coach khi brief sẵn sàng có lời; còn lại Lingora Quick. Đúng một nút chính. -->
+<!-- Hero: thẻ Lingora Coach khi brief có lời; còn lại Lingora Quick. Đúng một nút chính. -->
 {#if coachHero}
   <section class="coach-hero card" class:reveal={cached.brief === null} aria-labelledby="coach-title">
     <div class="ch-top">
-      <CoachOrb state={orb} size={56} />
+      <a class="ch-orb" href="#/ai" aria-label="Mở {brand.features.coach}"><CoachOrb state={orb} size={40} /></a>
       <div class="ch-id">
         <span class="ch-brand">{brand.features.coach}</span>
-        <span class="ch-date">{dateLabel}</span>
+        <span class="ch-date">{heroDateLine(dateLabel, coachHero)}</span>
       </div>
     </div>
     <h1 id="coach-title">{coachHero.title}</h1>
-    <p class="ch-msg">{coachHero.message}</p>
-    {#if coachHero.source === 'ai'}
-      <p class="ch-mark"><OriginBadge origin="ai" /></p>
-    {/if}
-    {#if coachHero.evidence?.length}
+    <!-- Ba lớp: nhận định và chiến lược (AI viết thì có nhãn), số liệu trực tiếp do app tính lúc đọc. -->
+    {#each layers as l (l.key)}
+      <p class="ch-msg" class:ch-live={l.key === 'live'}>{l.text}{#if l.badge} <OriginBadge origin="ai" />{/if}</p>
+    {/each}
+    {#if heroChips.length}
       <ul class="ch-ev" aria-label="Căn cứ">
-        {#each coachHero.evidence as e (e.label + e.value)}
+        {#each heroChips as e (e.label + e.value)}
           <li><span class="muted">{e.label}</span> <strong>{e.value}</strong></li>
         {/each}
       </ul>
     {/if}
     {#if coachHero.action?.href}
-      <div class="ch-actions">
-        <a class="btn primary lg ch-go" href={coachHero.action.href}>
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
-          </svg>
-          <span>{actionLabel(coachHero.action)}</span>
-        </a>
-        <a class="ch-link" href="#/coach">Lingora Coach nhớ gì về sếp <span aria-hidden="true">›</span></a>
-      </div>
+      <a class="btn primary ch-go" href={coachHero.action.href}>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
+        </svg>
+        <span>{actionLabel(coachHero.action)}</span>
+      </a>
     {/if}
   </section>
 {:else if hero && briefSettled}
@@ -197,6 +196,14 @@
           <h2>Kế hoạch hôm nay</h2>
           <span class="muted small">{doneCount}/{rows.length} việc xong</span>
         </div>
+        {#if study}
+          <div class="study" aria-label="Thời gian học hôm nay">
+            <span class="small"><strong>{study.text}</strong>{#if study.note}<span class="muted"> · {study.note}</span>{/if}</span>
+            {#if study.pct !== null}
+              <span class="bar progress" style="--p: {study.pct}" aria-hidden="true"></span>
+            {/if}
+          </div>
+        {/if}
         <ul class="blocks">
           {#each rows as r (r.key)}
             <li>
@@ -220,15 +227,17 @@
           </div>
         {/if}
         {#if extraNote}<p class="muted small note" role="status">{extraNote}</p>{/if}
-        {#if today.why.length || today.picks.length}
+        <!-- Lý do ba tầng: câu tóm tắt luôn thấy, các dòng lý do khi mở, chi tiết điểm từng bài khi mở thêm. -->
+        {#if reasons.summary}<p class="muted small why-sum">{reasons.summary}</p>{/if}
+        {#if reasons.lines.length || reasons.picks.length}
           <details class="why">
             <summary>Vì sao hôm nay học những bài này</summary>
             <ul class="reasons">
-              {#each today.why as w (w)}<li>{w}</li>{/each}
+              {#each reasons.lines as w (w)}<li>{w}</li>{/each}
             </ul>
-            {#if today.picks.length}
+            {#if reasons.picks.length}
               <ul class="list picks">
-                {#each today.picks as p (p.item_id)}
+                {#each reasons.picks as p (p.item_id)}
                   <li>
                     <span class="pick-head">
                       <span class="ja pick-text">{p.text}</span>
@@ -236,6 +245,17 @@
                       {#if p.meaning}<span class="pick-meaning">{p.meaning}</span>{/if}
                     </span>
                     <span class="muted small">{p.reason}</span>
+                    {#if p.parts.length}
+                      <details class="score">
+                        <summary class="small">Chi tiết điểm</summary>
+                        <ul class="score-parts small">
+                          {#each p.parts as s (s.label)}
+                            <li><span>{s.label}</span><span class="muted">+{s.points}</span></li>
+                          {/each}
+                          <li class="score-total"><span>Tổng</span><span>{p.total}</span></li>
+                        </ul>
+                      </details>
+                    {/if}
                   </li>
                 {/each}
               </ul>
@@ -249,6 +269,32 @@
         <div class="skeleton" style="height: 52px; margin-top: 12px"></div>
         <div class="skeleton" style="height: 52px; margin-top: 10px"></div>
       </div>
+    {/if}
+
+    <!-- Nhận xét của Coach sau buổi trước: chỉ khi hôm nay chưa có lời AI mới. -->
+    {#if prev}
+      <section class="card prev" aria-labelledby="prev-h">
+        <h2 id="prev-h">Nhận xét sau buổi {prev.when}</h2>
+        <p>{prev.text}{#if prev.ai} <OriginBadge origin="ai" />{/if}</p>
+      </section>
+    {/if}
+
+    <!-- Tiếp nối từ buổi trước: chỉ hiện khi buổi gần nhất có mục sai hoặc phải dùng gợi ý. -->
+    {#if follow}
+      <section class="card follow" aria-labelledby="follow-h">
+        <h2 id="follow-h">Tiếp nối từ {follow.when}</h2>
+        <ul class="list follow-list">
+          {#each follow.items as w (w.item_id)}
+            <li>
+              <span class="ja f-text">{w.text}</span>
+              {#if w.reading}<span class="ja muted small">{w.reading}</span>{/if}
+              {#if w.meaning}<span class="small">{w.meaning}</span>{/if}
+              <span class="f-note small" class:wrong={w.reason !== 'hinted'}>{w.note}</span>
+            </li>
+          {/each}
+        </ul>
+        <p class="muted small">Các mục này sẽ quay lại sớm trong lượt ôn để kiểm tra sếp có tự nhớ được không.</p>
+      </section>
     {/if}
 
     <!-- Đề xuất đang chờ sếp duyệt: chỉ báo, duyệt ở màn Lingora Coach. -->
@@ -308,59 +354,6 @@
     {/if}
   </aside>
 </div>
-
-<!-- Hàng phụ: chữ Hán gợi ý và tra chữ, nhẹ hơn kế hoạch. -->
-<section class="kanji-zone" aria-label="Chữ Hán">
-  <div class="kz-head">
-    <div>
-      <h2>Chữ Hán gợi ý</h2>
-      <p class="muted small">Cùng thành phần với chữ sếp đã học. Bấm vào chữ rồi chọn «Luyện tập chữ này».</p>
-    </div>
-    <form class="lookup" onsubmit={openKanji}>
-      <input
-        class="input ja"
-        bind:value={lookup}
-        placeholder="Tra chữ, ví dụ 学"
-        maxlength="4"
-        autocomplete="off"
-        aria-label="Chữ Hán cần tra"
-      />
-      <button class="btn" type="submit">Mở</button>
-    </form>
-  </div>
-
-  {#if suggestions === null}
-    <ul class="tiles" aria-hidden="true">
-      {#each [0, 1, 2, 3, 4] as n (n)}<li class="skeleton tile-sk"></li>{/each}
-    </ul>
-  {:else if suggestions.length}
-    <ul class="tiles">
-      {#each suggestions.slice(0, 5) as g, i (g.ch)}
-        <li class:reveal={!cachedSugg} style="--i: {i + 1}">
-          <a class="tile" href={href('kanji', g.ch)} title={g.reason}>
-            <span class="ja kanji">{g.ch}</span>
-            <span class="tile-text">
-              {#if g.han_viet.length}
-                <strong class="hv">{g.han_viet.join(', ')}</strong>
-              {/if}
-              {#if g.meaning}<span class="mean">{g.meaning}</span>{/if}
-              {#if g.han_viet.length && g.han_viet_origin}<OriginBadge origin={g.han_viet_origin} aiLabel="Lingora Coach soạn" />{/if}
-            </span>
-          </a>
-        </li>
-      {/each}
-    </ul>
-  {/if}
-
-  <div class="parts">
-    <span class="muted small">Bản đồ thành phần</span>
-    <span class="chips">
-      {#each ['木', '亻', '口', '氵'] as part (part)}
-        <a class="chip ja" href={href('component', part)}>{part}</a>
-      {/each}
-    </span>
-  </div>
-</section>
 
 <style>
   /* ---- Hero: ngôn ngữ xanh của logo ---- */
@@ -519,9 +512,9 @@
     overflow: hidden;
     isolation: isolate;
     display: grid;
-    gap: 10px;
+    gap: 8px;
     justify-items: start;
-    padding: 22px 20px;
+    padding: 16px 18px 18px;
     border-radius: var(--radius-lg);
     background:
       radial-gradient(70% 90% at 0% 0%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 62%),
@@ -555,9 +548,13 @@
     font-size: var(--fs-sm);
     color: var(--muted);
   }
+  .ch-orb {
+    display: inline-flex;
+    border-radius: 50%;
+  }
   .coach-hero h1 {
-    margin: 6px 0 0;
-    font-size: clamp(1.6rem, 6vw, 2.25rem);
+    margin: 2px 0 0;
+    font-size: clamp(1.3rem, 5vw, 1.75rem);
     line-height: 1.12;
     letter-spacing: -0.025em;
     text-wrap: balance;
@@ -565,12 +562,14 @@
   .ch-msg {
     margin: 0;
     max-width: 62ch;
-    font-size: var(--fs-lg);
+    font-size: var(--fs-md);
     line-height: 1.5;
     color: var(--text);
   }
-  .ch-mark {
-    margin: -2px 0 0;
+  /* Lớp số liệu: con số app tính lúc đọc, nhỏ hơn lời của Coach. */
+  .ch-msg.ch-live {
+    font-size: var(--fs-sm);
+    color: var(--muted);
   }
   .ch-ev {
     display: flex;
@@ -585,7 +584,7 @@
     flex-wrap: wrap;
     gap: 4px 6px;
     align-items: baseline;
-    padding: 6px 12px;
+    padding: 4px 10px;
     border-radius: 999px;
     background: var(--theme-soft);
     font-size: var(--fs-sm);
@@ -593,35 +592,53 @@
   .ch-ev strong {
     color: var(--theme-ink);
   }
-  .ch-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 18px;
-    margin-top: 10px;
-    width: 100%;
-  }
   .ch-go {
-    min-height: 60px;
+    margin-top: 6px;
+    min-height: 52px;
     padding: 0 22px;
-    font-size: 1.1rem;
-    border-radius: 18px;
-    text-align: center;
-  }
-  .ch-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    min-height: 44px;
-    font-weight: 600;
-    text-decoration: none;
+    font-size: 1.05rem;
+    border-radius: 16px;
+    white-space: nowrap;
   }
   @media (max-width: 479.98px) {
     .ch-go {
-      flex: 1 1 100%;
-      padding: 0 14px;
-      font-size: 1.02rem;
+      width: 100%;
+      justify-content: center;
     }
+  }
+
+  /* ---- Thời gian đã học và «Tiếp nối từ buổi trước» ---- */
+  .study {
+    display: grid;
+    gap: 6px;
+    margin: -4px 0 10px;
+  }
+  .follow h2,
+  .prev h2 {
+    margin: 0 0 6px;
+    font-size: var(--fs-md);
+  }
+  .prev p {
+    margin: 0;
+    line-height: 1.5;
+  }
+  .follow-list > li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    padding: 8px 0;
+  }
+  .f-text {
+    font-size: var(--fs-lg);
+    font-weight: 600;
+  }
+  .f-note {
+    flex: 1 1 100%;
+    color: var(--theme-ink);
+  }
+  .f-note.wrong {
+    color: var(--danger, #b42318);
   }
   @media (min-width: 1024px) {
     .coach-hero {
@@ -797,6 +814,37 @@
   .reasons:empty {
     display: none;
   }
+  .why-sum {
+    margin: 10px 0 0;
+  }
+  .why-sum + .why {
+    margin-top: 8px;
+  }
+  /* Tầng thứ ba: chi tiết điểm của một bài, gập trong dòng của bài đó. */
+  .score {
+    grid-column: 1 / -1;
+  }
+  .score summary {
+    cursor: pointer;
+    color: var(--muted);
+    min-height: 24px;
+  }
+  .score-parts {
+    margin: 4px 0 0;
+    padding: 0;
+    list-style: none;
+    max-width: 22rem;
+  }
+  .score-parts > li {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 0;
+  }
+  .score-total {
+    border-top: 1px solid var(--line);
+    font-weight: 600;
+  }
   .picks {
     margin-top: 8px;
     max-height: 300px;
@@ -814,118 +862,6 @@
     font-weight: 600;
   }
 
-  /* ---- Hàng chữ Hán: nhẹ, không cạnh tranh với kế hoạch ---- */
-  .kanji-zone {
-    margin-top: 32px;
-    padding-top: 20px;
-    border-top: 1px solid var(--line);
-  }
-  .kz-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 12px 24px;
-    margin-bottom: 12px;
-  }
-  .kz-head h2 {
-    margin: 0;
-    font-size: var(--fs-md);
-    color: var(--muted);
-  }
-  .kz-head p {
-    margin: 2px 0 0;
-  }
-  .lookup {
-    display: flex;
-    gap: 8px;
-    width: 100%;
-    max-width: 340px;
-  }
-  .lookup input {
-    flex: 1;
-    min-width: 0;
-    font-size: 1.1rem;
-  }
-  .tiles {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-  /* Dưới 1024px chỉ hiện 4 ô để lưới đều hàng. */
-  .tiles > li:nth-child(5) {
-    display: none;
-  }
-  .tile-sk {
-    height: 64px;
-    border-radius: var(--radius-sm);
-  }
-  a.tile {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 64px;
-    padding: 8px 12px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--line);
-    background: transparent;
-    color: inherit;
-    text-decoration: none;
-    transition:
-      background-color var(--dur-fast),
-      border-color var(--dur-fast);
-  }
-  a.tile:active {
-    background: var(--card);
-  }
-  @media (hover: hover) {
-    a.tile:hover {
-      background: var(--card);
-      border-color: var(--line-strong);
-    }
-  }
-  .kanji {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 44px;
-    height: 44px;
-    border-radius: 12px;
-    background: var(--theme-soft);
-    color: var(--theme-ink);
-    font-size: 1.6rem;
-  }
-  .tile-text {
-    min-width: 0;
-    display: grid;
-    line-height: 1.3;
-  }
-  .mean {
-    font-weight: 600;
-    overflow-wrap: break-word;
-  }
-  .hv {
-    color: var(--theme);
-    text-transform: uppercase;
-    font-size: var(--fs-sm);
-  }
-  .parts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 12px;
-    margin-top: 14px;
-  }
-  .parts .chip {
-    min-width: 40px;
-    min-height: 40px;
-    font-size: 1.15rem;
-    background: transparent;
-  }
-
   @media (min-width: 1024px) {
     .hero {
       padding: 30px 32px 30px;
@@ -933,12 +869,6 @@
     .hero-sub {
       font-size: var(--fs-xl);
       max-width: 36ch;
-    }
-    .tiles {
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-    }
-    .tiles > li:nth-child(5) {
-      display: block;
     }
     .side {
       position: sticky;

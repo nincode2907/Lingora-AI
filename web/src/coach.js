@@ -20,6 +20,7 @@ export const KIND_LABELS = {
   coach_session: 'Nhận định sau buổi học',
   coach_weekly: 'Tổng kết tuần',
   coach_goal: 'Nhận định khi đổi mục tiêu',
+  coach_daily: 'Lời chào đầu ngày',
 };
 
 export const STATUS_LABELS = {
@@ -137,6 +138,7 @@ const PLAIN_TITLES = {
   coach_session: 'Nhìn lại buổi học vừa xong',
   coach_weekly: 'Viết tổng kết tuần',
   coach_goal: 'Xem lại chiến lược sau khi đổi mục tiêu',
+  coach_daily: 'Chuẩn bị lời chào và kế hoạch hôm nay',
 };
 
 /**

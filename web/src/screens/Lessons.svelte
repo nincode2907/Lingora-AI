@@ -7,6 +7,7 @@
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
+  import KanjiExplore from '../components/KanjiExplore.svelte';
 
   // Lần mở lại màn hình thì hiện ngay dữ liệu lần trước, rồi vẫn tải bản mới.
   const cachedLessons = peek('/lessons');
@@ -271,6 +272,10 @@
         </p>
       </section>
     {/if}
+
+    <section class="card" aria-label="Chữ Hán">
+      <KanjiExplore />
+    </section>
   </div>
 
   <div class="side-col">

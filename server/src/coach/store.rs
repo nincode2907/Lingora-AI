@@ -4,13 +4,48 @@
 //! lấy từ số liệu đã tính, lưu cùng dòng.
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::EvidenceItem;
+use super::{Context, EvidenceItem};
 use crate::db;
+
+/// Nguồn gốc của một lời Coach: việc AI nào, trên ngữ cảnh nào, lời nhắc phiên bản nào, model và mức
+/// effort nào. Lời do code soạn không được lưu (soạn lại mỗi lần đọc), nên chỉ lời AI có nguồn gốc.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Provenance {
+    pub job_id: Option<i64>,
+    pub context: Option<String>,
+    pub prompt_version: Option<i64>,
+    pub model: Option<String>,
+    pub reasoning: Option<String>,
+}
+
+/// Nguồn gốc của kết quả việc `job_id` (model và effort đọc từ dòng `ai_job`).
+pub fn provenance(
+    conn: &Connection,
+    job_id: i64,
+    context: &Context,
+    prompt_version: i64,
+) -> Result<Provenance> {
+    let (model, reasoning): (Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT model, reasoning FROM ai_job WHERE id = ?1",
+            [job_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or((None, None));
+    Ok(Provenance {
+        job_id: Some(job_id),
+        context: Some(context.version()),
+        prompt_version: Some(prompt_version),
+        model,
+        reasoning,
+    })
+}
 
 fn evidence_json(items: &[EvidenceItem]) -> String {
     serde_json::to_string(items).unwrap_or_else(|_| "[]".to_string())
@@ -36,19 +71,40 @@ pub struct InsightView {
     pub unseen: bool,
 }
 
+/// Một nhận định mới: loại, chữ (AI), căn cứ (code) và mã sự kiện, mục học liên quan.
+pub struct NewInsight<'a> {
+    pub kind: &'a str,
+    pub text: &'a str,
+    pub evidence: &'a [EvidenceItem],
+    pub evidence_keys: &'a [String],
+    pub evidence_ids: &'a [i64],
+    pub event: &'a str,
+}
+
 pub fn insert_insight(
     conn: &Connection,
-    kind: &str,
-    text: &str,
-    evidence: &[EvidenceItem],
-    event: &str,
-    job_id: Option<i64>,
+    i: &NewInsight<'_>,
+    prov: &Provenance,
     now: &str,
 ) -> Result<i64> {
     conn.execute(
-        "INSERT INTO coach_insight (kind, text, evidence, event, job_id, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![kind, text, evidence_json(evidence), event, job_id, now],
+        "INSERT INTO coach_insight (kind, text, evidence, event, job_id, created_at, evidence_keys,
+                                    evidence_ids, context, prompt_version, model, reasoning)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![
+            i.kind,
+            i.text,
+            evidence_json(i.evidence),
+            i.event,
+            prov.job_id,
+            now,
+            serde_json::to_string(i.evidence_keys)?,
+            serde_json::to_string(i.evidence_ids)?,
+            prov.context,
+            prov.prompt_version,
+            prov.model,
+            prov.reasoning
+        ],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -103,53 +159,101 @@ pub fn recent_insight_texts(conn: &Connection, limit: i64) -> Result<Vec<String>
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredBrief {
     pub title: String,
+    /// Chữ ghép của các lớp (thẻ cũ: cả lời).
     pub message: String,
     pub evidence: Value,
-    pub action: Option<Value>,
     pub generated_at: DateTime<Utc>,
+    /// Ngày mà thẻ dành cho; thẻ cũ (trước khi tách lớp) không có.
+    pub day: Option<NaiveDate>,
+    /// `{"insight": …, "strategy": …}`; thẻ cũ không có.
+    pub layers: Option<Value>,
+    /// Phiên bản ngữ cảnh lúc xếp việc.
+    pub context: Option<String>,
+    pub model: Option<String>,
+    pub reasoning: Option<String>,
+    pub prompt_version: Option<i64>,
+}
+
+/// Một thẻ «Hôm nay» do AI viết.
+pub struct NewBrief<'a> {
+    pub title: &'a str,
+    pub message: &'a str,
+    pub evidence: &'a [EvidenceItem],
+    pub day: NaiveDate,
+    pub layers: &'a Value,
 }
 
 pub fn save_brief(
     conn: &Connection,
-    title: &str,
-    message: &str,
-    evidence: &[EvidenceItem],
-    action: Option<&Value>,
-    job_id: Option<i64>,
+    b: &NewBrief<'_>,
+    prov: &Provenance,
     now: &str,
 ) -> Result<i64> {
     conn.execute(
-        "INSERT INTO coach_brief (title, message, evidence, action, job_id, generated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO coach_brief (title, message, evidence, action, job_id, generated_at, day, layers,
+                                  context, prompt_version, model, reasoning)
+         VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
-            title,
-            message,
-            evidence_json(evidence),
-            action.map(Value::to_string),
-            job_id,
-            now
+            b.title,
+            b.message,
+            evidence_json(b.evidence),
+            prov.job_id,
+            now,
+            b.day.to_string(),
+            b.layers.to_string(),
+            prov.context,
+            prov.prompt_version,
+            prov.model,
+            prov.reasoning
         ],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
+const BRIEF_COLS: &str = "title, message, evidence, generated_at, day, layers, context, model,
+                          reasoning, prompt_version";
+
+fn brief_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredBrief> {
+    let evidence: String = r.get(2)?;
+    let day: Option<String> = r.get(4)?;
+    let layers: Option<String> = r.get(5)?;
+    Ok(StoredBrief {
+        title: r.get(0)?,
+        message: r.get(1)?,
+        evidence: parse_json(&evidence),
+        generated_at: db::ts_col(r, 3)?,
+        day: day.and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()),
+        layers: layers.map(|l| parse_json(&l)),
+        context: r.get(6)?,
+        model: r.get(7)?,
+        reasoning: r.get(8)?,
+        prompt_version: r.get(9)?,
+    })
+}
+
 pub fn latest_brief(conn: &Connection) -> Result<Option<StoredBrief>> {
     Ok(conn
         .query_row(
-            "SELECT title, message, evidence, action, generated_at
-             FROM coach_brief ORDER BY id DESC LIMIT 1",
+            &format!("SELECT {BRIEF_COLS} FROM coach_brief ORDER BY id DESC LIMIT 1"),
             [],
-            |r| {
-                let evidence: String = r.get(2)?;
-                let action: Option<String> = r.get(3)?;
-                Ok(StoredBrief {
-                    title: r.get(0)?,
-                    message: r.get(1)?,
-                    evidence: parse_json(&evidence),
-                    action: action.map(|a| parse_json(&a)),
-                    generated_at: db::ts_col(r, 4)?,
-                })
-            },
+            brief_row,
+        )
+        .optional()?)
+}
+
+/// Thẻ AI mới nhất viết trước `before` (để hiện «nhận xét sau buổi gần nhất» của ngày trước).
+pub fn latest_brief_before(
+    conn: &Connection,
+    before: DateTime<Utc>,
+) -> Result<Option<StoredBrief>> {
+    Ok(conn
+        .query_row(
+            &format!(
+                "SELECT {BRIEF_COLS} FROM coach_brief WHERE generated_at < ?1
+                 ORDER BY generated_at DESC, id DESC LIMIT 1"
+            ),
+            [db::ts(before)],
+            brief_row,
         )
         .optional()?)
 }

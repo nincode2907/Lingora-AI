@@ -1,0 +1,237 @@
+# Kế hoạch: Lingora Coach hiểu người học
+
+Rút từ `nhanxet.md` (7 vòng nhận xét) và `nguphapnhanxet.md` (module Ngữ pháp), đối chiếu với mã ngày 11/12/2026. Tệp này là kế hoạch của đợt nâng cấp; mốc sản phẩm vẫn ở `docs/plan.md`. Văn mẫu của Coach ở `docs/coach-mau.md`.
+
+## Đích đến
+
+Mỗi sáng sếp mở app không phải nghĩ «học gì, bao nhiêu, theo cách nào»: Coach đã chuẩn bị và giải thích được. Vòng lặp cần chạy thật:
+
+**Hiểu người học → Xây chiến lược → Dạy → Đánh giá → Điều chỉnh.**
+
+Năm câu Coach phải trả lời được bằng số thật:
+
+1. Tại sao tôi học điều này?
+2. Tôi nên học bao nhiêu?
+3. Tôi đang tiến bộ thật không?
+4. Nếu tiếp tục, tôi sẽ đạt được gì?
+5. Có cách nào hiệu quả hơn không?
+
+## Giữ nguyên
+
+- Rust, SQLite, FSRS, phần tính toán do code làm và có test.
+- Quả cầu Coach, màu thương hiệu, thanh điều hướng, màn hoàn thành buổi học.
+- Hàng đợi việc AI, khuôn cố định, kiểm rồi mới lưu, nội dung sửa tay luôn thắng.
+- Thang gợi ý và cách chấm (gợi ý → «Khó», xem đáp án → «Quên»), tô đáp án đúng khi chọn sai.
+- Kho 526 mẫu ngữ pháp, liên kết, «soạn lại» giữ bản sửa tay.
+- Không viết lại phần lõi học (FSRS, chấm bài, lộ trình), không gọi AI liên tục, không thêm độ phức tạp khi chưa chứng minh được giá trị (nhắc lại khi hoàn thiện đợt 1, 11/12/2026).
+
+## Luật đã đổi (11/12/2026, sếp duyệt)
+
+Ghi trong `AGENTS.md`, mục «Luật về AI».
+
+| Luật | Trước | Sau |
+| --- | --- | --- |
+| Chat với Coach | Chưa mở | Mở: mỗi câu sếp gửi được gọi AI, trả lời qua bộ công cụ cố định |
+| Sự kiện chạy AI nền | Xong buổi học, tổng kết tuần, cột mốc, đổi mục tiêu | Thêm: sang ngày mới (lần mở đầu của ngày), phát hiện lỗi lặp lại |
+| Unit của lộ trình | Code chia theo số lượng | AI đặt tên và nhóm Unit trong phạm vi mục code đã chọn |
+| Bài giảng | Một đoạn văn | Các khối thuộc bộ khối cố định; AI chọn khối, trả dữ liệu |
+| Nhịp học mới mỗi ngày | Code tính | Coach được đề xuất đổi, sếp duyệt |
+
+Không đổi: chấm bài, lịch ôn, thống kê do code; AI không bịa từ; không XP, linh vật, bảng xếp hạng; không nghe nói.
+
+## Hiện trạng theo nhận xét
+
+| Nhận xét | Mã hiện tại | Đợt |
+| --- | --- | --- |
+| Coach nói «nhịp học còn thưa» ở ngày thứ hai | Sự kiện `study_days` là «1/7 ngày», không biết ngày bắt đầu | 1 |
+| Lời Coach sáng nay giống tối qua | Thẻ AI được giữ 30 giờ (`BRIEF_FRESH_HOURS`) | 1 |
+| Lời Coach như một câu mẫu | `coach/brief.rs::rule` chỉ dùng số thẻ đến hạn | 1 |
+| Coach không nhớ hôm qua sai gì | Nhật ký có `hints_used`, `gave_up` nhưng Coach không đọc | 1 |
+| «12 thẻ» là bao nhiêu từ, Kanji, mẫu | `/today` chỉ có số thẻ | 1 |
+| Quick tính trùng thời gian | `planRows` coi Quick là một việc | 1 |
+| «Còn N phút» cộng cả bài đọc | `minutes_left` cộng mọi khối chưa xong | 1 |
+| Hero quá cao, khu Kanji ở Hôm nay | `Home.svelte` | 1 |
+| Header che thanh tiến độ khi học | Thanh trên vẫn hiện, không cuộn về đầu mỗi câu | 2 |
+| Sai mà không được dạy lại | Có tô đáp án đúng; chưa có ví dụ phân biệt | 2 |
+| Giải thích ngữ pháp quá dài khi ôn | `GrammarCard` hiện cả `explanation_vi` | 2 |
+| Nút quản lý thẻ chiếm chỗ | «Đã biết», «Bỏ từ này» là nút to | 2 |
+| «Xong hôm nay» khi chưa đạt mục tiêu | `Quick.svelte` | 2 |
+| Thẻ Kanji không có từ ghép | `KanjiBrief` không có trường từ | 2 |
+| Mô phỏng chỉ đổi ngày | `roadmap::simulator` có số từ, Kanji, mẫu mỗi ngày nhưng UI không hiện tích lũy | 3 |
+| Chưa có dự báo lịch ôn | Không có hàm đếm thẻ đến hạn theo ngày tương lai | 3 |
+| ~275 chặng tên «Tổng hợp N5 · phần 3» | `roadmap/path.rs::base_label` | 3 |
+| Coach chưa trò chuyện được | Chưa có | 4 |
+| Ngữ pháp giảng bằng một đoạn văn | `explanation_vi` là chuỗi | 5 |
+| «Cần biết trước» chặn cứng lộ trình | `planner::score` chặn khi mẫu trước chưa vững | 5 |
+| Phải thêm vào lịch ôn mới làm bài | Trang mẫu chỉ cho làm bài khi mẫu đã trong lịch | 5 |
+| Bài đọc là chữ trơn | `Reading.svelte` | 6 |
+| Màn Coach lẫn với quản trị AI | `#/ai` gộp cả hai | 6 |
+
+## Đợt 1 · Coach đúng ngữ cảnh và màn Hôm nay
+
+Mục tiêu: ngày thứ hai mở app, Coach biết đó là ngày thứ hai, nhớ hôm qua và giải thích kế hoạch hôm nay.
+
+**Máy chủ**
+
+- `memory`: ngày học đầu tiên; lượt trả lời kèm gợi ý đã dùng. *(xong)*
+- `assessment::weak`: «mục cần củng cố» của một buổi hoặc một ngày (sai, xem đáp án, đúng nhờ gợi ý), kèm kỹ năng. *(xong)*
+- `coach::evidence`:
+  - Thêm sự kiện «ngày thứ N từ khi bắt đầu»; số ngày học chỉ tính từ ngày bắt đầu.
+  - Chủ đề «độ đều đặn» chỉ được nhắc khi đã dùng từ 7 ngày; kết quả AI nhắc tới thì bị loại.
+  - Thêm sự kiện «mục sai hôm nay», «mục dùng gợi ý hôm nay» cho việc `coach_session`. *(xong: `today_wrong`, `today_hinted`)*
+- `coach::brief`:
+  - Thẻ AI chỉ làm hero trong đúng ngày nó được viết. Ngày khác: lời chào của ngày (xem dưới), thẻ cũ thành «nhận xét sau buổi gần nhất». *(xong, kể cả thẻ «Nhận xét sau buổi …»; luật tạm «có lượt trả lời mới thì bỏ cả lời AI» đã thay bằng ba lớp, xem «Hoàn thiện đợt 1»)*
+  - Lời do code soạn ghép nhiều dữ kiện: kết quả buổi gần nhất, thẻ đến hạn, lỗ hổng, số mục mới theo loại, quyết định và lý do (theo `coach-mau.md`, mẫu 3 và 4).
+  - Mỗi thẻ lưu thời điểm tạo, căn cứ và ngày hết hiệu lực. *(xong: cột `day`, nguồn gốc ở migration `0013`; từng lớp hết hiệu lực theo điều kiện riêng)*
+- Việc AI mới `coach_daily` (sự kiện «sang ngày mới»): xếp ở lần mở đầu tiên của ngày khi có ít nhất một ngày học trước đó; mỗi ngày một việc. Đầu vào: ngày thứ N, kết quả buổi gần nhất, mục cần củng cố, kế hoạch hôm nay, trí nhớ người học. Chưa xong hoặc lỗi thì hiện lời do code soạn. *(xong)*
+- `planner::today`: số mục mới theo loại (từ, chữ Hán, mẫu); `minutes_left` chỉ tính khối bắt buộc; thêm số phút đã học và mục tiêu phút. *(xong)*
+- Trạng thái người học: mới (dưới 7 ngày), đang giữ nhịp, gián đoạn, quay lại. Lời và ngưỡng theo trạng thái. *(xong, tách hai chiều: vòng đời và tình trạng học tập, `coach::state`)*
+
+**Giao diện**
+
+- Hero Coach thấp hơn 30–40%; nút «Bắt đầu học · 5 phút» một dòng; màn đầu thấy cả Coach, nút và một phần kế hoạch. *(xong; tối đa 3 chip căn cứ; lời do code soạn vẫn làm hero khi ngắt codex-server)*
+- Kế hoạch: bỏ dòng Quick (Quick là nút bắt đầu); «Học mới: 12 thẻ · 4 từ, 2 chữ Hán, 2 mẫu»; «Đã học X/20 phút». *(xong)*
+- Thẻ «Tiếp nối từ hôm qua» chỉ hiện khi có mục cần củng cố. *(xong)*
+- Lý do chọn bài ba tầng: nhận định, một dòng cho từng mục, chi tiết điểm số trong phần mở rộng. *(xong: `why_summary`, `why` + lý do từng bài, «Chi tiết điểm»)*
+- Khu tra Kanji và bản đồ thành phần chuyển sang «Bài học». *(xong)*
+- Kiểm ở 320, 360, 390, 430px. *(đã chụp màn Hôm nay ở 320, 360, 390, 430px trên bản sao dữ liệu thật; phần ba lớp, «Nhận xét sau buổi» và lý do ba tầng chưa chụp, để lần kiểm chung sau đợt 6 theo ý sếp)*
+
+**Xong khi**: dữ liệu mẫu «học ngày 1, mở ngày 2» cho ra lời có ngày thứ hai, kết quả hôm qua và số mục mới theo loại; không còn câu về nhịp học thưa; test cho phần luật (ngưỡng 7 ngày, hết hiệu lực theo ngày, `minutes_left`).
+
+### Hoàn thiện đợt 1 (theo nhận xét vòng 2 trong `nhanxet.md`, 11/12/2026)
+
+- Thẻ «Hôm nay» ba lớp: Live Facts (code, tính lúc đọc), AI Insights, AI Strategy. AI không viết con số; một lượt trả lời mới chỉ đổi lớp số liệu. Nhận định về mục sai hết hiệu lực khi các mục đó đã trả lời đúng lại; chiến lược hết hiệu lực khi kế hoạch hoặc mục tiêu không còn hợp. *(xong)*
+- Cổng dữ liệu theo loại (Evidence Eligibility): loại nhận định được và chưa được đưa ra, mỗi loại kèm sự kiện làm căn cứ; phần kiểm xét loại và căn cứ; danh sách từ khoá chỉ còn là lớp chặn phụ. *(xong)*
+- Trạng thái người học hai chiều: vòng đời (mới bắt đầu, hình thành thói quen, duy trì, quay lại) và tình trạng học tập (đúng nhịp, có thể tăng tốc, quá tải, lỗ hổng, chưa đủ dữ liệu). *(xong)*
+- Tách «còn N phút để đạt mục tiêu thời gian» khỏi «còn khoảng N phút để hoàn thành kế hoạch bắt buộc». *(xong)*
+- Mỗi lời AI lưu ngữ cảnh, id căn cứ, model, mức suy luận, phiên bản lời nhắc, thời điểm tạo; giao diện chỉ gắn nhãn «Lingora Coach soạn» cho lớp AI thật sự viết. *(xong)*
+- Test: kết quả AI đến sau nửa đêm, hai tab mở cùng lúc, đổi mục tiêu trong lúc AI chạy, thử lại sau khi codex-server ngắt, hiệu lực từng lớp; kiểm chất lượng câu chữ (`coach::quality`) cho lời AI và cho mọi lời code soạn. *(đã viết; test của Coach đã chạy, toàn bộ test, Docker Compose và kiểm điện thoại chạy một lần sau đợt 6 theo ý sếp)*
+
+## Đợt 2 · Luồng học biết dạy
+
+Mục tiêu: trả lời sai là lúc được dạy lại, không chỉ là lúc đổi lịch ôn.
+
+- Chế độ tập trung: ẩn thanh thương hiệu khi ôn và Quick trên điện thoại; cuộn về đầu mỗi câu; kiểm bàn phím tiếng Nhật và vùng an toàn iPhone.
+- Sai câu chọn nghĩa: hiện một câu ví dụ đã lưu của từ dưới đáp án đúng (mẫu 11). Không gọi AI lúc bấm.
+- Ngữ pháp khi ôn: phản hồi ngắn theo đúng câu vừa làm (mẫu 12); giải thích đầy đủ gập lại. Trường mới `feedback_vi` cho từng bài tập, soạn cùng lúc với bài.
+- Thẻ Kanji: mặt sau có 2–4 từ chứa chữ, ưu tiên từ sếp đang học, ghi cách đọc của chữ trong từng từ khi dữ liệu xác định được.
+- Rà dữ liệu Hán Việt: chữ nhiều âm hiện âm chính trước; chữ Nhật tạo (働) không hiện âm do AI đoán như dữ liệu đã xác thực.
+- «Đã biết», «Bỏ từ này», «Sửa nghĩa» vào menu ba chấm.
+- Màn kết thúc: «Xong buổi học» khi chưa đạt mục tiêu ngày; danh sách mục cần củng cố; nhận xét của Coach khi việc `coach_session` xong (mẫu 6).
+- Ba chế độ rõ ràng: học mới (có hướng dẫn), ôn tập (ngắn), Coach can thiệp (đối chiếu, giảng lại) khi cùng một mục sai ở từ 2 ngày học khác nhau.
+
+**Xong khi**: làm một buổi trên khung 360px không bị che; câu sai nào cũng thấy đáp án đúng kèm ví dụ nếu từ có ví dụ; màn kết thúc liệt kê đúng mục sai và mục dùng gợi ý của buổi.
+
+## Đợt 3 · Lộ trình có con số
+
+Mục tiêu: trả lời «tại sao số này», «giữ nhịp thì sau này được gì», «thêm 1 thì sao» (ý sếp nêu ở vòng 2).
+
+- `memory`: dự báo số thẻ đến hạn theo ngày trong 30 ngày tới từ lịch thật của các thẻ.
+- `planner::roadmap`:
+  - Mô phỏng nhận số phút, số từ mới mỗi ngày và số ngày học mỗi tuần tuỳ ý.
+  - Trả tích lũy 30/90/180/365 ngày theo loại, chặn ở lượng còn thiếu trong phạm vi mục tiêu.
+  - «Thêm 1»: chênh lệch tích lũy và ước lượng số lượt ôn thêm mỗi ngày (mô phỏng FSRS với giả định mỗi lần đều nhớ, ghi rõ giả định).
+  - Khoảng đệm 14 ngày gọi là «khoảng đệm dự kiến», không phải bảo đảm.
+- Điều chỉnh nhịp (đề xuất chờ duyệt; giai đoạn đầu luôn chờ duyệt, chưa có mức tự điều chỉnh): tăng khi tỷ lệ nhớ cao và thời gian ôn còn trong ngân sách qua nhiều buổi; giảm khi thẻ tồn hoặc tỷ lệ nhớ giảm. Ngưỡng nằm một chỗ, có test.
+- Tư vấn khi chậm (mẫu 9): ba lựa chọn kèm số.
+- Unit do AI đề xuất (điều chỉnh 11/12/2026): việc `path_units` nhận các mục code đã chọn, AI đề xuất cách nhóm thành Unit, thứ tự trong Unit, tên và năng lực đạt được. Code kiểm: đúng tập mục đã chọn, mỗi mục đúng một lần, không phá liên kết tiên quyết, cỡ Unit trong giới hạn; sai thì dùng cách chia của code. Đổi thứ tự giữa các Unit hay phạm vi lộ trình vẫn chờ sếp duyệt. Tiến độ node chia bốn trạng thái: đã học, đang củng cố, đã vững, đã vận dụng.
+- Cột mốc nhiều tầng (nỗ lực, thói quen, kiến thức, năng lực), không quy thành điểm.
+
+**Xong khi**: màn Lộ trình hiện bảng tích lũy và «thêm 1 từ» bằng số của chính sếp; mỗi con số ghi là lượng tiếp cận, không phải lượng đã thuộc; test cho phép tính tích lũy, chặn trần và dự báo lịch ôn.
+
+## Đợt 4 · Chat với Coach
+
+Mục tiêu: sếp hỏi được Coach ở mọi màn mà không phải giải thích lại ngữ cảnh.
+
+- Luồng: câu hỏi → AI chọn công cụ (JSON) → code chạy công cụ → AI viết lời đáp kèm mã căn cứ → code kiểm rồi lưu. Tối đa hai vòng công cụ mỗi câu.
+- Bộ công cụ (đều chỉ đọc, trừ hai mục cuối):
+
+| Công cụ | Lấy từ |
+| --- | --- |
+| `get_learner_profile` | `coach::remember`, `profile::goal` |
+| `get_knowledge_gaps` | `profile::goal::gap_ids`, `assessment::weak` |
+| `get_goal_requirements` | `roadmap` (phạm vi, còn thiếu theo loại) |
+| `get_review_forecast` | Dự báo lịch ôn (đợt 3) |
+| `simulate_learning_pace` | Mô phỏng (đợt 3) |
+| `estimate_goal_completion` | `roadmap` (ngày dự kiến) |
+| `get_error_patterns` | `assessment::mistake`, `item_error` |
+| `get_learning_methods` | Danh sách phương pháp ở `#/science` |
+| `get_progress_evidence` | `motivation::growth` |
+| `get_next_milestone` | `roadmap` (cột mốc) |
+| `get_today_plan` | `planner::today` |
+| `save_coach_insight` | Ghi nhận định (qua phần kiểm) |
+| `propose_strategy` | Tạo đề xuất chờ duyệt |
+
+- Ngữ cảnh màn: câu hỏi gửi kèm màn đang mở và mục đang xem (chữ Hán, mẫu, bài đọc).
+- Giao diện: nút Coach ở mọi màn mở một tấm trò chuyện; 3–4 câu gợi ý theo màn; lời đáp có căn cứ bấm xem được.
+- Ngoại tuyến: các câu gợi ý được code trả lời bằng số thật, ghi rõ là lời do app soạn.
+- Giới hạn: một câu đang chờ mỗi lúc; lời đáp tối đa khoảng 120 từ; lưu lịch sử.
+
+**Xong khi**: năm câu hỏi trong `coach-mau.md` (mẫu 15) được trả lời bằng số thật, có căn cứ; ngắt codex-server vẫn có lời đáp do code soạn; test cho phần kiểm lời đáp và từng công cụ.
+
+## Đợt 5 · Grammar Studio (từ `nguphapnhanxet.md`)
+
+Nhận xét chấm thấp nhất: tính trực quan 3,5; cảm giác học cùng AI 4; phương pháp sư phạm 4,5. Kho dữ liệu, tìm kiếm, sửa tay được chấm 8–9 và giữ nguyên.
+
+**5a · Sửa cơ chế (làm trước, ít rủi ro)**
+
+- Loại liên kết: thêm `recommended_before`, `related`, `extension`; `personal_confusion` suy từ lỗi thật. Chỉ `prerequisite` do sếp xác nhận mới chặn lộ trình; liên kết AI đề xuất mặc định là `recommended_before` (cảnh báo, không chặn). Migration chuyển liên kết `prerequisite` có origin `ai` sang loại mới.
+- Tách «Học ngay» khỏi «Thêm vào lịch ôn»: làm bài ở trang mẫu không cần thẻ; lượt làm thử ghi riêng, không vào lịch FSRS.
+- Tách chế độ học và chế độ sửa: «Soạn lại», thêm liên kết tay, nhãn nguồn vào chế độ sửa. «Dịch tất cả» và tiến độ dịch chuyển sang trang quản trị AI.
+- Bài tập đang chờ soạn: hiện trạng thái và tự cập nhật.
+
+**5b · Bài giảng có cấu trúc**
+
+- Trước khi soạn hàng loạt: so sánh Luna Low, Luna Medium và Sol Medium (kèm Pedagogy Skills) trên cùng một bộ mẫu cố định (vài mẫu mỗi nhóm: trao nhận, điều kiện, sắc thái gần nghĩa). Chấm bằng phần kiểm của code (tỷ lệ qua khuôn, ví dụ chứa đúng mẫu) và sếp đọc; ghi thời gian xử lý và chi phí. Chọn model theo kết quả rồi mới soạn hàng loạt.
+- Việc AI `grammar_lesson` trả các khối thay cho một chuỗi; `explanation_vi` cũ giữ làm dự phòng và vẫn sửa tay được.
+- Bộ khối đợt đầu (mỗi khối một khuôn, một phần kiểm, một component):
+
+| Khối | Dùng cho |
+| --- | --- |
+| `core` | Ý cốt lõi một câu |
+| `formula` | Công thức ghép |
+| `examples` | 2–4 ví dụ theo trường hợp dùng, có tách thành phần câu |
+| `comparison` | Bảng so sánh mẫu gần nghĩa (chỉ mẫu có trong kho) |
+| `pitfall` | Lỗi dễ mắc |
+| `direction` | Sơ đồ hướng trao nhận, di chuyển |
+| `timeline` | Thứ tự, thời điểm |
+| `logic` | Nguyên nhân, điều kiện, kết quả |
+| `conjugation` | Bảng chia thể |
+
+- AI chọn 3–6 khối theo bản chất của mẫu; code kiểm: ví dụ chứa đúng mẫu, mẫu so sánh có trong kho, không có khối lạ.
+- Soạn lười như hiện tại (mở mẫu hoặc mẫu sắp học mới soạn), ưu tiên mẫu sắp tới trong lộ trình.
+- Văn mẫu: `coach-mau.md`, mẫu 14.
+
+**5c · Học theo hệ thống**
+
+- Hai chế độ ở màn Ngữ pháp: tra cứu theo JLPT (như hiện tại) và học theo nhóm chức năng (trợ từ, chia thể, thời gian, nguyên nhân, điều kiện, quan điểm…). Nhóm là danh sách cố định; AI gắn mẫu vào nhóm như `topic_tag`; một mẫu thuộc được nhiều nhóm.
+- Các cách dùng của cùng một trợ từ (に có 5 thẻ) hiện chung một cụm.
+
+**5d · Dạng bài mới (cần sếp duyệt từng dạng)**
+
+- Ứng viên: sửa câu sai, chia thể, chọn tình huống phù hợp sắc thái. Chấm được bằng đáp án đã lưu.
+- Dịch Việt–Nhật, tự đặt câu, hội thoại: cần AI chấm, để sau đợt 4.
+
+**Xong khi**: mở あげる・くれる・もらう thấy sơ đồ hướng thay cho đoạn văn; mở ～わけにはいかない thấy bảng so sánh; làm bài được khi chưa thêm vào lịch ôn; mẫu có liên kết AI đề xuất vẫn được lộ trình chọn; test cho khuôn từng khối và luật chặn.
+
+## Đợt 6 · Reading Studio và tách quản trị AI
+
+- Bài đọc: bật tắt furigana, bấm từ để tra, tô từ đang học, dịch từng câu, dẫn chứng đáp án sau khi nộp. Khuôn `reading_passage` thêm tách thành phần và câu dẫn chứng; bài cũ vẫn dùng được.
+- Hai chế độ: học (được tra) và luyện thi (không tra, tính giờ).
+- Tách `#/ai`: «Lingora Coach» cho người học (hiểu gì về sếp, chiến lược, đề xuất, trò chuyện) và «Quản trị AI» trong phần nâng cao (hàng đợi, model, mức suy luận, dịch hàng loạt). Thêm số lần soạn lại và thời gian xử lý trung vị theo loại việc.
+
+## Thứ tự và phụ thuộc
+
+1. Đợt 1 và 2 không cần gì thêm, làm ngay.
+2. Đợt 3 cần dự báo lịch ôn; đợt 4 dùng lại mô phỏng và dự báo của đợt 3.
+3. Đợt 5a làm song song được với đợt 2; 5b cần chốt bộ khối.
+4. Đợt 6 sau cùng.
+
+Mỗi đợt xong theo «Kiểm tra và xong» của `AGENTS.md`: test phần luật và phép tính, chạy bằng `docker compose up`, thử trên khung điện thoại.
+
+## Việc còn chờ sếp quyết
+
+- Bộ khối bài giảng đợt đầu (9 khối ở 5b) đã đủ chưa.
+- Dạng bài mới nào được thêm ở 5d.
+- Danh sách nhóm chức năng ngữ pháp ở 5c.
+- Giới hạn cho mức «điều chỉnh trong giới hạn» của nhịp học (ví dụ ±1 từ mỗi ngày không cần duyệt). Giai đoạn đầu: luôn chờ duyệt (sếp chốt 11/12/2026); xét lại khi đã có dữ liệu đánh giá đề xuất.

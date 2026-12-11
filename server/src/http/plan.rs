@@ -269,10 +269,21 @@ async fn get_roadmap(State(s): State<AppState>) -> Result<Json<Value>, ApiError>
 
 async fn get_today(State(s): State<AppState>) -> Result<Json<planner::today::Today>, ApiError> {
     let now = Utc::now();
+    let ai_on = s.ai.is_enabled();
     let day = today();
     let (out, queued) = with_db(&s, move |c| {
         let t = planner::today::today(c, now, day)?;
-        Ok((t, queue_weekly_ai(c, now, day)))
+        let mut queued = queue_weekly_ai(c, now, day);
+        // Lần mở đầu tiên trong ngày: Coach chuẩn bị lời chào (sau khi bài mới của ngày đã được chọn).
+        if ai_on {
+            match planner::today::plan_counts(c, now, day)
+                .and_then(|p| crate::coach::trigger::on_new_day(c, now, day, p))
+            {
+                Ok(q) => queued |= q,
+                Err(e) => tracing::warn!("không xếp được lời chào đầu ngày của Coach: {e:#}"),
+            }
+        }
+        Ok((t, queued))
     })
     .await?;
     if queued {

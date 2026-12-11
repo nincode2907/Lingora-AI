@@ -2,7 +2,7 @@
 // Không gọi API ở đây để kiểm bằng `node --test`. Số liệu do máy chủ tính; ở đây chỉ chọn và định dạng.
 
 /** Ba loại việc AI của Coach (việc soạn nội dung khác không làm quả cầu «đang phân tích»). */
-export const COACH_KINDS = ['coach_session', 'coach_weekly', 'coach_goal'];
+export const COACH_KINDS = ['coach_session', 'coach_weekly', 'coach_goal', 'coach_daily'];
 
 const isCoachJob = (j) => COACH_KINDS.includes(j?.kind);
 
@@ -43,11 +43,72 @@ export function orbState(brief, jobs, insights, proposals) {
   return 'idle';
 }
 
-/** Brief đủ điều kiện làm hero ở Hôm nay: sẵn sàng và có lời. Rule hay AI đều được. */
+/** Trạng thái brief được làm hero: lời do code soạn vẫn đúng khi ngắt codex-server hoặc khi AI đang chạy. */
+const HERO_STATES = new Set(['ready', 'offline', 'analyzing']);
+
+const trim = (v) => (typeof v === 'string' ? v.trim() : '');
+
+/** Thứ tự ba lớp lời của thẻ Coach: nhận định, chiến lược, số liệu trực tiếp. */
+const LAYER_KEYS = ['insight', 'strategy', 'live'];
+
+/**
+ * Các lớp lời của thẻ Coach theo thứ tự: [{ key, text, ai, badge }]. `ai`: lớp do AI viết (nhận định,
+ * chiến lược); lớp số liệu (`live`) và lời do code soạn thì không. `badge` chỉ bật ở lớp AI cuối cùng
+ * để một thẻ có một nhãn «Lingora Coach soạn». Máy chủ cũ (chưa tách lớp) thì một đoạn `message`.
+ */
+export function heroLayers(brief) {
+  if (!brief) return [];
+  let out;
+  if (brief.layers && typeof brief.layers === 'object') {
+    out = LAYER_KEYS.map((key) => {
+      const l = brief.layers[key];
+      return { key, text: trim(l?.text), ai: key !== 'live' && l?.source === 'ai', badge: false };
+    }).filter((l) => l.text);
+  } else {
+    const text = trim(brief.message);
+    out = text ? [{ key: 'message', text, ai: brief.source === 'ai', badge: false }] : [];
+  }
+  const lastAi = out.map((l) => l.ai).lastIndexOf(true);
+  if (lastAi >= 0) out[lastAi].badge = true;
+  return out;
+}
+
+/** Brief đủ điều kiện làm hero ở Hôm nay: có lời và không thiếu dữ liệu. Rule hay AI đều được. */
 export function briefHero(brief) {
-  if (!brief || brief.state !== 'ready') return null;
-  const message = typeof brief.message === 'string' ? brief.message.trim() : '';
-  return message ? brief : null;
+  if (!brief || !HERO_STATES.has(brief.state)) return null;
+  return heroLayers(brief).length > 0 ? brief : null;
+}
+
+/** Dòng ngày của thẻ Coach: «Thứ Sáu, 11/12 · Ngày 2 · Mới bắt đầu». */
+export function heroDateLine(dateLabel, brief) {
+  const day = Number(brief?.day_number);
+  return [dateLabel, Number.isFinite(day) && day > 0 ? `Ngày ${day}` : '', trim(brief?.learner?.lifecycle_label)]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/**
+ * Thẻ «Nhận xét sau buổi …»: phần nhận định của thẻ AI một ngày trước (máy chủ chỉ trả khi hôm nay
+ * chưa có lời AI). { when, title, text, ai } hoặc null.
+ */
+export function previousOf(brief) {
+  const p = brief?.previous;
+  const text = trim(p?.text);
+  if (!text) return null;
+  return { when: trim(p.when) || 'buổi trước', title: trim(p.title), text, ai: p.source === 'ai' };
+}
+
+/** Số chip căn cứ tối đa ở thẻ Coach trên Hôm nay (đủ cả trên màn 320px). */
+export const HERO_EVIDENCE_MAX = 3;
+
+/**
+ * Chip căn cứ hiện ở thẻ Coach: bỏ «Ngày dùng Lingora» (đã có ở dòng ngày «Ngày N»), giữ tối đa
+ * HERO_EVIDENCE_MAX chip theo thứ tự máy chủ trả. Đủ căn cứ vẫn xem được ở màn Coach.
+ */
+export function heroEvidence(brief) {
+  const list = Array.isArray(brief?.evidence) ? brief.evidence : [];
+  const skip = brief?.day_number ? 'Ngày dùng Lingora' : null;
+  return list.filter((e) => e && e.label !== skip).slice(0, HERO_EVIDENCE_MAX);
 }
 
 /** Nhãn nút chính của brief; thêm số phút nếu có và chưa nằm trong nhãn. */

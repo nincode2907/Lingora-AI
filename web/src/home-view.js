@@ -110,26 +110,38 @@ export function heroOf(today, goal) {
 }
 
 /**
- * Các hàng của «Kế hoạch hôm nay»: buổi 5 phút trước, rồi từng khối của máy chủ với số thẻ thật.
+ * «4 từ, 2 chữ Hán và 1 mẫu»: số mục (không phải số thẻ) theo loại. Rỗng khi không có số nào.
+ * Một từ có hai thẻ (nghĩa, cách đọc) nên số thẻ không bằng số từ.
+ */
+export function newItemsLabel(items) {
+  if (!items) return '';
+  const bits = [];
+  if (items.words > 0) bits.push(`${items.words} từ`);
+  if (items.kanji > 0) bits.push(`${items.kanji} chữ Hán`);
+  if (items.grammar > 0) bits.push(`${items.grammar} mẫu`);
+  if (bits.length <= 1) return bits[0] ?? '';
+  const last = bits.pop();
+  return `${bits.join(', ')} và ${last}`;
+}
+
+/**
+ * Các hàng của «Kế hoạch hôm nay»: từng khối của máy chủ với số thẻ thật. Lingora Quick không phải một
+ * việc trong danh sách: nó là cách bắt đầu nhanh, tự lấy câu từ các khối này (tính trùng thời gian nếu
+ * đứng riêng). Khối «Học mới» nói rõ số mục theo loại.
  * Mỗi hàng { key, title, meta, done, href, optional }.
  */
 export function planRows(today) {
   if (!today) return [];
-  const rows = [
-    {
-      key: 'quick',
-      title: 'Lingora Quick · 5 phút',
-      meta: today.levels?.rhythm ? 'Đã xong' : 'Câu soạn sẵn, vào là học',
-      done: Boolean(today.levels?.rhythm),
-      href: '#/quick',
-      optional: false,
-    },
-  ];
+  const rows = [];
   for (const b of today.blocks ?? []) {
     const parts = [];
     if (b.key === 'reading') parts.push(b.done ? 'Đã đọc' : 'Một bài ngắn');
     else if (b.done) parts.push(`Xong ${b.total} thẻ`);
     else parts.push(b.done_count > 0 ? `Đã làm ${b.done_count}/${b.total} thẻ` : `${b.total} thẻ`);
+    if (b.key === 'new') {
+      const kinds = newItemsLabel(today.new_items);
+      if (kinds) parts.push(kinds);
+    }
     if (!b.done && b.minutes > 0) parts.push(`khoảng ${b.minutes} phút`);
     if (!b.required && !b.done) parts.push('không bắt buộc');
     rows.push({ key: b.key, title: b.title, meta: parts.join(' · '), done: Boolean(b.done), href: b.link, optional: !b.required });
@@ -137,10 +149,51 @@ export function planRows(today) {
   return rows;
 }
 
-/** Dòng dưới danh sách kế hoạch, nói thật còn bao nhiêu phút; rỗng khi không có gì để nói. */
+/**
+ * Dòng dưới danh sách kế hoạch: thời gian ước tính để xong phần bắt buộc (khác với thời gian còn
+ * thiếu để đạt mục tiêu số phút, xem `studyLine`); rỗng khi không có gì để nói.
+ */
 export function planHint(today) {
   if (!today) return '';
-  if (today.levels?.goal) return 'Đã đạt mục tiêu hôm nay.';
-  if (today.minutes_left > 0) return `Còn khoảng ${today.minutes_left} phút để đạt mục tiêu hôm nay.`;
+  if (today.levels?.goal) return 'Đã xong kế hoạch bắt buộc hôm nay.';
+  if (today.minutes_left > 0) return `Còn khoảng ${today.minutes_left} phút để hoàn thành kế hoạch bắt buộc.`;
   return '';
+}
+
+/**
+ * Thời gian đã học hôm nay so với số phút mục tiêu: { text, note, pct } (pct 0–1, null khi chưa có
+ * mục tiêu). `note` nói còn bao nhiêu phút để đạt mục tiêu thời gian. Số phút là ngân sách, không phải
+ * nhiệm vụ: đạt mục tiêu ngày vẫn tính theo các khối bắt buộc.
+ */
+export function studyLine(today) {
+  if (!today || today.studied_minutes == null) return null;
+  const done = Math.max(0, Number(today.studied_minutes) || 0);
+  const goal = Number(today.goal_minutes);
+  if (!Number.isFinite(goal) || goal <= 0) {
+    return done > 0 ? { text: `Đã học ${done} phút hôm nay`, note: '', pct: null } : null;
+  }
+  const server = Number(today.goal_minutes_left);
+  const left = Number.isFinite(server) && today.goal_minutes_left != null ? Math.max(0, server) : Math.max(0, goal - done);
+  const note = left > 0 ? `còn ${left} phút để đạt mục tiêu thời gian` : 'đã đạt mục tiêu thời gian';
+  return { text: `Đã học ${done}/${goal} phút`, note, pct: Math.min(1, done / goal) };
+}
+
+/**
+ * Ba tầng lý do của «Kế hoạch hôm nay»: câu tóm tắt (luôn thấy), các dòng lý do (mở ra), chi tiết điểm
+ * của từng bài (mở thêm). { summary, lines, picks: [{ ...pick, parts: [{ label, points }], total }] }.
+ */
+export function reasonsOf(today) {
+  if (!today) return { summary: '', lines: [], picks: [] };
+  const picks = (today.picks ?? []).map((p) => {
+    const parts = Array.isArray(p.score?.parts) ? p.score.parts.filter((s) => s && s.label) : [];
+    return { ...p, parts: parts.map((s) => ({ label: s.label, points: Number(s.points) || 0 })), total: Number(p.score?.total) || 0 };
+  });
+  return { summary: (today.why_summary ?? '').trim(), lines: today.why ?? [], picks };
+}
+
+/** Thẻ «Tiếp nối từ buổi trước» từ brief của Coach: { when, items } hoặc null khi không có mục nào. */
+export function followupOf(brief) {
+  const f = brief?.followup;
+  if (!f || !Array.isArray(f.items) || f.items.length === 0) return null;
+  return { when: f.when || 'buổi trước', items: f.items };
 }

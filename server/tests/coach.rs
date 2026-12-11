@@ -12,9 +12,13 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use common::{kana_words, pattern, seed};
 use lingora::ai::client::{AiClient, ScriptedAi};
-use lingora::ai::coach_schema::{SessionInput, WeeklyInput};
-use lingora::ai::schema::{KIND_COACH_GOAL, KIND_COACH_SESSION, KIND_COACH_WEEKLY};
+use lingora::ai::coach_schema::{DailyInput, SessionInput, WeeklyInput};
+use lingora::ai::schema::{
+    KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_SESSION, KIND_COACH_WEEKLY,
+};
 use lingora::ai::{self, AiHandle, RunOutcome};
+use lingora::coach::eligibility::InsightType;
+use lingora::coach::state::Lifecycle;
 use lingora::coach::{evidence, proposal, store, trigger, weekly};
 use lingora::content::{self, LINK_CONFUSABLE};
 use lingora::memory::{self, Grade, Skill};
@@ -123,6 +127,27 @@ fn week_of_data(w: &mut World, days: &[&str], per_day: [i64; 3], g_right_per_day
 
 fn enabled_fake(reply: impl Fn(&str) -> String + Send + Sync + 'static) -> ScriptedAi {
     ScriptedAi::new(move |req| Ok(reply(&req.kind)))
+}
+
+/// Bản giả trả lời theo lời nhắc (để chọn đúng loại chiến lược app cho phép lúc xếp việc).
+fn prompt_fake(reply: impl Fn(&str) -> String + Send + Sync + 'static) -> ScriptedAi {
+    ScriptedAi::new(move |req| Ok(reply(&req.prompt)))
+}
+
+/// Loại chiến lược đầu tiên app cho phép, đọc từ lời nhắc.
+fn allowed_strategy(prompt: &str) -> String {
+    let line = prompt
+        .lines()
+        .find_map(|l| l.strip_prefix("Chiến lược được chọn (`strategy.type`): "))
+        .expect("lời nhắc có danh sách chiến lược");
+    line.split(" (").next().unwrap().to_string()
+}
+
+/// Sửa một chỗ trong lời trả lời mẫu.
+fn tweak(reply: String, edit: impl FnOnce(&mut Value)) -> String {
+    let mut v: Value = serde_json::from_str(&reply).unwrap();
+    edit(&mut v);
+    v.to_string()
 }
 
 fn coach_jobs(conn: &Connection, kind: &str) -> i64 {
@@ -400,12 +425,20 @@ fn weekly_job_is_queued_lazily_once_per_week_and_only_with_enough_data() {
 // ---------------------------------------------------------------------------------------------
 // Kiểm khuôn và lưu kết quả AI
 
-fn good_session_reply() -> String {
+fn good_session_reply(prompt: &str) -> String {
     json!({
         "brief": {
             "title": "Hôm nay ôn ngữ pháp trước",
-            "message": "Ngữ pháp 7 ngày qua chỉ đúng khoảng một nửa, em đề xuất sếp ôn mẫu sai trước rồi mới học thêm.",
-            "evidence_keys": ["acc_grammar"]
+            "insight": {
+                "type": "skill_weakness",
+                "text": "Ngữ pháp bảy ngày qua mới đúng khoảng một nửa số lượt.",
+                "evidence_keys": ["acc_grammar"]
+            },
+            "strategy": {
+                "type": allowed_strategy(prompt),
+                "text": "Em muốn sếp ôn lại các mẫu ngữ pháp còn sai trước rồi mới học thêm.",
+                "evidence_keys": ["acc_grammar"]
+            }
         },
         "insights": [{
             "kind": "weakness",
@@ -442,7 +475,7 @@ async fn good_session_result_is_stored_with_evidence_from_code() {
     let (w, today) = session_world();
     let now = at("2026-12-10", 100);
     assert!(trigger::on_quick_finished(&w.conn, now, today).unwrap());
-    let fake = enabled_fake(|_| good_session_reply());
+    let fake = prompt_fake(good_session_reply);
     let (db, out) = run_one(w.conn, &fake, now).await;
     assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
     {
@@ -454,9 +487,34 @@ async fn good_session_result_is_stored_with_evidence_from_code() {
         assert!(prompt.contains("[acc_grammar]"));
         assert!(prompt.contains("Chưa đủ dữ liệu") && prompt.contains("Chữ Hán"));
         assert!(prompt.contains("Không tự bịa"));
+        // Cổng dữ liệu theo loại: loại được nói kèm sự kiện của nó, loại chưa đủ dữ liệu bị cấm.
+        assert!(prompt.contains("- skill_weakness ("), "{prompt}");
+        assert!(prompt.contains("CHƯA đủ dữ liệu") && prompt.contains("long_term_ability"));
+        assert!(prompt.contains("không viết chữ số nào"));
 
         let brief = store::latest_brief(&c).unwrap().unwrap();
         assert_eq!(brief.title, "Hôm nay ôn ngữ pháp trước");
+        assert_eq!(brief.day, Some(today));
+        let layers = brief.layers.as_ref().unwrap();
+        assert_eq!(layers["insight"]["type"], "skill_weakness");
+        assert_eq!(
+            layers["insight"]["text"],
+            "Ngữ pháp bảy ngày qua mới đúng khoảng một nửa số lượt."
+        );
+        assert!(layers["strategy"]["type"].is_string());
+        // Nguồn gốc: ngữ cảnh, phiên bản lời nhắc, việc AI.
+        assert_eq!(brief.prompt_version, Some(2));
+        assert!(brief.context.as_deref().unwrap().starts_with("2026-12-10|"));
+        let (ctx, pv, job): (String, i64, i64) = c
+            .query_row(
+                "SELECT context, prompt_version, job_id FROM coach_insight LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert!(ctx.starts_with("2026-12-10|"), "{ctx}");
+        assert_eq!(pv, 2);
+        assert!(job > 0);
         assert_eq!(brief.evidence[0]["label"], "Ngữ pháp 7 ngày");
         assert!(brief.evidence[0]["value"]
             .as_str()
@@ -503,7 +561,7 @@ async fn good_session_result_is_stored_with_evidence_from_code() {
         assert!(trigger::on_quick_finished(&c, now + Duration::hours(4), today).unwrap());
     }
     // Việc mới có khoá khác; AI lại trả đúng nhận định cũ.
-    let fake2 = enabled_fake(|_| good_session_reply());
+    let fake2 = prompt_fake(good_session_reply);
     let out = ai::run_once(&db, &fake2, now + Duration::hours(4))
         .await
         .unwrap()
@@ -520,34 +578,70 @@ async fn good_session_result_is_stored_with_evidence_from_code() {
 
 #[tokio::test]
 async fn bad_session_output_is_rejected_and_stores_nothing() {
-    let cases: Vec<(&str, String)> = vec![
-        ("không phải JSON", "ôn ngữ pháp đi".to_string()),
-        ("thừa trường", {
-            let mut v: Value = serde_json::from_str(&good_session_reply()).unwrap();
-            v["verdict"] = json!("tốt");
-            v.to_string()
-        }),
-        ("căn cứ không có thật", {
-            let mut v: Value = serde_json::from_str(&good_session_reply()).unwrap();
-            v["brief"]["evidence_keys"] = json!(["acc_kanji"]);
-            v.to_string()
-        }),
-        ("nhắc chủ đề chưa đủ dữ liệu", {
-            let mut v: Value = serde_json::from_str(&good_session_reply()).unwrap();
-            v["insights"][0]["text"] = json!("Chữ Hán của sếp rất tốt, cứ giữ như vậy nhé.");
-            v.to_string()
-        }),
-        ("gọi người học là bạn", {
-            let mut v: Value = serde_json::from_str(&good_session_reply()).unwrap();
-            v["brief"]["message"] = json!("Bạn nên ôn ngữ pháp trước vì ngữ pháp còn sai nhiều.");
-            v.to_string()
-        }),
+    type Reply = Box<dyn Fn(&str) -> String + Send + Sync>;
+    let edit = |f: fn(&mut Value)| -> Reply { Box::new(move |p| tweak(good_session_reply(p), f)) };
+    let cases: Vec<(&str, Reply)> = vec![
+        (
+            "không phải JSON",
+            Box::new(|_| "ôn ngữ pháp đi".to_string()),
+        ),
+        ("thừa trường", edit(|v| v["verdict"] = json!("tốt"))),
+        (
+            "căn cứ không có thật",
+            edit(|v| v["brief"]["insight"]["evidence_keys"] = json!(["acc_kanji"])),
+        ),
+        (
+            "nhắc chủ đề chưa đủ dữ liệu",
+            edit(|v| {
+                v["insights"][0]["text"] = json!("Chữ Hán của sếp rất tốt, cứ giữ như vậy nhé.")
+            }),
+        ),
+        (
+            "gọi người học là bạn",
+            edit(|v| {
+                v["brief"]["strategy"]["text"] =
+                    json!("Bạn nên ôn ngữ pháp trước vì ngữ pháp còn sai nhiều.")
+            }),
+        ),
+        (
+            "loại nhận định chưa đủ dữ liệu",
+            edit(|v| v["brief"]["insight"]["type"] = json!("long_term_ability")),
+        ),
+        (
+            "căn cứ của loại khác",
+            edit(|v| v["brief"]["insight"]["evidence_keys"] = json!(["acc_word"])),
+        ),
+        (
+            "chiến lược không hợp kế hoạch",
+            edit(|v| v["brief"]["strategy"]["type"] = json!("light_return")),
+        ),
+        (
+            "đọc lại con số sống",
+            edit(|v| {
+                v["brief"]["strategy"]["text"] =
+                    json!("Còn 12 thẻ đến hạn, nên em xếp phần ôn trước rồi mới học mới.")
+            }),
+        ),
+        (
+            "khen không căn cứ",
+            edit(|v| {
+                v["brief"]["insight"]["text"] =
+                    json!("Tuyệt vời, ngữ pháp của sếp đang đi đúng hướng.")
+            }),
+        ),
+        (
+            "nhận định trong danh sách sai loại",
+            edit(|v| {
+                v["insights"][1]["kind"] = json!("habit");
+                v["insights"][1]["evidence_keys"] = json!(["acc_word"]);
+            }),
+        ),
     ];
     for (name, reply) in cases {
         let (w, today) = session_world();
         let now = at("2026-12-10", 100);
         assert!(trigger::on_quick_finished(&w.conn, now, today).unwrap());
-        let fake = enabled_fake(move |_| reply.clone());
+        let fake = prompt_fake(move |p| reply(p));
         let (db, out) = run_one(w.conn, &fake, now).await;
         let RunOutcome::Failed {
             error, will_retry, ..
@@ -1107,10 +1201,18 @@ async fn rule_brief_covers_due_cards_and_breaks_and_offline_vs_ready() {
     let addr = serve(db.clone(), AiHandle::disabled()).await;
     let (_, b) = call(addr, "GET", "/api/coach/brief").await;
     assert_eq!(b["source"], "rule");
+    let insight = "Sếp nghỉ 4 ngày rồi. Những gì sếp đã học vẫn còn giá trị.";
+    assert_eq!(b["layers"]["insight"]["text"], insight, "{b}");
+    assert_eq!(b["layers"]["insight"]["type"], "break_return");
+    assert_eq!(b["layers"]["insight"]["source"], "rule");
+    assert_eq!(b["layers"]["strategy"]["type"], "light_return");
     assert_eq!(
-        b["message"],
-        "Sếp nghỉ 4 ngày rồi. Không cần học bù hết hôm nay: 5 phút ôn những thẻ quan trọng nhất là đủ."
+        b["layers"]["strategy"]["text"],
+        "Không cần học bù hết hôm nay; ôn những thẻ quan trọng nhất trước là đủ."
     );
+    assert!(b["message"].as_str().unwrap().starts_with(insight));
+    assert_eq!(b["learner"]["lifecycle"], "returning", "{b}");
+    assert!(b["provenance"].is_null());
     assert_eq!(
         b["state"], "offline",
         "codex-server chưa nối và không có thẻ AI"
@@ -1151,18 +1253,25 @@ async fn rule_brief_covers_due_cards_and_breaks_and_offline_vs_ready() {
         )
         .unwrap();
     }
-    let due = {
-        let c = db.lock().unwrap();
-        evidence::due_now(&c, Utc::now()).unwrap()
-    };
-    assert!(due > 0);
+    // Thẻ mới không tính là «đến hạn»: lời nói số mục mới theo loại.
     let (_, b) = call(addr, "GET", "/api/coach/brief").await;
+    // Đã học hôm nay: không nhắc lại buổi trước; chiến lược nêu lý do, con số nằm ở lớp trực tiếp.
+    assert!(b["layers"]["insight"].is_null(), "{b}");
     assert_eq!(
-        b["message"],
-        format!("Sếp có {due} thẻ đến hạn; em đề xuất ôn trước rồi học mới.")
+        b["layers"]["strategy"]["text"],
+        "Hôm nay chưa có thẻ nào đến hạn, nên mình dành phần lớn thời gian cho kiến thức mới."
     );
-    assert_eq!(b["evidence"][0]["label"], "Thẻ đến hạn");
-    assert_eq!(b["evidence"][0]["value"], due.to_string());
+    assert_eq!(
+        b["layers"]["live"]["text"],
+        "Còn 2 thẻ mới (2 từ). Mình bắt đầu bằng 5 phút nhé."
+    );
+    assert_eq!(b["layers"]["live"]["source"], "code");
+    assert_eq!(b["evidence"][0]["label"], "Ngày dùng Lingora");
+    assert_eq!(b["evidence"][0]["value"], "ngày 5");
+    assert_eq!(b["evidence"][1]["label"], "Thẻ đến hạn");
+    assert_eq!(b["evidence"][1]["value"], "0");
+    // 先生, 私 đã có thẻ nghĩa từ 4 ngày trước: chỉ thẻ cách đọc là mới.
+    assert_eq!(b["evidence"][2]["value"], "2 thẻ · 2 từ");
     assert_eq!(b["state"], "offline");
 
     // Đã nối codex-server mà chưa có thẻ AI: cùng thẻ do code viết nhưng trạng thái sẵn sàng.
@@ -1194,14 +1303,20 @@ async fn brief_is_analyzing_while_a_job_runs_then_shows_the_ai_card() {
     assert_eq!(b["state"], "analyzing", "{b}");
     assert_eq!(b["title"], "Em đang xem lại buổi học của sếp");
 
-    let fake = enabled_fake(|_| good_session_reply());
+    let fake = prompt_fake(good_session_reply);
     let out = ai::run_once(&db, &fake, now).await.unwrap().unwrap();
     assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
     let (_, b) = call(addr, "GET", "/api/coach/brief").await;
     assert_eq!(b["state"], "ready");
     assert_eq!(b["source"], "ai");
     assert_eq!(b["title"], "Hôm nay ôn ngữ pháp trước");
-    assert_eq!(b["evidence"][0]["label"], "Ngữ pháp 7 ngày");
+    let ins = &b["layers"]["insight"];
+    assert_eq!(ins["source"], "ai", "{b}");
+    assert_eq!(ins["evidence"][0]["label"], "Ngữ pháp 7 ngày");
+    assert_eq!(b["layers"]["strategy"]["source"], "ai", "{b}");
+    assert_eq!(b["layers"]["live"]["source"], "code");
+    assert_eq!(b["provenance"]["prompt_version"], 2);
+    assert!(b["previous"].is_null());
     assert!(b["generated_at"].is_string());
     // Mất kết nối vẫn thấy thẻ AI còn mới.
     let addr_off = serve(db.clone(), AiHandle::disabled()).await;
@@ -1448,8 +1563,14 @@ async fn accept_and_reject_over_http_and_active_mix() {
 #[test]
 fn ai_kinds_are_registered_with_plain_summaries() {
     use lingora::ai::schema::{version_of, ALL_KINDS};
-    for k in [KIND_COACH_SESSION, KIND_COACH_WEEKLY, KIND_COACH_GOAL] {
-        assert_eq!(version_of(k), Some(1));
+    // Thẻ «Hôm nay» ba lớp (v2): việc session và daily lên phiên bản 2.
+    for (k, v) in [
+        (KIND_COACH_SESSION, 2),
+        (KIND_COACH_DAILY, 2),
+        (KIND_COACH_WEEKLY, 1),
+        (KIND_COACH_GOAL, 1),
+    ] {
+        assert_eq!(version_of(k), Some(v), "{k}");
         assert!(ALL_KINDS.contains(&k));
         assert!(lingora::coach::job_summary(k, "x").is_some());
         // Mọi loại việc đều có lời nhắc và phần kiểm khuôn (không rơi vào «loại việc lạ»).
@@ -1486,4 +1607,465 @@ fn migration_creates_the_coach_tables() {
         [],
     );
     assert!(bad.is_err(), "tổng khác 100 phải bị chặn");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Đợt 1: ngày thứ hai — Coach biết sếp mới bắt đầu hôm qua và nhớ buổi hôm qua.
+
+/// Hôm qua (ngày đầu tiên) sếp học 12 lượt, sai nghĩa của 学生; hôm nay có thẻ mới của 2 từ.
+fn day_two_world() -> World {
+    let mut w = world();
+    let gakusei = w.words[0];
+    feed(&mut w.conn, gakusei, Skill::Meaning, real_at(1, 1), false);
+    for i in 0..11 {
+        feed(
+            &mut w.conn,
+            w.words[1 + (i % 5) as usize],
+            Skill::Meaning,
+            real_at(1, 2 + i),
+            true,
+        );
+    }
+    let now = Utc::now();
+    for id in [w.words[6], w.words[7]] {
+        for s in [Skill::Meaning, Skill::Reading] {
+            memory::ensure_card(&w.conn, id, s, now - Duration::hours(1)).unwrap();
+        }
+    }
+    w.conn
+        .execute(
+            "UPDATE review_card SET due = ?1 WHERE state = 'new'",
+            [db::ts(now - Duration::hours(1))],
+        )
+        .unwrap();
+    w
+}
+
+#[tokio::test]
+async fn day_two_brief_links_yesterday_and_never_calls_the_rhythm_thin() {
+    let w = day_two_world();
+    let db = Arc::new(Mutex::new(w.conn));
+    let addr = serve(db.clone(), AiHandle::disabled()).await;
+    let (status, b) = call(addr, "GET", "/api/coach/brief").await;
+    assert_eq!(status, 200, "{b}");
+    assert_eq!(b["source"], "rule");
+    assert_eq!(b["day_number"], 2, "{b}");
+    let msg = b["message"].as_str().unwrap();
+    assert!(
+        msg.starts_with("Buổi hôm qua còn 1 mục cần củng cố (学生)"),
+        "{msg}"
+    );
+    assert!(msg.contains("(2 từ)"), "{msg}");
+    assert_eq!(b["layers"]["insight"]["type"], "recent_mistakes");
+    assert_eq!(b["learner"]["lifecycle"], "starting", "{b}");
+    for bad in ["thưa", "đều đặn", "không đều"] {
+        assert!(!msg.contains(bad), "{msg}");
+    }
+    assert_eq!(b["plan"]["new_items"]["words"], 2, "{b}");
+    assert_eq!(b["plan"]["new_cards_left"], 4, "{b}");
+    assert_eq!(b["action"]["href"], "#/quick");
+    let items = b["followup"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{b}");
+    assert_eq!(items[0]["text"], "学生");
+    assert_eq!(items[0]["reason"], "wrong");
+    assert_eq!(items[0]["note"], "Chưa nhớ nghĩa");
+    assert_eq!(b["followup"]["when"], "hôm qua");
+
+    // Số liệu gửi AI: ngày thứ hai, «số ngày học» chưa đủ để nhận định, độ đều đặn nằm trong danh
+    // sách chưa đủ dữ liệu.
+    let c = db.lock().unwrap();
+    let g = evidence::gather(&c, Utc::now(), real_today(), false).unwrap();
+    assert_eq!(g.snap.day_number, Some(2));
+    let days = g.facts.iter().find(|f| f.key == "study_days").unwrap();
+    assert!(!days.enough, "{days:?}");
+    assert_eq!(days.value, "1/2 ngày");
+    assert!(g
+        .snap
+        .missing_topic_labels()
+        .iter()
+        .any(|m| m.starts_with("Độ đều đặn")));
+}
+
+#[tokio::test]
+async fn first_open_of_the_day_queues_one_daily_greeting() {
+    let w = day_two_world();
+    let db = Arc::new(Mutex::new(w.conn));
+    let addr = serve(db.clone(), handle_with_client()).await;
+    // Hai tab mở cùng lúc: vẫn một việc.
+    let ((s1, _), (s2, _)) = tokio::join!(
+        call(addr, "GET", "/api/today"),
+        call(addr, "GET", "/api/today")
+    );
+    assert_eq!((s1, s2), (200, 200));
+    let (_, t) = call(addr, "GET", "/api/today").await;
+    assert_eq!(t["new_items"]["words"], 2, "{t}");
+    let c = db.lock().unwrap();
+    assert_eq!(coach_jobs(&c, KIND_COACH_DAILY), 1, "mỗi ngày một việc");
+    let input: DailyInput = job_input(&c, KIND_COACH_DAILY);
+    assert_eq!(input.day, real_today().to_string());
+    assert_eq!(input.day_number, Some(2));
+    assert_eq!(input.plan.new_items.words, 2);
+    let keys: Vec<&str> = input.basis.facts.iter().map(|f| f.key.as_str()).collect();
+    for k in ["day_number", "last_day", "plan_today"] {
+        assert!(keys.contains(&k), "{keys:?}");
+    }
+    assert!(!keys.contains(&"study_days"), "chưa đủ 7 ngày: {keys:?}");
+    assert!(input.basis.allowed_topics.contains(&"word".to_string()));
+    assert!(!input
+        .basis
+        .allowed_topics
+        .contains(&"regularity".to_string()));
+    // Ngữ cảnh và cổng dữ liệu theo loại đi kèm việc.
+    assert_eq!(input.context.day, real_today().to_string());
+    assert_eq!(input.context.goal_id, None);
+    let el = &input.eligibility;
+    assert_eq!(el.learner.lifecycle, Lifecycle::Starting);
+    assert_eq!(el.learner.age_days, Some(2));
+    assert!(el.insight(InsightType::EarlyLearning).is_some());
+    let mistakes = el.insight(InsightType::RecentMistakes).unwrap();
+    assert!(mistakes.keys.contains(&"last_day".to_string()), "{el:?}");
+    assert_eq!(el.weak_item_ids.len(), 1);
+    for t in [
+        InsightType::HabitConsistency,
+        InsightType::WeeklyTrend,
+        InsightType::LongTermAbility,
+    ] {
+        assert!(el.ineligible.contains(&t), "{t:?}");
+    }
+}
+
+/// Lời chào ngày hai theo khuôn ba lớp.
+fn daily_reply(insight: Value, strategy: (&str, &str)) -> String {
+    json!({"brief": {
+        "title": "Hôm nay là cơ hội để tiến thêm một bước",
+        "insight": insight,
+        "strategy": {"type": strategy.0, "text": strategy.1, "evidence_keys": ["plan_today"]}
+    }})
+    .to_string()
+}
+
+const LEARN_NEW: (&str, &str) = (
+    "learn_new",
+    "Sáng nay lịch ôn nhẹ, nên chúng ta có thể dành nhiều thời gian hơn cho kiến thức mới.",
+);
+
+/// Xếp việc chào ngày mới của hôm nay.
+fn queue_daily(db: &Arc<Mutex<Connection>>, now: DateTime<Utc>) {
+    let c = db.lock().unwrap();
+    let plan = planner::today::plan_counts(&c, now, real_today()).unwrap();
+    assert!(trigger::on_new_day(&c, now, real_today(), plan).unwrap());
+    assert!(!trigger::on_new_day(&c, now, real_today(), plan).unwrap());
+}
+
+#[tokio::test]
+async fn daily_greeting_that_calls_a_new_learner_irregular_is_rejected() {
+    let bad = [
+        // Loại nhận định chưa đủ dữ liệu.
+        daily_reply(
+            json!({"type": "habit_consistency",
+                   "text": "Nhịp học trong tuần còn thưa, sếp nên duy trì các buổi học đều hơn.",
+                   "evidence_keys": ["day_number"]}),
+            LEARN_NEW,
+        ),
+        // Loại hợp lệ nhưng câu chữ vẫn kết luận về nhịp học (lớp chặn phụ bằng từ khoá).
+        daily_reply(
+            json!({"type": "early_learning",
+                   "text": "Hôm qua sếp đã bắt đầu, nhưng nhịp học còn thưa.",
+                   "evidence_keys": ["day_number"]}),
+            LEARN_NEW,
+        ),
+    ];
+    for reply in bad {
+        let db = Arc::new(Mutex::new(day_two_world().conn));
+        let now = Utc::now();
+        queue_daily(&db, now);
+        let fake = enabled_fake(move |_| reply.clone());
+        let out = ai::run_once(&db, &fake, now).await.unwrap().unwrap();
+        assert!(!matches!(out, RunOutcome::Done { .. }), "{out:?}");
+        assert_eq!(count(&db.lock().unwrap(), "coach_brief"), 0);
+    }
+}
+
+#[tokio::test]
+async fn daily_layers_survive_new_answers_and_expire_on_their_own_conditions() {
+    let w = day_two_world();
+    let other = w.words[1];
+    let db = Arc::new(Mutex::new(w.conn));
+    let now = Utc::now();
+    queue_daily(&db, now);
+    let fake = enabled_fake(|_| {
+        daily_reply(
+            json!({"type": "early_learning",
+                   "text": "Hôm qua sếp đã bắt đầu hành trình.",
+                   "evidence_keys": ["day_number"]}),
+            LEARN_NEW,
+        )
+    });
+    let out = ai::run_once(&db, &fake, now).await.unwrap().unwrap();
+    assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
+    let addr = serve(db.clone(), AiHandle::disabled()).await;
+    let (_, b) = call(addr, "GET", "/api/coach/brief").await;
+    assert_eq!(
+        (b["state"].as_str(), b["source"].as_str()),
+        (Some("ready"), Some("ai")),
+        "{b}"
+    );
+    assert_eq!(b["title"], "Hôm nay là cơ hội để tiến thêm một bước");
+    let l = &b["layers"];
+    assert_eq!(
+        (
+            l["insight"]["source"].as_str(),
+            l["strategy"]["source"].as_str(),
+            l["live"]["source"].as_str()
+        ),
+        (Some("ai"), Some("ai"), Some("code"))
+    );
+    assert_eq!(l["insight"]["text"], "Hôm qua sếp đã bắt đầu hành trình.");
+    // Con số sống do code viết lúc đọc.
+    assert!(
+        l["live"]["text"].as_str().unwrap().contains("(2 từ)"),
+        "{b}"
+    );
+    assert_eq!(b["evidence"][0]["label"], "Ngày dùng Lingora");
+    assert_eq!(b["action"]["href"], "#/quick");
+    assert_eq!(b["provenance"]["prompt_version"], 2);
+
+    // Một lượt trả lời mới không làm mất lời AI (chỉ lớp số liệu đổi).
+    {
+        let mut c = db.lock().unwrap();
+        feed(&mut c, other, Skill::Meaning, Utc::now(), true);
+    }
+    let (_, b) = call(addr, "GET", "/api/coach/brief").await;
+    assert_eq!(b["source"], "ai", "{b}");
+    assert_eq!(b["layers"]["strategy"]["source"], "ai", "{b}");
+
+    // Đổi mục tiêu: chiến lược dựa trên mục tiêu cũ hết hiệu lực, nhận định vẫn đúng.
+    roadmap::change_goal(
+        &db.lock().unwrap(),
+        &new_goal(20),
+        "Đổi mục tiêu",
+        Utc::now(),
+        real_today(),
+    )
+    .unwrap()
+    .unwrap();
+    let (_, b) = call(addr, "GET", "/api/coach/brief").await;
+    assert_eq!(b["layers"]["insight"]["source"], "ai", "{b}");
+    assert_eq!(b["layers"]["strategy"]["source"], "rule", "{b}");
+    assert_ne!(b["title"], "Hôm nay là cơ hội để tiến thêm một bước");
+
+    // Sang ngày sau: lời hôm qua không làm lời chính, phần nhận định hiện ở «Nhận xét sau buổi».
+    let yesterday = real_today() - Duration::days(1);
+    db.lock()
+        .unwrap()
+        .execute(
+            "UPDATE coach_brief SET day = ?1, generated_at = ?2",
+            rusqlite::params![
+                yesterday.to_string(),
+                db::ts(planner::day_start_utc(yesterday) + Duration::hours(9))
+            ],
+        )
+        .unwrap();
+    let (_, b) = call(addr, "GET", "/api/coach/brief").await;
+    assert_eq!(b["source"], "rule", "{b}");
+    assert_eq!(b["previous"]["text"], "Hôm qua sếp đã bắt đầu hành trình.");
+    assert_eq!(b["previous"]["when"], "hôm qua");
+    assert_eq!(b["previous"]["source"], "ai");
+}
+
+#[tokio::test]
+async fn mistake_layers_expire_once_the_items_are_answered_right() {
+    let w = day_two_world();
+    let (gakusei, other) = (w.words[0], w.words[1]);
+    let db = Arc::new(Mutex::new(w.conn));
+    let now = Utc::now();
+    queue_daily(&db, now);
+    let fake = enabled_fake(|_| {
+        daily_reply(
+            json!({"type": "recent_mistakes",
+                   "text": "Buổi trước sếp còn chưa nhớ nghĩa của 学生.",
+                   "evidence_keys": ["last_day"]}),
+            (
+                "consolidate_first",
+                "Em sẽ cho từ này quay lại trong lượt ôn để kiểm tra khả năng tự nhớ.",
+            ),
+        )
+    });
+    let out = ai::run_once(&db, &fake, now).await.unwrap().unwrap();
+    assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
+    {
+        let c = db.lock().unwrap();
+        let layers = store::latest_brief(&c).unwrap().unwrap().layers.unwrap();
+        assert_eq!(layers["insight"]["evidence_ids"], json!([gakusei]));
+        assert_eq!(layers["strategy"]["evidence_ids"], json!([gakusei]));
+        // Lượt trả lời sau đây tính là sau lúc viết.
+        c.execute(
+            "UPDATE coach_brief SET generated_at = ?1",
+            [db::ts(Utc::now() - Duration::minutes(1))],
+        )
+        .unwrap();
+    }
+    let addr = serve(db.clone(), AiHandle::disabled()).await;
+
+    // Trả lời đúng một từ khác: lời AI vẫn đúng.
+    feed(
+        &mut db.lock().unwrap(),
+        other,
+        Skill::Meaning,
+        Utc::now(),
+        true,
+    );
+    let (_, b) = call(addr, "GET", "/api/coach/brief").await;
+    assert_eq!(b["layers"]["insight"]["source"], "ai", "{b}");
+    assert_eq!(b["layers"]["strategy"]["source"], "ai", "{b}");
+
+    // Trả lời đúng 学生: nhận định về mục sai và chiến lược «củng cố trước» hết đúng.
+    feed(
+        &mut db.lock().unwrap(),
+        gakusei,
+        Skill::Meaning,
+        Utc::now(),
+        true,
+    );
+    let (_, b) = call(addr, "GET", "/api/coach/brief").await;
+    assert_eq!(b["source"], "rule", "{b}");
+    assert!(b["layers"]["insight"].is_null(), "{b}");
+    assert_eq!(b["layers"]["strategy"]["source"], "rule", "{b}");
+}
+
+#[test]
+fn daily_job_written_for_another_day_or_goal_is_not_saved() {
+    use lingora::ai::coach_schema::{BriefOut, DailyResult, LayerOut};
+    let result = DailyResult {
+        brief: BriefOut {
+            title: "Lời của hôm qua".into(),
+            insight: None,
+            strategy: LayerOut {
+                kind: "learn_new".into(),
+                text: "Lịch ôn nhẹ, nên mình dành thời gian cho kiến thức mới.".into(),
+                evidence_keys: vec!["plan_today".into()],
+            },
+        },
+    };
+    for case in ["ngày đã qua", "mục tiêu đã đổi", "đúng ngữ cảnh"] {
+        let w = day_two_world();
+        let now = Utc::now();
+        let plan = planner::today::plan_counts(&w.conn, now, real_today()).unwrap();
+        assert!(trigger::on_new_day(&w.conn, now, real_today(), plan).unwrap());
+        let mut input: DailyInput = job_input(&w.conn, KIND_COACH_DAILY);
+        match case {
+            "ngày đã qua" => {
+                input.day = real_day(1);
+                input.context.day = real_day(1);
+            }
+            "mục tiêu đã đổi" => {
+                roadmap::change_goal(&w.conn, &new_goal(20), "Đổi", now, real_today())
+                    .unwrap()
+                    .unwrap();
+            }
+            _ => {}
+        }
+        let job: i64 = w
+            .conn
+            .query_row(
+                "SELECT id FROM ai_job WHERE kind = ?1",
+                [KIND_COACH_DAILY],
+                |r| r.get(0),
+            )
+            .unwrap();
+        lingora::coach::apply::daily(&w.conn, job, &input, &result, &db::ts(now)).unwrap();
+        let want = i64::from(case == "đúng ngữ cảnh");
+        assert_eq!(count(&w.conn, "coach_brief"), want, "{case}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Kết quả AI đến muộn, đổi mục tiêu trong lúc chờ, thử lại sau khi codex-server ngắt
+
+#[tokio::test]
+async fn session_result_arriving_after_midnight_keeps_insights_but_not_the_today_card() {
+    let (w, today) = session_world();
+    let now = at("2026-12-10", 100);
+    assert!(trigger::on_quick_finished(&w.conn, now, today).unwrap());
+    let fake = prompt_fake(good_session_reply);
+    let (db, out) = run_one(w.conn, &fake, at("2026-12-11", 100)).await;
+    assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
+    let c = db.lock().unwrap();
+    assert_eq!(
+        count(&c, "coach_brief"),
+        0,
+        "thẻ «Hôm nay» viết cho hôm qua"
+    );
+    assert_eq!(
+        count(&c, "coach_insight"),
+        2,
+        "nhận định về buổi đã qua vẫn đúng"
+    );
+    assert_eq!(count(&c, "coach_memory"), 1);
+}
+
+#[tokio::test]
+async fn goal_changed_while_the_session_job_waits_drops_the_card_and_memory() {
+    let (w, today) = session_world();
+    let now = at("2026-12-10", 100);
+    assert!(trigger::on_quick_finished(&w.conn, now, today).unwrap());
+    roadmap::change_goal(&w.conn, &new_goal(20), "Đổi trong lúc chờ", now, today)
+        .unwrap()
+        .unwrap();
+    let fake = prompt_fake(good_session_reply);
+    let (db, out) = run_one(w.conn, &fake, now + Duration::minutes(1)).await;
+    assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
+    let c = db.lock().unwrap();
+    assert_eq!(count(&c, "coach_brief"), 0);
+    assert_eq!(count(&c, "coach_insight"), 2);
+    assert_eq!(
+        count(&c, "coach_memory"),
+        0,
+        "chiến lược dựa trên mục tiêu cũ"
+    );
+}
+
+#[tokio::test]
+async fn failed_session_job_is_retried_later_and_applied_once() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (w, today) = session_world();
+    let now = at("2026-12-10", 100);
+    assert!(trigger::on_quick_finished(&w.conn, now, today).unwrap());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let fake = ScriptedAi::new(move |req| {
+        if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+            Err(anyhow::anyhow!("codex-server bị ngắt (giả)"))
+        } else {
+            Ok(good_session_reply(&req.prompt))
+        }
+    });
+    let (db, out) = run_one(w.conn, &fake, now).await;
+    assert!(
+        matches!(
+            out,
+            RunOutcome::Failed {
+                will_retry: true,
+                ..
+            }
+        ),
+        "{out:?}"
+    );
+    assert_eq!(count(&db.lock().unwrap(), "coach_brief"), 0);
+    // Chưa tới giờ thử lại.
+    assert!(ai::run_once(&db, &fake, now + Duration::minutes(1))
+        .await
+        .unwrap()
+        .is_none());
+    let later = now + Duration::seconds(ai::RETRY_DELAY_SECS + 1);
+    let out = ai::run_once(&db, &fake, later).await.unwrap().unwrap();
+    assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
+    assert!(ai::run_once(&db, &fake, later + Duration::hours(1))
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let c = db.lock().unwrap();
+    assert_eq!(count(&c, "coach_brief"), 1);
+    assert_eq!(count(&c, "coach_insight"), 2);
 }

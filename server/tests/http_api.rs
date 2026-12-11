@@ -839,7 +839,7 @@ async fn ai_settings_round_trip_and_reject_unknown_values() {
     assert_eq!(status, 200, "{out}");
     assert_eq!(out["settings"]["model"], "gpt-6-luna");
     assert_eq!(out["settings"]["reasoning"], "low");
-    assert_eq!(out["kinds"].as_array().unwrap().len(), 17);
+    assert_eq!(out["kinds"].as_array().unwrap().len(), 18);
     assert!(out["models"]
         .as_array()
         .unwrap()

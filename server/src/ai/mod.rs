@@ -39,11 +39,11 @@ use client::{AiClient, AiRequest};
 use schema::{
     ContrastInput, ContrastSide, DocExtractInput, DocItemInput, DocItemResult,
     GrammarExercisesInput, GrammarInput, KanjiInput, MistakeInput, ReadingInput, ReexplainInput,
-    TopicInput, TopicWord, WordInput, KIND_COACH_GOAL, KIND_COACH_SESSION, KIND_COACH_WEEKLY,
-    KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH, KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH,
-    KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS, KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH,
-    KIND_MISTAKE_ANALYSIS, KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE, KIND_READING_PASSAGE,
-    KIND_TOPIC_TAG, KIND_WORD_ENRICH,
+    TopicInput, TopicWord, WordInput, KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_SESSION,
+    KIND_COACH_WEEKLY, KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH, KIND_GRAMMAR_CONTRAST,
+    KIND_GRAMMAR_ENRICH, KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS, KIND_GRAMMAR_REEXPLAIN,
+    KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE,
+    KIND_READING_PASSAGE, KIND_TOPIC_TAG, KIND_WORD_ENRICH,
 };
 
 /// Số lần thử tối đa cho một việc trước khi dừng hẳn ở «lỗi» chờ sếp kiểm (giao diện hiện toast,
@@ -1050,6 +1050,7 @@ pub fn prompt_for(kind: &str, input: &str) -> Result<String, String> {
         KIND_COACH_SESSION => prompt::coach_session(&parse_input(input)?),
         KIND_COACH_WEEKLY => prompt::coach_weekly(&parse_input(input)?),
         KIND_COACH_GOAL => prompt::coach_goal(&parse_input(input)?),
+        KIND_COACH_DAILY => prompt::coach_daily(&parse_input(input)?),
         other => return Err(format!("loại việc AI lạ: {other}")),
     })
 }
@@ -1083,6 +1084,7 @@ pub fn check_shape(kind: &str, input: &str, text: &str) -> Result<Value, String>
         KIND_COACH_SESSION => out(coach_schema::validate_session(&parse_input(input)?, value)?),
         KIND_COACH_WEEKLY => out(coach_schema::validate_weekly(&parse_input(input)?, value)?),
         KIND_COACH_GOAL => out(coach_schema::validate_goal(&parse_input(input)?, value)?),
+        KIND_COACH_DAILY => out(coach_schema::validate_daily(&parse_input(input)?, value)?),
         other => Err(format!("loại việc AI lạ: {other}")),
     }
 }
@@ -1519,6 +1521,18 @@ fn apply_result(
                 Err(e) => return Ok(Err(e)),
             };
             crate::coach::apply::goal(conn, job.id, &input, &checked, now)?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_COACH_DAILY => {
+            let input: coach_schema::DailyInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let checked = match coach_schema::validate_daily(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            crate::coach::apply::daily(conn, job.id, &input, &checked, now)?;
             Ok(Ok(serde_json::to_value(&checked)?))
         }
         other => Ok(Err(format!("loại việc AI lạ: {other}"))),

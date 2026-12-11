@@ -14,10 +14,13 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rusqlite::Connection;
 
 use super::{
-    BREAK_DAYS, MIN_CATEGORY_ANSWERS, MIN_LAPSES, MIN_TOTAL_ANSWERS, REPEAT_WRONG_DAYS, WINDOW_DAYS,
+    BREAK_DAYS, MIN_CATEGORY_ANSWERS, MIN_LAPSES, MIN_TOTAL_ANSWERS, REGULARITY_MIN_DAYS,
+    REPEAT_WRONG_DAYS, WINDOW_DAYS,
 };
+use crate::assessment::weak::{self, WeakItem, WeakReason};
 use crate::content::{self, grammar as grammar_content};
 use crate::memory;
+use crate::planner::today::PlanCounts;
 use crate::planner::{self, roadmap};
 
 /// Loại mục có thẻ ôn.
@@ -67,14 +70,33 @@ pub const WORD_SKILLS: [(&str, &str, &str); 3] = [
 
 /// Từ khoá cho biết một đoạn chữ nói về chủ đề nào (để kiểm kết quả AI không nhắc tới chủ đề thiếu
 /// dữ liệu). Viết thường.
-pub const TOPIC_TERMS: [(&str, &[&str]); 6] = [
+pub const TOPIC_TERMS: [(&str, &[&str]); 7] = [
     ("word", &["từ vựng"]),
     ("kanji", &["kanji", "chữ hán"]),
     ("grammar", &["ngữ pháp"]),
     ("skill_meaning", &["chọn nghĩa", "hiểu nghĩa"]),
     ("skill_reading", &["gõ kana", "gõ cách đọc", "cách đọc"]),
     ("skill_recall", &["nhớ từ", "nhìn nghĩa"]),
+    (
+        TOPIC_REGULARITY,
+        // Cụm nhận xét nhịp học của sếp. «ôn lại đều đặn» là lời khuyên, «thưa sếp» là lời gọi:
+        // không chặn.
+        &[
+            "còn thưa",
+            "thưa thớt",
+            "học thưa",
+            "nhịp thưa",
+            "không đều",
+            "chưa đều",
+            "thiếu đều đặn",
+            "đều đặn hơn",
+            "nhịp học chưa",
+        ],
+    ),
 ];
+
+/// Chủ đề «độ đều đặn»: chỉ được nhận định khi sếp đã dùng app từ [`REGULARITY_MIN_DAYS`] ngày.
+pub const TOPIC_REGULARITY: &str = "regularity";
 
 /// Một lượt trả lời đã gắn loại mục, kỹ năng và ngày.
 #[derive(Debug, Clone, PartialEq)]
@@ -166,6 +188,10 @@ pub struct Snapshot {
     /// Mục sai ít nhất một lần trong 14 ngày (để tìm cặp dễ nhầm cùng sai).
     pub wrong_items: Vec<i64>,
     pub lapses: i64,
+    /// Ngày đầu tiên sếp trả lời (ngày bắt đầu dùng app), nếu đã học.
+    pub first_day: Option<NaiveDate>,
+    /// Hôm nay là ngày thứ mấy kể từ ngày bắt đầu (ngày bắt đầu là ngày 1).
+    pub day_number: Option<i64>,
 }
 
 fn median(mut v: Vec<i64>) -> Option<i64> {
@@ -306,7 +332,28 @@ impl Snapshot {
             repeat_wrong,
             wrong_items: wrong_items.into_iter().map(|(i, _)| i).collect(),
             lapses,
+            first_day: None,
+            day_number: None,
         }
+    }
+
+    /// Ghi ngày bắt đầu dùng app; `today` để tính «ngày thứ mấy».
+    pub fn with_start(mut self, first_day: Option<NaiveDate>, today: NaiveDate) -> Snapshot {
+        self.first_day = first_day;
+        self.day_number = first_day.map(|f| (today - f).num_days().max(0) + 1);
+        self
+    }
+
+    /// Đã dùng app đủ lâu để nói về độ đều đặn chưa.
+    pub fn regularity_known(&self) -> bool {
+        self.day_number.is_some_and(|n| n >= REGULARITY_MIN_DAYS)
+    }
+
+    /// Độ dài cửa sổ «số ngày học» thật: 7 ngày, hoặc ít hơn nếu sếp mới bắt đầu (không tính các
+    /// ngày trước khi dùng app).
+    pub fn study_window(&self) -> i64 {
+        self.day_number
+            .map_or(WINDOW_DAYS, |n| n.clamp(1, WINDOW_DAYS))
     }
 
     /// Số lượt trong 14 ngày.
@@ -350,6 +397,9 @@ impl Snapshot {
                 out.push(s.topic);
             }
         }
+        if self.regularity_known() {
+            out.push(TOPIC_REGULARITY);
+        }
         out
     }
 
@@ -365,6 +415,12 @@ impl Snapshot {
             if !s.cur.enough() {
                 out.push(s.label.to_string());
             }
+        }
+        if !self.regularity_known() {
+            out.push(match self.day_number {
+                Some(n) => format!("Độ đều đặn (sếp mới dùng app {n} ngày)"),
+                None => "Độ đều đặn".to_string(),
+            });
         }
         out
     }
@@ -403,6 +459,60 @@ pub struct Extras {
     pub confusable: Vec<(i64, i64)>,
     pub due_now: Option<i64>,
     pub milestone: Option<MilestoneFact>,
+    /// Buổi học gần nhất trước hôm nay (ngày có học gần nhất).
+    pub last_day: Option<LastDay>,
+    /// Kế hoạch hôm nay (số thẻ, số mục mới theo loại), khi người gọi có.
+    pub plan: Option<PlanCounts>,
+    /// Kết quả hôm nay (khi hôm nay đã có lượt trả lời): cho việc xem lại buổi học vừa xong.
+    pub today: Option<LastDay>,
+}
+
+/// Kết quả ngày học gần nhất trước hôm nay: số lượt, số lượt đúng, mục cần củng cố.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LastDay {
+    pub day: NaiveDate,
+    pub answers: i64,
+    pub correct: i64,
+    pub weak: Vec<WeakItem>,
+}
+
+/// Số mục cần củng cố của buổi trước được nêu tên (thẻ «Tiếp nối», số liệu gửi AI).
+pub const LAST_DAY_WEAK_LIMIT: usize = 4;
+
+/// «dd/mm».
+pub fn short_day(d: NaiveDate) -> String {
+    d.format("%d/%m").to_string()
+}
+
+/// Một mục cần củng cố viết gọn: «以上 (いじょう): chưa nhớ nghĩa».
+pub fn weak_line(w: &WeakItem) -> String {
+    let head = match &w.reading {
+        Some(r) => format!("{} ({r})", w.text),
+        None => w.text.clone(),
+    };
+    format!("{head}: {}", w.note.to_lowercase())
+}
+
+/// Câu mô tả phần mới của kế hoạch: «4 từ, 2 chữ, 1 mẫu». Rỗng khi không có mục mới.
+pub fn new_items_text(p: &PlanCounts) -> String {
+    let mut bits = Vec::new();
+    if p.new_items.words > 0 {
+        bits.push(format!("{} từ", p.new_items.words));
+    }
+    if p.new_items.kanji > 0 {
+        bits.push(format!("{} chữ Hán", p.new_items.kanji));
+    }
+    if p.new_items.grammar > 0 {
+        bits.push(format!("{} mẫu", p.new_items.grammar));
+    }
+    match bits.len() {
+        0 => String::new(),
+        1 => bits.remove(0),
+        _ => {
+            let last = bits.pop().unwrap_or_default();
+            format!("{} và {last}", bits.join(", "))
+        }
+    }
 }
 
 pub fn fmt_percent(s: Stat) -> String {
@@ -468,14 +578,102 @@ pub fn facts(snap: &Snapshot, x: &Extras) -> Vec<Fact> {
         enough: snap.median_ms_cur.is_some(),
         topic: None,
     });
+    if let (Some(n), Some(first)) = (snap.day_number, snap.first_day) {
+        out.push(Fact {
+            key: "day_number".into(),
+            label: "Ngày dùng Lingora".into(),
+            value: format!("ngày thứ {n} (bắt đầu {})", short_day(first)),
+            n,
+            enough: true,
+            topic: None,
+        });
+    }
+    // Không tính các ngày trước khi sếp bắt đầu dùng app; dưới 7 ngày thì chưa nói về độ đều đặn.
+    let window = snap.study_window();
     out.push(Fact {
         key: "study_days".into(),
-        label: "Số ngày học trong 7 ngày".into(),
-        value: format!("{}/{} ngày", snap.study_days_cur, WINDOW_DAYS),
+        label: format!("Số ngày học trong {window} ngày"),
+        value: format!("{}/{window} ngày", snap.study_days_cur),
         n: snap.answers_14d(),
-        enough: snap.answers_14d() > 0,
-        topic: None,
+        enough: snap.answers_14d() > 0 && snap.regularity_known(),
+        topic: Some(TOPIC_REGULARITY),
     });
+    if let Some(l) = &x.last_day {
+        let mut value = format!(
+            "{}: {} lượt, {} lượt đúng",
+            short_day(l.day),
+            l.answers,
+            l.correct
+        );
+        if l.weak.is_empty() {
+            value.push_str("; không có mục sai hay phải dùng gợi ý");
+        } else {
+            let lines: Vec<String> = l.weak.iter().map(weak_line).collect();
+            value.push_str(&format!("; cần củng cố: {}", lines.join("; ")));
+        }
+        out.push(Fact {
+            key: "last_day".into(),
+            label: "Buổi học gần nhất".into(),
+            value,
+            n: l.answers,
+            enough: l.answers > 0,
+            topic: None,
+        });
+    }
+    if let Some(t) = &x.today {
+        for (key, label, reasons) in [
+            (
+                "today_wrong",
+                "Mục sai hôm nay",
+                &[WeakReason::Wrong, WeakReason::GaveUp][..],
+            ),
+            (
+                "today_hinted",
+                "Mục phải dùng gợi ý hôm nay",
+                &[WeakReason::Hinted][..],
+            ),
+        ] {
+            let items: Vec<&WeakItem> = t
+                .weak
+                .iter()
+                .filter(|w| reasons.contains(&w.reason))
+                .collect();
+            let lines: Vec<String> = items.iter().map(|w| weak_line(w)).collect();
+            out.push(Fact {
+                key: key.into(),
+                label: label.into(),
+                value: if lines.is_empty() {
+                    "không có".into()
+                } else {
+                    lines.join("; ")
+                },
+                n: items.len() as i64,
+                enough: !items.is_empty(),
+                topic: None,
+            });
+        }
+    }
+    if let Some(p) = &x.plan {
+        let new = new_items_text(p);
+        out.push(Fact {
+            key: "plan_today".into(),
+            label: "Kế hoạch hôm nay".into(),
+            value: format!(
+                "{} thẻ ôn đến hạn, {} thẻ lấp lỗ hổng, {} thẻ mới{}",
+                p.review_left,
+                p.gap_left,
+                p.new_cards_left,
+                if new.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({new})")
+                }
+            ),
+            n: p.review_left + p.gap_left + p.new_cards_left,
+            enough: true,
+            topic: None,
+        });
+    }
     if let Some(d) = snap.on_break() {
         out.push(Fact {
             key: "break".into(),
@@ -668,7 +866,8 @@ pub fn gather_for(
     let last_day =
         memory::last_answer_before(conn, planner::day_start_utc(end + Duration::days(1)))?
             .map(planner::local_day);
-    let snap = Snapshot::compute(&answers, end, end, last_day);
+    let first_day = memory::first_answer_at(conn)?.map(planner::local_day);
+    let snap = Snapshot::compute(&answers, end, end, last_day).with_start(first_day, today);
     // Hôm nay còn «đang nghỉ» bao lâu: tính theo `today`, không theo `end`.
     let snap = if end == today {
         snap
@@ -681,6 +880,8 @@ pub fn gather_for(
 
     let mut x = Extras {
         due_now: Some(due_now(conn, now)?),
+        last_day: last_study_day(conn, today)?,
+        today: day_result(conn, today)?,
         ..Extras::default()
     };
     for (id, _) in &snap.repeat_wrong {
@@ -713,6 +914,44 @@ pub fn gather_for(
         add_milestone(conn, now, today, &mut g)?;
     }
     Ok(g)
+}
+
+/// Ngày có học gần nhất trước `today` và kết quả của ngày đó (mục cần củng cố kèm nhãn).
+pub fn last_study_day(conn: &Connection, today: NaiveDate) -> Result<Option<LastDay>> {
+    let Some(at) = memory::last_answer_before(conn, planner::day_start_utc(today))? else {
+        return Ok(None);
+    };
+    day_result(conn, planner::local_day(at))
+}
+
+/// Kết quả của một ngày học (`None` khi ngày đó chưa có lượt nào).
+pub fn day_result(conn: &Connection, day: NaiveDate) -> Result<Option<LastDay>> {
+    let rows = memory::answers_between(
+        conn,
+        planner::day_start_utc(day),
+        planner::day_start_utc(day + Duration::days(1)),
+    )?;
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    let hidden = planner::undeliverable_items(conn)?;
+    let shown: Vec<_> = rows
+        .iter()
+        .filter(|r| !hidden.contains(&r.item_id))
+        .cloned()
+        .collect();
+    Ok(Some(LastDay {
+        day,
+        answers: rows.len() as i64,
+        correct: rows.iter().filter(|r| r.rating >= 3).count() as i64,
+        weak: weak::weak_items(conn, &shown, LAST_DAY_WEAK_LIMIT)?,
+    }))
+}
+
+/// Thêm kế hoạch hôm nay vào `g` (sự kiện `plan_today`).
+pub fn add_plan(g: &mut Gathered, plan: PlanCounts) {
+    g.extras.plan = Some(plan);
+    g.facts = facts(&g.snap, &g.extras);
 }
 
 /// Thêm cột mốc gần nhất của lộ trình vào `g`. `roadmap::roadmap` có thể ghi (bản lộ trình, thành

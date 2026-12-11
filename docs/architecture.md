@@ -307,7 +307,8 @@ Phần thứ bảy của máy chủ, tách riêng vì Coach cắt ngang `memory`
 ### Bảng (chỉ `coach::apply` ghi, trong cùng giao dịch với việc AI; `coach_strategy` do `planner::strategy` ghi)
 
 - `coach_insight`: nhận định (loại `strength/weakness/habit/method/progress`, sự kiện `session/weekly/milestone/goal`), kèm `evidence` (JSON nhãn + con số do code tính) và `seen_at` (rỗng = chưa xem).
-- `coach_brief`: thẻ «Hôm nay» (tiêu đề, lời, căn cứ, việc gợi ý).
+- `coach_brief`: thẻ «Hôm nay» (tiêu đề, lời, căn cứ). Từ migration `0013`: `day` (ngày địa phương thẻ dành cho), `layers` (JSON hai lớp AI: `insight`, `strategy`, mỗi lớp có `type`, `text`, `evidence_keys`, `evidence_ids`, `evidence`) và nguồn gốc. Dòng cũ (`layers` rỗng) không làm lời chính nữa, chỉ hiện ở «Nhận xét sau buổi».
+- Nguồn gốc (migration `0013`, ở `coach_brief` và `coach_insight`): `job_id`, `context` (ngữ cảnh lúc xếp việc, dạng `ngày|goal:id|logs:n`, xem `coach::Context`), `prompt_version` (`ai::prompt::COACH_*_PROMPT_VERSION`), `model`, `reasoning` (đọc từ `ai_job`), `created_at`. `coach_insight` có thêm `evidence_keys` và `evidence_ids` (id mục học khi căn cứ là mục sai gần đây).
 - `coach_report`: tổng kết tuần (một dòng mỗi tuần, khoá theo thứ Hai), gồm `metrics` do code tính và `review_of_previous` (kết luận của code + lời giải thích của AI).
 - `coach_proposal`: đề xuất (`mix` hoặc `method`, `level` auto/bounded/approval mặc định `approval`, `duration_days` 7–14 do CSDL chặn, trạng thái `pending/accepted/rejected/expired/evaluated`, `starts_on/ends_on`, `evaluation`).
 - `coach_memory`: hồ sơ người học (điểm mạnh, điểm yếu, thói quen, cách đã hiệu quả/không hiệu quả, chiến lược hiện tại); chữ do AI diễn đạt, căn cứ do code viết.
@@ -320,6 +321,9 @@ Phần thứ bảy của máy chủ, tách riêng vì Coach cắt ngang `memory`
 | `coach_session` | `session:{tổng lượt trả lời}` | Xong buổi 5 phút có ≥ 8 lượt mới kể từ lần Coach xem trước; hoặc ôn ngoài buổi 5 phút đủ ≥ 20 lượt mới. Hai việc cách nhau ≥ 3 giờ; đang có việc chờ/chạy thì không xếp |
 | `coach_weekly` | `week:{thứ Hai}` | Lười, khi mở màn/GET của Coach: tuần trọn vẹn vừa qua (Hai–CN) có ≥ 3 ngày học hoặc ≥ 60 lượt. Mỗi tuần một việc |
 | `coach_goal` | `goal:{id mục tiêu}` | Ngay sau khi đổi mục tiêu hoặc số phút (không tính mục tiêu đầu tiên) |
+| `coach_daily` | `day:{ngày}` | Lần `GET /today` đầu tiên trong ngày (sau khi app đã chọn bài mới), khi sếp đã học ít nhất một ngày trước hôm nay. Không cần ngưỡng 20 lượt: chỉ nói về kế hoạch hôm nay và buổi gần nhất. Kết quả đến sau nửa đêm hoặc sau khi đổi mục tiêu thì bỏ, không ghi |
+
+`coach_session` và `coach_daily` dùng khuôn v2 (thẻ ba lớp); việc v1 còn trong hàng đợi bị từ chối như mọi việc khác phiên bản. Đầu vào kèm `context` và `eligibility` (xem dưới). Kết quả `coach_session` đến muộn: sang ngày khác thì bỏ thẻ «Hôm nay» nhưng giữ nhận định và trí nhớ (chúng nói về buổi đã qua); mục tiêu đã đổi thì bỏ cả thẻ lẫn trí nhớ (việc `coach_goal` sẽ cập nhật). Hai tab mở cùng lúc vẫn chỉ một việc (khoá đầu vào). Lỗi thì thử lại sau `RETRY_DELAY_SECS`, kết quả ghi đúng một lần.
 
 Cùng khoá thì chỉ một việc (dedupe của `ai_job`). Kết quả sai khuôn (thừa/thiếu trường, căn cứ không có trong số liệu đã gửi, nhắc chủ đề chưa đủ dữ liệu, gọi người học là «bạn», đề xuất vượt giới hạn, AI tự đặt kết luận) thì bỏ, ghi lỗi, không lưu gì. `/api/ai/jobs` hiện ba loại này kèm `summary` tiếng Việt (`coach::job_summary`).
 
@@ -345,7 +349,40 @@ Cùng khoá thì chỉ một việc (dedupe của `ai_job`). Kết quả sai khu
 
 ### Thẻ «Hôm nay» và trạng thái
 
-`GET /api/coach/brief` không bao giờ gọi AI. Thẻ AI còn mới (≤ 30 giờ) hiện nguyên (`source: "ai"`); nếu không, code viết thẻ luật (`source: "rule"`: nghỉ lâu, thẻ đến hạn, hoặc chưa đủ dữ liệu). `state`: `analyzing` (đang có việc), `needs_data`, `ready`, `offline` (AI tắt hoặc chưa nối mà chỉ có thẻ luật), `idle`.
+`GET /api/coach/brief` không bao giờ gọi AI.
+
+- Thẻ chia ba lớp, mỗi lớp có nguồn riêng (`layers.{insight,strategy,live}.source`):
+  - **Live Facts** (`live`, luôn do code, tính lúc đọc bằng `brief::live_line`): còn bao nhiêu thẻ đến hạn, lỗ hổng, thẻ mới theo loại, đã xong 5 phút chưa. AI không viết con số (kiểm: không có chữ số trừ tên cấp N1–N5), nên một lượt trả lời mới chỉ đổi lớp này.
+  - **AI Insights** (`insight`): một nhận định thuộc một loại của `coach::eligibility::InsightType`. Hết hiệu lực theo điều kiện của chính nó: `recent_mistakes` hết khi mọi mục nó nói tới (`evidence_ids`) đã được trả lời đúng lại sau lúc viết (`memory::items_correct_since`); loại khác giữ cả ngày.
+  - **AI Strategy** (`strategy`): một chiến lược thuộc `StrategyType` (`consolidate_first`, `review_first`, `review_then_new`, `learn_new`, `light_return`, `observe`, `rest`). Còn hiệu lực khi mục tiêu chưa đổi và `eligibility::strategy_holds` còn đúng với kế hoạch lúc đọc (ví dụ `learn_new` cần còn thẻ mới, `consolidate_first` cần còn lỗ hổng hoặc mục cần củng cố chưa sửa). Tiêu đề AI chỉ dùng khi chiến lược AI còn hiệu lực.
+  - Lớp AI hết hiệu lực thì lớp đó về lời do code soạn; `source` của thẻ là `ai` khi còn ít nhất một lớp AI. Thẻ AI chỉ dùng trong đúng `day` của nó (và ≤ 30 giờ). Phần nhận định của thẻ AI ngày trước (tối đa `PREVIOUS_MAX_DAYS` = 3 ngày) trả ở `previous` khi hôm nay chưa có lớp AI nào. Lời do code soạn (`coach::brief::compose`, `source: "rule"`) theo văn mẫu `docs/coach-mau.md`: nối buổi gần nhất (mục cần củng cố, hoặc «hôm qua sếp đã bắt đầu» ở ngày 2), quyết định của hôm nay kèm lý do (còn lỗ hổng → củng cố trước; ≤ `LIGHT_REVIEW` thẻ ôn → dành thời gian cho bài mới; ≥ `HEAVY_REVIEW` → ôn trước), rồi một việc làm ngay. Ngày đầu tiên và quay lại sau quãng nghỉ có lời riêng.
+- Nút hành động luôn do code chọn lúc đọc (`action_for`): chưa xong 5 phút → «Bắt đầu học» (Quick); xong rồi mà còn việc → «Tiếp tục học» (Ôn tập); hết việc → «Học thêm».
+- Phản hồi thêm `day_number` (ngày thứ mấy từ ngày trả lời đầu tiên), `plan` (`planner::today::plan_counts`: thẻ ôn, lỗ hổng, thẻ mới, số mục mới theo loại; chỉ đọc) và `followup` (mục cần củng cố của ngày học gần nhất trước hôm nay, tối đa 4, từ `assessment::weak`: sai, xem đáp án, đúng nhờ gợi ý; thẻ lật tự chấm «Khó» không tính).
+- `state`: `analyzing` (đang có việc; tiêu đề «Em đang chuẩn bị cho hôm nay» khi đó là `coach_daily`), `needs_data`, `ready`, `offline` (AI tắt hoặc chưa nối mà chỉ có thẻ do code soạn), `idle`.
+- Phản hồi còn có `learner` (trạng thái người học, xem dưới) và `provenance` (model, mức suy luận, phiên bản lời nhắc, ngữ cảnh của thẻ AI đang dùng; `null` khi toàn lời do code).
+
+### Cổng dữ liệu theo loại (`coach::eligibility`) và trạng thái người học (`coach::state`)
+
+- Trạng thái người học hai chiều, code tính: **vòng đời** (`starting` < 7 ngày, `forming` 7–27, `maintaining` ≥ 28, `returning` khi đang nghỉ ≥ 3 ngày) và **tình trạng học tập** (`overloaded` ≥ `HEAVY_REVIEW` thẻ ôn, `gaps` còn lỗ hổng, `insufficient_data`, `can_speed_up` khi ≥ 60 lượt 7 ngày đúng ≥ 85% sau giai đoạn đầu và lịch ôn nhẹ, `on_track`). Hai chiều độc lập; giao diện hiện nhãn vòng đời ở dòng ngày.
+- `Eligibility` gửi kèm việc: loại nhận định được đưa ra kèm đúng các sự kiện làm căn cứ của loại đó (ví dụ `skill_weakness` ← `acc_*` ≤ 70% đủ mẫu; `habit_consistency` ← `study_days` khi đã đủ 7 ngày; `weekly_trend` từ ngày 14; `long_term_ability` từ ngày 30), loại chưa đủ dữ liệu, chiến lược hợp với kế hoạch hôm nay, và id các mục cần củng cố.
+- Kiểm kết quả (`coach_schema::check_brief`, `check_insights`): loại phải đủ điều kiện, `evidence_keys` chỉ gồm sự kiện của loại đó; nhận định dạng danh sách cũng theo loại (`weakness` cần `skill_weakness` hoặc `recent_mistakes`…). Danh sách từ khoá chủ đề (`TOPIC_TERMS`) chỉ còn là lớp chặn phụ.
+- Chất lượng câu chữ (`coach::quality::lint`, dùng cho lời AI và cho mọi lời code soạn trong test ma trận của `brief.rs`): xưng hô «bạn», khen không căn cứ («tuyệt vời», «cố lên»…), nhận xét giai đoạn trước khi dùng app, câu lặp, câu cụt, quá số câu (mỗi lớp tối đa 2), và chữ số trong lời AI.
+
+### Ngày bắt đầu và độ đều đặn
+
+- `memory::first_answer_at` là ngày bắt đầu dùng app; `Snapshot::with_start` tính `day_number` (ngày bắt đầu là ngày 1).
+- Sự kiện `study_days` đếm trên cửa sổ `min(7, day_number)` ngày và chỉ `enough` từ ngày thứ `REGULARITY_MIN_DAYS` (7). Chủ đề `regularity` (từ khoá là các cụm nhận xét nhịp học như «còn thưa», «thưa thớt», «không đều», «chưa đều», «đều đặn hơn»; lời khuyên «ôn lại đều đặn» và lời gọi «thưa sếp» không bị chặn) nằm trong danh sách chưa đủ dữ liệu trước ngày đó: kết quả AI nhắc tới thì bị loại. Mục trí nhớ «học đều đặn» cũng chờ tới ngày đó.
+- Sự kiện mới: `day_number`, `last_day` (buổi gần nhất: số lượt, số đúng, mục cần củng cố), `plan_today`.
+- Lời chào đầu ngày (`coach_daily`) được nhắc thêm loại mục có trong kế hoạch hôm nay và kỹ năng của mục cần củng cố buổi trước (`trigger::daily_basis`), vì đó là sự kiện cụ thể; nhận định chung về loại hay kỹ năng chưa đủ dữ liệu vẫn bị cấm trong lời nhắc.
+- Lời nhắc `coach_session` và `coach_daily` kèm văn mẫu (`ai/prompt.rs`: `SESSION_EXAMPLES`, `DAILY_EXAMPLES`) và lưu ý chỉ học giọng, không chép số.
+
+### Màn Hôm nay (đợt 1)
+
+- `GET /today` thêm `new_items` (số mục mới theo loại, đã học và còn lại), `studied_minutes`, `goal_minutes`; `minutes_left` chỉ cộng khối bắt buộc (bài đọc không bắt buộc không tính).
+- Hai con số thời gian tách nhau: `goal_minutes_left` (còn thiếu bao nhiêu phút để đạt mục tiêu thời gian, ví dụ 5/20 → «còn 15 phút để đạt mục tiêu thời gian») và `minutes_left` (ước tính để xong kế hoạch bắt buộc: «Còn khoảng 6 phút để hoàn thành kế hoạch bắt buộc»).
+- Lý do ba tầng: `why_summary` (một câu, luôn thấy), `why` và `picks[].reason` (mở «Vì sao hôm nay học những bài này»), `picks[].score` (`ScoreDetail` của lộ trình, mở «Chi tiết điểm» trong từng bài).
+- Lingora Quick không còn là một dòng trong «Kế hoạch hôm nay» (nó lấy câu từ chính các khối đó); dòng «Học mới» ghi «12 thẻ · 4 từ, 2 chữ Hán và 2 mẫu».
+- Thẻ Coach hiện ba lớp thành ba đoạn (nhãn «Lingora Coach soạn» chỉ ở lớp AI, lớp số liệu chữ nhỏ hơn; `heroLayers`), dòng ngày «Thứ…, Ngày N, vòng đời», và thẻ «Nhận xét sau buổi …» từ `previous`. Thẻ Coach gọn hơn và làm hero khi brief có lời ở trạng thái `ready`, `offline` hoặc `analyzing` (`briefHero` trong `web/src/coach-state.js`): ngắt codex-server vẫn thấy lời do code soạn; thiếu dữ liệu hoặc không có lời thì giữ hero Lingora Quick. «Tiếp nối từ hôm qua» khi có mục cần củng cố. Chữ Hán gợi ý và tra chữ chuyển sang «Bài học» (`KanjiExplore.svelte`).
 
 ### API
 

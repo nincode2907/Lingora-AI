@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { goalLine, goalName, heroOf, planHint, planRows } from './home-view.js';
+import { followupOf, goalLine, goalName, heroOf, newItemsLabel, planHint, planRows, reasonsOf, studyLine } from './home-view.js';
 
 const goal = { kind: 'jlpt', target_level: 2, exam_date: '2027-12-06' };
 const block = (o) => ({ key: 'new', title: 'Học mới', done_count: 0, total: 27, minutes: 17, done: false, required: true, link: '#/review', ...o });
@@ -49,19 +49,78 @@ test('hero: đã đạt mục tiêu thì nói đủ rồi', () => {
   assert.equal(h.primary.label, 'Học thêm 5 phút');
 });
 
-test('planRows: buổi 5 phút rồi các khối, đếm thật', () => {
+test('planRows: chỉ các khối của máy chủ (Quick không phải một việc), đếm thật', () => {
   const rows = planRows(day());
-  assert.equal(rows.length, 2);
-  assert.equal(rows[0].done, false);
-  assert.equal(rows[1].meta, '27 thẻ · khoảng 17 phút');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].meta, '27 thẻ · khoảng 17 phút');
   const done = planRows(day({ levels: { rhythm: true }, blocks: [block({ done: true, done_count: 27 })] }));
-  assert.equal(done[0].meta, 'Đã xong');
-  assert.equal(done[1].meta, 'Xong 27 thẻ');
+  assert.equal(done[0].meta, 'Xong 27 thẻ');
   assert.equal(planRows(null).length, 0);
 });
 
-test('planHint', () => {
-  assert.equal(planHint(day()), 'Còn khoảng 17 phút để đạt mục tiêu hôm nay.');
-  assert.equal(planHint(day({ levels: { goal: true } })), 'Đã đạt mục tiêu hôm nay.');
+test('planRows: khối học mới nói số mục theo loại', () => {
+  const rows = planRows(day({ blocks: [block({ total: 12, minutes: 5 })], new_items: { words: 4, kanji: 2, grammar: 2 } }));
+  assert.equal(rows[0].meta, '12 thẻ · 4 từ, 2 chữ Hán và 2 mẫu · khoảng 5 phút');
+});
+
+test('newItemsLabel', () => {
+  assert.equal(newItemsLabel({ words: 4, kanji: 0, grammar: 1 }), '4 từ và 1 mẫu');
+  assert.equal(newItemsLabel({ words: 0, kanji: 3, grammar: 0 }), '3 chữ Hán');
+  assert.equal(newItemsLabel({ words: 0, kanji: 0, grammar: 0 }), '');
+  assert.equal(newItemsLabel(null), '');
+});
+
+test('planHint: thời gian để xong kế hoạch bắt buộc', () => {
+  assert.equal(planHint(day()), 'Còn khoảng 17 phút để hoàn thành kế hoạch bắt buộc.');
+  assert.equal(planHint(day({ levels: { goal: true } })), 'Đã xong kế hoạch bắt buộc hôm nay.');
   assert.equal(planHint(day({ minutes_left: 0 })), '');
+});
+
+test('studyLine: phút đã học so với mục tiêu thời gian, tách khỏi kế hoạch bắt buộc', () => {
+  assert.deepEqual(studyLine(day({ studied_minutes: 6, goal_minutes: 20 })), {
+    text: 'Đã học 6/20 phút',
+    note: 'còn 14 phút để đạt mục tiêu thời gian',
+    pct: 0.3,
+  });
+  // 5/20 phút: còn 15 phút cho mục tiêu thời gian, còn kế hoạch bắt buộc có thể chỉ còn 6 phút.
+  const t = day({ studied_minutes: 5, goal_minutes: 20, goal_minutes_left: 15, minutes_left: 6 });
+  assert.equal(studyLine(t).note, 'còn 15 phút để đạt mục tiêu thời gian');
+  assert.equal(planHint(t), 'Còn khoảng 6 phút để hoàn thành kế hoạch bắt buộc.');
+  const over = studyLine(day({ studied_minutes: 25, goal_minutes: 20, goal_minutes_left: 0 }));
+  assert.equal(over.pct, 1);
+  assert.equal(over.note, 'đã đạt mục tiêu thời gian');
+  assert.deepEqual(studyLine(day({ studied_minutes: 4, goal_minutes: null })), { text: 'Đã học 4 phút hôm nay', note: '', pct: null });
+  assert.equal(studyLine(day({ studied_minutes: 0, goal_minutes: null })), null);
+  assert.equal(studyLine(day()), null);
+});
+
+test('followupOf', () => {
+  const items = [{ item_id: 1, text: '以上', note: 'Chưa nhớ nghĩa', reason: 'wrong' }];
+  assert.deepEqual(followupOf({ followup: { when: 'hôm qua', items } }), { when: 'hôm qua', items });
+  assert.equal(followupOf({ followup: null }), null);
+  assert.equal(followupOf({ followup: { when: 'hôm qua', items: [] } }), null);
+  assert.equal(followupOf(null), null);
+});
+
+test('reasonsOf: ba tầng lý do (tóm tắt, dòng lý do, chi tiết điểm)', () => {
+  const r = reasonsOf(
+    day({
+      why_summary: ' Hôm nay ôn 4 thẻ đến hạn để nhớ lâu. ',
+      why: ['4 thẻ ôn: lịch FSRS hẹn hôm nay, ôn đúng hạn để nhớ lâu.'],
+      picks: [
+        { item_id: 1, text: '学生', reason: 'Thuộc phạm vi mục tiêu (N5).', score: { total: 70, parts: [{ code: 'scope', label: 'Thuộc phạm vi mục tiêu (N5)', points: 50 }, { code: 'common', label: 'từ thông dụng', points: 20 }] } },
+        { item_id: 2, text: '〜ている', reason: 'Sếp tự thêm.', score: null },
+      ],
+    }),
+  );
+  assert.equal(r.summary, 'Hôm nay ôn 4 thẻ đến hạn để nhớ lâu.');
+  assert.equal(r.lines.length, 1);
+  assert.deepEqual(r.picks[0].parts, [
+    { label: 'Thuộc phạm vi mục tiêu (N5)', points: 50 },
+    { label: 'từ thông dụng', points: 20 },
+  ]);
+  assert.equal(r.picks[0].total, 70);
+  assert.deepEqual(r.picks[1].parts, []);
+  assert.deepEqual(reasonsOf(null), { summary: '', lines: [], picks: [] });
+  assert.equal(reasonsOf(day({ why_summary: null })).summary, '');
 });

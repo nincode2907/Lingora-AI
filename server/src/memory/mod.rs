@@ -786,6 +786,64 @@ pub struct AnswerRow {
     pub response_ms: i64,
     pub answered_at: DateTime<Utc>,
     pub session_id: Option<i64>,
+    /// Số gợi ý đã dùng trước khi trả lời (0–2).
+    pub hints_used: i64,
+    /// Đã bấm «Xem đáp án».
+    pub gave_up: bool,
+}
+
+/// Lượt trả lời đầu tiên từng ghi (ngày sếp bắt đầu học); `None` khi chưa học lần nào.
+pub fn first_answer_at(conn: &Connection) -> Result<Option<DateTime<Utc>>> {
+    Ok(conn
+        .query_row(
+            "SELECT answered_at FROM review_log ORDER BY answered_at, id LIMIT 1",
+            [],
+            |r| db::ts_col(r, 0),
+        )
+        .optional()?)
+}
+
+/// Các mục trong `ids` đã được trả lời đúng (không xem đáp án) từ `since` tới `now`: mục «cần củng
+/// cố» đã được củng cố lại.
+pub fn items_correct_since(
+    conn: &Connection,
+    ids: &[i64],
+    since: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<HashSet<i64>> {
+    if ids.is_empty() || now <= since {
+        return Ok(Default::default());
+    }
+    Ok(
+        answers_between(conn, since, now + chrono::Duration::seconds(1))?
+            .into_iter()
+            .filter(|r| r.rating >= 3 && !r.gave_up && ids.contains(&r.item_id))
+            .map(|r| r.item_id)
+            .collect(),
+    )
+}
+
+const ANSWER_ROW_SQL: &str = "SELECT l.id, l.card_id, c.item_id, c.skill, l.state_before,
+            COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating),
+            l.exercise_type, l.response_ms, l.answered_at, l.session_id,
+            l.hints_used, l.gave_up
+     FROM review_log l JOIN review_card c ON c.id = l.card_id";
+
+fn answer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AnswerRow> {
+    Ok(AnswerRow {
+        log_id: r.get(0)?,
+        card_id: r.get(1)?,
+        item_id: r.get(2)?,
+        skill: r.get(3)?,
+        state_before: r.get(4)?,
+        rating: r.get(5)?,
+        exercise_type: r.get(6)?,
+        response_ms: r.get(7)?,
+        answered_at: db::ts_col(r, 8)?,
+        session_id: r.get(9)?,
+        hints_used: r.get(10)?,
+        gave_up: r.get(11)?,
+    })
 }
 
 /// Lượt trả lời có `from <= answered_at < to`, theo thứ tự ghi.
@@ -794,28 +852,23 @@ pub fn answers_between(
     from: DateTime<Utc>,
     to: DateTime<Utc>,
 ) -> Result<Vec<AnswerRow>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT l.id, l.card_id, c.item_id, c.skill, l.state_before,
-                COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating),
-                l.exercise_type, l.response_ms, l.answered_at, l.session_id
-         FROM review_log l JOIN review_card c ON c.id = l.card_id
-         WHERE l.answered_at >= ?1 AND l.answered_at < ?2
-         ORDER BY l.id",
-    )?;
-    let rows = stmt.query_map(params![db::ts(from), db::ts(to)], |r| {
-        Ok(AnswerRow {
-            log_id: r.get(0)?,
-            card_id: r.get(1)?,
-            item_id: r.get(2)?,
-            skill: r.get(3)?,
-            state_before: r.get(4)?,
-            rating: r.get(5)?,
-            exercise_type: r.get(6)?,
-            response_ms: r.get(7)?,
-            answered_at: db::ts_col(r, 8)?,
-            session_id: r.get(9)?,
-        })
-    })?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "{ANSWER_ROW_SQL} WHERE l.answered_at >= ?1 AND l.answered_at < ?2 ORDER BY l.id"
+    ))?;
+    let rows = stmt.query_map(params![db::ts(from), db::ts(to)], answer_row)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
+/// Lượt trả lời của một buổi học, theo thứ tự ghi (kèm gợi ý đã dùng).
+pub fn answers_of_session(conn: &Connection, session_id: i64) -> Result<Vec<AnswerRow>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "{ANSWER_ROW_SQL} WHERE l.session_id = ?1 ORDER BY l.id"
+    ))?;
+    let rows = stmt.query_map([session_id], answer_row)?;
     let mut out = Vec::new();
     for row in rows {
         out.push(row?);

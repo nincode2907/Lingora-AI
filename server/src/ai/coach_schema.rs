@@ -1,4 +1,10 @@
-//! Khuôn dữ liệu của ba việc Lingora Coach: `coach_session`, `coach_weekly`, `coach_goal`.
+//! Khuôn dữ liệu của các việc Lingora Coach: `coach_session`, `coach_daily`, `coach_weekly`,
+//! `coach_goal`.
+//!
+//! Thẻ «Hôm nay» (v2, `coach_session` và `coach_daily`) có ba lớp: số liệu trực tiếp do code hiển thị
+//! lúc đọc (AI không viết chữ số nào), nhận định (`insight`) và chiến lược (`strategy`). Nhận định và
+//! chiến lược thuộc bộ loại cố định (`coach::eligibility`): AI chỉ được chọn loại đủ điều kiện và chỉ
+//! trỏ tới sự kiện của loại đó. Danh sách từ khoá chủ đề chỉ còn là lớp chặn phụ.
 //!
 //! Đầu vào chỉ gồm số liệu code đã tính ([`Basis`]): mỗi sự kiện có mã (`key`), chữ căn cứ và cỡ mẫu.
 //! AI không viết con số nào: nhận định chỉ trỏ tới sự kiện bằng `evidence_keys`, code tự lấy chữ căn
@@ -13,14 +19,17 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::coach::eligibility::{Eligibility, InsightType, StrategyType};
 use crate::coach::evidence::TOPIC_TERMS;
+use crate::coach::quality::{self, Issue};
 use crate::coach::weekly::Metric;
-use crate::coach::MAX_INSIGHTS_PER_JOB;
+use crate::coach::{Context, MAX_INSIGHTS_PER_JOB};
 use crate::planner::strategy::{self, Mix};
 
-pub const SESSION_VERSION: i64 = 1;
+pub const SESSION_VERSION: i64 = 2;
 pub const WEEKLY_VERSION: i64 = 1;
 pub const GOAL_VERSION: i64 = 1;
+pub const DAILY_VERSION: i64 = 2;
 
 // ---------------------------------------------------------------------------------------------
 // Đầu vào
@@ -68,6 +77,8 @@ pub struct SessionInput {
     pub candidates: Vec<Candidate>,
     /// Nhận định gần đây, để không lặp lại.
     pub recent_insights: Vec<String>,
+    pub context: Context,
+    pub eligibility: Eligibility,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -81,6 +92,31 @@ pub struct GoalInput {
     pub recent_insights: Vec<String>,
     /// Chiến lược đang áp dụng (đã duyệt), nếu có.
     pub active_strategy: Option<String>,
+}
+
+/// Lời chào đầu ngày (`coach_daily`): sếp mở app lần đầu trong ngày. Code đã tính kế hoạch hôm nay
+/// và kết quả buổi gần nhất; AI chỉ viết lời.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DailyInput {
+    /// Ngày địa phương `YYYY-MM-DD` mà lời chào dành cho.
+    pub day: String,
+    pub day_number: Option<i64>,
+    pub goal: Option<String>,
+    pub minutes_per_day: Option<i64>,
+    pub plan: crate::planner::today::PlanCounts,
+    pub break_days: Option<i64>,
+    pub basis: Basis,
+    pub recent_insights: Vec<String>,
+    /// Chiến lược hiện tại trong trí nhớ của Coach, nếu có.
+    pub strategy: Option<String>,
+    pub context: Context,
+    pub eligibility: Eligibility,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DailyResult {
+    pub brief: BriefOut,
 }
 
 /// Kết quả đánh giá đề xuất trước (con số và kết luận do code tính).
@@ -110,12 +146,23 @@ pub struct WeeklyInput {
 // ---------------------------------------------------------------------------------------------
 // Kết quả
 
+/// Một lớp lời của thẻ «Hôm nay»: loại (thuộc bộ cố định), chữ và căn cứ.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerOut {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub text: String,
+    pub evidence_keys: Vec<String>,
+}
+
+/// Thẻ «Hôm nay» v2: tiêu đề, nhận định (có thể không có) và chiến lược. Con số sống do code hiển thị.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BriefOut {
     pub title: String,
-    pub message: String,
-    pub evidence_keys: Vec<String>,
+    pub insight: Option<LayerOut>,
+    pub strategy: LayerOut,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -251,6 +298,36 @@ fn check_text(
     Ok(t)
 }
 
+/// Thêm dấu chấm khi câu thiếu dấu kết thúc (lỗi nhỏ, không đáng bỏ cả kết quả).
+fn end_sentence(t: String) -> String {
+    if t.trim_end().ends_with(['.', '!', '?', '…', '»', ')', '」']) {
+        t
+    } else {
+        format!("{}.", t.trim_end())
+    }
+}
+
+/// Kiểm chất lượng (xem `coach::quality`); `title` thì không xét dấu kết câu.
+fn check_quality(
+    text: &str,
+    what: &str,
+    max_sentences: usize,
+    ai_layer: bool,
+) -> Result<(), String> {
+    let issues: Vec<Issue> = if ai_layer {
+        quality::lint_ai(text, max_sentences)
+    } else {
+        quality::lint(text)
+    }
+    .into_iter()
+    .filter(|i| *i != Issue::NoEndPunctuation)
+    .collect();
+    match issues.first() {
+        Some(i) => Err(format!("{what}: {}", quality::describe(i))),
+        None => Ok(()),
+    }
+}
+
 fn check_keys(keys: Vec<String>, what: &str, basis: &Basis) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     for k in keys {
@@ -275,7 +352,6 @@ fn check_keys(keys: Vec<String>, what: &str, basis: &Basis) -> Result<Vec<String
 }
 
 const TITLE: (usize, usize) = (5, 80);
-const MESSAGE: (usize, usize) = (20, 400);
 const INSIGHT: (usize, usize) = (15, 240);
 const ENTRY: (usize, usize) = (10, 200);
 const STRATEGY: (usize, usize) = (10, 300);
@@ -290,10 +366,30 @@ fn parse<T: serde::de::DeserializeOwned>(value: Value, what: &str) -> Result<T, 
     serde_json::from_value(value).map_err(|e| format!("sai khuôn {what}: {e}"))
 }
 
+/// Sự kiện được làm căn cứ cho một loại nhận định trong danh sách (`strength`, `weakness`…), theo
+/// cổng dữ liệu; `None` khi loại đó không bị giới hạn (`method`).
+fn kind_keys(kind: &str, el: &Eligibility) -> Option<Vec<String>> {
+    let types: &[InsightType] = match kind {
+        "strength" => &[InsightType::SkillStrength],
+        "weakness" => &[InsightType::SkillWeakness, InsightType::RecentMistakes],
+        "habit" => &[InsightType::HabitConsistency],
+        "progress" => &[InsightType::WeeklyTrend, InsightType::LongTermAbility],
+        _ => return None,
+    };
+    Some(
+        types
+            .iter()
+            .filter_map(|t| el.insight(*t))
+            .flat_map(|i| i.keys.iter().cloned())
+            .collect(),
+    )
+}
+
 fn check_insights(
     list: Vec<InsightOut>,
     max: usize,
     basis: &Basis,
+    el: Option<&Eligibility>,
 ) -> Result<Vec<InsightOut>, String> {
     if list.len() > max {
         return Err(format!("nhiều nhất {max} nhận định, có {}", list.len()));
@@ -304,8 +400,23 @@ fn check_insights(
         if !crate::coach::store::INSIGHT_KINDS.contains(&i.kind.as_str()) {
             return Err(format!("loại nhận định lạ: {}", i.kind));
         }
-        let text = check_text(&i.text, "nhận định", INSIGHT, basis)?;
+        let text = end_sentence(check_text(&i.text, "nhận định", INSIGHT, basis)?);
+        check_quality(&text, "nhận định", 3, false)?;
         let keys = check_keys(i.evidence_keys, "nhận định", basis)?;
+        if let Some(allowed) = el.and_then(|e| kind_keys(&i.kind, e)) {
+            if allowed.is_empty() {
+                return Err(format!(
+                    "nhận định loại «{}» chưa đủ dữ liệu (cổng dữ liệu không cho phép)",
+                    i.kind
+                ));
+            }
+            if let Some(k) = keys.iter().find(|k| !allowed.contains(k)) {
+                return Err(format!(
+                    "nhận định loại «{}» không được dựa vào sự kiện «{k}»",
+                    i.kind
+                ));
+            }
+        }
         if seen.insert(text.to_lowercase()) {
             out.push(InsightOut {
                 kind: i.kind,
@@ -349,19 +460,92 @@ fn check_memory(
     })
 }
 
-/// Kiểm kết quả `coach_session` v1.
-pub fn validate_session(input: &SessionInput, value: Value) -> Result<SessionResult, String> {
-    let raw: SessionResult = parse(value, "coach_session v1")?;
-    let basis = &input.basis;
-    let brief = BriefOut {
-        title: check_text(&raw.brief.title, "brief.title", TITLE, basis)?,
-        message: check_text(&raw.brief.message, "brief.message", MESSAGE, basis)?,
-        evidence_keys: check_keys(raw.brief.evidence_keys, "brief", basis)?,
+/// Mã loại (chuỗi) thành loại nhận định hay chiến lược.
+fn parse_type<T: serde::de::DeserializeOwned>(code: &str) -> Option<T> {
+    serde_json::from_value(Value::String(code.to_string())).ok()
+}
+
+/// Kiểm thẻ «Hôm nay» v2 theo cổng dữ liệu `el`.
+fn check_brief(raw: BriefOut, basis: &Basis, el: &Eligibility) -> Result<BriefOut, String> {
+    let title = check_text(&raw.title, "brief.title", TITLE, basis)?;
+    check_quality(&title, "brief.title", 1, true)?;
+    let insight = match raw.insight {
+        None => None,
+        Some(i) => {
+            let kind: InsightType =
+                parse_type(&i.kind).ok_or_else(|| format!("loại nhận định lạ: {}", i.kind))?;
+            let Some(allowed) = el.insight(kind) else {
+                return Err(format!(
+                    "nhận định loại «{}» ({}) chưa đủ dữ liệu, không được đưa ra",
+                    i.kind,
+                    kind.label()
+                ));
+            };
+            let text = end_sentence(check_text(&i.text, "brief.insight", INSIGHT, basis)?);
+            check_quality(&text, "brief.insight", 2, true)?;
+            let keys = check_keys(i.evidence_keys, "brief.insight", basis)?;
+            if let Some(k) = keys.iter().find(|k| !allowed.keys.contains(k)) {
+                return Err(format!(
+                    "nhận định loại «{}» không được dựa vào sự kiện «{k}»",
+                    i.kind
+                ));
+            }
+            Some(LayerOut {
+                kind: i.kind,
+                text,
+                evidence_keys: keys,
+            })
+        }
     };
+    let s = raw.strategy;
+    let kind: StrategyType =
+        parse_type(&s.kind).ok_or_else(|| format!("loại chiến lược lạ: {}", s.kind))?;
+    if !el.allows_strategy(kind) {
+        return Err(format!(
+            "chiến lược «{}» ({}) không hợp với kế hoạch hôm nay",
+            s.kind,
+            kind.label()
+        ));
+    }
+    let text = end_sentence(check_text(&s.text, "brief.strategy", STRATEGY, basis)?);
+    check_quality(&text, "brief.strategy", 2, true)?;
+    if let Some(i) = &insight {
+        if i.text.eq_ignore_ascii_case(&text) {
+            return Err("nhận định và chiến lược trùng nhau".into());
+        }
+    }
+    Ok(BriefOut {
+        title,
+        insight,
+        strategy: LayerOut {
+            kind: s.kind,
+            text,
+            evidence_keys: check_keys(s.evidence_keys, "brief.strategy", basis)?,
+        },
+    })
+}
+
+/// Kiểm kết quả `coach_session` v2.
+pub fn validate_session(input: &SessionInput, value: Value) -> Result<SessionResult, String> {
+    let raw: SessionResult = parse(value, "coach_session v2")?;
+    let basis = &input.basis;
     Ok(SessionResult {
-        brief,
-        insights: check_insights(raw.insights, MAX_INSIGHTS_PER_JOB, basis)?,
+        brief: check_brief(raw.brief, basis, &input.eligibility)?,
+        insights: check_insights(
+            raw.insights,
+            MAX_INSIGHTS_PER_JOB,
+            basis,
+            Some(&input.eligibility),
+        )?,
         memory: check_memory(raw.memory, &input.candidates, basis)?,
+    })
+}
+
+/// Kiểm kết quả `coach_daily` v2: một thẻ «Hôm nay».
+pub fn validate_daily(input: &DailyInput, value: Value) -> Result<DailyResult, String> {
+    let raw: DailyResult = parse(value, "coach_daily v2")?;
+    Ok(DailyResult {
+        brief: check_brief(raw.brief, &input.basis, &input.eligibility)?,
     })
 }
 
@@ -369,7 +553,7 @@ pub fn validate_session(input: &SessionInput, value: Value) -> Result<SessionRes
 pub fn validate_goal(input: &GoalInput, value: Value) -> Result<GoalResult, String> {
     let raw: GoalResult = parse(value, "coach_goal v1")?;
     Ok(GoalResult {
-        insights: check_insights(raw.insights, 1, &input.basis)?,
+        insights: check_insights(raw.insights, 1, &input.basis, None)?,
         memory: check_memory(raw.memory, &input.candidates, &input.basis)?,
     })
 }
@@ -479,6 +663,29 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn regularity_gate_blocks_judgements_not_advice() {
+        let none: Vec<String> = Vec::new();
+        for bad in [
+            "Nhịp học trong tuần còn thưa.",
+            "Sếp học chưa đều, nên giữ nhịp hơn.",
+            "Lịch học thưa thớt quá.",
+        ] {
+            assert!(mentions_missing_topic(bad, &none).is_some(), "{bad}");
+        }
+        for ok in [
+            "Thưa sếp, hôm nay mình ôn 5 phút nhé.",
+            "Mẫu này cần ôn lại đều đặn để nhớ lâu.",
+        ] {
+            assert_eq!(mentions_missing_topic(ok, &none), None, "{ok}");
+        }
+        let known = vec![crate::coach::evidence::TOPIC_REGULARITY.to_string()];
+        assert_eq!(
+            mentions_missing_topic("Nhịp học trong tuần còn thưa.", &known),
+            None
+        );
+    }
+
     fn basis() -> Basis {
         Basis {
             facts: vec![
@@ -516,6 +723,35 @@ mod tests {
                 evidence: "52% đúng (25 lượt)".into(),
             }],
             recent_insights: vec![],
+            context: Context::default(),
+            eligibility: el(),
+        }
+    }
+
+    fn el() -> Eligibility {
+        use crate::coach::eligibility::EligibleInsight;
+        use crate::coach::state::{Condition, LearnerState, Lifecycle};
+        Eligibility {
+            learner: LearnerState {
+                lifecycle: Lifecycle::Forming,
+                condition: Condition::OnTrack,
+                age_days: Some(10),
+                observed_study_days: 5,
+                study_window: 7,
+            },
+            insights: vec![
+                EligibleInsight {
+                    kind: InsightType::SkillWeakness,
+                    keys: vec!["acc_grammar".into()],
+                },
+                EligibleInsight {
+                    kind: InsightType::HabitConsistency,
+                    keys: vec!["study_days".into()],
+                },
+            ],
+            ineligible: vec![InsightType::WeeklyTrend, InsightType::SkillStrength],
+            strategies: vec![StrategyType::ConsolidateFirst, StrategyType::ReviewThenNew],
+            weak_item_ids: vec![],
         }
     }
 
@@ -523,8 +759,16 @@ mod tests {
         json!({
             "brief": {
                 "title": "Hôm nay ôn ngữ pháp trước",
-                "message": "Sếp ơi, ngữ pháp 7 ngày qua đúng 52%, em đề xuất ôn mẫu sai trước.",
-                "evidence_keys": ["acc_grammar"]
+                "insight": {
+                    "type": "skill_weakness",
+                    "text": "Ngữ pháp đang là phần sếp hay sai nhất tuần này.",
+                    "evidence_keys": ["acc_grammar"]
+                },
+                "strategy": {
+                    "type": "consolidate_first",
+                    "text": "Em muốn ôn lại các mẫu ngữ pháp sai trước khi học mẫu mới",
+                    "evidence_keys": ["acc_grammar"]
+                }
             },
             "insights": [{
                 "kind": "weakness",
@@ -542,7 +786,9 @@ mod tests {
     fn accepts_a_well_formed_session() {
         let r = validate_session(&session(), good()).unwrap();
         assert_eq!(r.insights.len(), 1);
-        assert_eq!(r.brief.evidence_keys, ["acc_grammar"]);
+        assert_eq!(r.brief.strategy.evidence_keys, ["acc_grammar"]);
+        // Thiếu dấu kết câu thì app tự thêm.
+        assert!(r.brief.strategy.text.ends_with('.'));
         assert_eq!(r.memory.entries[0].id, "weakness:acc_grammar");
     }
 
@@ -555,12 +801,12 @@ mod tests {
         v.as_object_mut().unwrap().remove("memory");
         assert!(validate_session(&session(), v).is_err());
         let mut v = good();
-        v["brief"]["evidence_keys"] = json!(["acc_kanji"]);
+        v["brief"]["strategy"]["evidence_keys"] = json!(["acc_kanji"]);
         assert!(validate_session(&session(), v)
             .unwrap_err()
             .contains("acc_kanji"));
         let mut v = good();
-        v["brief"]["evidence_keys"] = json!([]);
+        v["brief"]["strategy"]["evidence_keys"] = json!([]);
         assert!(validate_session(&session(), v)
             .unwrap_err()
             .contains("ít nhất một"));
@@ -582,7 +828,8 @@ mod tests {
             "{e}"
         );
         let mut v = good();
-        v["brief"]["message"] = json!("Sếp gõ kana chưa tốt, em đề xuất tập thêm cho chắc.");
+        v["brief"]["strategy"]["text"] =
+            json!("Sếp gõ kana chưa tốt, em đề xuất tập thêm cho chắc.");
         assert!(validate_session(&session(), v).is_err());
         // Chủ đề đủ dữ liệu thì được nhắc.
         let mut s = session();
@@ -599,7 +846,7 @@ mod tests {
         assert!(!uses_wrong_address("Sếp có thể rủ bạn bè cùng học"));
         assert!(!uses_wrong_address("Sếp học rất đều"));
         let mut v = good();
-        v["brief"]["message"] = json!("Bạn nên ôn ngữ pháp trước, vì ngữ pháp đang đúng 52%.");
+        v["brief"]["strategy"]["text"] = json!("Bạn nên ôn ngữ pháp trước, vì ngữ pháp còn yếu.");
         assert!(validate_session(&session(), v).unwrap_err().contains("bạn"));
         let mut v = good();
         v["brief"]["title"] = json!("Ôi");
@@ -614,6 +861,53 @@ mod tests {
         assert!(validate_session(&session(), v)
             .unwrap_err()
             .contains("nhiều nhất 3"));
+    }
+
+    #[test]
+    fn brief_layers_follow_the_eligibility_gate() {
+        let bad = |edit: &dyn Fn(&mut Value)| {
+            let mut v = good();
+            edit(&mut v);
+            validate_session(&session(), v)
+        };
+        // Loại nhận định chưa đủ dữ liệu: bị loại dù câu chữ không có từ khoá nào.
+        let e = bad(&|v| {
+            v["brief"]["insight"]["type"] = json!("weekly_trend");
+            v["brief"]["insight"]["text"] =
+                json!("Tần suất học của sếp chưa ổn định qua các tuần.");
+        })
+        .unwrap_err();
+        assert!(e.contains("chưa đủ dữ liệu"), "{e}");
+        // Đúng loại nhưng dựa vào sự kiện không thuộc loại đó.
+        let e =
+            bad(&|v| v["brief"]["insight"]["evidence_keys"] = json!(["study_days"])).unwrap_err();
+        assert!(e.contains("không được dựa vào"), "{e}");
+        // Chiến lược không hợp kế hoạch.
+        let e = bad(&|v| v["brief"]["strategy"]["type"] = json!("learn_new")).unwrap_err();
+        assert!(e.contains("không hợp"), "{e}");
+        assert!(bad(&|v| v["brief"]["strategy"]["type"] = json!("tang_toc")).is_err());
+        // Con số sống thuộc về code.
+        let e = bad(&|v| {
+            v["brief"]["strategy"]["text"] = json!("Còn 14 thẻ đến hạn nên em xếp phần ôn trước.")
+        })
+        .unwrap_err();
+        assert!(e.contains("chữ số"), "{e}");
+        // Khen chung chung, câu lặp.
+        assert!(bad(&|v| {
+            v["brief"]["insight"]["text"] = json!("Ngữ pháp tuần này sếp làm tuyệt vời.")
+        })
+        .is_err());
+        // Không có nhận định cũng được.
+        assert!(bad(&|v| v["brief"]["insight"] = Value::Null).is_ok());
+        // Nhận định trong danh sách: loại «habit» cần cổng «độ đều đặn».
+        let mut s = session();
+        s.eligibility
+            .insights
+            .retain(|i| i.kind != InsightType::HabitConsistency);
+        let mut v = good();
+        v["insights"] = json!([{"kind": "habit", "text": "Sếp giữ thói quen học buổi tối khá ổn.", "evidence_keys": ["study_days"]}]);
+        let e = validate_session(&s, v).unwrap_err();
+        assert!(e.contains("habit") && e.contains("chưa đủ dữ liệu"), "{e}");
     }
 
     fn weekly_input() -> WeeklyInput {

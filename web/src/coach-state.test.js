@@ -7,6 +7,9 @@ import {
   coachStats,
   formatMetric,
   hasUnseen,
+  heroDateLine,
+  heroEvidence,
+  heroLayers,
   insightEvent,
   insightKind,
   memorySections,
@@ -14,6 +17,7 @@ import {
   mixSegments,
   mixSpeech,
   orbState,
+  previousOf,
   proposalStatusLabel,
   runningCoachJobs,
   splitProposals,
@@ -76,13 +80,16 @@ test('runningCoachJobs: chỉ loại Coach, chỉ running', () => {
   assert.equal(runningCoachJobs(null).length, 0);
 });
 
-test('briefHero: ready có lời (rule hoặc AI) mới làm hero', () => {
+test('briefHero: có lời (rule hoặc AI) và không thiếu dữ liệu thì làm hero, kể cả khi ngoại tuyến', () => {
   assert.ok(briefHero({ state: 'ready', message: 'Xin chào', source: 'ai' }));
   assert.ok(briefHero({ state: 'ready', message: 'Xin chào', source: 'rule' }));
   assert.equal(briefHero({ state: 'ready', message: '  ' }), null);
   assert.equal(briefHero({ state: 'ready', message: null }), null);
   assert.equal(briefHero({ state: 'needs_data', message: 'x' }), null);
-  assert.equal(briefHero({ state: 'offline', message: 'x' }), null);
+  assert.ok(briefHero({ state: 'offline', message: 'x', source: 'rule' }));
+  assert.ok(briefHero({ state: 'analyzing', message: 'x', source: 'rule' }));
+  assert.equal(briefHero({ state: 'analyzing', message: null }), null);
+  assert.equal(briefHero({ state: 'idle', message: 'x' }), null);
   assert.equal(briefHero(null), null);
 });
 
@@ -185,4 +192,64 @@ test('changeSummary: chỉ liệt kê phần đổi', () => {
   assert.equal(changeSummary(mix), 'Từ vựng 60% → 40%, Ngữ pháp 20% → 40%');
   assert.equal(changeSummary({ type: 'method', text: 'Tăng bài gõ kana' }), 'Tăng bài gõ kana');
   assert.equal(changeSummary(null), '');
+});
+
+test('heroEvidence: bỏ chip ngày dùng khi đã có «Ngày N», tối đa 3 chip', () => {
+  const ev = ['Ngày dùng Lingora', 'Thẻ đến hạn', 'Thẻ lấp lỗ hổng', 'Bài mới', 'Buổi gần nhất'].map((label) => ({ label, value: '1' }));
+  assert.deepEqual(heroEvidence({ day_number: 2, evidence: ev }).map((e) => e.label), ['Thẻ đến hạn', 'Thẻ lấp lỗ hổng', 'Bài mới']);
+  assert.deepEqual(heroEvidence({ day_number: null, evidence: ev.slice(0, 2) }).map((e) => e.label), ['Ngày dùng Lingora', 'Thẻ đến hạn']);
+  assert.deepEqual(heroEvidence({ evidence: null }), []);
+  assert.deepEqual(heroEvidence(null), []);
+});
+
+const layered = (insight, strategy, live) => ({
+  state: 'ready',
+  layers: {
+    insight: insight && { text: insight[0], source: insight[1] },
+    strategy: strategy && { text: strategy[0], source: strategy[1] },
+    live: live && { text: live, source: 'code' },
+  },
+});
+
+test('heroLayers: ba lớp theo thứ tự, một nhãn AI ở lớp AI cuối, lớp số liệu không bao giờ là AI', () => {
+  const b = layered(['Hôm qua sếp đã bắt đầu.', 'ai'], ['Lịch ôn nhẹ, mình học mới.', 'ai'], 'Còn 4 thẻ mới. Mình bắt đầu bằng 5 phút nhé.');
+  assert.deepEqual(
+    heroLayers(b).map((l) => [l.key, l.ai, l.badge]),
+    [
+      ['insight', true, false],
+      ['strategy', true, true],
+      ['live', false, false],
+    ],
+  );
+  // Nhận định của AI còn đúng, chiến lược đã về lời do code soạn: nhãn nằm ở nhận định.
+  const mixed = layered(['Hôm qua sếp đã bắt đầu.', 'ai'], ['Ôn trước rồi học mới.', 'rule'], 'Còn 2 thẻ.');
+  assert.deepEqual(heroLayers(mixed).map((l) => l.badge), [true, false, false]);
+  // Lời do code soạn: không nhãn; lớp rỗng bị bỏ.
+  const rule = layered(null, ['Ôn trước rồi học mới.', 'rule'], '  ');
+  assert.deepEqual(heroLayers(rule).map((l) => [l.key, l.badge]), [['strategy', false]]);
+  // Máy chủ cũ: một đoạn message.
+  assert.deepEqual(heroLayers({ message: ' Xin chào ', source: 'ai' }), [{ key: 'message', text: 'Xin chào', ai: true, badge: true }]);
+  assert.deepEqual(heroLayers(null), []);
+});
+
+test('briefHero: thẻ ba lớp làm hero khi có ít nhất một lớp có chữ', () => {
+  assert.ok(briefHero(layered(null, null, 'Còn 4 thẻ mới.')));
+  assert.equal(briefHero(layered(null, null, null)), null);
+  assert.equal(briefHero({ ...layered(['x', 'ai'], null, null), state: 'needs_data' }), null);
+});
+
+test('heroDateLine: ngày, «Ngày N» và vòng đời người học', () => {
+  const b = { day_number: 2, learner: { lifecycle: 'starting', lifecycle_label: 'Mới bắt đầu' } };
+  assert.equal(heroDateLine('Thứ Sáu, 11/12', b), 'Thứ Sáu, 11/12 · Ngày 2 · Mới bắt đầu');
+  assert.equal(heroDateLine('Thứ Sáu, 11/12', { day_number: null }), 'Thứ Sáu, 11/12');
+  assert.equal(heroDateLine('Thứ Sáu, 11/12', null), 'Thứ Sáu, 11/12');
+});
+
+test('previousOf: nhận xét sau buổi trước khi hôm nay chưa có lời AI', () => {
+  const p = previousOf({ previous: { when: 'hôm qua', title: 'T', text: ' Buổi trước sếp còn sai 以上. ', source: 'ai' } });
+  assert.deepEqual(p, { when: 'hôm qua', title: 'T', text: 'Buổi trước sếp còn sai 以上.', ai: true });
+  assert.equal(previousOf({ previous: { text: 'x' } }).when, 'buổi trước');
+  assert.equal(previousOf({ previous: null }), null);
+  assert.equal(previousOf({ previous: { text: '  ' } }), null);
+  assert.equal(previousOf(null), null);
 });

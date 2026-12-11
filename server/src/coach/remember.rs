@@ -103,7 +103,7 @@ pub fn candidates(snap: &Snapshot, x: &Extras) -> Vec<Candidate> {
             evidence: format!("{} cặp cùng sai trong 14 ngày", x.confusable.len()),
         });
     }
-    if snap.study_days_cur >= 5 {
+    if snap.study_days_cur >= 5 && snap.regularity_known() {
         out.push(Candidate {
             id: "habit:regular".into(),
             kind: "habit".into(),
@@ -310,7 +310,17 @@ mod tests {
                 ..many(Kind::Word, "meaning", 1, 1).remove(0)
             });
         }
-        let s = Snapshot::compute(&a, today, today, Some(d("2026-12-08")));
+        // Mới dùng app 5 ngày: chưa nói về độ đều đặn.
+        let fresh = Snapshot::compute(&a, today, today, Some(d("2026-12-08")))
+            .with_start(Some(d("2026-12-06")), today);
+        let ids: Vec<String> = candidates(&fresh, &Extras::default())
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert!(!ids.contains(&"habit:regular".to_string()), "{ids:?}");
+
+        let s = Snapshot::compute(&a, today, today, Some(d("2026-12-08")))
+            .with_start(Some(d("2026-12-01")), today);
         let ids: Vec<String> = candidates(&s, &Extras::default())
             .into_iter()
             .map(|c| c.id)

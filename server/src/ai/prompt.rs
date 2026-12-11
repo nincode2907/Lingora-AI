@@ -658,8 +658,128 @@ pub fn progress_evidence(input: &ReadingInput) -> String {
 // Lingora Coach: nhận định, tổng kết tuần, đổi mục tiêu. Chỉ số liệu code đã tính được gửi đi.
 
 use super::coach_schema::{
-    Basis, Candidate as MemoryCandidate, GoalInput, SessionInput, WeeklyInput,
+    Basis, Candidate as MemoryCandidate, DailyInput, GoalInput, SessionInput, WeeklyInput,
 };
+use crate::coach::eligibility::Eligibility;
+
+/// Phiên bản lời nhắc của các việc Coach (lưu cạnh mỗi lời Coach để biết lời nào sinh từ lời nhắc nào).
+pub const COACH_SESSION_PROMPT_VERSION: i64 = 2;
+pub const COACH_DAILY_PROMPT_VERSION: i64 = 2;
+pub const COACH_GOAL_PROMPT_VERSION: i64 = 1;
+
+/// Lưu ý đi kèm mọi văn mẫu: học giọng và cách lập luận, không chép số liệu.
+const EXAMPLE_NOTE: &str = "Văn mẫu dưới đây (từ `docs/coach-mau.md`) chỉ để bạn học giọng và cách lập \
+luận: quan sát một hai dữ kiện cụ thể → ý nghĩa → quyết định của hôm nay và lý do → một việc làm được \
+ngay. Mọi con số và tên mục trong văn mẫu là minh hoạ; chỉ dùng số liệu ở mục «Số liệu».";
+
+/// Văn mẫu cho lời chào đầu ngày (mẫu 3, 4, 5 của `docs/coach-mau.md`, viết lại theo ba lớp: con số do
+/// app hiển thị) và những câu không được nói.
+const DAILY_EXAMPLES: &str = "\
+Văn mẫu 1 (ngày thứ hai, lịch ôn nhẹ):\n\
+  title: «Hôm nay là cơ hội để tiến thêm một bước»\n\
+  insight (early_learning): «Hôm qua sếp đã bắt đầu hành trình N2.»\n\
+  strategy (learn_new): «Sáng nay lịch ôn nhẹ, nên chúng ta có thể dành nhiều thời gian hơn cho kiến \
+thức mới.»\n\
+Văn mẫu 2 (còn lỗ hổng):\n\
+  title: «Hôm nay tập trung củng cố»\n\
+  insight: null\n\
+  strategy (consolidate_first): «Em muốn hoàn thành phần lấp lỗ hổng trước khi mở rộng kiến thức mới. \
+Hiện chưa đủ dữ liệu để tăng tốc độ học.»\n\
+Văn mẫu 3 (tiếp nối buổi trước):\n\
+  insight (recent_mistakes): «Buổi trước sếp nhớ được cách đọc của 以上 nhưng còn sai nghĩa, còn 変わる \
+phải dùng gợi ý.»\n\
+  strategy (consolidate_first): «Em sẽ cho hai từ này quay lại trong lượt ôn để kiểm tra khả năng tự \
+nhớ, thay vì lặp lại bài trắc nghiệm cũ.»\n\
+Không được nói (và vì sao):\n\
+- «Sếp có 7 thẻ đến hạn; em đề xuất ôn trước rồi học mới.» (chỉ đọc lại một con số, không có lý do; \
+con số do app hiển thị)\n\
+- «Nhịp học trong tuần còn thưa…», «Tần suất học chưa ổn định…» khi loại habit_consistency chưa đủ dữ \
+liệu (tính cả những ngày trước khi bắt đầu)\n\
+- «Cố lên, bạn làm rất tốt!» (khen không căn cứ, sai xưng hô)\n";
+
+/// Văn mẫu cho nhận xét sau buổi học (mẫu 6, 8 của `docs/coach-mau.md`), theo ba lớp.
+const SESSION_EXAMPLES: &str = "\
+Văn mẫu 1:\n\
+  insight (recent_mistakes): «Sếp đã nhớ đúng cách đọc かける và いじょう; nghĩa của 以上 vẫn cần củng \
+cố, còn 変わる đã phải sử dụng gợi ý.»\n\
+  strategy (consolidate_first): «Em đề xuất kiểm tra lại hai từ này trong những lượt ôn thích hợp trước \
+khi học thêm từ mới.»\n\
+Văn mẫu 2:\n\
+  insight (skill_weakness): «Sếp làm khá tốt phần nhận diện nghĩa, nhưng khi tự nhập cách đọc thì cần \
+nhiều thời gian hơn.»\n\
+  strategy (review_then_new): «Em muốn tăng nhẹ bài gõ kana trong những buổi tiếp theo, thay vì tăng số \
+lượng từ mới.»\n\
+Văn mẫu 3:\n\
+  insight (skill_strength): «Khả năng ghi nhớ đang tốt và vẫn còn thời gian trong ngân sách học.»\n\
+  strategy (learn_new): «Có thể thử thêm một từ mỗi ngày; em sẽ xem lại sau một tuần.»\n";
+
+/// Mô tả cổng dữ liệu cho lời nhắc: trạng thái người học, loại nhận định được và không được đưa ra,
+/// chiến lược được chọn.
+fn eligibility_text(el: &Eligibility) -> String {
+    let l = &el.learner;
+    let mut out = format!(
+        "Trạng thái người học (app tính): vòng đời «{}»{}; tình trạng học tập «{}».\n",
+        l.lifecycle.label(),
+        match l.age_days {
+            Some(n) => format!(
+                " (ngày thứ {n} từ khi bắt đầu, có học {}/{} ngày gần nhất)",
+                l.observed_study_days, l.study_window
+            ),
+            None => String::new(),
+        },
+        l.condition.label()
+    );
+    out.push_str(
+        "Loại nhận định ĐƯỢC đưa ra (`insight.type` phải là một trong các loại này; `evidence_keys` chỉ \
+         gồm mã sự kiện ghi kèm loại đó):\n",
+    );
+    if el.insights.is_empty() {
+        out.push_str("- (không có: để `insight` là null)\n");
+    }
+    for i in &el.insights {
+        out.push_str(&format!(
+            "- {} ({}): {}\n",
+            i.kind.code(),
+            i.kind.label(),
+            i.keys.join(", ")
+        ));
+    }
+    if !el.ineligible.is_empty() {
+        let list: Vec<String> = el
+            .ineligible
+            .iter()
+            .map(|t| format!("{} ({})", t.code(), t.label()))
+            .collect();
+        out.push_str(&format!(
+            "Loại nhận định CHƯA đủ dữ liệu: không được kết luận gì thuộc các loại này, dù diễn đạt bằng \
+             cách nào: {}.\n",
+            list.join("; ")
+        ));
+    }
+    let strategies: Vec<String> = el
+        .strategies
+        .iter()
+        .map(|s| format!("{} ({})", s.code(), s.label()))
+        .collect();
+    out.push_str(&format!(
+        "Chiến lược được chọn (`strategy.type`): {}.\n",
+        strategies.join("; ")
+    ));
+    out
+}
+
+/// Khuôn thẻ «Hôm nay» ba lớp (chung cho lời chào đầu ngày và nhận xét sau buổi học).
+const BRIEF_SCHEMA: &str = "\"brief\": {\"title\": \"tiêu đề 5–80 ký tự\", \
+\"insight\": null hoặc {\"type\": \"một loại nhận định ĐƯỢC đưa ra\", \"text\": \"1–2 câu, 15–240 ký tự\", \
+\"evidence_keys\": [\"mã sự kiện của loại đó\"]}, \
+\"strategy\": {\"type\": \"một chiến lược được chọn\", \"text\": \"1–2 câu, 10–300 ký tự: hôm nay làm gì \
+trước và vì sao\", \"evidence_keys\": [\"mã sự kiện\"]}}";
+
+/// Lưu ý về lớp số liệu trực tiếp: app hiển thị con số và nút bắt đầu ngay dưới lời của AI.
+const LIVE_NOTE: &str = "Ngay dưới lời của bạn, app tự hiển thị con số sống (thẻ đến hạn, thẻ lấp lỗ \
+hổng, bài mới theo loại, đã xong 5 phút chưa) và nút bắt đầu. Vì vậy trong `title`, `insight.text`, \
+`strategy.text`: không viết chữ số nào (tên cấp như N2 thì được), không lặp lại con số, không viết lời \
+mời bắt đầu. Không khen chung chung («tuyệt vời», «cố lên»).";
 
 /// Luật chung của mọi việc Coach (xưng hô, cổng dữ liệu, căn cứ).
 const COACH_RULES: &str = "\
@@ -742,8 +862,8 @@ pub fn coach_session(input: &SessionInput) -> String {
     let mut out = String::new();
     out.push_str(COACH_RULES);
     out.push_str(&format!(
-        "\n\nDịp này: {when}. Hãy viết thẻ «Hôm nay» cho buổi học kế tiếp (không nói «hôm qua»/«hôm \
-         nay» cứng, vì thẻ có thể được đọc vào ngày khác), tối đa 3 nhận định mới và diễn đạt lại trí nhớ.\n\
+        "\n\nDịp này: {when}. Hãy viết thẻ «Hôm nay» cho phần còn lại của hôm nay (nhận định về buổi vừa \
+         xong và chiến lược tiếp theo), tối đa 3 nhận định mới và diễn đạt lại trí nhớ.\n\
          Mục tiêu: {}. Phút mỗi ngày: {}. Thẻ đang đến hạn: {}. Đang nghỉ: {}.\n",
         input.goal.as_deref().unwrap_or("chưa đặt"),
         input
@@ -756,15 +876,80 @@ pub fn coach_session(input: &SessionInput) -> String {
     ));
     out.push('\n');
     out.push_str(&basis_text(&input.basis));
+    out.push_str(&eligibility_text(&input.eligibility));
     out.push_str(&recent_text(&input.recent_insights));
     out.push_str(&candidates_text(&input.candidates));
+    out.push('\n');
+    out.push_str(LIVE_NOTE);
+    out.push_str(
+        "\nNhận định trong `insights` cũng theo cổng dữ liệu: `strength` cần loại skill_strength, \
+         `weakness` cần skill_weakness hoặc recent_mistakes, `habit` cần habit_consistency, `progress` cần \
+         weekly_trend hoặc long_term_ability; `evidence_keys` chỉ gồm mã của các loại đó.\n\n",
+    );
+    out.push_str(EXAMPLE_NOTE);
+    out.push('\n');
+    out.push_str(SESSION_EXAMPLES);
     out.push_str(&format!(
         "\nKhuôn JSON (đúng các trường này, không thêm):\n\
          {{\n\
-           \"brief\": {{\"title\": \"tiêu đề 5–80 ký tự\", \"message\": \"lời nhắn cho sếp 20–400 ký tự: một hai câu về điều đáng chú ý và việc em đề xuất làm tiếp\", \"evidence_keys\": [\"mã sự kiện\"]}},\n\
+           {BRIEF_SCHEMA},\n\
            \"insights\": [{INSIGHT_SCHEMA}],  // 0–3 phần tử; [] nếu không có gì đáng nói\n\
            \"memory\": {{\"entries\": [{{\"id\": \"id mục trí nhớ ở trên\", \"text\": \"10–200 ký tự\"}}], \"current_strategy\": null hoặc \"một câu 10–300 ký tự về cách học đang theo\"}}\n\
          }}\n"
+    ));
+    out
+}
+
+/// Coach chào đầu ngày: nối buổi trước với kế hoạch hôm nay (code đã tính), nói quyết định và lý do.
+pub fn coach_daily(input: &DailyInput) -> String {
+    let p = &input.plan;
+    let mut out = String::new();
+    out.push_str(COACH_RULES);
+    out.push_str(&format!(
+        "\n\nDịp này: sếp vừa mở app lần đầu trong ngày {} ({}). Hãy viết thẻ «Hôm nay»: một nhận định nối \
+         buổi học gần nhất với hôm nay (nếu có loại phù hợp) và chiến lược của hôm nay kèm lý do. Thẻ chỉ \
+         dùng trong hôm nay nên được nói «hôm qua», «hôm nay».\n\
+         Mục tiêu: {}. Phút mỗi ngày: {}. Chiến lược đang theo: {}. Đang nghỉ: {}.\n\
+         Kế hoạch hôm nay (app đã tính): {} thẻ ôn đến hạn, {} thẻ lấp lỗ hổng, {} thẻ mới gồm {} từ, {} chữ, \
+         {} mẫu; {}.\n\
+         Khi nói về kế hoạch, gọi là «từ mới», «chữ mới», «mẫu mới» và «thẻ»; một từ có hai thẻ (nghĩa, \
+         cách đọc) nên đừng gọi số thẻ là số từ.\n",
+        input.day,
+        input
+            .day_number
+            .map_or("chưa rõ ngày thứ mấy".to_string(), |n| format!("ngày thứ {n} từ khi bắt đầu")),
+        input.goal.as_deref().unwrap_or("chưa đặt"),
+        input
+            .minutes_per_day
+            .map_or("chưa đặt".to_string(), |m| m.to_string()),
+        input.strategy.as_deref().unwrap_or("chưa có"),
+        input
+            .break_days
+            .map_or("không".to_string(), |d| format!("{d} ngày")),
+        p.review_left,
+        p.gap_left,
+        p.new_cards_left,
+        p.new_items.words,
+        p.new_items.kanji,
+        p.new_items.grammar,
+        if p.quick_done {
+            "đã xong buổi 5 phút hôm nay"
+        } else {
+            "chưa học hôm nay"
+        },
+    ));
+    out.push('\n');
+    out.push_str(&basis_text(&input.basis));
+    out.push_str(&eligibility_text(&input.eligibility));
+    out.push_str(&recent_text(&input.recent_insights));
+    out.push('\n');
+    out.push_str(LIVE_NOTE);
+    out.push_str("\n\n");
+    out.push_str(EXAMPLE_NOTE);
+    out.push('\n');
+    out.push_str(DAILY_EXAMPLES);
+    out.push_str(&format!(
+        "\nKhuôn JSON (đúng các trường này, không thêm):\n{{\n  {BRIEF_SCHEMA}\n}}\n"
     ));
     out
 }

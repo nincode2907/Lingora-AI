@@ -5,6 +5,9 @@
 //! Lý do tách riêng và ranh giới: xem «Lingora Coach» trong `docs/architecture.md`.
 //!
 //! - `evidence`: bằng chứng do code tính (không AI), mỗi sự kiện kèm cỡ mẫu và cờ «đủ dữ liệu».
+//! - `state`: trạng thái người học theo hai chiều (vòng đời, tình trạng học tập).
+//! - `eligibility`: loại nhận định và chiến lược nào đủ dữ liệu, dựa vào sự kiện nào.
+//! - `quality`: kiểm chất lượng lời Coach (khen chung chung, câu lặp, chữ số trong lời AI…).
 //! - `trigger`: khi nào xếp việc AI (`coach_session`, `coach_weekly`, `coach_goal`) và cổng dữ liệu.
 //! - `apply`: ghi kết quả AI đã qua kiểm khuôn (`ai::coach_schema`) vào các bảng `coach_*`.
 //! - `brief`, `store`, `weekly`, `proposal`, `remember`: đọc và ghi từng bảng; phần GET chỉ đọc.
@@ -15,9 +18,12 @@
 
 pub mod apply;
 pub mod brief;
+pub mod eligibility;
 pub mod evidence;
 pub mod proposal;
+pub mod quality;
 pub mod remember;
+pub mod state;
 pub mod store;
 pub mod trigger;
 pub mod weekly;
@@ -43,6 +49,9 @@ pub const MIN_LAPSES: i64 = 5;
 /// Mục sai ở ít nhất chừng này ngày học KHÁC NHAU trong 14 ngày mới là «sai lặp lại» (sai hai lần
 /// trong cùng một buổi/ngày thì chưa tính).
 pub const REPEAT_WRONG_DAYS: i64 = 2;
+/// Chỉ nhận định độ đều đặn khi sếp đã dùng app từ chừng này ngày (ngày bắt đầu tính là ngày 1):
+/// ngày thứ hai mà nói «học còn thưa» là tính cả những ngày trước khi sếp bắt đầu.
+pub const REGULARITY_MIN_DAYS: i64 = 7;
 /// Nghỉ từ chừng này ngày liền là «quãng nghỉ».
 pub const BREAK_DAYS: i64 = 3;
 /// Tỷ lệ đúng (%) từ mức này trở lên của nhóm đủ dữ liệu là điểm mạnh; từ mức dưới đây trở xuống là
@@ -116,6 +125,53 @@ pub struct EvidenceItem {
     pub value: String,
 }
 
+/// Ngữ cảnh mà một việc Coach được dựng trên đó: lưu trong đầu vào của việc và cạnh kết quả, để biết
+/// kết quả đến muộn còn hợp không (sang ngày khác, đã đổi mục tiêu).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Context {
+    /// Ngày địa phương `YYYY-MM-DD` lúc xếp việc.
+    pub day: String,
+    /// Phiên bản mục tiêu lúc xếp việc (`goal.id`; đổi mục tiêu là một dòng mới).
+    pub goal_id: Option<i64>,
+    /// Tổng số lượt trả lời lúc xếp việc.
+    pub total_logs: i64,
+}
+
+impl Context {
+    /// Chuỗi phiên bản ngắn để lưu và so: «2026-12-11|goal:3|logs:120».
+    pub fn version(&self) -> String {
+        format!(
+            "{}|goal:{}|logs:{}",
+            self.day,
+            self.goal_id.map_or("none".to_string(), |g| g.to_string()),
+            self.total_logs
+        )
+    }
+}
+
+/// Mục tiêu ghi trong chuỗi phiên bản ngữ cảnh: `Some(None)` khi chưa đặt mục tiêu, `None` khi chuỗi
+/// không đọc được.
+pub fn goal_of_context(version: &str) -> Option<Option<i64>> {
+    let part = version.split('|').find_map(|p| p.strip_prefix("goal:"))?;
+    if part == "none" {
+        Some(None)
+    } else {
+        part.parse().ok().map(Some)
+    }
+}
+
+/// Ngữ cảnh lúc này.
+pub fn current_context(
+    conn: &rusqlite::Connection,
+    today: chrono::NaiveDate,
+) -> anyhow::Result<Context> {
+    Ok(Context {
+        day: today.to_string(),
+        goal_id: crate::profile::goal::current_goal(conn)?.map(|g| g.id),
+        total_logs: crate::memory::log_count(conn)?,
+    })
+}
+
 /// Khoá việc AI của Coach cho một buổi học đã có `total_logs` lượt trả lời.
 pub fn session_key(total_logs: i64) -> String {
     format!("session:{total_logs}")
@@ -125,13 +181,19 @@ pub fn weekly_key(week_start: &str) -> String {
     format!("week:{week_start}")
 }
 
+pub fn daily_key(day: &str) -> String {
+    format!("day:{day}")
+}
+
 pub fn goal_key(goal_id: i64) -> String {
     format!("goal:{goal_id}")
 }
 
 /// Câu tóm tắt tiếng Việt của một việc Coach cho màn Lingora Coach; `None` với loại việc khác.
 pub fn job_summary(kind: &str, key: &str) -> Option<String> {
-    use crate::ai::schema::{KIND_COACH_GOAL, KIND_COACH_SESSION, KIND_COACH_WEEKLY};
+    use crate::ai::schema::{
+        KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_SESSION, KIND_COACH_WEEKLY,
+    };
     match kind {
         KIND_COACH_SESSION => Some("Coach xem lại buổi học vừa xong".to_string()),
         KIND_COACH_WEEKLY => {
@@ -146,6 +208,13 @@ pub fn job_summary(kind: &str, key: &str) -> Option<String> {
             })
         }
         KIND_COACH_GOAL => Some("Coach cập nhật chiến lược theo mục tiêu mới".to_string()),
+        KIND_COACH_DAILY => {
+            let day = key.strip_prefix("day:").unwrap_or("");
+            Some(match chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") {
+                Ok(d) => format!("Coach chuẩn bị lời chào ngày {}", d.format("%d/%m")),
+                Err(_) => "Coach chuẩn bị lời chào đầu ngày".to_string(),
+            })
+        }
         _ => None,
     }
 }
@@ -163,6 +232,20 @@ mod tests {
             assert_eq!(permission_of(a), Permission::Approval, "{a}");
         }
         assert_eq!(Permission::Approval.as_str(), "approval");
+    }
+
+    #[test]
+    fn context_version_round_trips_the_goal() {
+        let c = Context {
+            day: "2026-12-11".into(),
+            goal_id: Some(3),
+            total_logs: 120,
+        };
+        assert_eq!(c.version(), "2026-12-11|goal:3|logs:120");
+        assert_eq!(goal_of_context(&c.version()), Some(Some(3)));
+        let none = Context::default();
+        assert_eq!(goal_of_context(&none.version()), Some(None));
+        assert_eq!(goal_of_context("lạ"), None);
     }
 
     #[test]

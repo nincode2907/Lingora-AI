@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashSet};
 use anyhow::Result;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rusqlite::Connection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::prefetch;
 use super::{
@@ -81,6 +81,8 @@ pub struct TodayPick {
     pub reading: Option<String>,
     /// Nghĩa ngắn: nghĩa tiếng Việt đầu tiên nếu có, không thì nghĩa tiếng Anh đầu tiên.
     pub meaning: Option<String>,
+    /// Chi tiết điểm của lộ trình (tầng lý do thứ ba); `None` với lần chọn không theo điểm.
+    pub score: Option<super::score::ScoreDetail>,
 }
 
 /// Lý do hiển thị: lần chọn có điểm thì dựng lại từ điểm (lời mới); lần chọn cũ chưa có điểm mà còn
@@ -126,6 +128,83 @@ fn gloss(
     Ok((reading, meaning))
 }
 
+/// Số mục (không phải số thẻ) theo loại: một từ có hai thẻ (nghĩa, cách đọc), chữ Hán và mẫu một thẻ.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemsByKind {
+    pub words: i64,
+    pub kanji: i64,
+    pub grammar: i64,
+}
+
+impl ItemsByKind {
+    fn add(&mut self, kind: &str) {
+        match kind {
+            content::KIND_WORD => self.words += 1,
+            content::KIND_KANJI => self.kanji += 1,
+            content::KIND_GRAMMAR => self.grammar += 1,
+            _ => {}
+        }
+    }
+
+    pub fn total(&self) -> i64 {
+        self.words + self.kanji + self.grammar
+    }
+}
+
+fn items_by_kind(conn: &Connection, ids: &HashSet<i64>) -> Result<ItemsByKind> {
+    let mut out = ItemsByKind::default();
+    for id in ids {
+        if let Some(k) = content::item_kind(conn, *id)? {
+            out.add(&k);
+        }
+    }
+    Ok(out)
+}
+
+/// Phần còn lại của kế hoạch hôm nay, chỉ đọc (cho Lingora Coach): thẻ ôn đến hạn, thẻ lấp lỗ hổng,
+/// thẻ mới còn lại và số mục mới còn lại theo loại.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanCounts {
+    pub review_left: i64,
+    pub gap_left: i64,
+    pub new_cards_left: i64,
+    pub new_items: ItemsByKind,
+    /// Đã xong buổi 5 phút hôm nay.
+    pub quick_done: bool,
+    /// Đã có lượt trả lời hôm nay.
+    pub studied_today: bool,
+}
+
+/// Kế hoạch còn lại lúc `now`. Chỉ đọc: không chọn thêm bài mới (việc đó của `GET /today`).
+pub fn plan_counts(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<PlanCounts> {
+    let hidden = super::undeliverable_items(conn)?;
+    let gaps = goal::gap_ids(conn)?;
+    let mut out = PlanCounts::default();
+    let mut new_items = HashSet::new();
+    for c in memory::due_cards(conn, now)? {
+        if hidden.contains(&c.item_id) {
+            continue;
+        }
+        if gaps.contains(&c.item_id) {
+            out.gap_left += 1;
+        } else if c.state == "new" {
+            out.new_cards_left += 1;
+            new_items.insert(c.item_id);
+        } else {
+            out.review_left += 1;
+        }
+    }
+    out.new_items = items_by_kind(conn, &new_items)?;
+    out.quick_done = crate::motivation::quick_finished_on(conn, today)?;
+    out.studied_today = !memory::answers_between(
+        conn,
+        day_start_utc(today),
+        day_start_utc(today + Duration::days(1)),
+    )?
+    .is_empty();
+    Ok(out)
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Today {
     pub day: NaiveDate,
@@ -140,9 +219,19 @@ pub struct Today {
     /// Mức «Học thêm» đã ghi vào lịch hôm nay (đã trả lời đủ lượt sau khi đạt mục tiêu), không phải
     /// chỉ đã bấm nút.
     pub extra: bool,
-    /// Tổng số phút ước tính cho phần còn lại.
+    /// Số phút ước tính để xong phần bắt buộc còn lại (không tính bài đọc không bắt buộc). Khác với
+    /// `goal_minutes_left`: số phút còn thiếu để đạt mục tiêu thời gian.
     pub minutes_left: i64,
-    /// Câu «vì sao hôm nay học những bài này».
+    /// Số mục mới của hôm nay theo loại (đã học và còn lại), để nói «12 thẻ = 4 từ, 2 chữ, 2 mẫu».
+    pub new_items: ItemsByKind,
+    /// Số phút đã học hôm nay (mỗi câu tối đa 60 giây) và số phút mục tiêu mỗi ngày (nếu có mục tiêu).
+    pub studied_minutes: i64,
+    pub goal_minutes: Option<i64>,
+    /// Số phút còn thiếu để đạt mục tiêu thời gian (0 khi đã đủ); `None` khi chưa có mục tiêu.
+    pub goal_minutes_left: Option<i64>,
+    /// Tầng lý do thứ nhất: một câu tóm tắt vì sao kế hoạch hôm nay như vậy.
+    pub why_summary: Option<String>,
+    /// Tầng thứ hai: các dòng «vì sao hôm nay học những bài này» (lý do từng bài nằm ở `picks`).
     pub why: Vec<String>,
     pub picks: Vec<TodayPick>,
     pub quota: roadmap::DailyQuota,
@@ -161,6 +250,8 @@ struct Work {
     gap_done: i64,
     new_left: i64,
     new_done: i64,
+    /// Mục có thẻ mới hôm nay (đã học hoặc còn lại).
+    new_item_ids: HashSet<i64>,
     answers_today: i64,
     reading_done: bool,
     reading_ready: bool,
@@ -195,6 +286,7 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
     let mut review_left = 0;
     let mut gap_left = 0;
     let mut new_left = 0;
+    let mut new_item_ids = HashSet::new();
     for c in memory::due_cards(conn, now)? {
         if hidden.contains(&c.item_id) {
             continue;
@@ -203,6 +295,7 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
             gap_left += 1;
         } else if c.state == "new" {
             new_left += 1;
+            new_item_ids.insert(c.item_id);
         } else {
             review_left += 1;
         }
@@ -216,6 +309,7 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
             gap_cards.insert(a.card_id);
         } else if a.state_before == "new" {
             new_cards.insert(a.card_id);
+            new_item_ids.insert(a.item_id);
         } else {
             review_cards.insert(a.card_id);
         }
@@ -242,6 +336,7 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
         gap_done: gap_cards.len() as i64,
         new_left,
         new_done: new_cards.len() as i64,
+        new_item_ids,
         answers_today: answers.len() as i64 + attempts,
         reading_done: attempts > 0,
         reading_ready,
@@ -474,7 +569,10 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
         });
     }
     let fill_percent = fill_percent(&w, &levels);
-    let minutes_left = blocks.iter().filter(|b| !b.done).map(|b| b.minutes).sum();
+    let minutes_left = required_minutes_left(&blocks);
+    let new_items = items_by_kind(conn, &w.new_item_ids)?;
+    let studied_minutes =
+        crate::motivation::time::minutes_of(crate::motivation::time::seconds_on(conn, today)?);
     let scored = picks_on(conn, today)?;
     // Mục đang hiện hôm nay mà chưa có nghĩa tiếng Việt: xếp việc soạn ở nền (rẻ, không trùng).
     let shown: Vec<i64> = scored.iter().map(|p| p.item_id).collect();
@@ -492,9 +590,12 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
             reason: display_reason(p),
             reading,
             meaning,
+            score: p.score.clone(),
         });
     }
     let why = why(conn, &picks, &scored, &w)?;
+    let n_scored = scored.iter().filter(|p| p.score.is_some()).count() as i64;
+    let goal_minutes = g.as_ref().map(|g| g.minutes_per_day);
     Ok(Today {
         day: today,
         has_goal: g.is_some(),
@@ -506,8 +607,120 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
         levels,
         extra: mark.extra,
         minutes_left,
+        new_items,
+        studied_minutes,
+        goal_minutes,
+        goal_minutes_left: goal_minutes.map(|m| goal_minutes_left(m, studied_minutes)),
+        why_summary: why_summary(
+            w.review_left + w.review_done,
+            w.gap_left + w.gap_done,
+            n_scored,
+        ),
         why,
         picks,
         quota,
     })
+}
+
+/// Số phút còn thiếu để đạt mục tiêu thời gian của ngày (không âm).
+pub fn goal_minutes_left(goal_minutes: i64, studied_minutes: i64) -> i64 {
+    (goal_minutes - studied_minutes).max(0)
+}
+
+/// Tầng lý do thứ nhất: «Hôm nay ôn 12 thẻ đến hạn để nhớ lâu, lấp 3 lỗ hổng rồi học 6 bài mới theo
+/// lộ trình.» `None` khi không có gì trong kế hoạch.
+pub fn why_summary(reviews: i64, gaps: i64, new_scored: i64) -> Option<String> {
+    let mut bits = Vec::new();
+    if reviews > 0 {
+        bits.push(format!("ôn {reviews} thẻ đến hạn để nhớ lâu"));
+    }
+    if gaps > 0 {
+        bits.push(format!("lấp {gaps} lỗ hổng trước bài mới"));
+    }
+    if new_scored > 0 {
+        bits.push(format!(
+            "học {new_scored} bài mới theo lộ trình của mục tiêu"
+        ));
+    }
+    let list = match bits.len() {
+        0 => return None,
+        1 => bits.remove(0),
+        _ => {
+            let last = bits.pop().unwrap_or_default();
+            format!("{} rồi {last}", bits.join(", "))
+        }
+    };
+    Some(format!("Hôm nay {list}."))
+}
+
+/// Số phút còn lại của phần bắt buộc: khối không bắt buộc (bài đọc, thẻ mới sau khi đã đạt mục
+/// tiêu) không tính.
+pub fn required_minutes_left(blocks: &[Block]) -> i64 {
+    blocks
+        .iter()
+        .filter(|b| !b.done && b.required)
+        .map(|b| b.minutes)
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn block(key: &str, minutes: i64, done: bool, required: bool) -> Block {
+        Block {
+            key: key.into(),
+            title: key.into(),
+            done_count: 0,
+            total: 1,
+            minutes,
+            done,
+            required,
+            link: String::new(),
+        }
+    }
+
+    #[test]
+    fn time_goal_and_required_plan_are_counted_apart() {
+        // 5/20 phút: còn 15 phút để đạt mục tiêu thời gian, dù phần bắt buộc chỉ còn khoảng 6 phút.
+        assert_eq!(goal_minutes_left(20, 5), 15);
+        assert_eq!(goal_minutes_left(20, 25), 0);
+    }
+
+    #[test]
+    fn why_summary_names_each_part_of_the_plan_once() {
+        assert_eq!(
+            why_summary(12, 3, 6).as_deref(),
+            Some(
+                "Hôm nay ôn 12 thẻ đến hạn để nhớ lâu, lấp 3 lỗ hổng trước bài mới rồi học 6 bài mới \
+                 theo lộ trình của mục tiêu."
+            )
+        );
+        assert_eq!(
+            why_summary(4, 0, 0).as_deref(),
+            Some("Hôm nay ôn 4 thẻ đến hạn để nhớ lâu.")
+        );
+        assert_eq!(
+            why_summary(0, 0, 2).as_deref(),
+            Some("Hôm nay học 2 bài mới theo lộ trình của mục tiêu.")
+        );
+        assert_eq!(why_summary(0, 0, 0), None);
+    }
+
+    #[test]
+    fn minutes_left_counts_only_unfinished_required_blocks() {
+        let blocks = vec![
+            block(BLOCK_REVIEW, 1, false, true),
+            block(BLOCK_NEW, 3, false, true),
+            block(BLOCK_READING, 4, false, false),
+        ];
+        assert_eq!(required_minutes_left(&blocks), 4, "bài đọc không bắt buộc");
+        let blocks = vec![
+            block(BLOCK_REVIEW, 0, true, true),
+            block(BLOCK_NEW, 3, false, false),
+            block(BLOCK_READING, 4, false, false),
+        ];
+        assert_eq!(required_minutes_left(&blocks), 0);
+        assert_eq!(required_minutes_left(&[]), 0);
+    }
 }
