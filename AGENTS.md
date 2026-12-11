@@ -15,6 +15,7 @@ Trạng thái: đang làm Mốc 1 trong `docs/plan.md`. Đã có khung máy ch�
 
 - Bố cục thư mục, 6 phần của máy chủ, quy ước dữ liệu và AI: `docs/architecture.md` — đọc trước khi thêm module, bảng hoặc lời gọi AI.
 - Chức năng đã chốt và lý do: `docs/features.md`. Mốc và tiêu chí xong: `docs/plan.md`. Ý tưởng gốc: `docs/idea.md`.
+- Kế hoạch nâng cấp Coach, Hôm nay, luồng học, Lộ trình và Ngữ pháp (rút từ `nhanxet.md`, `nguphapnhanxet.md`): `docs/coach-plan.md`. Văn mẫu của Coach: `docs/coach-mau.md` — đọc trước khi sửa lời nhắc hoặc lời do code soạn.
 - `docs/ban-bac.md` là biên bản bàn bạc dài (~590 dòng); chỉ tìm theo từ khoá khi cần lý do của một quyết định, đừng đọc cả tệp.
 - Chạy local, cổng, Tailscale: `README.md`.
 
@@ -28,16 +29,18 @@ Trạng thái: đang làm Mốc 1 trong `docs/plan.md`. Đã có khung máy ch�
 
 ## Luật về AI (bất biến)
 
-- Không gọi AI theo từng lần bấm nút. Chấm bài, lịch ôn, thống kê, chọn bài kế tiếp do app tự tính; AI chạy ở nền.
-- Lingora Coach (đổi ngày 10/12/2026, sếp duyệt): AI được chạy nền theo sự kiện có ý nghĩa (xong buổi học, tổng kết tuần, đạt cột mốc, đổi mục tiêu) để nhận định, ghi trí nhớ người học và đề xuất chiến lược (tỉ lệ kỹ năng, phương pháp, nhóm bài). Coach xưng «em», gọi người học là «sếp».
-- Cổng dữ liệu: Coach chỉ nói khi code đã tính ra căn cứ đủ lớn; mỗi nhận định lưu kèm con số làm căn cứ. Không khen ngẫu nhiên, không gán điểm yếu chưa được kiểm tra.
-- Quyền của Coach chia ba mức: tự làm (đổi ví dụ, cách giải thích, chọn dạng bài); điều chỉnh trong giới hạn sếp cho phép, có ghi lịch sử; chờ sếp duyệt (đổi chiến lược lớn, mục tiêu, số phút, cấu trúc lộ trình). Coach không sửa dữ liệu học, không tính lịch ôn.
-- Coach nhớ các đề xuất trước của mình và đánh giá lại chúng sau thời gian áp dụng. Chat với Coach chưa mở (vẫn theo luật không gọi AI mỗi lần bấm).
+- Không gọi AI theo từng lần bấm nút. Chấm bài, lịch ôn, thống kê, chọn bài kế tiếp do app tự tính; AI chạy ở nền. Ngoại lệ duy nhất: sếp gửi một câu hỏi cho Coach (xem «Chat với Coach»).
+- Lingora Coach (đổi ngày 10/12/2026, mở rộng ngày 11/12/2026, sếp duyệt): AI được chạy nền theo sự kiện có ý nghĩa (xong buổi học, sang ngày mới ở lần mở app đầu tiên của ngày, tổng kết tuần, đạt cột mốc, đổi mục tiêu, phát hiện lỗi lặp lại) để nhận định, ghi trí nhớ người học và đề xuất chiến lược (tỉ lệ kỹ năng, phương pháp, nhóm bài, nhịp học). Mỗi sự kiện tối đa một việc AI; không có thay đổi đáng kể thì dùng kết quả đã lưu. Coach xưng «em», gọi người học là «sếp».
+- Cổng dữ liệu: Coach chỉ nói khi code đã tính ra căn cứ đủ lớn; mỗi nhận định lưu kèm con số làm căn cứ, thời điểm tạo và thời điểm hết hiệu lực. Không khen ngẫu nhiên, không gán điểm yếu chưa được kiểm tra, không nhận xét tiêu cực về giai đoạn trước khi sếp bắt đầu dùng app.
+- Quyền của Coach chia ba mức: tự làm (đổi ví dụ, cách giải thích, chọn dạng bài, chọn khối bài giảng, đặt tên và nhóm Unit trong phạm vi mục code đã chọn); điều chỉnh trong giới hạn sếp cho phép, có ghi lịch sử; chờ sếp duyệt (đổi chiến lược lớn, mục tiêu, số phút, nhịp học mới mỗi ngày, thứ tự và phạm vi lộ trình). Coach không sửa dữ liệu học, không tính lịch ôn.
+- Coach nhớ các đề xuất trước của mình và đánh giá lại chúng sau thời gian áp dụng.
+- Chat với Coach (mở ngày 11/12/2026, sếp duyệt): mỗi câu sếp gửi được gọi AI. Coach chỉ trả lời bằng số liệu lấy qua bộ công cụ cố định do code cung cấp (hồ sơ, lỗ hổng, dự báo lịch ôn, mô phỏng nhịp học…); công cụ chỉ đọc, trừ «ghi nhận định» và «tạo đề xuất chờ duyệt». Câu trả lời lưu kèm căn cứ. Ngắt codex-server thì các câu hỏi dựng sẵn vẫn được code trả lời bằng số thật.
+- Văn mẫu của Coach nằm ở `docs/coach-mau.md`: lời nhắc AI học giọng và cách lập luận từ đó, không chép con số trong mẫu.
 - Kết quả AI phải đúng khuôn cố định, được kiểm tra rồi mới lưu, và lưu để dùng lại (không sinh lại).
 - AI không được ghi đè nội dung sếp đã sửa tay, cũng không ghi đè dữ liệu học.
 - Từ, cách đọc, cấp độ, dữ liệu kanji lấy từ dữ liệu gốc (JMdict, danh sách JLPT, KANJIDIC2, KRADFILE/KanjiVG, Unihan). AI không tự bịa từ; chỗ AI điền phải đánh dấu.
 - Ngắt codex-server thì vẫn ôn và học được nội dung đã lưu.
-- Bài tập chỉ thuộc bộ dạng cố định (chọn đáp án, điền chỗ trống, ghép cặp, sắp xếp câu); AI trả dữ liệu, giao diện tự dựng. AI không vẽ giao diện tuỳ ý.
+- Bài tập chỉ thuộc bộ dạng cố định (chọn đáp án, điền chỗ trống, ghép cặp, sắp xếp câu); bài giảng chỉ gồm các khối thuộc bộ khối cố định (công thức, ví dụ phân tích, so sánh, sơ đồ hướng, dòng thời gian…). AI chọn dạng, chọn khối và trả dữ liệu theo khuôn; giao diện tự dựng. Thêm dạng bài hay khối mới phải thêm khuôn và phần kiểm ở máy chủ. AI không vẽ giao diện tuỳ ý, không sinh mã chạy được.
 
 ## Thương hiệu
 
