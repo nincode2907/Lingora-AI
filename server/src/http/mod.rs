@@ -90,6 +90,7 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/quick/start", post(quick_start))
         .route("/quick/{id}", get(quick_summary))
         .route("/quick/{id}/finish", post(quick_finish))
+        .route("/weak", get(weak_since))
         .route("/kanji/{ch}", get(kanji))
         .route("/components/{ch}", get(component_map))
         .route("/stats/coverage", get(stats_coverage))
@@ -285,6 +286,44 @@ struct QueueCard {
     /// làm `contrast_with` khi trả lời). Ghi chú đối chiếu chỉ có trong kết quả trả lời, không có ở đây.
     #[serde(skip_serializing_if = "Option::is_none")]
     contrast_with: Option<ContrastWith>,
+    /// Chế độ của câu: `new` (học mới, có hướng dẫn), `review` (ôn ngắn), `intervene` (Coach can
+    /// thiệp: mục gặp khó ở từ 2 ngày học khác nhau mà lỗ hổng chưa khắc phục; giao diện giảng lại và
+    /// đối chiếu sau khi trả lời).
+    mode: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    intervene: Option<Intervene>,
+}
+
+#[derive(Serialize)]
+struct Intervene {
+    days: i64,
+    skill: String,
+    note: String,
+}
+
+/// Mục gặp khó lặp lại (để đánh dấu câu «Coach can thiệp»), tính một lần cho mỗi lượt tải câu.
+fn troubles_now(
+    c: &Connection,
+) -> anyhow::Result<std::collections::HashMap<i64, assessment::weak::Trouble>> {
+    let now = Utc::now();
+    let from = now - chrono::Duration::days(crate::coach::GAP_LOOKBACK_DAYS);
+    let rows = memory::answers_between(c, from, now + chrono::Duration::seconds(1))?;
+    Ok(assessment::weak::repeat_troubles(
+        &rows,
+        planner::local_day,
+        crate::coach::REPEAT_WRONG_DAYS as usize,
+    ))
+}
+
+fn skill_words(skill: &str) -> &'static str {
+    match skill {
+        "meaning" => "nghĩa của mục này",
+        "reading" => "cách đọc của mục này",
+        "recall" => "cách viết của mục này",
+        "kanji" => "chữ Hán này",
+        "usage" => "cách dùng mẫu này",
+        _ => "mục này",
+    }
 }
 
 #[derive(Serialize)]
@@ -299,6 +338,7 @@ fn present_card(
     c: &Connection,
     card: memory::CardRow,
     step: Option<&planner::contrast::Step>,
+    troubles: &std::collections::HashMap<i64, assessment::weak::Trouble>,
 ) -> anyhow::Result<Option<QueueCard>> {
     let is_kanji = card.skill == memory::Skill::Kanji.as_str();
     let is_usage = card.skill == memory::Skill::Usage.as_str();
@@ -310,7 +350,17 @@ fn present_card(
         }
     } else if is_kanji {
         match content::kanji_brief(c, card.item_id)? {
-            Some(k) => kanji = Some(k),
+            Some(mut k) => {
+                let learning = profile::learning_items(c)?;
+                k.words = content::kanji_card_words(
+                    c,
+                    k.id,
+                    &k.literal,
+                    &learning,
+                    content::CARD_WORDS_PER_KANJI,
+                )?;
+                kanji = Some(k);
+            }
             None => return Ok(None),
         }
     } else {
@@ -328,6 +378,23 @@ fn present_card(
             planner::hint::cues(c, &card, exercise.exercise_id, step.map(|s| s.partner_id))?.len();
     }
     let next_intervals = memory::next_intervals(&card, Utc::now())?;
+    let trouble = troubles.get(&card.item_id);
+    let mode = if trouble.is_some() {
+        "intervene"
+    } else if card.state == "new" {
+        "new"
+    } else {
+        "review"
+    };
+    let intervene = trouble.map(|t| Intervene {
+        days: t.days,
+        skill: t.skill.clone(),
+        note: format!(
+            "Sếp đã gặp khó với {} ở {} ngày học khác nhau. Trả lời xong, em giảng lại và đối chiếu.",
+            skill_words(&t.skill),
+            t.days
+        ),
+    });
     Ok(Some(QueueCard {
         card_id: card.id,
         item_id: card.item_id,
@@ -344,6 +411,8 @@ fn present_card(
             item_id: s.partner_id,
             text: s.partner_text.clone(),
         }),
+        mode,
+        intervene,
     }))
 }
 
@@ -362,10 +431,11 @@ async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, 
     let day = today();
     let (out, queued) = with_db(&s, move |c| {
         let q = planner::review_queue(c, now, day, QUEUE_LIMIT)?;
+        let troubles = troubles_now(c)?;
         let mut cards = Vec::with_capacity(q.cards.len());
         for card in q.cards {
             let step = q.contrast.get(&card.id);
-            if let Some(qc) = present_card(c, card, step)? {
+            if let Some(qc) = present_card(c, card, step, &troubles)? {
                 cards.push(qc);
             }
         }
@@ -485,6 +555,9 @@ struct AnswerResponse {
     /// Bài ngữ pháp: gợi ý tiếng Việt đã lưu (không đi kèm bài lúc hỏi, hiện lại sau khi trả lời).
     #[serde(skip_serializing_if = "Option::is_none")]
     hint_vi: Option<String>,
+    /// Phản hồi ngắn của bài ngữ pháp vừa làm (vì sao đáp án đúng), nếu bài có.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    feedback_vi: Option<String>,
     /// Bước đối chiếu: ghi chú đối chiếu đã lưu của hai mẫu, nếu có.
     #[serde(skip_serializing_if = "Option::is_none")]
     contrast_note: Option<String>,
@@ -876,12 +949,17 @@ async fn answer(
             }
         }
         // Chỉ hiện lại sau khi đã trả lời.
-        let hint_vi = match graded.exercise_id {
-            Some(id) => exercise::exercise(&tx, id)?
-                .map(|r| r.payload.hint_vi().trim().to_string())
-                .filter(|h| !h.is_empty()),
+        let row = match graded.exercise_id {
+            Some(id) => exercise::exercise(&tx, id)?,
             None => None,
         };
+        let text_of = |f: &dyn Fn(&exercise::Payload) -> &str| {
+            row.as_ref()
+                .map(|r| f(&r.payload).trim().to_string())
+                .filter(|t| !t.is_empty())
+        };
+        let hint_vi = text_of(&|p| p.hint_vi());
+        let feedback_vi = text_of(&|p| p.feedback_vi());
         let contrast_note = match body.contrast_with {
             Some(p) => planner::contrast::note(&tx, card.item_id, p)?,
             None => None,
@@ -906,6 +984,7 @@ async fn answer(
             expected_list: graded.expected_list,
             mistake_id,
             hint_vi,
+            feedback_vi,
             contrast_note,
             gave_up: body.gave_up,
         })
@@ -1349,10 +1428,11 @@ async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiE
     let day = today();
     let (out, queued) = with_db(&s, move |c| {
         let pack = planner::quick::build_pack(c, now, day)?;
+        let troubles = troubles_now(c)?;
         let mut cards = Vec::with_capacity(pack.cards.len());
         for card in pack.cards {
             let step = pack.contrast.get(&card.id);
-            if let Some(qc) = present_card(c, card, step)? {
+            if let Some(qc) = present_card(c, card, step, &troubles)? {
                 cards.push(qc);
             }
         }
@@ -1381,13 +1461,33 @@ async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiE
     Ok(Json(out))
 }
 
+/// Tổng kết của buổi đang mở (màn kết thúc hiện trước khi sếp chọn «Xong» hay «Học thêm»).
+#[derive(Serialize)]
+struct SummaryView {
+    #[serde(flatten)]
+    summary: motivation::SessionSummary,
+    /// Mục cần củng cố của buổi (sai, xem đáp án, đúng nhờ gợi ý), nặng trước.
+    weak: Vec<assessment::weak::WeakItem>,
+    /// Hôm nay đã đạt mục tiêu ngày chưa (mức ngày được ghi sau mỗi lượt trả lời).
+    goal_reached: bool,
+}
+
 async fn quick_summary(
     State(s): State<AppState>,
     Path(id): Path<i64>,
-) -> Result<Json<motivation::SessionSummary>, ApiError> {
+) -> Result<Json<SummaryView>, ApiError> {
+    let now = Utc::now();
     with_db(&s, move |c| {
-        motivation::summary(c, id)?
-            .ok_or_else(|| ApiError::NotFound(format!("Không có buổi học {id}")))
+        let summary = motivation::summary(c, id)?
+            .ok_or_else(|| ApiError::NotFound(format!("Không có buổi học {id}")))?;
+        let weak =
+            assessment::weak::weak_items(c, &memory::answers_of_session(c, id)?, END_WEAK_MAX)?;
+        let goal_reached = motivation::rhythm::mark_of(c, planner::local_day(now))?.goal;
+        Ok(SummaryView {
+            summary,
+            weak,
+            goal_reached,
+        })
     })
     .await
     .map(Json)
@@ -1406,6 +1506,38 @@ struct FinishView {
     summary: motivation::SessionSummary,
     vs_yesterday: Option<motivation::progress::VsYesterday>,
     achievements: Vec<motivation::achievement::Achievement>,
+    /// Mục cần củng cố của buổi (sai, xem đáp án, đúng nhờ gợi ý), nặng trước.
+    weak: Vec<assessment::weak::WeakItem>,
+    /// Hôm nay đã đạt mục tiêu ngày (xong các khối bắt buộc) chưa, sau buổi này.
+    goal_reached: bool,
+    /// Đã xếp việc Lingora Coach xem lại buổi này (giao diện chờ nhận xét).
+    coach_queued: bool,
+}
+
+/// Số mục cần củng cố tối đa hiện ở màn kết thúc.
+const END_WEAK_MAX: usize = 8;
+
+#[derive(Deserialize)]
+struct WeakQuery {
+    /// Thời điểm bắt đầu (RFC 3339): lấy các lượt trả lời từ lúc này.
+    since: String,
+}
+
+/// Mục cần củng cố của các lượt từ `since` tới giờ (màn kết thúc của Ôn tập, không có buổi).
+async fn weak_since(
+    State(s): State<AppState>,
+    Query(q): Query<WeakQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let since = db::parse_ts(&q.since)
+        .map_err(|_| ApiError::BadRequest("since phải là thời điểm RFC 3339".to_string()))?;
+    let now = Utc::now();
+    with_db(&s, move |c| {
+        let rows = memory::answers_between(c, since, now + chrono::Duration::seconds(1))?;
+        let items = assessment::weak::weak_items(c, &rows, END_WEAK_MAX)?;
+        Ok(json!({ "items": items }))
+    })
+    .await
+    .map(Json)
 }
 
 async fn quick_finish(
@@ -1434,10 +1566,16 @@ async fn quick_finish(
         let vs_yesterday = motivation::progress::vs_yesterday(c, day)
             .map_err(|e| tracing::warn!("không tính được so với hôm qua: {e:#}"))
             .ok();
+        let weak =
+            assessment::weak::weak_items(c, &memory::answers_of_session(c, id)?, END_WEAK_MAX)?;
+        let goal_reached = motivation::rhythm::mark_of(c, day)?.goal;
         Ok(FinishView {
             summary,
             vs_yesterday,
             achievements,
+            weak,
+            goal_reached,
+            coach_queued: coach_flag.load(std::sync::atomic::Ordering::Relaxed),
         })
     })
     .await?;

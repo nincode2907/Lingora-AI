@@ -7,6 +7,7 @@
   import StudyHead from '../components/StudyHead.svelte';
   import StudySkeleton from '../components/StudySkeleton.svelte';
   import StudyDone from '../components/StudyDone.svelte';
+  import SessionWrap from '../components/SessionWrap.svelte';
   import { ProbeSession } from '../probe-session.js';
 
   // Logic của lượt ôn nằm ở review-session.js (có test); màn hình chỉ hiển thị bản chụp trạng thái.
@@ -46,6 +47,24 @@
   }
 
   onMount(() => session.load());
+
+  // Lúc mở màn Ôn tập: màn kết thúc liệt kê mục cần củng cố từ các lượt trả lời sau lúc này.
+  const startedAt = new Date().toISOString();
+  let weak = $state(null);
+  let weakLoaded = false;
+  $effect(() => {
+    if (view.current) {
+      weakLoaded = false;
+      return;
+    }
+    if (!view.loading && view.reviewed > 0 && !weakLoaded) {
+      weakLoaded = true;
+      api
+        .weakSince(startedAt)
+        .then((r) => (weak = r.items ?? []))
+        .catch(() => {});
+    }
+  });
 
   // Tổng kết cuối lượt: so với hôm qua (lấy từ /progress, không bắt buộc).
   let vsYesterday = $state(null);
@@ -102,6 +121,7 @@
         <div class="stat"><strong>{view.minutes}</strong><span>phút</span></div>
       </div>
       {#if vsYesterday}<p class="muted" data-testid="vs-yesterday">{vsYesterday.text}</p>{/if}
+      <SessionWrap {weak} since={startedAt} />
     {/if}
     {#if view.nextDue}
       <p class="muted">Thẻ kế tiếp đến hạn lúc {formatTime(view.nextDue)}.</p>

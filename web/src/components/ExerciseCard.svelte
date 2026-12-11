@@ -15,6 +15,9 @@
   import GrammarCard from './GrammarCard.svelte';
   import EditableField from './EditableField.svelte';
   import OverrideBar from './OverrideBar.svelte';
+  import ItemMenu from './ItemMenu.svelte';
+  import { modeOf, wrongExample, reteachOf, highlightLiteral } from '../study-extras.js';
+  import { rubySegments, readingLine } from '../sentence-ruby.js';
 
   let { view, session, allowItemActions = true } = $props();
 
@@ -84,6 +87,30 @@
     else if ('pairs' in r) session.match(r.pairs);
   }
 
+  // Nhãn chế độ (Học mới / Ôn / Coach can thiệp), câu ví dụ sau khi sai, khối giảng lại sau câu can thiệp.
+  const mode = $derived(modeOf(card));
+  const example = $derived(type === 'flip' ? null : wrongExample(card, fb));
+  const exampleRuby = $derived(rubySegments(example));
+  const exampleReading = $derived(exampleRuby ? null : readingLine(example));
+  const reteach = $derived(reteachOf(card, fb));
+  const reteachRuby = $derived(rubySegments(reteach?.example ?? null));
+  // «Sửa nghĩa» trong menu: chỉ sau khi trả lời (trước đó đáp án còn giữ kín); thẻ lật tự có chỗ sửa ở mặt sau.
+  const canEdit = $derived(type !== 'flip' && !!fb && !!card?.word);
+  let editing = $state(false);
+
+  // Câu mới: về đầu trang (câu trước dài có thể đã cuộn xuống) và đóng ô sửa nghĩa.
+  let lastCardId = null;
+  $effect(() => {
+    const id = card?.card_id ?? null;
+    if (id === lastCardId) return;
+    const first = lastCardId === null;
+    lastCardId = id;
+    editing = false;
+    if (!first && typeof window !== 'undefined' && window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' });
+    }
+  });
+
   function setItem(kind) {
     if (!card || view.busy) return;
     const name = card.word?.written ?? card.kanji?.literal ?? card.grammar?.pattern ?? '';
@@ -100,6 +127,8 @@
       return;
     }
     if (!card || view.busy || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    // Menu ba chấm tự xử lý phím của nó.
+    if (e.target.closest?.('.item-menu')) return;
     // H: gợi ý kế tiếp (chỉ khi không đang gõ).
     if (!view.feedback && type !== 'flip' && (e.key === 'h' || e.key === 'H') && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
@@ -145,6 +174,24 @@
     {#key card.card_id}
       <div class="item" in:enter|global out:leave>
         <div class="main" class:isflip={type === 'flip'}>
+        {#if mode || allowItemActions}
+          <div class="cardbar">
+            {#if mode}<span class="mode-pill {mode.key}" data-testid="card-mode">{mode.label}</span>{/if}
+            {#if allowItemActions}
+              <ItemMenu
+                dropLabel={isKanji ? 'Bỏ chữ này' : isGrammar ? 'Bỏ mẫu này' : 'Bỏ từ này'}
+                {canEdit}
+                disabled={view.busy}
+                onknown={() => setItem('known')}
+                ondrop={() => setItem('drop')}
+                onedit={() => (editing = true)}
+              />
+            {/if}
+          </div>
+        {/if}
+        {#if mode?.key === 'intervene' && card.intervene?.note && !fb}
+          <p class="intervene-note" data-testid="intervene-note">{card.intervene.note}</p>
+        {/if}
         {#if isGrammar && type !== 'flip'}
           <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} {ladder} hotkeys />
         {:else if type === 'choice'}
@@ -160,10 +207,60 @@
           />
         {/if}
 
-        <!-- Sau khi trả lời, nghĩa sai thì sửa ngay tại đây (trước đó đáp án vẫn được giữ kín). -->
-        {#if type !== 'flip' && view.feedback && card.word}
-          <details class="edit-meaning reveal">
-            <summary>Sửa nghĩa của từ này</summary>
+        <!-- Trả lời sai: câu ví dụ đã lưu của từ, ngay dưới đáp án đúng (không gọi AI). -->
+        {#if example && !reteach}
+          <div class="panel example reveal" data-testid="wrong-example">
+            <div class="ja sentence">
+              {#if exampleRuby}
+                {#each exampleRuby as seg, i (i)}{#if seg.rt}<ruby>{seg.text}<rt>{seg.rt}</rt></ruby>{:else}{seg.text}{/if}{/each}
+              {:else}
+                {example.text}
+              {/if}
+            </div>
+            {#if exampleReading}<div class="ja muted small">{exampleReading}</div>{/if}
+            {#if example.translation_vi?.value}<div class="muted small">{example.translation_vi.value}</div>{/if}
+          </div>
+        {/if}
+
+        <!-- Câu Coach can thiệp (sai lặp lại ở hai ngày học khác nhau): giảng lại điều cốt lõi bằng dữ liệu đã lưu. -->
+        {#if reteach && reteach.kind !== 'grammar'}
+          <div class="panel reteach reveal" data-testid="reteach">
+            <span class="muted small">Em giảng lại</span>
+            <div class="rt-head">
+              <strong class="ja">{reteach.head}</strong>
+              {#if reteach.reading}<span class="ja muted">{reteach.reading}</span>{/if}
+              {#if reteach.hanViet}<span class="hv">{reteach.hanViet}</span>{/if}
+            </div>
+            {#if reteach.meaning}
+              <div>{reteach.meaning.text}{#if reteach.meaning.provisional} <span class="muted small">(tiếng Anh, tạm)</span>{/if}</div>
+            {/if}
+            {#if reteach.example}
+              <div class="ja sentence">
+                {#if reteachRuby}
+                  {#each reteachRuby as seg, i (i)}{#if seg.rt}<ruby>{seg.text}<rt>{seg.rt}</rt></ruby>{:else}{seg.text}{/if}{/each}
+                {:else}
+                  {reteach.example.text}
+                {/if}
+              </div>
+              {#if reteach.example.translation_vi?.value}<div class="muted small">{reteach.example.translation_vi.value}</div>{/if}
+            {/if}
+            {#if reteach.words?.length}
+              <ul class="rt-words">
+                {#each reteach.words as w (w.id)}
+                  <li>
+                    <span class="ja">{#each highlightLiteral(w.written, reteach.head) as p, i (i)}{#if p.hit}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}</span>
+                    {#if w.reading}<span class="ja muted small">{w.reading}</span>{/if}
+                    {#if w.meaning}<span class="small">{w.meaning}</span>{/if}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+        {/if}
+
+        <!-- «Sửa nghĩa» chọn từ menu ba chấm: nghĩa sai thì sửa ngay tại đây. -->
+        {#if canEdit && editing}
+          <div class="edit-meaning reveal">
             <EditableField
               itemId={card.word.id}
               field="meanings_vi"
@@ -174,14 +271,14 @@
               placeholder="Chưa có"
               onsaved={(v, id) => session.updateMeaning(id, v)}
             />
-          </details>
+          </div>
         {/if}
 
         <!-- Chấm sai oan thì sửa ngay: ghi thêm bản sửa (lượt gốc giữ nguyên), lịch ôn xếp như đã trả lời «Được». -->
         <OverrideBar fb={fb?.gaveUp ? null : fb} busy={view.busy} {canSave} oncount={(save) => session.countCorrect(save)} />
 
-        <!-- Nút chính (Lật thẻ, 4 nút chấm, Tiếp) và hàng «Đã biết / Bỏ từ này» chung một vùng dính
-             đáy màn hình, nên luôn thấy mà không phải cuộn kể cả khi mặt sau thẻ dài (ticket #54). -->
+        <!-- Nút chính (Lật thẻ, 4 nút chấm, Tiếp) dính đáy màn hình, nên luôn thấy mà không phải cuộn kể
+             cả khi mặt sau thẻ dài (ticket #54). «Đã biết / Bỏ từ này» nằm trong menu ba chấm. -->
         <div class="actions" class:sticky={type === 'flip' || !!view.feedback}>
           {#if type === 'flip' || view.feedback}
           <div class="primary-row">
@@ -212,19 +309,6 @@
             </button>
           {/if}
           </div>
-          {/if}
-
-          {#if allowItemActions}
-            <div class="secondary" role="group" aria-label="Quản lý mục này">
-              <button class="btn sm sec" disabled={view.busy} onclick={() => setItem('known')}>
-                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
-                Đã biết
-              </button>
-              <button class="btn sm sec drop" disabled={view.busy} onclick={() => setItem('drop')}>
-                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M4.2 11.8l7.6-7.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-                {isKanji ? 'Bỏ chữ này' : isGrammar ? 'Bỏ mẫu này' : 'Bỏ từ này'}
-              </button>
-            </div>
           {/if}
         </div>
         </div>
@@ -258,29 +342,100 @@
       min-height: calc(100dvh - var(--topbar-h) - 68px - env(safe-area-inset-bottom));
     }
   }
-  /* Sửa nghĩa sau khi trả lời: gấp gọn, mở khi cần (nội dung AI có thể sai nên luôn có lối sửa). */
+  /* Hàng trên cùng của câu: nhãn chế độ bên trái, menu ba chấm bên phải. */
+  .cardbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 40px;
+    margin-bottom: -6px;
+  }
+  .mode-pill {
+    display: inline-flex;
+    align-items: center;
+    min-height: 26px;
+    padding: 0 10px;
+    border-radius: 999px;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .mode-pill.new {
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+  }
+  .mode-pill.intervene {
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .cardbar > :global(.item-menu) {
+    margin-left: auto;
+  }
+  .intervene-note {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--warn-soft);
+    font-size: var(--fs-sm);
+  }
+  /* Câu ví dụ sau khi sai và khối giảng lại: chữ Nhật to vừa, có furigana khi có. */
+  .example,
+  .reteach {
+    display: grid;
+    gap: 6px;
+  }
+  .sentence {
+    font-size: var(--fs-lg);
+    line-height: 1.9;
+  }
+  .sentence :global(rt) {
+    font-size: 0.55em;
+  }
+  .reteach {
+    border-left: 3px solid var(--warn);
+  }
+  .rt-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+  }
+  .rt-head strong {
+    font-size: var(--fs-xl);
+  }
+  .hv {
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .rt-words {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 4px;
+  }
+  .rt-words li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+  }
+  mark {
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+    border-radius: 3px;
+  }
+  /* Sửa nghĩa (mở từ menu ba chấm). */
   .edit-meaning {
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
     background: var(--surface-2);
-    padding: 0 14px;
-  }
-  .edit-meaning[open] {
-    padding-bottom: 12px;
-  }
-  .edit-meaning summary {
-    display: flex;
-    align-items: center;
-    min-height: 44px;
-    color: var(--muted);
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    cursor: pointer;
-    touch-action: manipulation;
+    padding: 12px 14px;
   }
 
-  /* Vùng nút: nút chính («Lật thẻ» và 4 nút chấm cùng chiều cao, để không nhảy giữa các thẻ) rồi
-     hàng «Đã biết / Bỏ từ này». */
+  /* Vùng nút chính («Lật thẻ» và 4 nút chấm cùng chiều cao, để không nhảy giữa các thẻ). */
   .actions {
     display: grid;
     gap: 8px;
@@ -437,38 +592,4 @@
     opacity: 0.85;
   }
 
-  /* «Đã biết» / «Bỏ từ này»: hành động phụ, gọn và nhạt hơn nút chấm nhưng rõ là nút bấm. */
-  .secondary {
-    display: flex;
-    justify-content: center;
-    gap: 8px;
-  }
-  .secondary .btn.sec {
-    min-height: 36px;
-    padding-block: 4px;
-  }
-  @media (min-width: 768px) {
-    .secondary .btn.sec {
-      flex: 0 1 200px;
-    }
-  }
-  .btn.sec {
-    flex: 1;
-    min-width: 0;
-    background: transparent;
-    border-color: var(--line);
-    color: var(--muted);
-    font-weight: 500;
-  }
-  @media (hover: hover) {
-    .btn.sec:not(:disabled):hover {
-      background: var(--theme-soft);
-      color: var(--theme-ink);
-    }
-    .btn.sec.drop:not(:disabled):hover {
-      background: var(--danger-soft);
-      border-color: var(--danger);
-      color: var(--danger);
-    }
-  }
 </style>

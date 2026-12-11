@@ -111,16 +111,19 @@ Mục tiêu: ngày thứ hai mở app, Coach biết đó là ngày thứ hai, nh
 
 Mục tiêu: trả lời sai là lúc được dạy lại, không chỉ là lúc đổi lịch ôn.
 
-- Chế độ tập trung: ẩn thanh thương hiệu khi ôn và Quick trên điện thoại; cuộn về đầu mỗi câu; kiểm bàn phím tiếng Nhật và vùng an toàn iPhone.
-- Sai câu chọn nghĩa: hiện một câu ví dụ đã lưu của từ dưới đáp án đúng (mẫu 11). Không gọi AI lúc bấm.
-- Ngữ pháp khi ôn: phản hồi ngắn theo đúng câu vừa làm (mẫu 12); giải thích đầy đủ gập lại. Trường mới `feedback_vi` cho từng bài tập, soạn cùng lúc với bài.
-- Thẻ Kanji: mặt sau có 2–4 từ chứa chữ, ưu tiên từ sếp đang học, ghi cách đọc của chữ trong từng từ khi dữ liệu xác định được.
-- Rà dữ liệu Hán Việt: chữ nhiều âm hiện âm chính trước; chữ Nhật tạo (働) không hiện âm do AI đoán như dữ liệu đã xác thực.
-- «Đã biết», «Bỏ từ này», «Sửa nghĩa» vào menu ba chấm.
-- Màn kết thúc: «Xong buổi học» khi chưa đạt mục tiêu ngày; danh sách mục cần củng cố; nhận xét của Coach khi việc `coach_session` xong (mẫu 6).
-- Ba chế độ rõ ràng: học mới (có hướng dẫn), ôn tập (ngắn), Coach can thiệp (đối chiếu, giảng lại) khi cùng một mục sai ở từ 2 ngày học khác nhau.
+- Chế độ tập trung: ẩn thanh thương hiệu khi ôn và Quick trên điện thoại; cuộn về đầu mỗi câu; kiểm bàn phím tiếng Nhật và vùng an toàn iPhone. *(xong: `body.focus` ẩn `.topbar` dưới 768px, `main` chừa `safe-area-inset-top`; ô gõ kana đã có `lang="ja"`, tắt tự sửa)*
+- Sai câu chọn nghĩa: hiện một câu ví dụ đã lưu của từ dưới đáp án đúng (mẫu 11). Không gọi AI lúc bấm. *(xong, cả câu gõ cách đọc)*
+- Ngữ pháp khi ôn: phản hồi ngắn theo đúng câu vừa làm (mẫu 12); giải thích đầy đủ gập lại. Trường mới `feedback_vi` cho từng bài tập, soạn cùng lúc với bài. *(xong: `feedback_vi` không bắt buộc, khuôn giữ phiên bản 1 để bài đã lưu không bị soạn lại; bài cũ chưa có thì giải thích đầy đủ vẫn mở)*
+- Thẻ Kanji: mặt sau có 2–4 từ chứa chữ, ưu tiên từ sếp đang học, ghi cách đọc của chữ trong từng từ khi dữ liệu xác định được. *(xong: `content::kanji_reading` ghép cách đọc của từ với âm On/Kun, có biến âm đục, âm ngắt っ và 々; không ghép được chắc chắn thì không ghi)*
+- Rà dữ liệu Hán Việt: chữ nhiều âm hiện âm chính trước; chữ Nhật tạo (働) không hiện âm do AI đoán như dữ liệu đã xác thực. *(xong: âm chính là âm xuất hiện nhiều nhất ở vị trí của chữ trong Hán Việt của các từ chứa nó; âm chỉ có AI điền ghi "AI đoán, chưa có trong dữ liệu gốc")*
+- «Đã biết», «Bỏ từ này», «Sửa nghĩa» vào menu ba chấm. *(xong; «Sửa nghĩa» chỉ hiện sau khi trả lời)*
+- Màn kết thúc: «Xong buổi học» khi chưa đạt mục tiêu ngày; danh sách mục cần củng cố; nhận xét của Coach khi việc `coach_session` xong (mẫu 6). *(xong: Quick lấy từ `GET /quick/{id}`, Ôn tập từ `GET /weak?since=`; nhận xét là nhận định "sau buổi học" đã lưu, màn kết thúc hỏi lại vài lần, không gọi AI)*
+- Ba chế độ rõ ràng: học mới (có hướng dẫn), ôn tập (ngắn), Coach can thiệp (đối chiếu, giảng lại) khi cùng một mục sai ở từ 2 ngày học khác nhau. *(xong: thẻ trong hàng đợi có `mode`; câu can thiệp báo trước và giảng lại sau khi trả lời bằng dữ liệu đã lưu)*
+- Vòng đời lỗ hổng (thêm theo nhận xét vòng 3): sai → đã xem đáp án → nhớ lại trong ngày → tự nhớ ở ngày sau → dùng được trong câu; sai mới mở lại. Tính theo từng mục và kỹ năng từ nhật ký trả lời (`assessment::weak::gap_stage`), không thêm bộ nhớ riêng. Nhận định về mục sai chỉ hết hiệu lực khi lỗ hổng tới mức "tự nhớ ở ngày sau"; "Coach can thiệp" chỉ khi lỗ hổng còn mở. *(xong)*
 
 **Xong khi**: làm một buổi trên khung 360px không bị che; câu sai nào cũng thấy đáp án đúng kèm ví dụ nếu từ có ví dụ; màn kết thúc liệt kê đúng mục sai và mục dùng gợi ý của buổi.
+
+Trạng thái: phần code và test đã xong (test của Coach, `http_api`, test giao diện). Kiểm trên khung 360px, toàn bộ test và Docker Compose chạy một lần sau đợt 6 theo ý sếp.
 
 ## Đợt 3 · Lộ trình có con số
 
@@ -136,6 +139,7 @@ Mục tiêu: trả lời «tại sao số này», «giữ nhịp thì sau này �
 - Tư vấn khi chậm (mẫu 9): ba lựa chọn kèm số.
 - Unit do AI đề xuất (điều chỉnh 11/12/2026): việc `path_units` nhận các mục code đã chọn, AI đề xuất cách nhóm thành Unit, thứ tự trong Unit, tên và năng lực đạt được. Code kiểm: đúng tập mục đã chọn, mỗi mục đúng một lần, không phá liên kết tiên quyết, cỡ Unit trong giới hạn; sai thì dùng cách chia của code. Đổi thứ tự giữa các Unit hay phạm vi lộ trình vẫn chờ sếp duyệt. Tiến độ node chia bốn trạng thái: đã học, đang củng cố, đã vững, đã vận dụng.
 - Cột mốc nhiều tầng (nỗ lực, thói quen, kiến thức, năng lực), không quy thành điểm.
+- Con số có nguồn (Grounded Numbers, nhận xét vòng 3): ở màn Lộ trình và trong chat, AI được nhắc tới số liệu nhưng chỉ bằng mã tham chiếu (`fact_refs`); code điền con số thật lúc hiển thị và từ chối mã không có. Thẻ Hôm nay vẫn giữ luật "AI không viết chữ số".
 
 **Xong khi**: màn Lộ trình hiện bảng tích lũy và «thêm 1 từ» bằng số của chính sếp; mỗi con số ghi là lượng tiếp cận, không phải lượng đã thuộc; test cho phép tính tích lũy, chặn trần và dự báo lịch ôn.
 
@@ -166,6 +170,7 @@ Mục tiêu: sếp hỏi được Coach ở mọi màn mà không phải giải 
 - Giao diện: nút Coach ở mọi màn mở một tấm trò chuyện; 3–4 câu gợi ý theo màn; lời đáp có căn cứ bấm xem được.
 - Ngoại tuyến: các câu gợi ý được code trả lời bằng số thật, ghi rõ là lời do app soạn.
 - Giới hạn: một câu đang chờ mỗi lúc; lời đáp tối đa khoảng 120 từ; lưu lịch sử.
+- Lời đáp có số dùng `fact_refs` như đợt 3: AI viết mã, code điền số.
 
 **Xong khi**: năm câu hỏi trong `coach-mau.md` (mẫu 15) được trả lời bằng số thật, có căn cứ; ngắt codex-server vẫn có lời đáp do code soạn; test cho phần kiểm lời đáp và từng công cụ.
 
@@ -212,6 +217,8 @@ Nhận xét chấm thấp nhất: tính trực quan 3,5; cảm giác học cùng
 - Ứng viên: sửa câu sai, chia thể, chọn tình huống phù hợp sắc thái. Chấm được bằng đáp án đã lưu.
 - Dịch Việt–Nhật, tự đặt câu, hội thoại: cần AI chấm, để sau đợt 4.
 
+- Thước đo khi so model và khi duyệt lời Coach (nhận xét vòng 3): phần kiểm tốt không làm Coach thông minh. Lời có giá trị là lời gọi tên mục, kỹ năng và cách làm cụ thể ("以上 đã đúng lại nhưng chưa tự nhớ ở ngày sau: ngày mai gặp lại trong câu điền"), không phải lời chung chung qua được phần kiểm.
+
 **Xong khi**: mở あげる・くれる・もらう thấy sơ đồ hướng thay cho đoạn văn; mở ～わけにはいかない thấy bảng so sánh; làm bài được khi chưa thêm vào lịch ôn; mẫu có liên kết AI đề xuất vẫn được lộ trình chọn; test cho khuôn từng khối và luật chặn.
 
 ## Đợt 6 · Reading Studio và tách quản trị AI
@@ -219,6 +226,10 @@ Nhận xét chấm thấp nhất: tính trực quan 3,5; cảm giác học cùng
 - Bài đọc: bật tắt furigana, bấm từ để tra, tô từ đang học, dịch từng câu, dẫn chứng đáp án sau khi nộp. Khuôn `reading_passage` thêm tách thành phần và câu dẫn chứng; bài cũ vẫn dùng được.
 - Hai chế độ: học (được tra) và luyện thi (không tra, tính giờ).
 - Tách `#/ai`: «Lingora Coach» cho người học (hiểu gì về sếp, chiến lược, đề xuất, trò chuyện) và «Quản trị AI» trong phần nâng cao (hàng đợi, model, mức suy luận, dịch hàng loạt). Thêm số lần soạn lại và thời gian xử lý trung vị theo loại việc.
+
+## Về sau · Vòng kiểm chứng chiến lược
+
+Theo nhận xét vòng 3: mỗi chiến lược Coach đề xuất đi qua năm bước quan sát → giả thuyết → can thiệp → kiểm chứng → kết luận. Code thu số liệu trước và sau thời gian áp dụng (tỷ lệ nhớ, số lỗ hổng còn mở, thời gian ôn); AI đọc kết quả, kết luận giữ, chỉnh hay bỏ. Dựa trên việc "Coach nhớ đề xuất và đánh giá lại" đã có; làm sau đợt 4, khi đủ vài tuần dữ liệu.
 
 ## Thứ tự và phụ thuộc
 

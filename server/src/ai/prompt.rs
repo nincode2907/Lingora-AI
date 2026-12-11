@@ -8,7 +8,7 @@ use super::schema::{
     MAX_MEANINGS_WORD, MAX_SENTENCE_CHARS, MIN_DOC_EXERCISES, MIN_EXERCISE_KINDS,
 };
 use crate::assessment::CATEGORIES;
-use crate::content::exercise::BLANK;
+use crate::content::exercise::{BLANK, MAX_FEEDBACK_CHARS};
 use crate::content::grammar::{Candidate, MAX_PREREQUISITES};
 use crate::content::reading::{MAX_PASSAGE_CHARS, MIN_PASSAGE_CHARS};
 use crate::content::topic::TOPICS;
@@ -273,6 +273,12 @@ fn exercise_schema_text() -> String {
     ));
     t.push_str("- {\"type\": \"matching\", \"hint_vi\": \"yêu cầu ghép bằng tiếng Việt\", \"pairs\": [{\"left\": \"...\", \"right\": \"...\"}]}  (3 đến 5 cặp; các vế trái khác nhau, các vế phải khác nhau)\n");
     t.push_str("- {\"type\": \"ordering\", \"hint_vi\": \"bản dịch tiếng Việt của câu\", \"sentence\": \"câu tiếng Nhật đầy đủ\", \"pieces\": [\"3 đến 8 mảnh khác nhau, đúng thứ tự của câu; ghép lại phải ra đúng sentence\"], \"alt_orders\": [[chỉ số mảnh theo một thứ tự đúng khác, nếu câu có cách sắp xếp đúng khác; [] nếu không]]}\n");
+    t.push_str(&format!(
+        "Mọi dạng có thêm trường \"feedback_vi\": phản hồi tiếng Việt hiện ngay sau khi người học trả lời, \
+         1–2 câu, tối đa {MAX_FEEDBACK_CHARS} ký tự: vì sao đáp án đúng trong chính câu này (dấu hiệu nào trong \
+         câu chọn ra mẫu), và nếu có phương án dễ nhầm thì vì sao nó sai ở đây. Không chép lại hint_vi, không \
+         giảng lại toàn bộ mẫu.\n"
+    ));
     t
 }
 
@@ -301,7 +307,7 @@ pub fn grammar_exercises(input: &GrammarExercisesInput) -> String {
     out.push_str(&format!(
         "\nYêu cầu:\n\
          - 3 đến 8 bài, có ít nhất {MIN_EXERCISE_KINDS} dạng bài khác nhau trong 4 dạng trên.\n\
-         - Mọi bài đều có hint_vi bằng tiếng Việt.\n\
+         - Mọi bài đều có hint_vi và feedback_vi bằng tiếng Việt.\n\
          - Câu điền chỗ trống: liệt kê trong answers mọi đáp án đúng, không chỉ đáp án mẫu.\n\
          - Không dùng chỗ trống {BLANK} ở dạng bài khác ngoài choice và cloze.\n"
     ));

@@ -1874,7 +1874,7 @@ async fn daily_layers_survive_new_answers_and_expire_on_their_own_conditions() {
 }
 
 #[tokio::test]
-async fn mistake_layers_expire_once_the_items_are_answered_right() {
+async fn mistake_layers_expire_once_the_gap_is_consolidated() {
     let w = day_two_world();
     let (gakusei, other) = (w.words[0], w.words[1]);
     let db = Arc::new(Mutex::new(w.conn));
@@ -1919,7 +1919,19 @@ async fn mistake_layers_expire_once_the_items_are_answered_right() {
     assert_eq!(b["layers"]["insight"]["source"], "ai", "{b}");
     assert_eq!(b["layers"]["strategy"]["source"], "ai", "{b}");
 
-    // Trả lời đúng 学生: nhận định về mục sai và chiến lược «củng cố trước» hết đúng.
+    // Đúng cách đọc của 学生 không đóng lỗ hổng về nghĩa.
+    feed(
+        &mut db.lock().unwrap(),
+        gakusei,
+        Skill::Reading,
+        Utc::now(),
+        true,
+    );
+    let (_, b) = call(addr, "GET", "/api/coach/brief").await;
+    assert_eq!(b["layers"]["insight"]["source"], "ai", "{b}");
+
+    // Hôm nay (ngày sau lần sai) tự nhớ đúng nghĩa 学生, không gợi ý: lỗ hổng đã củng cố, nhận định
+    // về mục sai và chiến lược «củng cố trước» hết đúng.
     feed(
         &mut db.lock().unwrap(),
         gakusei,

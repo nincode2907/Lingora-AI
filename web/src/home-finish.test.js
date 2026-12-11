@@ -14,6 +14,13 @@ test('quickDone dùng số thật của buổi', () => {
   assert.deepEqual(quickDone(null).stats, []);
 });
 
+test('quickDone: chưa đạt mục tiêu ngày thì chỉ là xong buổi học', () => {
+  const s = { minutes: 2, cards_reviewed: 5, new_items: 0, goal_reached: false };
+  assert.equal(quickDone(s).title, 'Xong buổi học');
+  assert.equal(quickDone(s).sub, 'Buổi này · 2 phút.');
+  assert.equal(quickDone({ ...s, goal_reached: true }).title, 'Thêm một bước tiến.');
+});
+
 test('minutesText', () => {
   assert.equal(minutesText(1), '1 phút');
   assert.equal(minutesText(0), 'chưa đến 1 phút');

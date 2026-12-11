@@ -12,6 +12,7 @@
   import StudyHead from '../components/StudyHead.svelte';
   import StudySkeleton from '../components/StudySkeleton.svelte';
   import StudyDone from '../components/StudyDone.svelte';
+  import SessionWrap from '../components/SessionWrap.svelte';
   import { quickDone } from '../home-finish.js';
 
   function snapshot(s) {
@@ -47,7 +48,11 @@
   // Số câu đã xong: câu đang hiện kết quả (máy chủ đã chấm) tính là xong.
   const answered = $derived(view.total - view.cards.length + (view.feedback ? 1 : 0));
 
+  // Lúc buổi bắt đầu: màn kết thúc chỉ lấy nhận xét của Coach tạo từ lúc này.
+  let startedAt = $state(new Date().toISOString());
+
   async function finish(outcome) {
+    if (outcome === OUTCOME_MORE) startedAt = new Date().toISOString();
     const ok = await session.finish(outcome);
     if (ok && outcome === OUTCOME_MORE) probeClosed = false;
     if (ok && outcome === OUTCOME_DONE) location.hash = '#/';
@@ -117,8 +122,11 @@
       {#if view.vsYesterday}
         <p class="muted small" data-testid="vs-yesterday">{view.vsYesterday.text}</p>
       {/if}
+      <SessionWrap weak={view.summary?.weak ?? null} since={startedAt} />
       {#snippet actions()}
-        <button class="btn primary lg block" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>Xong hôm nay</button>
+        <button class="btn primary lg block" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>
+          {view.summary?.goal_reached === false ? 'Xong buổi học' : 'Xong hôm nay'}
+        </button>
         <button class="btn block" disabled={view.busy} onclick={() => finish(OUTCOME_MORE)}>Học thêm 5 phút</button>
       {/snippet}
     </StudyDone>

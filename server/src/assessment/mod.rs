@@ -279,6 +279,7 @@ mod tests {
         row(Payload::Cloze(ClozePayload {
             stem: "雨＿＿行きません。".to_string(),
             hint_vi: "Vì mưa nên không đi.".to_string(),
+            feedback_vi: String::new(),
             answers: vec!["なので".to_string(), "だから".to_string()],
             readings: vec!["なので".to_string()],
         }))
@@ -300,6 +301,7 @@ mod tests {
         let r = row(Payload::Cloze(ClozePayload {
             stem: "＿＿へ行きます。".to_string(),
             hint_vi: "Đi tới trường.".to_string(),
+            feedback_vi: String::new(),
             answers: vec!["学校".to_string()],
             readings: vec!["がっこう".to_string()],
         }));
@@ -328,6 +330,7 @@ mod tests {
     fn ordering_accepts_canonical_alt_and_added_orders() {
         let mut r = row(Payload::Ordering(OrderingPayload {
             hint_vi: "Tôi ăn cơm.".to_string(),
+            feedback_vi: String::new(),
             sentence: "私はご飯を食べます。".to_string(),
             pieces: vec![
                 "私は".to_string(),
@@ -354,6 +357,7 @@ mod tests {
         };
         let r = row(Payload::Matching(MatchingPayload {
             hint_vi: "Ghép".to_string(),
+            feedback_vi: String::new(),
             pairs: vec![
                 pair("から", "vì (chủ quan)"),
                 pair("ので", "vì (khách quan)"),
@@ -380,6 +384,7 @@ mod tests {
         let r = row(Payload::Choice(ChoicePayload {
             stem: "雨＿＿、行きません。".to_string(),
             hint_vi: "Vì mưa.".to_string(),
+            feedback_vi: String::new(),
             correct: "ので".to_string(),
             distractors: vec![
                 "ように".to_string(),

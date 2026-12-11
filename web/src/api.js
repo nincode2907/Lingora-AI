@@ -136,6 +136,8 @@ export const api = {
   quickStart: () => request('POST', '/quick/start'),
   quickSummary: (id) => request('GET', `/quick/${id}`),
   quickFinish: (id, outcome) => request('POST', `/quick/${id}/finish`, { outcome }),
+  // Mục cần củng cố của các lượt trả lời từ `since` (màn kết thúc của Ôn tập).
+  weakSince: (since) => request('GET', `/weak?since=${enc(since)}`),
 
   // Mốc 5: mục tiêu, bài dò đầu vào, lộ trình, màn hình hôm nay, câu dò, tiến bộ.
   goal: () => request('GET', '/goal'),

@@ -27,6 +27,7 @@ pub const SCHEMA_VERSION: i64 = 1;
 pub const BLANK: &str = "＿＿";
 
 pub const MAX_HINT_CHARS: usize = 200;
+pub const MAX_FEEDBACK_CHARS: usize = 220;
 pub const MAX_STEM_CHARS: usize = 120;
 pub const MAX_OPTION_CHARS: usize = 60;
 pub const CHOICE_DISTRACTORS: usize = 3;
@@ -44,6 +45,10 @@ pub struct ChoicePayload {
     /// Câu hỏi (thường là câu tiếng Nhật có chỗ trống hoặc một tình huống).
     pub stem: String,
     pub hint_vi: String,
+    /// Phản hồi ngắn hiện sau khi trả lời: vì sao đáp án đúng, nói theo đúng câu này (soạn cùng lúc với
+    /// bài; bài soạn trước khuôn v2 không có).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub feedback_vi: String,
     pub correct: String,
     pub distractors: Vec<String>,
 }
@@ -54,6 +59,10 @@ pub struct ClozePayload {
     /// Câu có đúng một chỗ trống [`BLANK`].
     pub stem: String,
     pub hint_vi: String,
+    /// Phản hồi ngắn hiện sau khi trả lời: vì sao đáp án đúng, nói theo đúng câu này (soạn cùng lúc với
+    /// bài; bài soạn trước khuôn v2 không có).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub feedback_vi: String,
     /// Các đáp án đúng (đáp án đầu là đáp án mẫu).
     pub answers: Vec<String>,
     /// Cách đọc bằng kana của các đáp án (nhận cả cách viết kana).
@@ -72,6 +81,10 @@ pub struct MatchPair {
 #[serde(deny_unknown_fields)]
 pub struct MatchingPayload {
     pub hint_vi: String,
+    /// Phản hồi ngắn hiện sau khi trả lời: vì sao đáp án đúng, nói theo đúng câu này (soạn cùng lúc với
+    /// bài; bài soạn trước khuôn v2 không có).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub feedback_vi: String,
     pub pairs: Vec<MatchPair>,
 }
 
@@ -79,6 +92,10 @@ pub struct MatchingPayload {
 #[serde(deny_unknown_fields)]
 pub struct OrderingPayload {
     pub hint_vi: String,
+    /// Phản hồi ngắn hiện sau khi trả lời: vì sao đáp án đúng, nói theo đúng câu này (soạn cùng lúc với
+    /// bài; bài soạn trước khuôn v2 không có).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub feedback_vi: String,
     /// Câu đầy đủ.
     pub sentence: String,
     /// Các mảnh theo thứ tự đúng mẫu; ghép lại ra đúng `sentence`.
@@ -127,6 +144,15 @@ impl Payload {
                 .join("|"),
         };
         format!("{}:{}", self.kind(), norm_key(&text))
+    }
+
+    pub fn feedback_vi(&self) -> &str {
+        match self {
+            Payload::Choice(p) => &p.feedback_vi,
+            Payload::Cloze(p) => &p.feedback_vi,
+            Payload::Matching(p) => &p.feedback_vi,
+            Payload::Ordering(p) => &p.feedback_vi,
+        }
     }
 
     pub fn hint_vi(&self) -> &str {
@@ -182,6 +208,13 @@ fn check_distinct(what: &str, items: &[String]) -> std::result::Result<(), Strin
 /// Kiểm khuôn một bài. Sai khuôn thì không lưu; không nới điều kiện.
 pub fn validate_payload(p: &Payload) -> std::result::Result<(), String> {
     check_text("gợi ý tiếng Việt", p.hint_vi(), MAX_HINT_CHARS)?;
+    let feedback = p.feedback_vi();
+    if !feedback.is_empty() {
+        check_text("phản hồi sau khi trả lời", feedback, MAX_FEEDBACK_CHARS)?;
+        if norm_key(feedback) == norm_key(p.hint_vi()) {
+            return Err("phản hồi sau khi trả lời chỉ lặp lại gợi ý".into());
+        }
+    }
     match p {
         Payload::Choice(c) => {
             check_text("câu hỏi", &c.stem, MAX_STEM_CHARS)?;
@@ -668,6 +701,7 @@ mod tests {
         Payload::Cloze(ClozePayload {
             stem: stem.to_string(),
             hint_vi: "Tôi đi học.".to_string(),
+            feedback_vi: String::new(),
             answers: vec!["に".to_string()],
             readings: vec![],
         })
@@ -685,6 +719,7 @@ mod tests {
         let mut p = ClozePayload {
             stem: "＿＿行く".to_string(),
             hint_vi: "đi".to_string(),
+            feedback_vi: String::new(),
             answers: vec!["学校へ".to_string()],
             readings: vec!["がっこうへ".to_string()],
         };
@@ -700,6 +735,7 @@ mod tests {
         let ok = ChoicePayload {
             stem: "雨＿＿、行きません。".to_string(),
             hint_vi: "Vì mưa nên không đi.".to_string(),
+            feedback_vi: String::new(),
             correct: "ので".to_string(),
             distractors: vec![
                 "ように".to_string(),
@@ -727,6 +763,7 @@ mod tests {
         };
         let ok = MatchingPayload {
             hint_vi: "Ghép".to_string(),
+            feedback_vi: String::new(),
             pairs: vec![pair("a", "1"), pair("b", "2"), pair("c", "3")],
         };
         assert!(validate_payload(&Payload::Matching(ok.clone())).is_ok());
@@ -742,6 +779,7 @@ mod tests {
     fn ordering_pieces_must_rebuild_the_sentence_and_orders_must_be_permutations() {
         let mut o = OrderingPayload {
             hint_vi: "Tôi ăn cơm.".to_string(),
+            feedback_vi: String::new(),
             sentence: "私はご飯を食べます。".to_string(),
             pieces: vec![
                 "私は".to_string(),
@@ -770,6 +808,7 @@ mod tests {
             origin: "ai".to_string(),
             payload: Payload::Ordering(OrderingPayload {
                 hint_vi: "h".to_string(),
+                feedback_vi: String::new(),
                 sentence: "ABC".to_string(),
                 pieces: vec!["A".to_string(), "B".to_string(), "C".to_string()],
                 alt_orders: vec![],

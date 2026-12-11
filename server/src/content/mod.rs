@@ -18,6 +18,7 @@ mod import_kanjidic;
 mod import_kradfile;
 mod import_unihan;
 mod json_stream;
+pub mod kanji_reading;
 pub mod lesson;
 pub mod pdf;
 pub mod reading;
@@ -1304,6 +1305,7 @@ pub fn kanji_view(conn: &Connection, ch: &str) -> Result<Option<KanjiView>> {
         .map(|(k, (v, _))| (k.clone(), v.clone()))
         .collect();
     let (han_viet, han_viet_origin) = resolve_han_viet(&fo);
+    let han_viet = main_han_viet_first(conn, id, ch, han_viet)?;
 
     let mut components = Vec::new();
     let mut shared = Vec::new();
@@ -1387,6 +1389,126 @@ pub struct KanjiBrief {
     pub mnemonic: Option<Sourced<String>>,
     pub freq: Option<i64>,
     pub strokes: Option<i64>,
+    /// Âm Hán Việt lấy từ dữ liệu gốc (Unihan) hoặc sếp sửa; `false` khi chỉ có âm AI điền (ví dụ chữ
+    /// Nhật tạo như 働 không có trong Unihan): giao diện ghi rõ là AI đoán, chưa xác thực.
+    pub han_viet_verified: bool,
+    /// Mặt sau thẻ ôn: 2–4 từ chứa chữ này (từ sếp đang học trước), kèm cách đọc của chữ trong từng
+    /// từ khi xác định được. Rỗng ở chỗ khác (bài học, gợi ý).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<KanjiWordView>,
+}
+
+/// Một từ chứa chữ Hán, cho mặt sau thẻ kanji.
+#[derive(Debug, Clone, Serialize)]
+pub struct KanjiWordView {
+    pub id: i64,
+    pub written: String,
+    pub reading: Option<String>,
+    pub meaning: Option<String>,
+    /// Cách đọc của chữ trong từ này (学 trong 学校: がっ), khi ghép được với âm On/Kun.
+    pub kanji_reading: Option<String>,
+    /// Từ sếp đang học.
+    pub learning: bool,
+}
+
+/// Số từ chứa chữ hiện ở mặt sau thẻ kanji.
+pub const CARD_WORDS_PER_KANJI: usize = 4;
+
+/// Âm On/Kun (dạng KANJIDIC2) của một chữ Hán trong kho.
+fn kanji_readings(conn: &Connection, ch: char) -> Result<Vec<String>> {
+    let Some(id) = item_id(conn, LANG_JA, KIND_KANJI, &ch.to_string())? else {
+        return Ok(Vec::new());
+    };
+    let f = fields(conn, id)?;
+    let mut out = list_field(&f, "on");
+    out.extend(list_field(&f, "kun"));
+    Ok(out)
+}
+
+/// Tối đa `limit` từ chứa chữ `literal` (từ trong `prefer` trước, rồi theo cấp và độ thông dụng), kèm
+/// cách đọc của chữ trong từng từ khi xác định được.
+pub fn kanji_card_words(
+    conn: &Connection,
+    kanji_id: i64,
+    literal: &str,
+    prefer: &HashSet<i64>,
+    limit: usize,
+) -> Result<Vec<KanjiWordView>> {
+    let Some(target) = literal.chars().next() else {
+        return Ok(Vec::new());
+    };
+    let ids = words_with_kanji(conn, kanji_id, WORDS_PER_KANJI * 4)?;
+    let (mut ordered, rest): (Vec<i64>, Vec<i64>) =
+        ids.into_iter().partition(|id| prefer.contains(id));
+    ordered.extend(rest);
+    let mut cache: HashMap<char, Vec<String>> = HashMap::new();
+    let mut out = Vec::new();
+    for id in ordered.into_iter().take(limit) {
+        let Some(label) = item_label(conn, id)? else {
+            continue;
+        };
+        let kanji_reading = match &label.reading {
+            Some(r) => {
+                for c in label.text.chars().filter(|c| !kanji_reading::is_kana(*c)) {
+                    if let std::collections::hash_map::Entry::Vacant(e) = cache.entry(c) {
+                        e.insert(kanji_readings(conn, c)?);
+                    }
+                }
+                let lookup = |c: char| cache.get(&c).cloned().unwrap_or_default();
+                kanji_reading::kanji_reading_in_word(&label.text, r, target, &lookup)
+            }
+            None => None,
+        };
+        out.push(KanjiWordView {
+            id,
+            written: label.text,
+            reading: label.reading,
+            meaning: label.meaning,
+            kanji_reading,
+            learning: prefer.contains(&id),
+        });
+    }
+    Ok(out)
+}
+
+/// Âm Hán Việt chính lên đầu: âm được dùng nhiều nhất trong âm Hán Việt của các từ chứa chữ này (mỗi
+/// âm của từ ứng với một chữ Hán theo thứ tự). Hoà thì giữ thứ tự gốc (Unihan).
+pub fn main_han_viet_first(
+    conn: &Connection,
+    kanji_id: i64,
+    literal: &str,
+    list: Vec<String>,
+) -> Result<Vec<String>> {
+    let Some(target) = literal.chars().next() else {
+        return Ok(list);
+    };
+    if list.len() < 2 {
+        return Ok(list);
+    }
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for id in words_with_kanji(conn, kanji_id, 200)? {
+        let f = fields(conn, id)?;
+        let Some(hv) = f.get(FIELD_HAN_VIET) else {
+            continue;
+        };
+        let written = split_word_key(&item_key(conn, id)?.unwrap_or_default()).0;
+        let kanji: Vec<char> = written
+            .chars()
+            .filter(|c| !kanji_reading::is_kana(*c))
+            .collect();
+        let syllables: Vec<&str> = hv.split_whitespace().collect();
+        if syllables.len() != kanji.len() {
+            continue;
+        }
+        for (c, sy) in kanji.iter().zip(syllables) {
+            if *c == target {
+                *counts.entry(sy.to_lowercase()).or_default() += 1;
+            }
+        }
+    }
+    let mut out = list;
+    out.sort_by_key(|h| std::cmp::Reverse(counts.get(&h.to_lowercase()).copied().unwrap_or(0)));
+    Ok(out)
 }
 
 pub fn kanji_brief(conn: &Connection, id: i64) -> Result<Option<KanjiBrief>> {
@@ -1402,6 +1524,11 @@ pub fn kanji_brief(conn: &Connection, id: i64) -> Result<Option<KanjiBrief>> {
         .map(|(k, (v, _))| (k.clone(), v.clone()))
         .collect();
     let (han_viet, han_viet_origin) = resolve_han_viet(&fo);
+    let han_viet = main_han_viet_first(conn, id, &item.key, han_viet)?;
+    let han_viet_verified = matches!(
+        han_viet_origin.as_deref(),
+        Some(ORIGIN_SOURCE | ORIGIN_MANUAL)
+    );
     Ok(Some(KanjiBrief {
         id,
         literal: item.key,
@@ -1414,6 +1541,8 @@ pub fn kanji_brief(conn: &Connection, id: i64) -> Result<Option<KanjiBrief>> {
         mnemonic: sourced_text(&fo, FIELD_MNEMONIC),
         freq: int_field(&f, "freq"),
         strokes: int_field(&f, "strokes"),
+        han_viet_verified,
+        words: Vec::new(),
     }))
 }
 

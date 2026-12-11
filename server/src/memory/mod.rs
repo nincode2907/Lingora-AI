@@ -817,26 +817,6 @@ pub fn first_answer_at(conn: &Connection) -> Result<Option<DateTime<Utc>>> {
         .optional()?)
 }
 
-/// Các mục trong `ids` đã được trả lời đúng (không xem đáp án) từ `since` tới `now`: mục «cần củng
-/// cố» đã được củng cố lại.
-pub fn items_correct_since(
-    conn: &Connection,
-    ids: &[i64],
-    since: DateTime<Utc>,
-    now: DateTime<Utc>,
-) -> Result<HashSet<i64>> {
-    if ids.is_empty() || now <= since {
-        return Ok(Default::default());
-    }
-    Ok(
-        answers_between(conn, since, now + chrono::Duration::seconds(1))?
-            .into_iter()
-            .filter(|r| r.rating >= 3 && !r.gave_up && ids.contains(&r.item_id))
-            .map(|r| r.item_id)
-            .collect(),
-    )
-}
-
 const ANSWER_ROW_SQL: &str = "SELECT l.id, l.card_id, c.item_id, c.skill, l.state_before,
             COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating),
             l.exercise_type, l.response_ms, l.answered_at, l.session_id,

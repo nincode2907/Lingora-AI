@@ -628,11 +628,16 @@ async fn quick_session_works_without_codex_server() {
     let cards = start["cards"].as_array().unwrap();
     assert!(!cards.is_empty(), "có 1 mục mới: {start}");
     assert_eq!(start["new_item"], s.gakusei);
+    // Mục mới vào gói ở chế độ «học mới».
+    assert_eq!(cards[0]["mode"], "new", "{start}");
+    let since = chrono::Utc::now() - chrono::Duration::seconds(5);
 
-    for card in cards {
+    for (i, card) in cards.iter().enumerate() {
         let id = card["card_id"].as_i64().unwrap();
+        // Câu đầu quên: màn kết thúc phải liệt kê mục đó.
+        let rating = if i == 0 { "again" } else { "good" };
         let body = format!(
-            r#"{{"rating":"good","response_ms":4000,"shown_at":"{}","session_id":{sid}}}"#,
+            r#"{{"rating":"{rating}","response_ms":4000,"shown_at":"{}","session_id":{sid}}}"#,
             shown_at()
         );
         let (status, out) = call(
@@ -657,6 +662,23 @@ async fn quick_session_works_without_codex_server() {
     )
     .await;
     assert_eq!(status, 400, "buổi không có");
+
+    // Tổng kết trước khi chọn: mục cần củng cố của buổi và cờ mục tiêu ngày.
+    let (status, open) = call(addr, "GET", &format!("/api/quick/{sid}"), None).await;
+    assert_eq!(status, 200, "{open}");
+    let weak = open["weak"].as_array().unwrap();
+    assert!(
+        weak.iter().any(|w| w["item_id"] == cards[0]["item_id"]),
+        "{open}"
+    );
+    assert!(open["goal_reached"].is_boolean(), "{open}");
+    // Màn kết thúc của Ôn tập: cùng danh sách, tính theo thời điểm bắt đầu.
+    let since = since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let (status, ws) = call(addr, "GET", &format!("/api/weak?since={since}"), None).await;
+    assert_eq!(status, 200, "{ws}");
+    assert_eq!(ws["items"], open["weak"]);
+    let (status, _) = call(addr, "GET", "/api/weak?since=hom-qua", None).await;
+    assert_eq!(status, 400);
 
     let (status, sum) = call(
         addr,

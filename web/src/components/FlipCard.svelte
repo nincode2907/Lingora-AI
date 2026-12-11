@@ -4,6 +4,7 @@
   import AiNote from './AiNote.svelte';
   import { aiFieldsOfWord, aiFieldsOfKanji, aiFieldsOfGrammar } from '../ai-origin.js';
   import { rubySegments, readingLine } from '../sentence-ruby.js';
+  import { hanVietNote, highlightLiteral } from '../study-extras.js';
 
   /**
    * Thẻ lật. card: một phần tử của hàng đợi ôn (`word` cho thẻ từ, `kanji` cho thẻ kanji);
@@ -177,6 +178,7 @@
           <div class="hanviet">
             {#if kanji.han_viet.length}
               {kanji.han_viet.join(', ')}
+              {#if hanVietNote(kanji)}<span class="hv-note muted small" data-testid="hv-unverified">{hanVietNote(kanji)}</span>{/if}
             {:else if kanji.han_viet_origin}
               <span class="muted small">Không có âm Hán Việt</span>
             {:else}
@@ -202,6 +204,20 @@
               </div>
             {/if}
           </div>
+          <!-- 2–4 từ chứa chữ (từ sếp đang học trước), kèm cách đọc của chữ trong từng từ khi xác định được. -->
+          {#if kanji.words?.length}
+            <ul class="kwords" data-testid="kanji-words">
+              {#each kanji.words as w (w.id)}
+                <li>
+                  <span class="ja kw">{#each highlightLiteral(w.written, kanji.literal) as p, i (i)}{#if p.hit}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}</span>
+                  {#if w.reading && w.reading !== w.written}<span class="ja muted small">{w.reading}</span>{/if}
+                  {#if w.kanji_reading}<span class="ja kr small" title="Cách đọc của {kanji.literal} trong từ này">{kanji.literal} = {w.kanji_reading}</span>{/if}
+                  {#if w.meaning}<span class="small">{w.meaning}</span>{/if}
+                  {#if w.learning}<span class="badge small">đang học</span>{/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
           <a class="more small" href={href('kanji', kanji.literal)}>Xem chữ này</a>
         {:else}
           {#if readingAnswer}
@@ -493,6 +509,40 @@
     border-radius: var(--radius-sm);
     background: var(--surface-2);
     border: 1px solid var(--line);
+  }
+  .hv-note {
+    display: block;
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--warn);
+  }
+  .kwords {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 6px;
+    text-align: left;
+  }
+  .kwords li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+  }
+  .kw {
+    font-size: var(--fs-lg);
+    font-weight: 600;
+  }
+  .kw mark {
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+    border-radius: 3px;
+  }
+  .kr {
+    color: var(--theme-ink);
   }
   .example {
     padding: 10px 14px;

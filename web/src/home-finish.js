@@ -16,9 +16,11 @@ export function quickDone(summary, answered = 0) {
   if (!summary) {
     return { title: 'Thêm một bước tiến.', sub: answered > 0 ? `Hôm nay sếp đã trả lời ${answered} câu.` : '', stats: [] };
   }
+  // Chưa đạt mục tiêu ngày thì chỉ là xong buổi này, không nói «xong hôm nay» (máy chủ cũ không gửi cờ).
+  const open = summary.goal_reached === false;
   return {
-    title: 'Thêm một bước tiến.',
-    sub: `Xong buổi hôm nay · ${minutesText(summary.minutes)}.`,
+    title: open ? 'Xong buổi học' : 'Thêm một bước tiến.',
+    sub: open ? `Buổi này · ${minutesText(summary.minutes)}.` : `Xong buổi hôm nay · ${minutesText(summary.minutes)}.`,
     stats: [
       { value: summary.minutes, unit: 'phút', label: 'Đã học' },
       { value: summary.cards_reviewed, unit: 'thẻ', label: 'Đã ôn' },

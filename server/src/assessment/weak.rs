@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
 
@@ -119,10 +120,181 @@ pub fn weak_items(conn: &Connection, rows: &[AnswerRow], limit: usize) -> Result
     Ok(out)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Vòng đời của một lỗ hổng
+
+/// Một lỗ hổng (một mục, một kỹ năng) đang ở đâu sau lần gặp khó gần nhất. Trả lời đúng một lần chưa
+/// có nghĩa là đã khắc phục: đúng ngay sau khi xem đáp án có thể chỉ là nhớ đáp án vừa thấy.
+///
+/// Tính trên từng kỹ năng: đúng cách đọc không đóng lỗ hổng về nghĩa. Gặp khó lại (sai, xem đáp án,
+/// đúng nhờ gợi ý) thì lỗ hổng mở lại.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GapStage {
+    /// Trả lời sai, chưa có lượt nào sau đó.
+    Open,
+    /// Đã xem đáp án (được cung cấp kiến thức), chưa tự trả lời lại.
+    Exposed,
+    /// Trả lời đúng lại nhưng trong cùng ngày với lần gặp khó, hoặc nhờ gợi ý: có thể vẫn đang nhớ
+    /// đáp án vừa xem.
+    Recalled,
+    /// Tự nhớ đúng, không gợi ý, ở một ngày sau lần gặp khó: bằng chứng củng cố đáng tin.
+    Consolidated,
+    /// Đã củng cố và trả lời đúng trong ngữ cảnh câu (điền chỗ trống, sắp xếp câu, cách dùng).
+    Applied,
+}
+
+impl GapStage {
+    /// Lỗ hổng coi là đã khắc phục (lời Coach về nó hết hiệu lực).
+    pub fn resolved(self) -> bool {
+        self >= GapStage::Consolidated
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GapStage::Open => "Chưa nhớ",
+            GapStage::Exposed => "Đã xem đáp án",
+            GapStage::Recalled => "Nhớ lại trong ngày, chưa chắc",
+            GapStage::Consolidated => "Đã tự nhớ ở ngày sau",
+            GapStage::Applied => "Đã dùng được trong câu",
+        }
+    }
+}
+
+/// Dạng bài đặt mục trong ngữ cảnh câu.
+const CONTEXT_EXERCISES: [&str; 2] = ["cloze", "ordering"];
+
+fn in_context(a: &AnswerRow) -> bool {
+    a.skill == "usage" || CONTEXT_EXERCISES.contains(&a.exercise_type.as_str())
+}
+
+/// Giai đoạn của một lỗ hổng từ các lượt của đúng một mục và một kỹ năng, theo thứ tự thời gian.
+/// `day` đổi thời điểm thành ngày học địa phương. `None` khi trong các lượt không có lần gặp khó nào
+/// (không có lỗ hổng).
+pub fn gap_stage(
+    rows: &[&AnswerRow],
+    day: impl Fn(DateTime<Utc>) -> NaiveDate,
+) -> Option<GapStage> {
+    let mut stage: Option<GapStage> = None;
+    let mut last_trouble: Option<NaiveDate> = None;
+    for a in rows {
+        let d = day(a.answered_at);
+        match reason_of(a) {
+            Some(WeakReason::Wrong) => stage = Some(GapStage::Open),
+            Some(WeakReason::GaveUp) => stage = Some(GapStage::Exposed),
+            // Đúng nhờ gợi ý: chưa tự nhớ, cũng là một lần gặp khó.
+            Some(WeakReason::Hinted) => stage = Some(GapStage::Recalled),
+            None => {
+                let Some(cur) = stage else { continue };
+                let later_day = last_trouble.is_some_and(|t| d > t);
+                // «Khó» tự chấm ở thẻ lật: nhớ được nhưng chưa chắc.
+                let sure = a.rating >= 3;
+                stage = Some(if later_day && sure {
+                    if in_context(a) {
+                        GapStage::Applied
+                    } else {
+                        cur.max(GapStage::Consolidated)
+                    }
+                } else {
+                    cur.max(GapStage::Recalled)
+                });
+                continue;
+            }
+        }
+        last_trouble = Some(d);
+    }
+    stage
+}
+
+/// Giai đoạn lỗ hổng của từng mục trong `ids`, xét các lượt từ `from` tới `now`. Mỗi mục lấy giai
+/// đoạn thấp nhất trong các kỹ năng từng gặp khó; mục không gặp khó trong khoảng đó thì không có mặt.
+pub fn gap_stages(
+    conn: &Connection,
+    ids: &[i64],
+    from: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<HashMap<i64, GapStage>> {
+    let mut out = HashMap::new();
+    if ids.is_empty() || now <= from {
+        return Ok(out);
+    }
+    let rows = crate::memory::answers_between(conn, from, now + chrono::Duration::seconds(1))?;
+    let mut by_card: HashMap<(i64, &str), Vec<&AnswerRow>> = HashMap::new();
+    for a in rows.iter().filter(|a| ids.contains(&a.item_id)) {
+        by_card
+            .entry((a.item_id, a.skill.as_str()))
+            .or_default()
+            .push(a);
+    }
+    for ((item, _), list) in by_card {
+        if let Some(stage) = gap_stage(&list, crate::planner::local_day) {
+            out.entry(item)
+                .and_modify(|s: &mut GapStage| *s = (*s).min(stage))
+                .or_insert(stage);
+        }
+    }
+    Ok(out)
+}
+
+/// Mục gặp khó lặp lại: sai hoặc phải xem đáp án ở ít nhất vài ngày học khác nhau, lỗ hổng chưa khắc
+/// phục. Đây là lúc Coach can thiệp (giảng lại, đối chiếu) thay vì chỉ đổi lịch ôn.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Trouble {
+    /// Số ngày học khác nhau có gặp khó.
+    pub days: i64,
+    /// Kỹ năng của lần gặp khó gần nhất.
+    pub skill: String,
+    pub stage: GapStage,
+}
+
+/// Các mục gặp khó (sai, xem đáp án) ở ít nhất `min_days` ngày học khác nhau trong `rows` (theo thứ
+/// tự thời gian) mà lỗ hổng chưa khắc phục. Đúng nhờ gợi ý không tính là gặp khó ở đây.
+pub fn repeat_troubles(
+    rows: &[AnswerRow],
+    day: impl Fn(DateTime<Utc>) -> NaiveDate,
+    min_days: usize,
+) -> HashMap<i64, Trouble> {
+    let mut days: HashMap<i64, (std::collections::BTreeSet<NaiveDate>, String)> = HashMap::new();
+    let mut by_card: HashMap<(i64, &str), Vec<&AnswerRow>> = HashMap::new();
+    for a in rows {
+        by_card
+            .entry((a.item_id, a.skill.as_str()))
+            .or_default()
+            .push(a);
+        if matches!(reason_of(a), Some(WeakReason::Wrong | WeakReason::GaveUp)) {
+            let e = days.entry(a.item_id).or_default();
+            e.0.insert(day(a.answered_at));
+            e.1 = a.skill.clone();
+        }
+    }
+    let mut stages: HashMap<i64, GapStage> = HashMap::new();
+    for ((item, _), list) in &by_card {
+        if let Some(st) = gap_stage(list, &day) {
+            stages
+                .entry(*item)
+                .and_modify(|s| *s = (*s).min(st))
+                .or_insert(st);
+        }
+    }
+    days.into_iter()
+        .filter(|(_, (d, _))| d.len() >= min_days)
+        .filter_map(|(item, (d, skill))| {
+            let stage = *stages.get(&item)?;
+            (!stage.resolved()).then_some((
+                item,
+                Trouble {
+                    days: d.len() as i64,
+                    skill,
+                    stage,
+                },
+            ))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{DateTime, Utc};
 
     fn row(item: i64, skill: &str, rating: i64, hints: i64, gave_up: bool) -> AnswerRow {
         AnswerRow {
@@ -180,5 +352,114 @@ mod tests {
             note_of(WeakReason::GaveUp, "usage"),
             "Đã xem đáp án (cách dùng trong câu)"
         );
+    }
+}
+
+#[cfg(test)]
+mod gap_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    /// Lượt lúc `h` giờ của ngày `d` (tháng 12/2026), kiểu bài `ex`.
+    fn at(
+        d: u32,
+        h: u32,
+        skill: &str,
+        ex: &str,
+        rating: i64,
+        hints: i64,
+        gave_up: bool,
+    ) -> AnswerRow {
+        AnswerRow {
+            log_id: 1,
+            card_id: 1,
+            item_id: 1,
+            skill: skill.into(),
+            state_before: "review".into(),
+            rating,
+            exercise_type: ex.into(),
+            response_ms: 3000,
+            answered_at: Utc.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap(),
+            session_id: None,
+            hints_used: hints,
+            gave_up,
+        }
+    }
+
+    fn stage(rows: &[AnswerRow]) -> Option<GapStage> {
+        let refs: Vec<&AnswerRow> = rows.iter().collect();
+        gap_stage(&refs, |t| t.date_naive())
+    }
+
+    #[test]
+    fn right_after_seeing_the_answer_is_not_yet_fixed() {
+        // 以上: 07:00 sai nghĩa, 07:01 xem đáp án, 07:03 đúng.
+        let mut rows = vec![at(10, 7, "meaning", "choice", 1, 0, false)];
+        assert_eq!(stage(&rows), Some(GapStage::Open));
+        rows.push(at(10, 7, "meaning", "choice", 1, 0, true));
+        assert_eq!(stage(&rows), Some(GapStage::Exposed));
+        rows.push(at(10, 8, "meaning", "choice", 3, 0, false));
+        assert_eq!(stage(&rows), Some(GapStage::Recalled));
+        assert!(!stage(&rows).unwrap().resolved());
+        // Ngày sau tự nhớ đúng, không gợi ý: đã củng cố.
+        rows.push(at(11, 7, "meaning", "choice", 3, 0, false));
+        assert_eq!(stage(&rows), Some(GapStage::Consolidated));
+        assert!(stage(&rows).unwrap().resolved());
+        // Gặp trong câu mới và đúng: đã vận dụng.
+        rows.push(at(12, 7, "meaning", "cloze", 3, 0, false));
+        assert_eq!(stage(&rows), Some(GapStage::Applied));
+        // Sai lại: lỗ hổng mở lại.
+        rows.push(at(13, 7, "meaning", "choice", 1, 0, false));
+        assert_eq!(stage(&rows), Some(GapStage::Open));
+    }
+
+    #[test]
+    fn hints_and_self_rated_hard_do_not_consolidate() {
+        let rows = [
+            at(10, 7, "meaning", "choice", 1, 0, false),
+            at(11, 7, "meaning", "choice", 3, 1, false),
+        ];
+        assert_eq!(stage(&rows), Some(GapStage::Recalled), "đúng nhờ gợi ý");
+        let rows = [
+            at(10, 7, "meaning", "flip", 1, 0, false),
+            at(11, 7, "meaning", "flip", 2, 0, false),
+        ];
+        assert_eq!(stage(&rows), Some(GapStage::Recalled), "tự chấm “Khó”");
+        // Gợi ý ở ngày sau là một lần gặp khó mới: phải tự nhớ ở ngày sau nữa.
+        let rows = [
+            at(10, 7, "meaning", "choice", 1, 0, false),
+            at(11, 7, "meaning", "choice", 3, 1, false),
+            at(11, 9, "meaning", "choice", 3, 0, false),
+        ];
+        assert_eq!(stage(&rows), Some(GapStage::Recalled));
+    }
+
+    #[test]
+    fn repeated_trouble_needs_two_days_and_an_open_gap() {
+        let mut r1 = vec![
+            at(10, 7, "meaning", "choice", 1, 0, false),
+            at(10, 8, "meaning", "choice", 1, 0, false),
+        ];
+        // Hai lần sai trong cùng một ngày: chưa phải lặp lại.
+        assert!(repeat_troubles(&r1, |t| t.date_naive(), 2).is_empty());
+        r1.push(at(12, 7, "meaning", "choice", 1, 0, true));
+        let t = repeat_troubles(&r1, |t| t.date_naive(), 2);
+        assert_eq!(t[&1].days, 2);
+        assert_eq!(t[&1].stage, GapStage::Exposed);
+        // Ngày sau tự nhớ đúng: đã củng cố, Coach không cần can thiệp nữa.
+        r1.push(at(13, 7, "meaning", "choice", 3, 0, false));
+        assert!(repeat_troubles(&r1, |t| t.date_naive(), 2).is_empty());
+        // Chỉ đúng nhờ gợi ý ở hai ngày: không tính là sai lặp lại.
+        let hinted = [
+            at(10, 7, "meaning", "choice", 3, 1, false),
+            at(11, 7, "meaning", "choice", 3, 1, false),
+        ];
+        assert!(repeat_troubles(&hinted, |t| t.date_naive(), 2).is_empty());
+    }
+
+    #[test]
+    fn no_trouble_means_no_gap() {
+        assert_eq!(stage(&[at(10, 7, "meaning", "choice", 3, 0, false)]), None);
+        assert_eq!(stage(&[]), None);
     }
 }

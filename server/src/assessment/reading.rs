@@ -316,6 +316,7 @@ mod tests {
             choice: ChoicePayload {
                 stem: format!("câu {id}"),
                 hint_vi: String::new(),
+                feedback_vi: String::new(),
                 correct: correct.into(),
                 distractors: vec!["x".into(), "y".into()],
             },

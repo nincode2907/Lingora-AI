@@ -35,7 +35,6 @@ use super::evidence::{self, new_items_text, short_day, Gathered, LastDay};
 use super::state::{self, LearnerState};
 use super::store::{self, StoredBrief};
 use super::{EvidenceItem, BRIEF_FRESH_HOURS, MIN_TOTAL_ANSWERS};
-use crate::memory;
 use crate::planner::{self, today::PlanCounts};
 
 /// Việc Coach lỗi trong chừng này giờ gần nhất thì coi codex-server đang không dùng được.
@@ -437,7 +436,8 @@ fn ai_layers(
     let ids_of = |v: &Value| -> Vec<i64> {
         serde_json::from_value(v["evidence_ids"].clone()).unwrap_or_default()
     };
-    // Mục cần củng cố mà lời AI nói tới: còn mục nào chưa trả lời đúng lại sau lúc viết không.
+    // Mục cần củng cố mà lời AI nói tới: còn lỗ hổng nào chưa khắc phục không. Trả lời đúng ngay sau
+    // khi xem đáp án chưa tính; phải tự nhớ đúng ở một ngày sau (`assessment::weak::GapStage`).
     let mut ids = ids_of(&layers["insight"]);
     ids.extend(ids_of(&layers["strategy"]));
     ids.sort_unstable();
@@ -445,15 +445,17 @@ fn ai_layers(
     let unresolved = if ids.is_empty() {
         false
     } else {
-        let fixed = memory::items_correct_since(conn, &ids, b.generated_at, now)?;
-        ids.iter().any(|id| !fixed.contains(id))
+        let from = now - Duration::days(super::GAP_LOOKBACK_DAYS);
+        let stages = crate::assessment::weak::gap_stages(conn, &ids, from, now)?;
+        ids.iter()
+            .any(|id| stages.get(id).is_some_and(|s| !s.resolved()))
     };
     let insight = layers
         .get("insight")
         .filter(|v| !v.is_null())
         .and_then(|i| {
             let kind: InsightType = serde_json::from_value(i["type"].clone()).ok()?;
-            // Nhận định về mục sai hết đúng khi mọi mục đó đã được trả lời đúng lại.
+            // Nhận định về mục sai hết đúng khi mọi lỗ hổng nó nói tới đã được củng cố.
             let valid = kind != InsightType::RecentMistakes || ids_of(i).is_empty() || unresolved;
             valid.then(|| stored_layer_view(i, &generated_at))
         });

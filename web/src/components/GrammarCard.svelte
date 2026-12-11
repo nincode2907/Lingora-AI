@@ -46,10 +46,16 @@
           <span class="vi">{grammar.meaning_en} <span class="muted small">(tiếng Anh, tạm)</span></span>
         {/if}
       </div>
+      {#if feedback.feedbackVi}
+        <p class="panel feedback-vi" data-testid="feedback-vi">{feedback.feedbackVi}</p>
+      {/if}
       {#if grammar.explanation_vi?.value}
-        <div class="panel explain">
+        <!-- Đã có lời phản hồi cho câu này thì giải thích đầy đủ thu gọn, sếp mở khi cần. Câu Coach can thiệp
+             (sai lặp lại ở nhiều ngày) thì luôn mở: đó là phần giảng lại. -->
+        <details class="panel explain" open={!feedback.feedbackVi || card.mode === 'intervene'}>
+          <summary class="muted small">Giải thích đầy đủ</summary>
           <p>{grammar.explanation_vi.value}</p>
-        </div>
+        </details>
       {/if}
       {#if feedback.contrastNote}
         <div class="panel explain contrast-note" data-testid="contrast-note">
@@ -105,6 +111,16 @@
     display: grid;
     gap: 6px;
     justify-items: start;
+  }
+  .feedback-vi {
+    margin: 0;
+    font-size: var(--fs-md);
+  }
+  .explain summary {
+    cursor: pointer;
+    min-height: 32px;
+    display: flex;
+    align-items: center;
   }
   .explain p {
     margin: 0;

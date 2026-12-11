@@ -89,6 +89,15 @@
   body.focus {
     --tabbar-h: 0px;
     --tabbar-space: env(safe-area-inset-bottom);
+    /* Thanh thương hiệu cũng ẩn: StudyHead đã có nút «Thoát», câu hỏi có trọn màn hình. */
+    --topbar-h: 0px;
+  }
+  body.focus .topbar {
+    display: none;
+  }
+  /* Không còn thanh trên đầu thì tự chừa tai thỏ / Dynamic Island của iPhone. */
+  body.focus main {
+    padding-top: calc(12px + env(safe-area-inset-top));
   }
 }
 

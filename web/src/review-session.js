@@ -324,6 +324,8 @@ export class ReviewSession {
           // Gợi ý tiếng Việt đã lưu (không đi kèm bài lúc hỏi) và ghi chú đối chiếu đã lưu.
           hintVi: out?.hint_vi ?? '',
           contrastNote: out?.contrast_note ?? '',
+          // Lời phản hồi ngắn cho đúng bài vừa làm (soạn kèm bài, lưu sẵn; bài cũ có thể chưa có).
+          feedbackVi: out?.feedback_vi ?? '',
           // Chấm sai thì máy chủ đã ghi «câu sai» (AI phân tích ở nền); `logId` để «tính là đúng».
           logId: out?.log_id ?? null,
           mistakeId: out?.mistake_id ?? null,

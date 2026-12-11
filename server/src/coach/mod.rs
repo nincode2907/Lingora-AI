@@ -49,6 +49,8 @@ pub const MIN_LAPSES: i64 = 5;
 /// Mục sai ở ít nhất chừng này ngày học KHÁC NHAU trong 14 ngày mới là «sai lặp lại» (sai hai lần
 /// trong cùng một buổi/ngày thì chưa tính).
 pub const REPEAT_WRONG_DAYS: i64 = 2;
+/// Xét giai đoạn lỗ hổng trên các lượt của chừng này ngày gần nhất (cùng cửa sổ với «sai lặp lại»).
+pub const GAP_LOOKBACK_DAYS: i64 = 14;
 /// Chỉ nhận định độ đều đặn khi sếp đã dùng app từ chừng này ngày (ngày bắt đầu tính là ngày 1):
 /// ngày thứ hai mà nói «học còn thưa» là tính cả những ngày trước khi sếp bắt đầu.
 pub const REGULARITY_MIN_DAYS: i64 = 7;
