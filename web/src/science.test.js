@@ -56,7 +56,7 @@ test('mỗi phương pháp có đủ trường bắt buộc', () => {
     assert.ok(Array.isArray(m.sources), `${m.id}: sources`);
     // Liên kết «áp dụng ở đâu» phải mở đúng một màn có thật.
     const name = parse(m.link.href).name;
-    assert.ok(['review', 'quick', 'progress', 'roadmap'].includes(name), `${m.id}: màn ${name}`);
+    assert.ok(['review', 'quick', 'progress', 'roadmap', 'grammar'].includes(name), `${m.id}: màn ${name}`);
   }
 });
 
@@ -152,7 +152,9 @@ test('có một dòng nói thẳng rằng Lingora không phải phương pháp �
 const registry = JSON.parse(readFileSync(new URL('../../server/science/methods.json', import.meta.url), 'utf8'));
 
 test('registry JSON có đúng hình dạng cấp cao và science.js xuất lại đúng dữ liệu đó', () => {
-  assert.deepEqual(Object.keys(registry).sort(), ['categories', 'evidence', 'honesty_note', 'methods', 'sources', 'verified_on', 'verified_via']);
+  assert.deepEqual(Object.keys(registry).sort(), [
+    'categories', 'evidence', 'honesty_note', 'methods', 'sources', 'teaching_skills', 'teaching_skills_note', 'verified_on', 'verified_via',
+  ]);
   assert.equal(VERIFIED_ON, registry.verified_on);
   assert.equal(VERIFIED_VIA, registry.verified_via);
   assert.equal(HONESTY_NOTE, registry.honesty_note);
@@ -165,7 +167,7 @@ test('registry JSON có đúng hình dạng cấp cao và science.js xuất lạ
 test('mỗi phương pháp có applicable_to hợp lệ, decided_by, rules và why_here khớp từng tình huống', () => {
   const codes = Object.keys(SITUATIONS);
   assert.deepEqual(codes, [
-    'today_plan', 'review', 'quick', 'new_item', 'wrong_answer', 'hint', 'confusable_pair', 'roadmap_unit', 'progress', 'coach_advice',
+    'today_plan', 'review', 'quick', 'new_item', 'wrong_answer', 'hint', 'confusable_pair', 'roadmap_unit', 'progress', 'coach_advice', 'grammar_lesson',
   ]);
   for (const c of codes) assert.ok(SITUATIONS[c].trim(), `nhãn ${c}`);
   for (const m of METHODS) {

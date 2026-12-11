@@ -25,7 +25,13 @@ pub const DEFAULT_MODEL: &str = "gpt-6-luna";
 /// Mức effort mặc định khi chưa có cài đặt.
 pub const DEFAULT_REASONING: &str = "low";
 /// Model cho chọn (đúng tên id trong catalog của codex-server).
-pub const MODELS: [&str; 4] = ["gpt-6-luna", "gpt-6-sol", "gpt-6-astra", "gpt-6.1-terra"];
+pub const MODELS: [&str; 5] = [
+    "gpt-6-luna",
+    "gpt-6.2-sol",
+    "gpt-6-sol",
+    "gpt-6-astra",
+    "gpt-6.1-terra",
+];
 /// Mức effort cho chọn, từ thấp tới cao.
 pub const REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 /// Khoá của dòng mức chung trong `ai_setting`.
@@ -209,6 +215,12 @@ mod tests {
             ModelChoice::default()
         );
         let c = choice_for(&conn, schema::KIND_COACH_CHAT_ANSWER).unwrap();
+        assert_eq!(
+            (c.model.as_str(), c.reasoning.as_str()),
+            ("gpt-6-sol", "medium")
+        );
+        // Migration 0016: bài giảng ngữ pháp soạn bằng Sol medium.
+        let c = choice_for(&conn, schema::KIND_GRAMMAR_LESSON).unwrap();
         assert_eq!(
             (c.model.as_str(), c.reasoning.as_str()),
             ("gpt-6-sol", "medium")

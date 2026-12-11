@@ -55,6 +55,7 @@ export const SITUATIONS = {
   roadmap_unit: 'Lộ trình và Unit',
   progress: 'Xem tiến bộ',
   coach_advice: 'Lời khuyên của Coach',
+  grammar_lesson: 'Bài giảng ngữ pháp',
 };
 
 /** Phương pháp đang chuẩn bị: chưa có trong app, nên không nhãn bằng chứng, không nguồn. Hiện không còn mục nào. */

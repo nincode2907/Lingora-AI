@@ -13,6 +13,7 @@
   import OriginBadge from '../components/OriginBadge.svelte';
   import CoachOrb from '../components/CoachOrb.svelte';
   import MixBars from '../components/MixBars.svelte';
+  import GrammarBatch from '../components/GrammarBatch.svelte';
   import {
     REASONING_HINTS,
     STATUS_LABELS,
@@ -667,6 +668,8 @@
             <p class="muted">Hiện không có việc nào đang chờ. Khi sếp tạo bài, thêm tài liệu hay vào một chữ mới, các việc soạn sẽ hiện ở đây.</p>
           {/if}
         </section>
+
+        <GrammarBatch />
 
         {#if needRetry.length}
           <section class="panel retry-card {rv}" aria-labelledby="c-retry">

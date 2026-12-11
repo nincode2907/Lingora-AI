@@ -250,9 +250,13 @@ pub fn goal_key(goal_id: i64) -> String {
 pub fn job_summary(kind: &str, key: &str) -> Option<String> {
     use crate::ai::schema::{
         KIND_COACH_CHAT_ANSWER, KIND_COACH_CHAT_PLAN, KIND_COACH_DAILY, KIND_COACH_GOAL,
-        KIND_COACH_PACE, KIND_COACH_SESSION, KIND_COACH_WEEKLY, KIND_PATH_UNITS,
+        KIND_COACH_PACE, KIND_COACH_SESSION, KIND_COACH_WEEKLY, KIND_GRAMMAR_LESSON,
+        KIND_PATH_UNITS,
     };
     match kind {
+        KIND_GRAMMAR_LESSON if key.ends_with(":alt") => {
+            Some("Coach đổi cách giảng một mẫu sếp sai lặp lại".to_string())
+        }
         KIND_COACH_SESSION => Some("Coach xem lại buổi học vừa xong".to_string()),
         KIND_COACH_WEEKLY => {
             let week = key.strip_prefix("week:").unwrap_or("");

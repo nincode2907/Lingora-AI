@@ -107,6 +107,13 @@ export const api = {
   grammarTranslation: () => request('GET', '/grammar/translate'),
   grammarPage: (id) => request('GET', `/grammar/${id}`),
   scheduleGrammar: (id) => request('POST', `/grammar/${id}/schedule`),
+  // «Bắt đầu học»: soạn bài giảng và bài tập nếu chưa có; không tạo thẻ ôn.
+  learnGrammar: (id) => request('POST', `/grammar/${id}/learn`),
+  // Làm thử ở trang mẫu: chấm ngay, ghi lượt làm thử, không vào lịch ôn.
+  practiceGrammar: (id, body) => request('POST', `/grammar/${id}/practice`, body),
+  // Gắn nhóm chức năng cho mẫu chưa có nhóm (màn quản lý AI).
+  tagGrammarGroups: () => request('POST', '/grammar/groups'),
+  grammarGrouping: () => request('GET', '/grammar/groups'),
   regenerateGrammar: (id) => request('POST', `/grammar/${id}/regenerate`),
   addLink: (id, kind, targetId) => request('POST', `/grammar/${id}/links`, { kind, target_id: targetId }),
   removeLink: (id, kind, targetId) =>

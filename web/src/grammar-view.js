@@ -98,3 +98,51 @@ export function progressLine(counts, aiEnabled, coach = 'Lingora Coach') {
   }
   return { kind: c.pending > 0 ? 'partial' : 'done', text: '', done };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Grammar Studio: xem theo nhóm chức năng, gom các cách dùng của cùng một mẫu lõi
+
+/**
+ * Gom các mẫu có cùng phần lõi (`core` máy chủ tính: «〜に（destination）», «〜に（time）» → «に»)
+ * thành một cụm, giữ thứ tự xuất hiện đầu tiên. Mỗi phần tử: `{ core, items }`; cụm một mẫu vẫn là
+ * một phần tử (giao diện hiện như thẻ thường).
+ */
+export function clusterByCore(items) {
+  const by = new Map();
+  for (const g of items ?? []) {
+    const k = g.core || g.pattern;
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(g);
+  }
+  return [...by].map(([core, list]) => ({ core, items: list }));
+}
+
+/**
+ * Chia danh sách theo nhóm chức năng (thứ tự của danh sách nhóm cố định). Một mẫu có thể nằm ở nhiều
+ * nhóm. Mẫu chưa gắn nhóm vào phần cuối `key: ''`. Nhóm không có mẫu nào thì bỏ.
+ */
+export function groupSections(items, groups) {
+  const sections = (groups ?? []).map((g) => ({ key: g.id, label: g.label, items: [] }));
+  const at = new Map(sections.map((s) => [s.key, s]));
+  const none = { key: '', label: 'Chưa gắn nhóm', items: [] };
+  for (const it of items ?? []) {
+    const gs = (it.groups ?? []).filter((g) => at.has(g));
+    if (!gs.length) none.items.push(it);
+    for (const g of gs) at.get(g).items.push(it);
+  }
+  return [...sections.filter((s) => s.items.length), ...(none.items.length ? [none] : [])];
+}
+
+/** Dòng tiến độ gắn nhóm (màn quản lý AI). */
+export function groupingLine(p, aiEnabled, coach = 'Lingora Coach') {
+  if (!p?.total) return { text: '', canTag: false };
+  const done = `Đã gắn nhóm ${p.tagged}/${p.total} mẫu`;
+  if (p.in_flight > 0) {
+    return {
+      text: aiEnabled ? `${done}; đang gắn ${p.in_flight} mẫu…` : `${done}; ${p.in_flight} mẫu chờ ${coach} kết nối.`,
+      canTag: false,
+    };
+  }
+  if (p.failed > 0) return { text: `${done}; ${p.failed} mẫu gắn chưa được, bấm lại để thử.`, canTag: true };
+  return { text: done, canTag: p.pending > 0 };
+}

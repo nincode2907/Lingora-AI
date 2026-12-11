@@ -1,9 +1,11 @@
 <script>
   /**
-   * Một mẫu ngữ pháp: giải thích tiếng Việt (sửa tay được, bản sửa tay luôn thắng khi AI soạn lại),
-   * các mẫu «cần biết trước» (AI đề xuất, bạn thêm hoặc gỡ), các mẫu «dễ nhầm» kèm bài đối chiếu,
-   * bài tập làm ngay (mẫu đã trong lịch ôn; chấm không cần AI, lượt làm được ghi như lượt ôn nên có
-   * phân tích lỗi và «tính là đúng»), nhóm lỗi hay mắc và các câu sai gần đây.
+   * Một mẫu ngữ pháp (Grammar Studio). Hai chế độ:
+   *   Học: bài giảng có cấu trúc (khối cố định; chưa có thì giải thích chữ cũ), bài tập làm thử (chấm
+   *        ngay, ghi lượt làm thử, KHÔNG vào lịch ôn), các mẫu liên quan.
+   *   Soạn sửa: sửa giải thích và nhóm chức năng, thêm/gỡ liên kết, soạn lại; hiện nguồn (AI hay sếp).
+   * «Bắt đầu học» chỉ xếp việc soạn bài (không tạo thẻ); «Thêm vào lịch ôn» là việc riêng.
+   * «Cần biết trước» (sếp thêm hoặc xác nhận) chặn lộ trình; «Nên học trước» (AI đề xuất) chỉ nhắc.
    */
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
@@ -11,12 +13,13 @@
   import { href } from '../router.js';
   import EditableField from '../components/EditableField.svelte';
   import ExerciseBody from '../components/ExerciseBody.svelte';
+  import LessonBlock from '../components/LessonBlock.svelte';
   import OriginBadge from '../components/OriginBadge.svelte';
-  import OverrideBar from '../components/OverrideBar.svelte';
   import Segmented from '../components/Segmented.svelte';
   import SourceDocs from '../components/SourceDocs.svelte';
   import { lastProblem } from '../coach.js';
   import { activeExercise, answerKeyAction, nextExercise } from '../answer-keys.js';
+  import { defaultLessonTab } from '../lesson-view.js';
 
   let { id } = $props();
 
@@ -30,31 +33,32 @@
   let notice = $state('');
   let busy = $state(false);
   let all = $state(peek('/grammar')?.items ?? []);
+  let groupList = $state(peek('/grammar')?.groups ?? []);
+  let mode = $state('learn');
+  let lessonTab = $state(null);
   let linkKind = $state('prerequisite');
   let linkTarget = $state('');
-  // Kết quả làm bài theo id bài: { correct, expected, given, type, logId, overridden, saved, overrideError }.
+  // Kết quả làm thử theo id bài: { correct, expected, given, type, feedbackVi }.
   let tried = $state({});
-  // Id lượt trả lời mới nhất của thẻ ở trang này: chỉ lượt đó còn sửa được bằng «Tính là đúng».
-  let latestLogId = $state(null);
   // Lúc bài hiện lên (đo thời gian trả lời), theo id bài; không cần phản ứng nên là object thường.
   const shown = {};
   // Số lần «Thử lại» theo bài: đổi khoá để dựng lại bài từ đầu (xoá phần đã chọn dở).
   let attempts = $state({});
 
-  // Phím tắt chỉ tác động một bài trên trang: bài đang có tiêu điểm hoặc vừa làm (chuột hoặc phím),
-  // chưa có thì bài đầu tiên chưa làm. Phím 1–9 chọn phương án của bài chọn đáp án; đã chấm thì Enter / Space sang bài kế
-  // tiếp chưa làm.
+  // Phím tắt chỉ tác động một bài trên trang: bài đang có tiêu điểm hoặc vừa làm, chưa có thì bài đầu
+  // tiên chưa làm. Phím 1–9 chọn phương án; đã chấm thì Enter / Space sang bài kế tiếp chưa làm.
   let activeId = $state(null);
   const practiced = $derived(
-    data?.card ? [...(data.exercises ?? []), ...(data.confusables ?? []).flatMap((c) => c.exercises)] : [],
+    mode === 'learn' ? [...(data?.exercises ?? []), ...(data?.confusables ?? []).flatMap((c) => c.exercises)] : [],
   );
   const active = $derived(activeExercise(practiced, activeId, tried));
   const nextOf = (ex) => nextExercise(practiced, ex.id, tried);
+  const isChoice = (ex) => ex.type === 'choice' || ex.type === 'situation';
 
   function onKey(e) {
     const ex = active;
     if (!ex) return;
-    const opts = ex.type === 'choice' ? (ex.options ?? []) : [];
+    const opts = isChoice(ex) ? (ex.options ?? []) : [];
     const act = answerKeyAction(e, {
       count: opts.length,
       answered: !!tried[ex.id],
@@ -81,10 +85,20 @@
   }
 
   const pat = $derived(splitPattern(data?.pattern));
+  const tab = $derived(lessonTab ?? defaultLessonTab(data));
+  const shownLesson = $derived(tab === 'alt' ? data?.lesson_alt : data?.lesson);
+  const editing = $derived(mode === 'edit');
 
+  const MODE_OPTIONS = [
+    { value: 'learn', label: 'Học' },
+    { value: 'edit', label: 'Soạn sửa' },
+  ];
   const KIND_OPTIONS = [
     { value: 'prerequisite', label: 'Cần biết trước' },
+    { value: 'recommended_before', label: 'Nên học trước' },
     { value: 'confusable', label: 'Dễ nhầm' },
+    { value: 'related', label: 'Liên quan' },
+    { value: 'extension', label: 'Mở rộng' },
   ];
   const STATUS_LABEL = {
     none: 'chưa học',
@@ -97,6 +111,13 @@
     done: 'đã soạn',
     failed: 'soạn chưa được',
   };
+  const JOB_WHAT = ['phần giải thích', 'bài tập', 'bài giảng', 'cách giảng khác'];
+  const JOB_TITLE = ['Giải thích', 'Bài tập', 'Bài giảng', 'Cách giảng khác'];
+
+  const jobs = $derived([data?.enrich_job, data?.exercises_job, data?.lesson_job, data?.lesson_alt_job]);
+  const started = $derived(
+    !!(data?.lesson || data?.exercises?.length || jobs.some((j) => j && j.status !== 'failed')),
+  );
 
   // Còn việc AI đang chờ hoặc đang chạy (và Lingora Coach đã kết nối) thì tải lại định kỳ.
   const POLL_MS = 5000;
@@ -104,8 +125,13 @@
   let closed = false;
 
   function waiting() {
-    const jobs = [data?.enrich_job, data?.exercises_job];
-    return data?.ai_enabled && jobs.some((j) => j && (j.status === 'pending' || j.status === 'running'));
+    const list = [data?.enrich_job, data?.exercises_job, data?.lesson_job, data?.lesson_alt_job];
+    return data?.ai_enabled && list.some((j) => j && (j.status === 'pending' || j.status === 'running'));
+  }
+
+  function poll() {
+    clearTimeout(timer);
+    if (waiting() && !closed) timer = setTimeout(load, POLL_MS);
   }
 
   async function load() {
@@ -115,8 +141,7 @@
     } catch (e) {
       error = e.message;
     }
-    clearTimeout(timer);
-    if (waiting() && !closed) timer = setTimeout(load, POLL_MS);
+    poll();
   }
 
   async function act(fn, done) {
@@ -143,6 +168,23 @@
           ? ` Lưu ý: mẫu cần biết trước chưa vững: ${o.missing_prerequisites.join(', ')}.`
           : ''),
     );
+  async function learn() {
+    busy = true;
+    error = '';
+    notice = '';
+    try {
+      data = await api.learnGrammar(id);
+      ensureTimers();
+      notice = waiting()
+        ? `${brand.features.coach} đang soạn bài giảng và bài tập; trang tự cập nhật khi xong. Chưa tạo thẻ ôn.`
+        : 'Bài đã sẵn sàng. Làm thử ở đây không tính vào lịch ôn.';
+      poll();
+    } catch (e) {
+      error = e.message;
+    } finally {
+      busy = false;
+    }
+  }
   const regenerate = () =>
     act(
       () => api.regenerateGrammar(id),
@@ -177,9 +219,16 @@
     }
   }
 
+  // Nhóm chức năng: sửa tay là bản sếp, AI không ghi đè.
+  async function toggleGroup(gid) {
+    const cur = (data?.groups ?? []).map((g) => g.id);
+    const next = cur.includes(gid) ? cur.filter((g) => g !== gid) : [...cur, gid];
+    await act(() => api.editField(id, 'groups', next), () => 'Đã lưu nhóm (bản sếp sửa, AI không ghi đè).');
+  }
+
   // Mốc giờ hiện bài (lần đầu thấy hoặc sau «Thử lại»).
   function startTimer(ex) {
-    shown[ex.id] = { at: new Date().toISOString(), perf: performance.now() };
+    shown[ex.id] = { perf: performance.now() };
   }
   function ensureTimers() {
     for (const ex of [...(data?.exercises ?? []), ...(data?.confusables ?? []).flatMap((c) => c.exercises)]) {
@@ -187,58 +236,31 @@
     }
   }
 
-  // Làm bài ở trang mẫu đi cùng luồng với lượt ôn: máy chủ chấm, ghi lượt trả lời, ghi câu sai và
-  // xếp việc phân tích lỗi (AI chạy ở nền).
+  // Làm thử: máy chủ chấm bằng đáp án đã lưu, ghi lượt làm thử; không đụng thẻ ôn, không gọi AI.
   async function tryExercise(ex, response) {
-    if (!data?.card) return;
     activeId = ex.id;
     busy = true;
     error = '';
     try {
-      const start = shown[ex.id] ?? { at: new Date().toISOString(), perf: performance.now() };
-      const out = await api.answer(data.card.card_id, {
+      const start = shown[ex.id] ?? { perf: performance.now() };
+      const out = await api.practiceGrammar(id, {
         ...response,
-        exercise_type: ex.type,
         exercise_id: ex.id,
         response_ms: Math.min(86_400_000, Math.max(0, Math.round(performance.now() - start.perf))),
-        shown_at: start.at,
       });
-      if (out.log_id != null) latestLogId = out.log_id;
       tried = {
         ...tried,
         [ex.id]: {
           correct: Boolean(out.correct),
           expected: out.expected ?? '',
-          given: response.choice ?? response.typed ?? '',
+          given: out.given ?? response.choice ?? response.typed ?? '',
           type: ex.type,
-          logId: out.log_id ?? null,
-          overridden: false,
-          saved: false,
-          overrideError: '',
+          feedbackVi: out.feedback_vi ?? '',
         },
       };
-      await load();
+      if (data) data = { ...data, practice: out.practice ?? data.practice };
     } catch (e) {
       error = e.message;
-    } finally {
-      busy = false;
-    }
-  }
-
-  // «Tính là đúng» cho câu bị chấm sai oan (xem OverrideBar).
-  async function countCorrect(ex, saveAnswer) {
-    const fb = tried[ex.id];
-    if (!fb || fb.correct || fb.overridden || fb.logId == null || fb.logId !== latestLogId) return;
-    busy = true;
-    try {
-      const out = await api.overrideLog(fb.logId, { save_answer: Boolean(saveAnswer) });
-      tried = {
-        ...tried,
-        [ex.id]: { ...fb, correct: true, overridden: true, saved: Boolean(out?.saved_answer), overrideError: '' },
-      };
-      await load();
-    } catch (e) {
-      tried = { ...tried, [ex.id]: { ...fb, overrideError: e.message } };
     } finally {
       busy = false;
     }
@@ -252,20 +274,26 @@
     attempts = { ...attempts, [ex.id]: (attempts[ex.id] ?? 0) + 1 };
   };
 
+  const linkedOf = (kind) =>
+    ({
+      prerequisite: data?.prerequisites,
+      recommended_before: data?.recommended,
+      confusable: data?.confusables,
+      related: data?.related,
+      extension: data?.extension,
+    })[kind] ?? [];
   const otherPatterns = $derived(
-    all.filter(
-      (g) =>
-        g.id !== Number(id) &&
-        !(data?.prerequisites ?? []).some((p) => p.id === g.id && linkKind === 'prerequisite') &&
-        !(data?.confusables ?? []).some((p) => p.id === g.id && linkKind === 'confusable'),
-    ),
+    all.filter((g) => g.id !== Number(id) && !linkedOf(linkKind).some((p) => p.id === g.id)),
   );
 
   onMount(() => {
     load();
     api
       .grammar(null)
-      .then((r) => (all = r.items))
+      .then((r) => {
+        all = r.items;
+        groupList = r.groups ?? [];
+      })
       .catch(() => {});
     return () => {
       closed = true;
@@ -289,13 +317,7 @@
       />
     {/key}
     {#if tried[ex.id]}
-      <OverrideBar
-        fb={tried[ex.id]}
-        {busy}
-        canSave={ex.type === 'cloze' || ex.type === 'ordering'}
-        latest={tried[ex.id].logId === latestLogId}
-        oncount={(save) => countCorrect(ex, save)}
-      />
+      {#if tried[ex.id].feedbackVi}<p class="fb small">{tried[ex.id].feedbackVi}</p>{/if}
       <button class="btn link" onclick={() => again(ex)}>Thử lại</button>
       {#if active?.id === ex.id && nextOf(ex)}
         <span class="next-key muted small"><kbd>Enter</kbd> bài tiếp</span>
@@ -304,7 +326,25 @@
   </div>
 {/snippet}
 
-
+{#snippet linkList(list, kind, aiLabel, withStatus)}
+  <ul class="links">
+    {#each list as p (p.id)}
+      <li>
+        <a class="plink" href={href('grammar', String(p.id))}>
+          <span class="ja pat">{p.pattern}</span>
+          {#if p.level}<span class="badge">N{p.level}</span>{/if}
+          {#if withStatus && p.status}
+            <span class="badge" class:ok={p.status === 'solid'} class:warn={p.status === 'learning'}>{STATUS_LABEL[p.status]}</span>
+          {/if}
+        </a>
+        {#if editing}
+          <OriginBadge origin={p.origin} {aiLabel} />
+          <button class="btn link sm unlink" disabled={busy} onclick={() => unlink(kind, p.id)}>Gỡ</button>
+        {/if}
+      </li>
+    {/each}
+  </ul>
+{/snippet}
 
 <div class="gi">
   <a class="back" href="#/grammar">
@@ -326,6 +366,7 @@
       <div class="badges">
         <span class="eyebrow">Mẫu ngữ pháp</span>
         {#if data.level}<span class="badge ok">N{data.level}</span>{/if}
+        {#each data.groups ?? [] as g (g.id)}<span class="badge group">{g.label}</span>{/each}
       </div>
       <h1 class="ja">{pat.main}</h1>
       {#if pat.note}
@@ -344,37 +385,46 @@
         {/if}
       </p>
       <div class="hero-actions">
+        {#if !started}
+          <button class="btn primary" disabled={busy} onclick={learn}>Bắt đầu học</button>
+        {/if}
         {#if data.card}
-          <button class="btn soft" disabled={busy} onclick={schedule}>
+          <span class="in-review">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>
             Đã trong lịch ôn
-          </button>
+          </span>
         {:else}
-          <button class="btn primary" disabled={busy} onclick={schedule}>Thêm vào lịch ôn</button>
+          <button class="btn" class:primary={started} disabled={busy} onclick={schedule}>Thêm vào lịch ôn</button>
         {/if}
-        <button class="btn" disabled={busy} onclick={regenerate}>Soạn lại</button>
+        {#if editing}
+          <button class="btn" disabled={busy} onclick={regenerate}>Soạn lại</button>
+        {/if}
       </div>
       {#if notice}<p class="msg" role="status">{notice}</p>{/if}
     </header>
+
+    <div class="mode">
+      <Segmented options={MODE_OPTIONS} value={mode} onchange={(v) => (mode = v)} label="Chế độ trang" minItem={110} />
+    </div>
 
     <div class="notes">
       {#if !data.ai_enabled}
         <p class="status">
           <i class="dot" aria-hidden="true"></i>
           <span>
-            {brand.features.coach} chưa kết nối: giải thích và bài tập do Coach soạn sẽ hiện khi kết nối. Sếp tự viết giải
+            {brand.features.coach} chưa kết nối: bài giảng và bài tập do Coach soạn sẽ hiện khi kết nối. Sếp tự viết giải
             thích thì dùng được ngay; thêm vào lịch ôn vẫn ôn được bằng thẻ lật. <a href="#/ai">Kiểm tra kết nối</a>
           </span>
         </p>
       {/if}
-      {#each [data.enrich_job, data.exercises_job] as j, i (i)}
+      {#each jobs as j, i (i)}
         {#if j?.status === 'failed'}
           <p class="error small">
-            {brand.features.coach} chưa soạn được {i === 0 ? 'phần giải thích' : 'bài tập'}{lastProblem(j) ? ` (${lastProblem(j)})` : ''}.
+            {brand.features.coach} chưa soạn được {JOB_WHAT[i]}{lastProblem(j) ? ` (${lastProblem(j)})` : ''}.
             <button class="btn link" disabled={busy} onclick={() => retry(j.id)}>Thử lại</button>
           </p>
         {:else if j && (j.status === 'pending' || j.status === 'running')}
-          <p class="status"><i class="dot busy" aria-hidden="true"></i><span>{i === 0 ? 'Giải thích' : 'Bài tập'}: {JOB_LABEL[j.status]}…</span></p>
+          <p class="status"><i class="dot busy" aria-hidden="true"></i><span>{JOB_TITLE[i]}: {JOB_LABEL[j.status]}…</span></p>
         {/if}
       {/each}
       {#each data.doc_jobs ?? [] as j (j.id)}
@@ -394,35 +444,74 @@
     <div class="cols">
       <div class="main">
         <section class="card sec" style="order: 1" class:reveal={!fromCache}>
-          <h2>Giải thích</h2>
-          <EditableField
-            itemId={data.id}
-            field="explanation_vi"
-            multiline
-            value={data.explanation_vi?.value ?? ''}
-            origin={data.explanation_vi?.origin ?? ''}
-            aiLabel="AI soạn"
-            placeholder="Chưa có giải thích (AI soạn ở nền, hoặc tự viết)"
-            onsaved={() => load()}
-          />
+          <div class="sec-head">
+            <h2>Bài giảng</h2>
+            {#if data.lesson && data.lesson_alt}
+              <Segmented
+                options={[
+                  { value: 'alt', label: 'Cách giảng khác' },
+                  { value: 'main', label: 'Bài đầu' },
+                ]}
+                value={tab}
+                onchange={(v) => (lessonTab = v)}
+                label="Bài giảng"
+                minItem={120}
+              />
+            {/if}
+          </div>
+          {#if shownLesson && !editing}
+            {#if tab === 'alt'}
+              <p class="hint">{brand.features.coach} đổi cách giảng vì sếp còn sai lặp lại cùng một kiểu với cách trước.</p>
+            {/if}
+            <LessonBlock lesson={shownLesson} selfId={data.id} alt={tab === 'alt'} />
+          {:else if editing}
+            {#if data.lesson}
+              <p class="hint">
+                Bài giảng có cấu trúc do {brand.features.coach} soạn <OriginBadge origin={data.lesson.origin} />. Giải thích chữ
+                dưới đây là bản dự phòng (hiện khi chưa có bài giảng), sửa tay được.
+              </p>
+            {/if}
+            <EditableField
+              itemId={data.id}
+              field="explanation_vi"
+              multiline
+              value={data.explanation_vi?.value ?? ''}
+              origin={data.explanation_vi?.origin ?? ''}
+              aiLabel="AI soạn"
+              placeholder="Chưa có giải thích (AI soạn ở nền, hoặc tự viết)"
+              onsaved={() => load()}
+            />
+          {:else if data.explanation_vi?.value}
+            <p class="plain">{data.explanation_vi.value}</p>
+          {:else}
+            <p class="hint">
+              {started
+                ? `${brand.features.coach} đang soạn bài giảng cho mẫu này.`
+                : 'Chưa có bài giảng. Bấm “Bắt đầu học” để Coach soạn bài giảng và bài tập.'}
+            </p>
+          {/if}
           {#if data.examples?.length}
-            <h3 class="sub-h">Câu ví dụ</h3>
+            <h3 class="sub-h">Câu ví dụ theo tài liệu</h3>
             <div class="examples">
               {#each data.examples as ex (ex.id)}
                 <div class="panel gexample">
                   <div class="ja sentence">{ex.text}</div>
                   {#if ex.reading}<div class="ja muted small">{ex.reading}</div>{/if}
-                  <EditableField
-                    itemId={ex.id}
-                    field="translation_vi"
-                    value={ex.translation_vi?.value ?? ''}
-                    origin={ex.translation_vi?.origin ?? ''}
-                  />
+                  {#if editing}
+                    <EditableField
+                      itemId={ex.id}
+                      field="translation_vi"
+                      value={ex.translation_vi?.value ?? ''}
+                      origin={ex.translation_vi?.origin ?? ''}
+                    />
+                  {:else if ex.translation_vi?.value}
+                    <div class="muted">{ex.translation_vi.value}</div>
+                  {/if}
                 </div>
               {/each}
             </div>
           {/if}
-          {#if data.explanation_alt?.value}
+          {#if !data.lesson && data.explanation_alt?.value}
             <div class="panel alt">
               <div class="alt-head">
                 <span>Cách giảng khác (soạn vì hay sai cùng một kiểu)</span>
@@ -433,26 +522,28 @@
           {/if}
         </section>
 
-        <section class="card sec" style="order: 2" class:reveal={!fromCache}>
-          <h2>Bài tập</h2>
-          {#if data.exercises.length}
-            {#if data.card}
+        {#if !editing}
+          <section class="card sec" style="order: 2" class:reveal={!fromCache}>
+            <div class="sec-head">
+              <h2>Làm thử</h2>
+              {#if data.practice?.attempts}
+                <span class="muted small">Đã làm {data.practice.attempts} lượt, đúng {data.practice.correct}</span>
+              {/if}
+            </div>
+            {#if data.exercises.length}
               <p class="hint">
-                Làm ở đây được ghi như một lượt ôn: tính vào lịch ôn, lỗi sai được phân tích và ghi vào “Lỗi hay mắc”.
+                Làm thử ở đây không tính vào lịch ôn.{data.card ? '' : ' Thêm vào lịch ôn để được nhắc ôn đúng lúc.'}
               </p>
               {#each data.exercises as ex (ex.id)}
                 {@render practice(ex)}
               {/each}
             {:else}
               <p class="hint">
-                Có {data.exercises.length} bài. Bấm “Thêm vào lịch ôn” để làm bài tại đây: lượt làm được ghi lại để tính
-                lịch ôn, tìm lỗi hay mắc và sửa khi bị chấm sai oan.
+                {started ? `${brand.features.coach} đang soạn bài tập (nhiều dạng khác nhau).` : 'Chưa có bài tập.'}
               </p>
             {/if}
-          {:else}
-            <p class="hint">Chưa có bài tập (AI soạn ở nền, ít nhất ba dạng khác nhau).</p>
-          {/if}
-        </section>
+          </section>
+        {/if}
 
         {#if data.errors.length || data.mistakes.length}
           <section class="card flat sec" style="order: 5">
@@ -483,31 +574,48 @@
       </div>
 
       <div class="side">
-        <section class="card flat sec" style="order: 3">
-          <h2>Cần biết trước</h2>
-          {#if data.prerequisites_not_solid > 0}
-            <p class="warn small">
-              {data.prerequisites_not_solid} mẫu dưới đây chưa vững. Vẫn học được mẫu này, nhưng nên ôn các mẫu đó trước.
+        {#if editing}
+          <section class="card flat sec" style="order: 2">
+            <h2>Nhóm chức năng</h2>
+            <p class="hint">
+              Một mẫu có thể thuộc nhiều nhóm. {data.groups_origin === 'manual'
+                ? 'Đang dùng bản sếp chọn.'
+                : data.groups_origin === 'ai'
+                  ? `${brand.features.coach} gắn; sếp chọn lại thì AI không ghi đè.`
+                  : 'Chưa gắn nhóm.'}
             </p>
-          {/if}
-          {#if data.prerequisites.length}
-            <ul class="links">
-              {#each data.prerequisites as p (p.id)}
-                <li>
-                  <a class="plink" href={href('grammar', String(p.id))}>
-                    <span class="ja pat">{p.pattern}</span>
-                    {#if p.level}<span class="badge">N{p.level}</span>{/if}
-                    <span class="badge" class:ok={p.status === 'solid'} class:warn={p.status === 'learning'}>{STATUS_LABEL[p.status]}</span>
-                  </a>
-                  <OriginBadge origin={p.origin} aiLabel="AI đề xuất" />
-                  <button class="btn link sm unlink" disabled={busy} onclick={() => unlink('prerequisite', p.id)}>Gỡ</button>
-                </li>
+            <div class="group-pick">
+              {#each groupList as g (g.id)}
+                {@const on = (data.groups ?? []).some((x) => x.id === g.id)}
+                <button class="gchip" class:on aria-pressed={on} disabled={busy} onclick={() => toggleGroup(g.id)}>{g.label}</button>
               {/each}
-            </ul>
-          {:else}
-            <p class="hint">Chưa có mẫu nào (AI đề xuất khi soạn xong, hoặc tự thêm).</p>
-          {/if}
-        </section>
+            </div>
+          </section>
+        {/if}
+
+        {#if data.prerequisites.length || editing}
+          <section class="card flat sec" style="order: 3">
+            <h2>Cần biết trước</h2>
+            {#if data.prerequisites_not_solid > 0}
+              <p class="warn small">
+                {data.prerequisites_not_solid} mẫu dưới đây chưa vững. Vẫn học được mẫu này, nhưng nên ôn các mẫu đó trước.
+              </p>
+            {/if}
+            {#if data.prerequisites.length}
+              {@render linkList(data.prerequisites, 'prerequisite', 'AI đề xuất', true)}
+            {:else}
+              <p class="hint">Chưa có. Chỉ mẫu sếp thêm hoặc xác nhận ở đây mới chặn lộ trình.</p>
+            {/if}
+          </section>
+        {/if}
+
+        {#if data.recommended?.length}
+          <section class="card flat sec" style="order: 3">
+            <h2>Nên học trước</h2>
+            <p class="hint">{brand.features.coach} đề xuất; chỉ để tham khảo, không chặn lộ trình.</p>
+            {@render linkList(data.recommended, 'recommended_before', 'AI đề xuất', true)}
+          </section>
+        {/if}
 
         <section class="card flat sec" style="order: 4">
           <h2>Dễ nhầm</h2>
@@ -519,20 +627,21 @@
                     <span class="ja pat">{c.pattern}</span>
                     {#if c.level}<span class="badge">N{c.level}</span>{/if}
                   </a>
-                  <OriginBadge origin={c.origin} aiLabel="AI nối" />
-                  <button class="btn link sm unlink" disabled={busy} onclick={() => unlink('confusable', c.id)}>Gỡ</button>
+                  {#if c.personal}<span class="badge warn">Sếp từng nhầm</span>{/if}
+                  {#if editing}
+                    <OriginBadge origin={c.origin} aiLabel="AI nối" />
+                    <button class="btn link sm unlink" disabled={busy} onclick={() => unlink('confusable', c.id)}>Gỡ</button>
+                  {/if}
                 </div>
                 {#if c.explanation_vi}
                   <p class="contrast">{c.explanation_vi}</p>
                 {:else}
                   <p class="hint">Bài so sánh hai mẫu đang chờ soạn.</p>
                 {/if}
-                {#if data.card}
+                {#if !editing}
                   {#each c.exercises as ex (ex.id)}
                     {@render practice(ex)}
                   {/each}
-                {:else if c.exercises.length}
-                  <p class="hint">Thêm mẫu vào lịch ôn để làm bài đối chiếu và được ghi lỗi.</p>
                 {/if}
               </div>
             {/each}
@@ -544,9 +653,22 @@
           {/if}
         </section>
 
-        <section class="card flat sec" style="order: 6">
-          <details class="addlink-box">
-            <summary>Thêm liên kết thủ công</summary>
+        {#if data.related?.length || data.extension?.length}
+          <section class="card flat sec" style="order: 6">
+            {#if data.related?.length}
+              <h2>Liên quan</h2>
+              {@render linkList(data.related, 'related', 'AI gợi ý', false)}
+            {/if}
+            {#if data.extension?.length}
+              <h2 class:gap={data.related?.length}>Mở rộng</h2>
+              {@render linkList(data.extension, 'extension', 'AI gợi ý', false)}
+            {/if}
+          </section>
+        {/if}
+
+        {#if editing}
+          <section class="card flat sec" style="order: 7">
+            <h2>Thêm liên kết</h2>
             <form
               class="addlink"
               onsubmit={(e) => {
@@ -554,7 +676,12 @@
                 if (linkTarget) link(linkKind, linkTarget);
               }}
             >
-              <Segmented options={KIND_OPTIONS} value={linkKind} onchange={(v) => (linkKind = v)} label="Loại liên kết" minItem={130} />
+              <label class="field">
+                <span class="muted small">Loại liên kết</span>
+                <select class="input" bind:value={linkKind}>
+                  {#each KIND_OPTIONS as k (k.value)}<option value={k.value}>{k.label}</option>{/each}
+                </select>
+              </label>
               <select class="input" bind:value={linkTarget} aria-label="Mẫu cần nối">
                 <option value="">Chọn mẫu…</option>
                 {#each otherPatterns as g (g.id)}
@@ -563,8 +690,8 @@
               </select>
               <button class="btn" type="submit" disabled={busy || !linkTarget}>Thêm</button>
             </form>
-          </details>
-        </section>
+          </section>
+        {/if}
       </div>
     </div>
   {/if}
@@ -866,15 +993,73 @@
     }
   }
 
-  /* Thêm liên kết */
-  .addlink-box summary {
-    display: flex;
+  /* Chế độ, nhóm, phần mới của Grammar Studio */
+  .mode {
+    margin-top: 14px;
+    max-width: 320px;
+  }
+  .badge.group {
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .in-review {
+    display: inline-flex;
     align-items: center;
+    gap: 6px;
     min-height: 44px;
-    color: var(--theme);
+    color: var(--theme-ink);
     font-weight: 600;
+  }
+  .sec-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    margin-bottom: 10px;
+  }
+  .sec-head h2 {
+    margin: 0;
+  }
+  .plain {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+  .fb {
+    margin: 8px 0 0;
+    color: var(--muted);
+  }
+  .group-pick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .gchip {
+    min-height: 36px;
+    padding: 0 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--fs-sm);
     cursor: pointer;
   }
+  .gchip.on {
+    border-color: var(--theme);
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+    font-weight: 600;
+  }
+  h2.gap {
+    margin-top: 16px;
+  }
+  .field {
+    display: grid;
+    gap: 4px;
+  }
+
+  /* Thêm liên kết */
   .addlink {
     display: grid;
     gap: 10px;

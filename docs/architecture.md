@@ -118,7 +118,7 @@ Phải kiểm tra điều khoản và ghi công nguồn trong app khi nạp ở 
 Phần gọi nằm gọn trong `server/src/ai/client.rs`; đổi giao thức chỉ sửa tệp đó.
 
 - App gửi `POST <CODEX_SERVER_URL>`, trên máy này là `http://host.docker.internal:15600/chat`, thân JSON `{"prompt": "...", "model": "...", "reasoning": "..."}` (từ mục #40; trước đó chỉ `prompt`), chờ tối đa 180 giây. `/chat` của codex-server kiểm thân chặt (trường lạ → 400), nên loại việc và phiên bản khuôn chỉ dùng trong app, không gửi đi.
-- `model` và `reasoning` lấy từ cài đặt trong app (bảng `ai_setting`, màn Lingora Coach `#/ai`), mặc định `gpt-6-luna` / `low`. Nguồn (đọc ngày 10/12/2026, chỉ đọc): codex-server `src/schema.ts` khai `reasoning ∈ {minimal, low, medium, high, xhigh, max, ultra, persistent}`, `model` là chuỗi tuỳ ý 1–128 ký tự; `data/models.json` (`checked_on` 2026-10-02) liệt kê effort từng model. App chỉ cho chọn `gpt-6-luna`, `gpt-6-sol`, `gpt-6-astra`, `gpt-6.1-terra` (đều `included`) và `low`, `medium`, `high`, `xhigh` (`server/src/ai/settings.rs`). Đã `curl` thật: `gpt-6-luna` với `low`, `medium`, `high` trả 200 `{"ok":true,"output":"{\"ok\":1}"}`; `reasoning: "foo"` trả 400.
+- `model` và `reasoning` lấy từ cài đặt trong app (bảng `ai_setting`, màn Lingora Coach `#/ai`), mặc định `gpt-6-luna` / `low`. Nguồn (đọc ngày 10/12/2026, chỉ đọc): codex-server `src/schema.ts` khai `reasoning ∈ {minimal, low, medium, high, xhigh, max, ultra, persistent}`, `model` là chuỗi tuỳ ý 1–128 ký tự; `data/models.json` (`checked_on` 2026-10-02) liệt kê effort từng model. App chỉ cho chọn `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6-sol`, `gpt-6-astra`, `gpt-6.1-terra` (`gpt-6.2-sol` thêm ngày 11/12/2026; lúc đó codex-server trả 502 «Codex turn failed» cho model này, các model kia chạy được) và `low`, `medium`, `high`, `xhigh` (`server/src/ai/settings.rs`). Đã `curl` thật: `gpt-6-luna` với `low`, `medium`, `high` trả 200 `{"ok":true,"output":"{\"ok\":1}"}`; `reasoning: "foo"` trả 400.
 - `GET /health` (cùng máy, cổng và header `Host`) trả `{"ok":true,"provider":"codex","active_requests":0,"queued_requests":0}`; màn Lingora Coach dùng nó để báo kết nối (`GET /api/ai/health`), không phải lời gọi AI.
 - codex-server trả `{"ok": true, "output": "..."}`. App lấy trường chuỗi `output` (hoặc `text`, `result`, `content`, `response`); không có thì lấy nguyên thân. Chữ lấy được phải là đúng một đối tượng JSON (được phép bọc trong khối ```json), rồi qua phần kiểm khuôn.
 - codex-server chỉ nhận header `Host` là `localhost`, `127.0.0.1` hoặc `codex-server.localhost` (chống DNS rebinding). Từ container, app gửi `Host: codex-server.localhost` theo `CODEX_SERVER_HOST_HEADER`, như soul-core.
@@ -160,7 +160,7 @@ Phần gọi nằm gọn trong `server/src/ai/client.rs`; đổi giao thức ch�
 - **Nguồn mẫu (ticket #47)**: OpenJLPT (evanclan, CC BY-SA 4.0), `https://raw.githubusercontent.com/evanclan/OpenJLPT/<commit>/data/csv/grammar-n{5..1}.csv`, commit `0d1d3410bec90bd4098a7c72de820543cb4f707c`. `scripts/fetch-sources.sh` tải 5 tệp, kiểm sha256 từng tệp (bắt buộc; ARG `OPENJLPT_COMMIT`, `OPENJLPT_SHA256_N5`…`N1`), `scripts/merge-grammar.sh` gộp thành `grammar/grammar.csv` (`meaning` → `meaning_en`, `source=OpenJLPT`, giữ `id, reading, romaji, formation, example_ja, example_en, tags, notes`) và dòng `grammar: evanclan/OpenJLPT@<commit>` vào `VERSIONS.txt`. Cột `level` của nguồn là `N5`…`N1`. 526 mẫu (N5 81, N4 98, N3 101, N2 123, N1 123), khoá không trùng. Bộ nạp ghi `formation`, `notes`, `example_ja`, `example_en` thành trường gốc (`origin = source`); `grammar_enrich` đưa chúng cho AI làm căn cứ. `IMPORTER_REVISION` 4.
 - Khoá mẫu giữ nguyên chữ gốc, kể cả ghi chú `（subject）` (nguồn dùng để phân biệt `〜が（subject）` với `〜が（but）`). Khi so khớp với văn bản, `core_of` bỏ «〜» đầu mẫu và mọi đoạn trong ngoặc `（…）`/`(…)` (ghi chú, hoặc phần có thể bỏ như `〜場合（は）`, `〜(よ)うと思う` → `うと思う`).
 - Trường: `pattern`, `meaning_en` (gốc), `meanings_vi` (AI hoặc sếp), `explanation_vi` (AI hoặc sếp; `EDITABLE_FIELDS` có cả hai), `explanation_alt` (cách giảng khác do AI soạn, trường riêng: không bao giờ ghi vào `explanation_vi`).
-- Liên kết: `prerequisite` (cần biết trước, tối đa 5 mỗi mẫu, cấm vòng và tự nối, chỉ giữa mẫu ngữ pháp) và `confusable` (dễ nhầm, luôn hai chiều). Origin `ai` hoặc `manual`; AI soạn lại thay các liên kết `ai` của mẫu, giữ liên kết `manual`, và không thêm lại liên kết sếp đã gỡ, dù liên kết đó do AI đề xuất hay do sếp tự thêm (`link_dismissed`; sếp thêm lại thì bỏ dấu gỡ). Mẫu cần biết trước chưa vững chỉ hiện cảnh báo, chưa chặn (bộ xếp lộ trình dùng điều kiện học trước ở Mốc 5).
+- Liên kết: `prerequisite` (cần biết trước, tối đa 5 mỗi mẫu, cấm vòng và tự nối, chỉ giữa mẫu ngữ pháp) và `confusable` (dễ nhầm, luôn hai chiều). Origin `ai` hoặc `manual`; AI soạn lại thay các liên kết `ai` của mẫu, giữ liên kết `manual`, và không thêm lại liên kết sếp đã gỡ, dù liên kết đó do AI đề xuất hay do sếp tự thêm (`link_dismissed`; sếp thêm lại thì bỏ dấu gỡ). Mẫu cần biết trước chưa vững chỉ hiện cảnh báo, chưa chặn (bộ xếp lộ trình dùng điều kiện học trước ở Mốc 5). Từ migration `0015` (Grammar Studio, xem dưới), AI không còn tạo `prerequisite`: AI chỉ đề xuất `recommended_before`.
 - Bài học ngữ pháp: `lesson.item_kind` (`word` hoặc `grammar`, migration `0007`), 5 mẫu mỗi bài (`GRAMMAR_PER_LESSON`) theo thứ tự học; hàng «học nhanh» chỉ lấy mục của bài từ vựng. «Thêm vào lịch ôn» tạo thẻ `usage` («dùng trong câu»), không tính giới hạn từ mới mỗi ngày.
 
 ### Việc AI và khuôn (v1)
@@ -189,7 +189,7 @@ Mọi kết quả qua `deny_unknown_fields` và kiểm riêng trong `server/src/
 
 ### Dạng bài cố định (`content::exercise`, bảng `exercise`)
 
-- Chỉ bốn dạng, JSON gắn nhãn `type`: `choice` (đúng 3 phương án nhiễu, các phương án khác nhau), `cloze` (đúng một chỗ trống `＿＿`, 1–5 đáp án, `readings` chỉ kana), `matching` (3–5 cặp, mỗi vế duy nhất), `ordering` (3–8 mảnh khác nhau ghép lại đúng câu, `alt_orders` là hoán vị). Bài nào cũng có `hint_vi` (gợi ý tiếng Việt). AI không vẽ giao diện: giao diện dựng theo `type` (`ExerciseBody.svelte`).
+- Bảy dạng (bốn dạng đầu, thêm ba dạng của Grammar Studio ở mục dưới), JSON gắn nhãn `type`: `choice` (đúng 3 phương án nhiễu, các phương án khác nhau), `cloze` (đúng một chỗ trống `＿＿`, 1–5 đáp án, `readings` chỉ kana), `matching` (3–5 cặp, mỗi vế duy nhất), `ordering` (3–8 mảnh khác nhau ghép lại đúng câu, `alt_orders` là hoán vị). Bài nào cũng có `hint_vi` (gợi ý tiếng Việt). AI không vẽ giao diện: giao diện dựng theo `type` (`ExerciseBody.svelte`).
 - Máy chủ chấm ngay, không gọi AI (`assessment::grade_exercise`). Điền chỗ trống đúng khi trùng một đáp án, một cách đọc kana hoặc một đáp án sếp đã thêm sau khi chuẩn hoá (katakana → hiragana, bỏ khoảng trắng và dấu câu). Sắp xếp câu đúng với thứ tự mẫu, thứ tự AI kèm hoặc thứ tự sếp đã lưu. Hai chữ Hán và kana khác nhau chỉ được coi là cùng một đáp án khi AI kèm cách đọc.
 - Bản gửi giao diện (`public_view`) không chứa đáp án; mảnh câu giữ `index` đúng mẫu, giao diện gửi lại dãy `index` theo thứ tự đã xếp.
 - Dạng bài trong lượt ôn của thẻ `usage` (`planner::usage_exercise`): có câu kiểm tra lại đến hạn thì hỏi câu đó (ưu tiên bài đối chiếu); ngược lại xoay vòng các dạng bài mẫu đang có theo số lượt ôn của thẻ (kể cả lượt đầu, vì bài ngữ pháp không có mặt sau để lật khi đã có bài); mẫu chưa có bài thì thẻ lật.
@@ -211,6 +211,76 @@ Mọi kết quả qua `deny_unknown_fields` và kiểm riêng trong `server/src/
 ### API mới
 
 `GET /api/grammar[?level=]`, `GET /api/grammar/{id}`, `POST /api/grammar/{id}/schedule|regenerate`, `POST /api/grammar/{id}/links` và `/links/remove` (thân `{kind, target_id}`; 409 `prerequisite_cycle`, `too_many_prerequisites`), `POST /api/logs/{id}/override` (thân luôn là JSON `{save_answer}`), `GET /api/mistakes`. `POST /api/cards/{id}/answer` (cả trang mẫu lẫn lượt ôn đều dùng; trang mẫu chỉ cho làm bài khi mẫu đã trong lịch ôn) nhận thêm `exercise_id`, `recheck_id`, `order`, `pairs` và trả thêm `mistake_id`; `POST /api/lessons` nhận `grammar_level`.
+
+### Grammar Studio (Coach đợt 5, migration `0015`)
+
+- Loại liên kết (`content::LINK_*`, bảng `link` chung):
+
+  | Loại | Nghĩa | Ai tạo | Chặn lộ trình |
+  | --- | --- | --- | --- |
+  | `prerequisite` | Cần biết trước | sếp thêm hoặc xác nhận | có |
+  | `recommended_before` | Nên học trước | AI đề xuất (`grammar_enrich`) hoặc sếp | không, chỉ nhắc |
+  | `related` | Liên quan | AI gợi ý (`grammar_lesson`, tối đa 5) hoặc sếp | không |
+  | `extension` | Mở rộng | AI gợi ý (`grammar_lesson`, tối đa 3) hoặc sếp | không |
+  | `confusable` | Dễ nhầm | AI hoặc sếp, hai chiều | không |
+  | `personal_confusion` | Sếp từng nhầm | code, từ lỗi thật đã phân tích, hai chiều | không |
+
+  - Migration `0015` chuyển mọi `prerequisite` có origin `ai` sang `recommended_before` và chép dấu gỡ sang loại mới.
+  - Sếp thêm `prerequisite` cho một cặp đang là `recommended_before` thì dòng đề xuất bị bỏ: sếp đã xác nhận.
+  - Cấm vòng: `prerequisite` xét riêng loại đó; `recommended_before` xét cả hai loại.
+  - AI chỉ thay liên kết `ai` của đúng loại đó. AI không thêm cặp sếp đã gỡ, cặp đã có, hay cặp đã là `prerequisite`.
+- Trường mới của mẫu (`item_field`, ghi bằng `set_ai_field`, không ghi đè bản sửa tay):
+  - `lesson`: bài giảng có cấu trúc, JSON khuôn `grammar_lesson`.
+  - `lesson_alt`: cách giảng khác.
+  - `groups`: JSON mảng mã nhóm, có trong `EDITABLE_FIELDS` dạng `Groups`; chỉ nhận mã trong `content::grammar::GROUPS`.
+- `grammar_lesson` v1 (`server/src/ai/lesson_schema.rs`). Đầu vào gồm:
+  - mẫu, nghĩa, dữ liệu gốc;
+  - giải thích cũ (giữ đúng ý);
+  - tối đa 24 mẫu ứng viên (`confusion_candidates`);
+  - với cách giảng khác: `avoid_skill` và lý do.
+
+  Kết quả: `{skill, objective_vi, groups, blocks, related_ids, extension_ids}`.
+  - `skill` là một Pedagogy Skill trong `server/science/methods.json` (`teaching_skills`).
+  - 3–6 khối khác nhau thuộc 9 khối cố định: `core`, `formula`, `examples`, `comparison`, `pitfall`, `direction`, `timeline`, `logic`, `conjugation`.
+
+  Phần kiểm:
+  - Khối đầu là `core`; phải có `examples` và ít nhất một khối chính của cách dạy.
+  - Mỗi trường có giới hạn ký tự riêng.
+  - Câu ví dụ chứa phần lõi của mẫu: cho phép đuôi đã chia (`pattern_needles`). Các mảnh `parts` ghép lại phải đúng nguyên câu.
+  - Bảng so sánh có chính mẫu đang học, mẫu khác chỉ lấy trong ứng viên; code điền chữ mẫu.
+  - Sơ đồ hướng chỉ trỏ tới nút có thật. Dòng thời gian có `now_index` hợp lệ. Khối logic có ít nhất hai vai. Bảng chia có dạng khác dạng gốc.
+  - Cách giảng khác không được trùng cách dạy cũ.
+- Xếp việc `grammar_lesson`:
+  - Lười: `POST /grammar/{id}/learn` hoặc «Soạn lại», khoá `item:{id}`. Không soạn trước hàng loạt cho tới khi so xong model (bộ mẫu `tests/fixtures/ai_probe/grammar_lesson.json`, chạy bằng `ai_probe`).
+  - Cách giảng khác (`ai::enqueue_lesson_alt`, khoá `item:{id}:alt`): sai cùng nhóm lỗi đủ `REEXPLAIN_AFTER` lần trên mẫu đã có `lesson` thì xếp việc này thay cho `grammar_reexplain`. Mỗi sự kiện chỉ một việc AI.
+- Phương pháp khoa học của bài giảng do code suy từ khối (`coach::methods::lesson_methods`), không theo lời AI khai:
+  - `examples` → `worked-examples`;
+  - `comparison` → `case-comparison`;
+  - `direction`, `timeline`, `logic`, `conjugation` → `multimedia-learning`.
+
+  Coach chỉ kể các phương pháp này là «đã áp dụng» khi sếp đã làm thử hoặc đã thêm vào lịch ôn một mẫu có bài giảng (`ai::studied_lesson_methods`).
+- `grammar_group` v1 (`server/src/ai/group_tag.rs`):
+  - Lô 30 mẫu chưa có nhóm, chỉ xếp khi sếp bấm (`POST /api/grammar/groups`; `GET` trả tiến độ).
+  - Mỗi mẫu 1–3 mã nhóm, đủ mọi id; sai một mẫu thì bỏ cả lô.
+- Ba dạng bài mới, chấm bằng đáp án đã lưu:
+  - `correction`: câu sai chia mảnh, đúng một mảnh sai, `answers` là cách sửa; trả lời `{piece, typed}`, `given` = «mảnh → chữ sửa».
+  - `conjugation`: `base`, `form_vi`, `answers`, `readings`; trả lời `{typed}`.
+  - `situation`: câu hỏi tiếng Việt, một tình huống đúng, 1–3 tình huống nhiễu; trả lời `{choice}`.
+- Làm thử (`assessment::practice`, bảng `practice_attempt`): `POST /api/grammar/{id}/practice` thân `{exercise_id, response_ms, choice|typed|order|pairs|piece}`.
+  - Máy chủ chấm và ghi lượt làm thử.
+  - Không có thẻ, không có `review_log`, không có `mistake`, không gọi AI.
+  - Trang mẫu luôn làm bài qua đường này. Lượt ôn vẫn đi qua `POST /api/cards/{id}/answer`.
+- `GET /api/grammar/{id}` thêm:
+  - `lesson`, `lesson_alt`: kèm `origin` và `methods`;
+  - `lesson_job`, `lesson_alt_job`;
+  - `groups` (mã và nhãn), `groups_origin`;
+  - `recommended`, `related`, `extension`;
+  - `confusables[].personal`;
+  - `practice: {attempts, correct, exercises_correct, last_at}`.
+- `GET /api/grammar` thêm:
+  - cho từng mẫu: `has_lesson`, `groups`, `core` (giao diện gom các cách dùng cùng lõi);
+  - `groups` (danh sách nhóm cố định) và `grouping` (tiến độ).
+- Model soạn bài giảng (migration `0016`): mức riêng `grammar_lesson` = `gpt-6-sol` / `medium`, sếp chọn sau benchmark ngày 11/12/2026 (kết quả trong `docs/coach-plan.md`, Đợt 5). `INSERT OR IGNORE`, nên mức sếp đã đặt được giữ; đổi sang `gpt-6.2-sol` trong màn cài đặt AI khi codex-server gọi được model đó.
 
 ### Chọn model, theo dõi hàng đợi (mục #40, migration `0010`)
 

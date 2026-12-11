@@ -107,3 +107,25 @@ test('dòng tiến độ: đang dịch, chờ Coach kết nối, lỗi, xong', (
   assert.equal(progressLine({ total: 3, translated: 0, pending: 3, in_flight: 0, failed: 0 }, true).kind, 'partial');
   assert.equal(progressLine(null, true).kind, 'empty');
 });
+
+test('gom cách dùng cùng mẫu lõi và chia theo nhóm chức năng', async () => {
+  const { clusterByCore, groupSections, groupingLine } = await import('./grammar-view.js');
+  const items = [
+    { id: 1, pattern: '〜に（destination）', core: 'に', groups: ['particle'] },
+    { id: 2, pattern: '〜で', core: 'で', groups: ['particle'] },
+    { id: 3, pattern: '〜に（time）', core: 'に', groups: ['particle', 'time_order'] },
+    { id: 4, pattern: '〜たら', core: 'たら', groups: [] },
+  ];
+  const cl = clusterByCore(items);
+  assert.deepEqual(cl.map((c) => [c.core, c.items.map((i) => i.id)]), [['に', [1, 3]], ['で', [2]], ['たら', [4]]]);
+  const secs = groupSections(items, [
+    { id: 'particle', label: 'Trợ từ' },
+    { id: 'condition', label: 'Điều kiện' },
+    { id: 'time_order', label: 'Thời gian' },
+  ]);
+  assert.deepEqual(secs.map((s) => [s.key, s.items.length]), [['particle', 3], ['time_order', 1], ['', 1]]);
+  assert.equal(groupingLine({ total: 4, tagged: 3, pending: 1, in_flight: 0, failed: 0 }, true).canTag, true);
+  assert.equal(groupingLine({ total: 4, tagged: 3, pending: 1, in_flight: 1, failed: 0 }, true).canTag, false);
+  assert.match(groupingLine({ total: 4, tagged: 3, pending: 1, in_flight: 1, failed: 0 }, false).text, /chờ/);
+  assert.equal(groupingLine(null, true).text, '');
+});

@@ -1,4 +1,5 @@
-//! Bài tập động: bộ dạng bài cố định (chọn đáp án, điền chỗ trống, ghép cặp, sắp xếp câu), do AI
+//! Bài tập động: bộ dạng bài cố định (chọn đáp án, điền chỗ trống, ghép cặp, sắp xếp câu, sửa câu
+//! sai, chia thể, chọn tình huống), do AI
 //! sinh theo khuôn rồi lưu để dùng lại. AI chỉ trả dữ liệu; giao diện tự dựng theo dạng, máy chủ
 //! chấm (module `assessment`), không gọi AI.
 //!
@@ -13,8 +14,22 @@ pub const KIND_CHOICE: &str = "choice";
 pub const KIND_CLOZE: &str = "cloze";
 pub const KIND_MATCHING: &str = "matching";
 pub const KIND_ORDERING: &str = "ordering";
+/// Sửa câu sai: chọn mảnh sai rồi gõ lại cho đúng (đo vận dụng và nhận ra lỗi).
+pub const KIND_CORRECTION: &str = "correction";
+/// Chia thể: gõ dạng đã chia của một từ (đo quy tắc biến đổi).
+pub const KIND_CONJUGATION: &str = "conjugation";
+/// Chọn tình huống: chọn tình huống hợp với sắc thái của mẫu (đo hiểu ngữ cảnh dùng).
+pub const KIND_SITUATION: &str = "situation";
 /// Thứ tự dạng bài khi xoay vòng.
-pub const KINDS: [&str; 4] = [KIND_CHOICE, KIND_CLOZE, KIND_ORDERING, KIND_MATCHING];
+pub const KINDS: [&str; 7] = [
+    KIND_CHOICE,
+    KIND_CLOZE,
+    KIND_ORDERING,
+    KIND_CORRECTION,
+    KIND_MATCHING,
+    KIND_SITUATION,
+    KIND_CONJUGATION,
+];
 
 /// Mục đích của bài: luyện một mẫu, hoặc đối chiếu hai mẫu dễ nhầm.
 pub const PURPOSE_PRACTICE: &str = "practice";
@@ -38,6 +53,10 @@ pub const MAX_PAIR_CHARS: usize = 40;
 pub const MIN_PIECES: usize = 3;
 pub const MAX_PIECES: usize = 8;
 pub const MAX_ALT_ORDERS: usize = 4;
+pub const MAX_SITUATION_CHARS: usize = 90;
+pub const MIN_SITUATION_DISTRACTORS: usize = 1;
+pub const MAX_SITUATION_DISTRACTORS: usize = 3;
+pub const MAX_FORM_CHARS: usize = 40;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,6 +124,51 @@ pub struct OrderingPayload {
     pub alt_orders: Vec<Vec<usize>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CorrectionPayload {
+    pub hint_vi: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub feedback_vi: String,
+    /// Câu SAI chia thành mảnh theo thứ tự; đúng một mảnh sai.
+    pub pieces: Vec<String>,
+    /// Chỉ số mảnh sai.
+    pub wrong_index: usize,
+    /// Các cách sửa đúng cho mảnh sai (cách đầu là cách mẫu).
+    pub answers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConjugationPayload {
+    pub hint_vi: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub feedback_vi: String,
+    /// Từ ở dạng gốc (ví dụ 食べる).
+    pub base: String,
+    /// Dạng cần chia, bằng tiếng Việt kèm tên thể (ví dụ “thể て”).
+    pub form_vi: String,
+    /// Các đáp án đúng (đáp án đầu là đáp án mẫu).
+    pub answers: Vec<String>,
+    /// Cách viết kana của đáp án.
+    #[serde(default)]
+    pub readings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SituationPayload {
+    pub hint_vi: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub feedback_vi: String,
+    /// Câu hỏi tiếng Việt, ví dụ “Tình huống nào hợp với に際して?”.
+    pub question_vi: String,
+    /// Tình huống đúng (tiếng Việt).
+    pub correct: String,
+    /// 1–3 tình huống không hợp.
+    pub distractors: Vec<String>,
+}
+
 /// Dữ liệu một bài, theo dạng.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -113,6 +177,9 @@ pub enum Payload {
     Cloze(ClozePayload),
     Matching(MatchingPayload),
     Ordering(OrderingPayload),
+    Correction(CorrectionPayload),
+    Conjugation(ConjugationPayload),
+    Situation(SituationPayload),
 }
 
 impl Payload {
@@ -122,6 +189,9 @@ impl Payload {
             Payload::Cloze(_) => KIND_CLOZE,
             Payload::Matching(_) => KIND_MATCHING,
             Payload::Ordering(_) => KIND_ORDERING,
+            Payload::Correction(_) => KIND_CORRECTION,
+            Payload::Conjugation(_) => KIND_CONJUGATION,
+            Payload::Situation(_) => KIND_SITUATION,
         }
     }
 
@@ -142,6 +212,9 @@ impl Payload {
                 .map(|x| x.left.as_str())
                 .collect::<Vec<_>>()
                 .join("|"),
+            Payload::Correction(p) => p.pieces.concat(),
+            Payload::Conjugation(p) => format!("{}|{}", p.base, p.form_vi),
+            Payload::Situation(p) => p.question_vi.clone(),
         };
         format!("{}:{}", self.kind(), norm_key(&text))
     }
@@ -152,6 +225,9 @@ impl Payload {
             Payload::Cloze(p) => &p.feedback_vi,
             Payload::Matching(p) => &p.feedback_vi,
             Payload::Ordering(p) => &p.feedback_vi,
+            Payload::Correction(p) => &p.feedback_vi,
+            Payload::Conjugation(p) => &p.feedback_vi,
+            Payload::Situation(p) => &p.feedback_vi,
         }
     }
 
@@ -161,6 +237,9 @@ impl Payload {
             Payload::Cloze(p) => &p.hint_vi,
             Payload::Matching(p) => &p.hint_vi,
             Payload::Ordering(p) => &p.hint_vi,
+            Payload::Correction(p) => &p.hint_vi,
+            Payload::Conjugation(p) => &p.hint_vi,
+            Payload::Situation(p) => &p.hint_vi,
         }
     }
 }
@@ -306,6 +385,76 @@ pub fn validate_payload(p: &Payload) -> std::result::Result<(), String> {
                 seen.push(order);
             }
         }
+        Payload::Correction(c) => {
+            let n = c.pieces.len();
+            if !(MIN_PIECES..=MAX_PIECES).contains(&n) {
+                return Err(format!(
+                    "sửa câu sai cần {MIN_PIECES}–{MAX_PIECES} mảnh, có {n}"
+                ));
+            }
+            for piece in &c.pieces {
+                check_text("mảnh câu", piece, MAX_OPTION_CHARS)?;
+            }
+            if chars(&c.pieces.concat()) > MAX_STEM_CHARS {
+                return Err(format!("câu sai dài quá {MAX_STEM_CHARS} ký tự"));
+            }
+            if c.wrong_index >= n {
+                return Err("chỉ số mảnh sai nằm ngoài câu".to_string());
+            }
+            check_answers(&c.answers)?;
+            let wrong = norm_key(&c.pieces[c.wrong_index]);
+            if c.answers.iter().any(|a| norm_key(a) == wrong) {
+                return Err("cách sửa trùng với chính mảnh sai".to_string());
+            }
+        }
+        Payload::Conjugation(c) => {
+            check_text("từ gốc", &c.base, MAX_FORM_CHARS)?;
+            check_text("dạng cần chia", &c.form_vi, MAX_FORM_CHARS)?;
+            check_answers(&c.answers)?;
+            if c.answers.iter().any(|a| norm_key(a) == norm_key(&c.base)) {
+                return Err("đáp án chia thể trùng với từ gốc".to_string());
+            }
+            check_readings(&c.readings)?;
+        }
+        Payload::Situation(c) => {
+            check_text("câu hỏi tình huống", &c.question_vi, MAX_STEM_CHARS)?;
+            check_text("tình huống đúng", &c.correct, MAX_SITUATION_CHARS)?;
+            let n = c.distractors.len();
+            if !(MIN_SITUATION_DISTRACTORS..=MAX_SITUATION_DISTRACTORS).contains(&n) {
+                return Err(format!(
+                    "chọn tình huống cần {MIN_SITUATION_DISTRACTORS}–{MAX_SITUATION_DISTRACTORS} tình huống nhiễu, có {n}"
+                ));
+            }
+            for d in &c.distractors {
+                check_text("tình huống nhiễu", d, MAX_SITUATION_CHARS)?;
+            }
+            let mut all = vec![c.correct.clone()];
+            all.extend(c.distractors.iter().cloned());
+            check_distinct("các tình huống", &all)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_answers(answers: &[String]) -> std::result::Result<(), String> {
+    if answers.is_empty() || answers.len() > MAX_CLOZE_ANSWERS {
+        return Err(format!("cần 1–{MAX_CLOZE_ANSWERS} đáp án"));
+    }
+    for a in answers {
+        check_text("đáp án", a, MAX_OPTION_CHARS)?;
+    }
+    check_distinct("các đáp án", answers)
+}
+
+fn check_readings(readings: &[String]) -> std::result::Result<(), String> {
+    if readings.len() > MAX_CLOZE_ANSWERS {
+        return Err(format!("quá {MAX_CLOZE_ANSWERS} cách đọc"));
+    }
+    for r in readings {
+        if !is_kana_text(r) {
+            return Err(format!("cách đọc “{r}” phải chỉ gồm kana"));
+        }
+        check_text("cách đọc", r, MAX_OPTION_CHARS)?;
     }
     Ok(())
 }
@@ -562,7 +711,34 @@ pub fn question_text(row: &ExerciseRow) -> String {
             "Sắp xếp các mảnh thành câu: {} (gợi ý: {hint})",
             o.pieces.join(" / ")
         ),
+        Payload::Correction(c) => format!(
+            "Tìm và sửa mảnh sai trong câu: {} (gợi ý: {hint})",
+            c.pieces.join(" / ")
+        ),
+        Payload::Conjugation(c) => format!("Chia {} sang {} (gợi ý: {hint})", c.base, c.form_vi),
+        Payload::Situation(c) => {
+            format!("{} (gợi ý: {hint}; phương án: {})", c.question_vi, {
+                let mut all = vec![c.correct.clone()];
+                all.extend(c.distractors.iter().cloned());
+                all.join(" / ")
+            })
+        }
     }
+}
+
+/// Câu đã sửa đúng của bài sửa câu sai (cách sửa mẫu).
+pub fn corrected_sentence(c: &CorrectionPayload) -> String {
+    c.pieces
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if i == c.wrong_index {
+                c.answers.first().cloned().unwrap_or_default()
+            } else {
+                p.clone()
+            }
+        })
+        .collect()
 }
 
 /// Đáp án để hiện lại sau khi trả lời.
@@ -581,6 +757,13 @@ pub fn expected_text(row: &ExerciseRow) -> String {
             .collect::<Vec<_>>()
             .join("; "),
         Payload::Ordering(o) => o.sentence.clone(),
+        Payload::Correction(c) => corrected_sentence(c),
+        Payload::Conjugation(c) => {
+            let mut all = c.answers.clone();
+            all.extend(row.extra_answers.iter().cloned());
+            all.join(" / ")
+        }
+        Payload::Situation(c) => c.correct.clone(),
     }
 }
 
@@ -617,6 +800,9 @@ pub struct PublicExercise {
     pub lefts: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rights: Vec<String>,
+    /// Chia thể: dạng cần chia (từ gốc nằm ở `stem`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form_vi: Option<String>,
 }
 
 /// Xáo trộn có hạt giống: cùng `seed` cho cùng thứ tự (thẻ không đổi chỗ giữa hai lần tải).
@@ -661,6 +847,7 @@ pub fn public_view(row: &ExerciseRow, seed: u64) -> PublicExercise {
         pieces: Vec::new(),
         lefts: Vec::new(),
         rights: Vec::new(),
+        form_vi: None,
     };
     match &row.payload {
         Payload::Choice(c) => {
@@ -688,6 +875,28 @@ pub fn public_view(row: &ExerciseRow, seed: u64) -> PublicExercise {
                 })
                 .collect();
             out.pieces = shuffled_not_same(&pieces, seed);
+        }
+        Payload::Correction(c) => {
+            // Giữ đúng thứ tự câu: sếp tìm mảnh sai, không xếp lại.
+            out.pieces = c
+                .pieces
+                .iter()
+                .enumerate()
+                .map(|(index, text)| PublicPiece {
+                    index,
+                    text: text.clone(),
+                })
+                .collect();
+        }
+        Payload::Conjugation(c) => {
+            out.stem = Some(c.base.clone());
+            out.form_vi = Some(c.form_vi.clone());
+        }
+        Payload::Situation(c) => {
+            let mut all = vec![c.correct.clone()];
+            all.extend(c.distractors.iter().cloned());
+            out.stem = Some(c.question_vi.clone());
+            out.options = shuffled(&all, seed);
         }
     }
     out

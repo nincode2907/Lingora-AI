@@ -85,6 +85,7 @@
   // Câu trả lời của bài ngữ pháp → hàm tương ứng của phiên ôn.
   function answerGrammar(r) {
     if ('choice' in r) session.choose(r.choice);
+    else if ('piece' in r) session.correct(r.piece, r.typed);
     else if ('typed' in r) session.fill(r.typed);
     else if ('order' in r) session.arrange(r.order);
     else if ('pairs' in r) session.match(r.pairs);

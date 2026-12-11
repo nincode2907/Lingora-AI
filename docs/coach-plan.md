@@ -264,6 +264,59 @@ Nhận xét chấm thấp nhất: tính trực quan 3,5; cảm giác học cùng
 
 - Thước đo khi so model và khi duyệt lời Coach (nhận xét vòng 3): phần kiểm tốt không làm Coach thông minh. Lời có giá trị là lời gọi tên mục, kỹ năng và cách làm cụ thể ("以上 đã đúng lại nhưng chưa tự nhớ ở ngày sau: ngày mai gặp lại trong câu điền"), không phải lời chung chung qua được phần kiểm.
 
+### Đã làm (11/12/2026, chưa nghiệm thu với codex-server thật)
+
+- 5a:
+  - Migration `0015_grammar_studio.sql`:
+    - chuyển liên kết `prerequisite` có origin `ai` sang `recommended_before`, nhớ cả liên kết sếp đã gỡ;
+    - thêm `personal_confusion` từ lỗi thật;
+    - dựng lại bảng `exercise` cho ba dạng mới;
+    - thêm bảng `practice_attempt`.
+  - `POST /grammar/{id}/learn` chỉ xếp việc soạn, không tạo thẻ. `POST /grammar/{id}/practice` chấm bằng đáp án đã lưu và ghi lượt làm thử; không thẻ, không lượt ôn, không gọi AI.
+  - Trang mẫu có hai chế độ Học / Soạn sửa; nhãn nguồn, «Gỡ», «Soạn lại», thêm liên kết và sửa nhóm chỉ ở chế độ Soạn sửa.
+  - «Dịch tất cả» và «Gắn nhóm» chuyển sang màn Coach, khối «Soạn hàng loạt cho Ngữ pháp».
+- 5b:
+  - Việc `grammar_lesson` v1, khuôn và phần kiểm ở `server/src/ai/lesson_schema.rs`.
+  - Pedagogy Skills nằm chung tệp với Learning Method Registry (`server/science/methods.json`, mục `teaching_skills`). AI chọn đúng một cách dạy theo bản chất mẫu; cách dạy nào cũng có «khối chính» mà code bắt buộc.
+  - Mỗi trường có giới hạn ký tự riêng (ý cốt lõi ≤ 120, câu ví dụ ≤ 60…) để không thành đoạn văn dài.
+  - Lưu vào trường `lesson` (origin `ai`, không ghi đè bản sửa tay). `explanation_vi` giữ làm bản dự phòng: trang hiện nó khi chưa có bài giảng.
+  - ScienceIndicator lấy phương pháp do code suy từ khối thật có trong bài: ví dụ → học qua ví dụ phân tích; so sánh → học qua so sánh; sơ đồ hướng, dòng thời gian, logic, bảng chia → học bằng hình và chữ. Ba nguồn đã tra Crossref và doi.org.
+  - Coach đổi cách dạy: sai cùng nhóm lỗi đủ `REEXPLAIN_AFTER` lần trên mẫu đã có bài giảng thì xếp việc «cách giảng khác» (`item:{id}:alt`). Việc này cấm dùng lại cách dạy cũ và lưu vào `lesson_alt`; trang hiện cách khác trước. Mẫu chưa có bài giảng vẫn giảng lại bằng chữ như cũ. Mỗi sự kiện một việc AI.
+- 5c:
+  - Hai mươi nhóm chức năng cố định (`content::grammar::GROUPS`).
+  - Bài giảng gắn nhóm. Việc `grammar_group` gắn nhóm theo lô 30 mẫu, chỉ khi sếp bấm. Sếp sửa nhóm tay thì AI không ghi đè.
+  - Danh sách có hai cách xem: «Theo cấp» và «Theo nhóm». Các mẫu cùng phần lõi (に) gom một cụm.
+- 5d: ba dạng bài mới, chấm bằng đáp án đã lưu, có gợi ý trong thang gợi ý và dựng ở cả thẻ ôn lẫn trang mẫu:
+  - `correction`: chạm mảnh sai rồi gõ cách sửa;
+  - `conjugation`: gõ dạng đã chia;
+  - `situation`: chọn tình huống.
+- Benchmark: bộ mẫu cố định `server/tests/fixtures/ai_probe/grammar_lesson.json` gồm trao nhận, điều kiện, sắc thái gần nghĩa, trợ từ, chia thể, thời gian và một ca «cách giảng khác». Chạy cùng một bộ cho ba model rồi đọc tệp `--out`:
+
+  ```sh
+  cargo run --bin ai_probe -- --url http://127.0.0.1:15600/chat --host-header codex-server.localhost \
+      --kinds grammar_lesson --model gpt-6-luna --reasoning low --out /tmp/lesson-luna-low.jsonl
+  # lặp lại với --model gpt-6-luna --reasoning medium và --model gpt-6.2-sol --reasoning medium
+  ```
+
+  Đã chạy với codex-server thật ngày 11/12/2026, 7 mẫu mỗi model, song song 2:
+
+  | Model | Vòng 1 (luật kiểm cũ) | Vòng 2 (luật kiểm đã sửa) | Thời gian trung bình / lớn nhất |
+  | --- | --- | --- | --- |
+  | gpt-6-luna low | 1/7 | 7/7 | 34 / 40 giây |
+  | gpt-6-luna medium | 1/7 | 5/7 (một 504, một mẫu vừa «liên quan» vừa «mở rộng») | 30 / 40 giây |
+  | gpt-6-sol medium | 4/7 | 7/7 | 33 / 43 giây |
+  | gpt-6.2-sol medium | — | 0/7: codex-server trả 502 «Codex turn failed. Check login and model availability», gọi thẳng bằng curl cũng vậy | — |
+
+  - Vòng 1 trượt chủ yếu do luật kiểm, không do bài: giới hạn độ dài sát quá mà lời nhắc không ghi, kiểm mẫu không nhận biến âm (読んであげる) và tên thể (〜て形), ghép thành phần không bỏ qua dấu câu. Đã sửa cả ba, ghi giới hạn vào lời nhắc; mẫu nằm ở cả «liên quan» lẫn «mở rộng» thì code giữ ở «mở rộng» thay vì bỏ bài.
+  - Cả ba model chọn cách giảng theo bản chất kiến thức: てあげる → sơ đồ hướng, たら và わけにはいかない → logic, で → phân tích câu, て形 → bảng chia thể, たところ → dòng thời gian; ca «cách giảng khác» bỏ sơ đồ hướng.
+  - Chất lượng: Sol tốt hơn rõ ở chỗ dễ sai (bảng thể て đủ う・つ・る → って, す → して và lỗi 行いて; Luna low thiếu nhóm って; Luna medium trộn たところ «vừa xong» với たところ «khi làm thì»). Thời gian ba model gần như nhau.
+  - Đề xuất: soạn bài giảng bằng Sol medium (`gpt-6.2-sol` khi codex-server gọi được, tạm thời `gpt-6-sol`), chờ sếp chọn. Mã 504 sau khoảng 30 giây là codex-server trả; hàng đợi tự thử lại.
+  - Cho tới khi sếp chọn model: bài giảng chỉ soạn khi sếp bấm «Bắt đầu học» hay «Soạn lại» trên một mẫu, không soạn trước hàng loạt.
+- Chưa làm:
+  - ưu tiên soạn trước bài giảng cho mẫu sắp tới trong lộ trình (chờ benchmark);
+  - chấm câu tự do bằng AI (để sau);
+  - đổi nhịp học vẫn cần sếp duyệt như cũ.
+
 **Xong khi**: mở あげる・くれる・もらう thấy sơ đồ hướng thay cho đoạn văn; mở ～わけにはいかない thấy bảng so sánh; làm bài được khi chưa thêm vào lịch ôn; mẫu có liên kết AI đề xuất vẫn được lộ trình chọn; test cho khuôn từng khối và luật chặn.
 
 ## Đợt 6 · Reading Studio và tách quản trị AI

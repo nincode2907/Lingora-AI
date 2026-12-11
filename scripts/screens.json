@@ -137,6 +137,16 @@
       ]
     },
     {
+      "id": "grammar-item",
+      "name": "Mẫu ngữ pháp (Grammar Studio)",
+      "route": "/#/grammar/21731",
+      "viewports": [
+        "small",
+        "mobile",
+        "laptop"
+      ]
+    },
+    {
       "id": "documents",
       "name": "Tài liệu",
       "route": "/#/documents",

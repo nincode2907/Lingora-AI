@@ -902,10 +902,12 @@ async fn answering_a_loaded_pattern_whose_prerequisite_arrived_later_is_refused(
     };
     assert!(card_of(base).is_some(), "{queue}");
     let next_card = card_of(next).expect("mẫu sau có trong lượt đã tải");
-    content::grammar::set_ai_prerequisites(
+    // Sếp xác nhận «cần biết trước» (liên kết AI đề xuất không chặn).
+    content::grammar::add_manual_link(
         &shared.lock().unwrap(),
         next,
-        &[base],
+        base,
+        content::LINK_PREREQUISITE,
         &db::ts(chrono::Utc::now()),
     )
     .unwrap()
@@ -935,7 +937,7 @@ async fn ai_settings_round_trip_and_reject_unknown_values() {
     assert_eq!(status, 200, "{out}");
     assert_eq!(out["settings"]["model"], "gpt-6-luna");
     assert_eq!(out["settings"]["reasoning"], "low");
-    assert_eq!(out["kinds"].as_array().unwrap().len(), 22);
+    assert_eq!(out["kinds"].as_array().unwrap().len(), 24);
     assert!(out["models"]
         .as_array()
         .unwrap()

@@ -20,7 +20,9 @@ use lingora::assessment::{self, Response};
 use lingora::content::exercise::{self, Payload};
 use lingora::content::grammar::{self as grammar_content, LinkError};
 use lingora::content::import::{import_all, SourcePaths};
-use lingora::content::{self, KIND_GRAMMAR, LANG_JA, LINK_CONFUSABLE, LINK_PREREQUISITE};
+use lingora::content::{
+    self, KIND_GRAMMAR, LANG_JA, LINK_CONFUSABLE, LINK_PREREQUISITE, LINK_RECOMMENDED_BEFORE,
+};
 use lingora::memory::{self, Answer, Grade, OverrideResult, Skill};
 use lingora::planner::{self, quick, recheck};
 use lingora::{db, profile};
@@ -245,7 +247,11 @@ async fn ai_writes_explanation_prerequisites_and_three_or_more_exercise_kinds() 
     assert!(b.explanation_vi.unwrap().value.contains("chủ quan"));
     assert_eq!(b.meanings_vi.unwrap().value, ["vì", "bởi vì"]);
 
-    let pre = grammar_content::linked(&c, kara, LINK_PREREQUISITE).unwrap();
+    // AI chỉ đề xuất «nên học trước»; không thành điều kiện chặn.
+    assert!(grammar_content::linked(&c, kara, LINK_PREREQUISITE)
+        .unwrap()
+        .is_empty());
+    let pre = grammar_content::linked(&c, kara, LINK_RECOMMENDED_BEFORE).unwrap();
     assert_eq!(pre.len(), 1);
     assert_eq!(pre[0].id, desu);
     assert_eq!(pre[0].origin, "ai");
@@ -369,7 +375,7 @@ async fn prerequisite_cycle_from_ai_is_rejected() {
             grammar_content::add_manual_link(&c, kara, kara, LINK_PREREQUISITE, &now_s()).unwrap(),
             Err(LinkError::SelfLink)
         );
-        let r = grammar_content::set_ai_prerequisites(&c, node, &[kara], &now_s()).unwrap();
+        let r = grammar_content::set_ai_recommended(&c, node, &[kara], &now_s()).unwrap();
         assert!(r.is_err(), "vòng phải bị từ chối");
         assert!(grammar_content::linked(&c, node, LINK_PREREQUISITE)
             .unwrap()
@@ -396,7 +402,7 @@ async fn manual_edits_and_links_survive_regenerate_and_dismissed_ai_links_stay_g
     {
         let c = db.lock().unwrap();
         assert_eq!(
-            grammar_content::linked(&c, kara, LINK_PREREQUISITE)
+            grammar_content::linked(&c, kara, LINK_RECOMMENDED_BEFORE)
                 .unwrap()
                 .len(),
             2
@@ -411,7 +417,9 @@ async fn manual_edits_and_links_survive_regenerate_and_dismissed_ai_links_stay_g
         )
         .unwrap()
         .unwrap();
-        assert!(grammar_content::remove_link(&c, kara, tai, LINK_PREREQUISITE, &now_s()).unwrap());
+        assert!(
+            grammar_content::remove_link(&c, kara, tai, LINK_RECOMMENDED_BEFORE, &now_s()).unwrap()
+        );
         // «Soạn lại»: AI trả lại cùng đề xuất.
         ai::enqueue_grammar(&c, kara, t0() + Duration::hours(1), true).unwrap();
     }
@@ -426,7 +434,7 @@ async fn manual_edits_and_links_survive_regenerate_and_dismissed_ai_links_stay_g
         (e.value.as_str(), e.origin.as_str()),
         ("Bản của sếp.", "manual")
     );
-    let pre: Vec<i64> = grammar_content::linked(&c, kara, LINK_PREREQUISITE)
+    let pre: Vec<i64> = grammar_content::linked(&c, kara, LINK_RECOMMENDED_BEFORE)
         .unwrap()
         .into_iter()
         .map(|p| p.id)
@@ -1400,12 +1408,18 @@ fn a_removed_manual_link_is_not_added_back_by_ai() {
         .unwrap()
         .unwrap();
     assert!(grammar_content::remove_link(&conn, kara, desu, LINK_PREREQUISITE, &now_s()).unwrap());
-    grammar_content::set_ai_prerequisites(&conn, kara, &[desu], &now_s())
+    grammar_content::set_ai_recommended(&conn, kara, &[desu], &now_s())
         .unwrap()
         .unwrap();
     assert!(grammar_content::linked(&conn, kara, LINK_PREREQUISITE)
         .unwrap()
         .is_empty());
+    // Sếp đã gỡ «cần biết trước»: AI cũng không đề xuất lại thành «nên học trước».
+    assert!(
+        grammar_content::linked(&conn, kara, LINK_RECOMMENDED_BEFORE)
+            .unwrap()
+            .is_empty()
+    );
 
     grammar_content::add_manual_link(&conn, kara, node, LINK_CONFUSABLE, &now_s())
         .unwrap()

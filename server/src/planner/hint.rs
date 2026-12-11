@@ -123,6 +123,25 @@ fn grammar_cues(row: &exercise::ExerciseRow, seed: u64) -> Vec<Cue> {
                 out.push(cue);
             }
         }
+        Payload::Correction(c) => {
+            let n = c.pieces.len();
+            let half = if c.wrong_index < n.div_ceil(2) {
+                "nửa đầu"
+            } else {
+                "nửa sau"
+            };
+            out.push(Cue::structure(format!("Mảnh sai nằm ở {half} câu.")));
+        }
+        Payload::Conjugation(c) => {
+            if let Some(first) = c.answers.first() {
+                let n = first.chars().count();
+                let head: String = first.chars().take(1).collect();
+                out.push(Cue::structure(format!(
+                    "Dạng đã chia có {n} chữ, bắt đầu bằng 「{head}」."
+                )));
+            }
+        }
+        Payload::Situation(c) => out.extend(eliminate_cue(&c.distractors, seed)),
     }
     out
 }

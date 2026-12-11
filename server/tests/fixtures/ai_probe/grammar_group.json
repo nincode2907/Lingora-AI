@@ -1,0 +1,78 @@
+[
+  {
+    "patterns": [
+      {
+        "id": 1,
+        "pattern": "〜は（topic）",
+        "level": 5,
+        "meaning": "topic marker"
+      },
+      {
+        "id": 2,
+        "pattern": "〜に（time）",
+        "level": 5,
+        "meaning": "at (time)"
+      },
+      {
+        "id": 3,
+        "pattern": "〜てあげる",
+        "level": 4,
+        "meaning": "làm cho ai đó"
+      },
+      {
+        "id": 4,
+        "pattern": "〜たら",
+        "level": 4,
+        "meaning": "nếu, khi"
+      },
+      {
+        "id": 5,
+        "pattern": "〜ので",
+        "level": 4,
+        "meaning": "vì"
+      },
+      {
+        "id": 6,
+        "pattern": "〜のに（despite）",
+        "level": 4,
+        "meaning": "mặc dù"
+      },
+      {
+        "id": 7,
+        "pattern": "〜ために",
+        "level": 4,
+        "meaning": "để, vì"
+      },
+      {
+        "id": 8,
+        "pattern": "〜そうだ（hearsay）",
+        "level": 4,
+        "meaning": "nghe nói"
+      },
+      {
+        "id": 9,
+        "pattern": "〜なければならない",
+        "level": 4,
+        "meaning": "phải"
+      },
+      {
+        "id": 10,
+        "pattern": "〜られる（passive）",
+        "level": 4,
+        "meaning": "bị, được"
+      },
+      {
+        "id": 11,
+        "pattern": "いらっしゃる",
+        "level": 4,
+        "meaning": "đi, đến, ở (kính ngữ)"
+      },
+      {
+        "id": 12,
+        "pattern": "〜わけにはいかない",
+        "level": 3,
+        "meaning": "không thể"
+      }
+    ]
+  }
+]

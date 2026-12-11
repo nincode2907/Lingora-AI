@@ -14,15 +14,60 @@ use serde::Serialize;
 use super::{
     fields_with_origin, item_by_id, sourced_list, sourced_text, Sourced, FIELD_EXPLANATION_ALT,
     FIELD_EXPLANATION_VI, FIELD_GLOSS_VI, FIELD_LABEL_VI, FIELD_MEANINGS_VI, FIELD_MEANING_EN,
-    KIND_GRAMMAR, LANG_JA, LINK_CONFUSABLE, LINK_PREREQUISITE, ORIGIN_AI, ORIGIN_MANUAL,
+    KIND_GRAMMAR, LANG_JA, LINK_CONFUSABLE, LINK_EXTENSION, LINK_PERSONAL_CONFUSION,
+    LINK_PREREQUISITE, LINK_RECOMMENDED_BEFORE, LINK_RELATED, ORIGIN_AI, ORIGIN_MANUAL,
 };
 
 /// Số mẫu tối đa đưa cho AI chọn làm «cần biết trước».
 pub const PREREQUISITE_CANDIDATES: usize = 60;
+/// Nhóm chức năng cố định của mẫu ngữ pháp (Grammar Studio, chế độ xem theo nhóm). Một mẫu có thể
+/// thuộc nhiều nhóm; AI gắn nhóm khi soạn bài giảng, chỉ chọn trong danh sách này. Thêm nhóm mới thì
+/// thêm ở đây (mã giữ nguyên tiếng Anh, nhãn tiếng Việt cho giao diện).
+pub const GROUPS: [(&str, &str); 20] = [
+    ("particle", "Trợ từ"),
+    ("topic_viewpoint", "Chủ đề, góc nhìn"),
+    ("giving_receiving", "Trao nhận"),
+    ("time_order", "Thời gian, thứ tự"),
+    ("aspect_state", "Tiến hành, trạng thái"),
+    ("condition", "Điều kiện, giả định"),
+    ("cause_reason", "Nguyên nhân, lý do"),
+    ("contrast_concession", "Đối lập, nhượng bộ"),
+    ("purpose", "Mục đích"),
+    ("conjecture_hearsay", "Phỏng đoán, truyền đạt"),
+    ("obligation_permission", "Bắt buộc, cho phép, cấm"),
+    ("ability", "Khả năng"),
+    ("intention_desire", "Ý định, mong muốn"),
+    ("request_advice", "Nhờ vả, rủ, khuyên"),
+    ("comparison_degree", "So sánh, mức độ"),
+    ("listing_example", "Liệt kê, nêu ví dụ"),
+    ("emphasis_limit", "Nhấn mạnh, giới hạn"),
+    ("conjugation_form", "Chia thể"),
+    ("passive_causative", "Bị động, sai khiến"),
+    ("honorific", "Kính ngữ, khiêm nhường"),
+];
+
+pub fn group_label(id: &str) -> Option<&'static str> {
+    GROUPS.iter().find(|(g, _)| *g == id).map(|(_, l)| *l)
+}
+
 /// Số mẫu tối đa đưa cho AI chọn làm mẫu bị nhầm.
 pub const CONFUSION_CANDIDATES: usize = 20;
 /// Số mẫu «cần biết trước» tối đa của một mẫu.
 pub const MAX_PREREQUISITES: usize = 5;
+/// Số mẫu «liên quan» hoặc «mở rộng» tối đa mỗi loại cho một mẫu.
+pub const MAX_RELATED: usize = 8;
+/// Các loại liên kết sếp thêm tay được ở trang mẫu.
+pub const MANUAL_LINK_KINDS: [&str; 5] = [
+    LINK_PREREQUISITE,
+    LINK_RECOMMENDED_BEFORE,
+    LINK_RELATED,
+    LINK_EXTENSION,
+    LINK_CONFUSABLE,
+];
+/// Loại liên kết luôn có cả hai chiều.
+fn symmetric(kind: &str) -> bool {
+    kind == LINK_CONFUSABLE || kind == LINK_PERSONAL_CONFUSION
+}
 
 /// Phần dùng để so khớp với văn bản: bỏ dấu «〜» đầu mẫu và mọi đoạn trong ngoặc `（…）` hay `(…)`.
 /// Trong dữ liệu OpenJLPT đoạn trong ngoặc là ghi chú phân biệt mẫu trùng chữ (`〜が（subject）` →
@@ -99,6 +144,13 @@ pub struct GrammarRow {
     pub label_vi: Option<String>,
     /// Đã có giải thích tiếng Việt (AI soạn hoặc sếp sửa).
     pub has_explanation: bool,
+    /// Đã có bài giảng có cấu trúc.
+    pub has_lesson: bool,
+    /// Nhóm chức năng (mã trong [`GROUPS`]); rỗng khi chưa gắn.
+    pub groups: Vec<String>,
+    /// Phần lõi của mẫu ([`core_of`]): giao diện gom các cách dùng của cùng một trợ từ (に có nhiều
+    /// thẻ) thành một cụm.
+    pub core: String,
 }
 
 /// Mẫu của một cấp (hoặc mọi cấp), N5 trước, theo thứ tự học.
@@ -109,7 +161,9 @@ pub fn list(conn: &Connection, level: Option<i64>) -> Result<Vec<GrammarRow>> {
                 EXISTS (SELECT 1 FROM item_field WHERE item_id = k.id AND field = 'explanation_vi'),
                 (SELECT value FROM item_field WHERE item_id = k.id AND field = 'meanings_vi'),
                 (SELECT value FROM item_field WHERE item_id = k.id AND field = 'gloss_vi'),
-                (SELECT value FROM item_field WHERE item_id = k.id AND field = 'label_vi')
+                (SELECT value FROM item_field WHERE item_id = k.id AND field = 'label_vi'),
+                EXISTS (SELECT 1 FROM item_field WHERE item_id = k.id AND field = 'lesson'),
+                (SELECT value FROM item_field WHERE item_id = k.id AND field = 'groups')
          FROM knowledge_item k
          WHERE k.lang = ?1 AND k.kind = 'grammar' AND k.retired_at IS NULL
            AND (?2 IS NULL OR k.jlpt_level = ?2)
@@ -120,8 +174,18 @@ pub fn list(conn: &Connection, level: Option<i64>) -> Result<Vec<GrammarRow>> {
         let meanings_vi: Option<String> = r.get(5)?;
         let label_en = label_of(&pattern);
         let label_vi: Option<String> = r.get(7)?;
+        let groups: Option<String> = r.get(9)?;
+        let groups: Vec<String> = groups
+            .and_then(|g| serde_json::from_str::<Vec<String>>(&g).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|g| group_label(g).is_some())
+            .collect();
         Ok(GrammarRow {
             id: r.get(0)?,
+            core: core_of(&pattern),
+            has_lesson: r.get(8)?,
+            groups,
             label_en: label_en.clone(),
             pattern,
             level: r.get(2)?,
@@ -330,8 +394,8 @@ pub fn prerequisite_map(conn: &Connection) -> Result<HashMap<i64, Vec<i64>>> {
     Ok(out)
 }
 
-/// Có đường «cần biết trước» từ `start` tới `target` (đi theo các liên kết `prerequisite`).
-pub fn prerequisite_reaches(conn: &Connection, start: i64, target: i64) -> Result<bool> {
+/// Có đường từ `start` tới `target` đi theo các liên kết thuộc `kinds`.
+fn reaches(conn: &Connection, start: i64, target: i64, kinds: &[&str]) -> Result<bool> {
     let mut stack = vec![start];
     let mut seen: HashSet<i64> = HashSet::new();
     while let Some(cur) = stack.pop() {
@@ -341,11 +405,29 @@ pub fn prerequisite_reaches(conn: &Connection, start: i64, target: i64) -> Resul
         if !seen.insert(cur) {
             continue;
         }
-        for next in super::links_from(conn, cur, LINK_PREREQUISITE)? {
-            stack.push(next);
+        for kind in kinds {
+            for next in super::links_from(conn, cur, kind)? {
+                stack.push(next);
+            }
         }
     }
     Ok(false)
+}
+
+/// Có đường «cần biết trước» (loại chặn) từ `start` tới `target`.
+pub fn prerequisite_reaches(conn: &Connection, start: i64, target: i64) -> Result<bool> {
+    reaches(conn, start, target, &[LINK_PREREQUISITE])
+}
+
+/// Có đường thứ tự học (cần biết trước hoặc nên học trước) từ `start` tới `target`: dùng để không
+/// tạo vòng «nên học trước», dù loại này không chặn.
+pub fn order_reaches(conn: &Connection, start: i64, target: i64) -> Result<bool> {
+    reaches(
+        conn,
+        start,
+        target,
+        &[LINK_PREREQUISITE, LINK_RECOMMENDED_BEFORE],
+    )
 }
 
 /// Lỗi khi thêm liên kết.
@@ -402,8 +484,9 @@ fn put_link(
     Ok(())
 }
 
-/// Sếp thêm liên kết `kind` (`prerequisite` hoặc `confusable`) từ `from_id` tới `to_id`. Liên kết
-/// «dễ nhầm» luôn thêm cả hai chiều. Thêm lại liên kết đã gỡ thì bỏ dấu «đã gỡ».
+/// Sếp thêm liên kết `kind` (một trong [`MANUAL_LINK_KINDS`]) từ `from_id` tới `to_id`. Liên kết
+/// «dễ nhầm» luôn thêm cả hai chiều. Thêm lại liên kết đã gỡ thì bỏ dấu «đã gỡ». Thêm `prerequisite`
+/// cho cặp đang là «nên học trước» là sếp xác nhận: liên kết chuyển sang loại chặn.
 pub fn add_manual_link(
     conn: &Connection,
     from_id: i64,
@@ -411,7 +494,7 @@ pub fn add_manual_link(
     kind: &str,
     now: &str,
 ) -> Result<std::result::Result<(), LinkError>> {
-    if kind != LINK_PREREQUISITE && kind != LINK_CONFUSABLE {
+    if !MANUAL_LINK_KINDS.contains(&kind) {
         return Ok(Err(LinkError::BadKind));
     }
     if !is_grammar(conn, from_id)? || !is_grammar(conn, to_id)? {
@@ -420,21 +503,38 @@ pub fn add_manual_link(
     if from_id == to_id {
         return Ok(Err(LinkError::SelfLink));
     }
-    if kind == LINK_PREREQUISITE {
-        if prerequisite_reaches(conn, to_id, from_id)? {
-            return Ok(Err(LinkError::Cycle));
-        }
-        let have = super::links_from(conn, from_id, LINK_PREREQUISITE)?;
-        if !have.contains(&to_id) && have.len() >= MAX_PREREQUISITES {
-            return Ok(Err(LinkError::TooMany));
-        }
-        put_link(conn, from_id, to_id, kind, ORIGIN_MANUAL, now)?;
-        clear_dismissed(conn, from_id, to_id, kind)?;
-    } else {
+    if symmetric(kind) {
         for (a, b) in [(from_id, to_id), (to_id, from_id)] {
             put_link(conn, a, b, kind, ORIGIN_MANUAL, now)?;
             clear_dismissed(conn, a, b, kind)?;
         }
+        return Ok(Ok(()));
+    }
+    let (cycle, cap) = match kind {
+        k if k == LINK_PREREQUISITE => (
+            prerequisite_reaches(conn, to_id, from_id)?,
+            MAX_PREREQUISITES,
+        ),
+        k if k == LINK_RECOMMENDED_BEFORE => {
+            (order_reaches(conn, to_id, from_id)?, MAX_PREREQUISITES)
+        }
+        _ => (false, MAX_RELATED),
+    };
+    if cycle {
+        return Ok(Err(LinkError::Cycle));
+    }
+    let have = super::links_from(conn, from_id, kind)?;
+    if !have.contains(&to_id) && have.len() >= cap {
+        return Ok(Err(LinkError::TooMany));
+    }
+    put_link(conn, from_id, to_id, kind, ORIGIN_MANUAL, now)?;
+    clear_dismissed(conn, from_id, to_id, kind)?;
+    if kind == LINK_PREREQUISITE {
+        // Xác nhận: bỏ bản «nên học trước» cùng cặp để không hiện hai lần.
+        conn.execute(
+            "DELETE FROM link WHERE from_id = ?1 AND to_id = ?2 AND kind = ?3",
+            params![from_id, to_id, LINK_RECOMMENDED_BEFORE],
+        )?;
     }
     Ok(Ok(()))
 }
@@ -448,7 +548,7 @@ pub fn remove_link(
     kind: &str,
     now: &str,
 ) -> Result<bool> {
-    let pairs: Vec<(i64, i64)> = if kind == LINK_CONFUSABLE {
+    let pairs: Vec<(i64, i64)> = if symmetric(kind) {
         vec![(from_id, to_id), (to_id, from_id)]
     } else {
         vec![(from_id, to_id)]
@@ -473,10 +573,11 @@ pub fn remove_link(
     Ok(removed)
 }
 
-/// Ghi các mẫu «cần biết trước» do AI đề xuất: thay các liên kết `ai` cũ của mẫu (liên kết sếp thêm
-/// giữ nguyên, liên kết sếp đã gỡ không thêm lại). `Err(chữ)` khi một đề xuất tạo vòng; khi đó chưa
-/// ghi gì (kiểm hết rồi mới ghi).
-pub fn set_ai_prerequisites(
+/// Ghi các mẫu «nên học trước» do AI đề xuất (`recommended_before`, không chặn lộ trình): thay các
+/// liên kết `ai` cũ của mẫu (liên kết sếp thêm giữ nguyên, liên kết sếp đã gỡ không thêm lại, cặp sếp
+/// đã xác nhận là «cần biết trước» bỏ qua). `Err(chữ)` khi một đề xuất tạo vòng thứ tự học; khi đó
+/// chưa ghi gì (kiểm hết rồi mới ghi).
+pub fn set_ai_recommended(
     conn: &Connection,
     item_id: i64,
     ids: &[i64],
@@ -489,31 +590,72 @@ pub fn set_ai_prerequisites(
         if !is_grammar(conn, to)? {
             return Ok(Err(format!("mục {to} không phải mẫu ngữ pháp trong kho")));
         }
-        if prerequisite_reaches(conn, to, item_id)? {
+        if order_reaches(conn, to, item_id)? {
             return Ok(Err(format!(
-                "mẫu cần biết trước {to} tạo vòng với mẫu {item_id}"
+                "mẫu nên học trước {to} tạo vòng với mẫu {item_id}"
             )));
         }
     }
+    set_ai_links(
+        conn,
+        item_id,
+        LINK_RECOMMENDED_BEFORE,
+        ids,
+        MAX_PREREQUISITES,
+        now,
+    )
+    .map(|()| Ok(()))
+}
+
+/// Ghi liên kết một chiều loại `kind` do AI đề xuất (thay bản `ai` cũ, giữ bản sếp thêm, bỏ cặp sếp
+/// đã gỡ hoặc đã có ở loại chặn), tối đa `cap` liên kết của loại đó.
+pub fn set_ai_links(
+    conn: &Connection,
+    item_id: i64,
+    kind: &str,
+    ids: &[i64],
+    cap: usize,
+    now: &str,
+) -> Result<()> {
     conn.execute(
         "DELETE FROM link WHERE from_id = ?1 AND kind = ?2 AND origin = 'ai'",
-        params![item_id, LINK_PREREQUISITE],
+        params![item_id, kind],
     )?;
-    let have = super::links_from(conn, item_id, LINK_PREREQUISITE)?.len();
-    let mut room = MAX_PREREQUISITES.saturating_sub(have);
+    let have = super::links_from(conn, item_id, kind)?.len();
+    let mut room = cap.saturating_sub(have);
     for &to in ids {
         if room == 0 {
             break;
         }
-        if is_dismissed(conn, item_id, to, LINK_PREREQUISITE)?
+        if to == item_id
+            || !is_grammar(conn, to)?
+            || is_dismissed(conn, item_id, to, kind)?
+            // Sếp đã gỡ cặp này ở loại «cần biết trước»: AI cũng không đề xuất lại là «nên học trước».
+            || (kind == LINK_RECOMMENDED_BEFORE
+                && is_dismissed(conn, item_id, to, LINK_PREREQUISITE)?)
+            || super::has_link(conn, item_id, to, kind)?
             || super::has_link(conn, item_id, to, LINK_PREREQUISITE)?
         {
             continue;
         }
-        put_link(conn, item_id, to, LINK_PREREQUISITE, ORIGIN_AI, now)?;
+        put_link(conn, item_id, to, kind, ORIGIN_AI, now)?;
         room -= 1;
     }
-    Ok(Ok(()))
+    Ok(())
+}
+
+/// Ghi «sếp từng nhầm» giữa hai mẫu (cả hai chiều): suy từ một lỗi sai đã phân tích, không do AI tự
+/// đoán. Không ghi khi sếp đã gỡ cặp này.
+pub fn add_personal_confusion(conn: &Connection, a: i64, b: i64, now: &str) -> Result<bool> {
+    if a == b || !is_grammar(conn, a)? || !is_grammar(conn, b)? {
+        return Ok(false);
+    }
+    if is_dismissed(conn, a, b, LINK_PERSONAL_CONFUSION)? {
+        return Ok(false);
+    }
+    put_link(conn, a, b, LINK_PERSONAL_CONFUSION, ORIGIN_AI, now)?;
+    put_link(conn, b, a, LINK_PERSONAL_CONFUSION, ORIGIN_AI, now)?;
+    Ok(true)
 }
 
 /// Nối hai mẫu «dễ nhầm» (cả hai chiều, origin `ai`) trừ khi sếp đã gỡ cặp này. Trả `true` khi hai
@@ -838,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn ai_prerequisites_replace_ai_links_but_keep_manual_and_dismissed() {
+    fn ai_links_are_only_recommended_and_keep_manual_and_dismissed() {
         let conn = db::open_in_memory().unwrap();
         let a = g(&conn, "〜a", 5, 1);
         let b = g(&conn, "〜b", 5, 2);
@@ -847,28 +989,69 @@ mod tests {
         add_manual_link(&conn, target, a, LINK_PREREQUISITE, NOW)
             .unwrap()
             .unwrap();
-        set_ai_prerequisites(&conn, target, &[b], NOW)
+        set_ai_recommended(&conn, target, &[b], NOW)
             .unwrap()
             .unwrap();
-        let ids: Vec<i64> = linked(&conn, target, LINK_PREREQUISITE)
-            .unwrap()
-            .iter()
-            .map(|l| l.id)
-            .collect();
-        assert_eq!(ids.len(), 2);
+        let ids = |kind: &str| -> Vec<i64> {
+            linked(&conn, target, kind)
+                .unwrap()
+                .iter()
+                .map(|l| l.id)
+                .collect()
+        };
+        // AI đề xuất không thành điều kiện chặn.
+        assert_eq!(ids(LINK_PREREQUISITE), [a]);
+        assert_eq!(ids(LINK_RECOMMENDED_BEFORE), [b]);
         // Sếp gỡ liên kết AI: soạn lại với [b, c] chỉ thêm c.
-        assert!(remove_link(&conn, target, b, LINK_PREREQUISITE, NOW).unwrap());
-        set_ai_prerequisites(&conn, target, &[b, c], NOW)
+        assert!(remove_link(&conn, target, b, LINK_RECOMMENDED_BEFORE, NOW).unwrap());
+        set_ai_recommended(&conn, target, &[b, c], NOW)
             .unwrap()
             .unwrap();
-        let ids: Vec<i64> = linked(&conn, target, LINK_PREREQUISITE)
+        assert_eq!(ids(LINK_RECOMMENDED_BEFORE), [c]);
+        assert_eq!(ids(LINK_PREREQUISITE), [a], "liên kết sếp thêm phải còn");
+        // Sếp xác nhận c là «cần biết trước»: chuyển sang loại chặn, bỏ bản «nên học trước».
+        add_manual_link(&conn, target, c, LINK_PREREQUISITE, NOW)
             .unwrap()
-            .iter()
-            .map(|l| l.id)
-            .collect();
-        assert!(ids.contains(&a), "liên kết sếp thêm phải còn");
-        assert!(ids.contains(&c));
-        assert!(!ids.contains(&b), "liên kết sếp đã gỡ không được thêm lại");
+            .unwrap();
+        assert!(ids(LINK_RECOMMENDED_BEFORE).is_empty());
+        assert!(ids(LINK_PREREQUISITE).contains(&c));
+        // AI soạn lại không kéo c về «nên học trước».
+        set_ai_recommended(&conn, target, &[c], NOW)
+            .unwrap()
+            .unwrap();
+        assert!(ids(LINK_RECOMMENDED_BEFORE).is_empty());
+    }
+
+    #[test]
+    fn related_extension_and_personal_confusion_links() {
+        let conn = db::open_in_memory().unwrap();
+        let a = g(&conn, "〜a", 5, 1);
+        let b = g(&conn, "〜b", 5, 2);
+        let c = g(&conn, "〜c", 4, 1);
+        set_ai_links(&conn, a, LINK_RELATED, &[b, a, c], MAX_RELATED, NOW).unwrap();
+        assert_eq!(
+            linked(&conn, a, LINK_RELATED).unwrap().len(),
+            2,
+            "không tự nối chính nó"
+        );
+        add_manual_link(&conn, a, c, LINK_EXTENSION, NOW)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            linked(&conn, a, LINK_EXTENSION).unwrap()[0].origin,
+            "manual"
+        );
+        assert!(add_personal_confusion(&conn, a, b, NOW).unwrap());
+        assert!(super::super::has_link(&conn, b, a, LINK_PERSONAL_CONFUSION).unwrap());
+        // Gỡ cả hai chiều và nhớ đã gỡ.
+        assert!(remove_link(&conn, a, b, LINK_PERSONAL_CONFUSION, NOW).unwrap());
+        assert!(!super::super::has_link(&conn, b, a, LINK_PERSONAL_CONFUSION).unwrap());
+        assert!(!add_personal_confusion(&conn, a, b, NOW).unwrap());
+        assert_eq!(
+            add_manual_link(&conn, a, b, "personal_confusion", NOW).unwrap(),
+            Err(LinkError::BadKind),
+            "“sếp từng nhầm” chỉ suy từ lỗi thật"
+        );
     }
 
     #[test]
@@ -879,8 +1062,8 @@ mod tests {
         add_manual_link(&conn, a, b, LINK_PREREQUISITE, NOW)
             .unwrap()
             .unwrap();
-        assert!(set_ai_prerequisites(&conn, b, &[a], NOW).unwrap().is_err());
-        assert!(set_ai_prerequisites(&conn, b, &[b], NOW).unwrap().is_err());
+        assert!(set_ai_recommended(&conn, b, &[a], NOW).unwrap().is_err());
+        assert!(set_ai_recommended(&conn, b, &[b], NOW).unwrap().is_err());
         assert!(linked(&conn, b, LINK_PREREQUISITE).unwrap().is_empty());
     }
 

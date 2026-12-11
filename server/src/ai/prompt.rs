@@ -21,7 +21,7 @@ macro_rules! quote_rule {
     };
 }
 
-const RULES: &str = concat!(
+pub(crate) const RULES: &str = concat!(
     "Chỉ trả về đúng MỘT đối tượng JSON theo khuôn dưới đây, không thêm chữ nào \
 khác, không thêm trường nào khác. Viết tiếng Việt có dấu, tự nhiên, ngắn gọn. ",
     quote_rule!()
@@ -169,13 +169,13 @@ pub fn topic_tag(input: &TopicInput) -> String {
 // ---------------------------------------------------------------------------------------------
 // Mốc 3: ngữ pháp
 
-fn level_text(level: Option<i64>) -> String {
+pub(crate) fn level_text(level: Option<i64>) -> String {
     level
         .map(|l| format!("N{l}"))
         .unwrap_or_else(|| "không rõ".to_string())
 }
 
-fn candidate_lines(list: &[Candidate]) -> String {
+pub(crate) fn candidate_lines(list: &[Candidate]) -> String {
     if list.is_empty() {
         return "(không có)".to_string();
     }
@@ -273,6 +273,9 @@ fn exercise_schema_text() -> String {
     ));
     t.push_str("- {\"type\": \"matching\", \"hint_vi\": \"yêu cầu ghép bằng tiếng Việt\", \"pairs\": [{\"left\": \"...\", \"right\": \"...\"}]}  (3 đến 5 cặp; các vế trái khác nhau, các vế phải khác nhau)\n");
     t.push_str("- {\"type\": \"ordering\", \"hint_vi\": \"bản dịch tiếng Việt của câu\", \"sentence\": \"câu tiếng Nhật đầy đủ\", \"pieces\": [\"3 đến 8 mảnh khác nhau, đúng thứ tự của câu; ghép lại phải ra đúng sentence\"], \"alt_orders\": [[chỉ số mảnh theo một thứ tự đúng khác, nếu câu có cách sắp xếp đúng khác; [] nếu không]]}\n");
+    t.push_str("- {\"type\": \"correction\", \"hint_vi\": \"bản dịch tiếng Việt của câu ĐÚNG\", \"pieces\": [\"câu SAI chia 3 đến 8 mảnh theo thứ tự; đúng một mảnh sai\"], \"wrong_index\": chỉ số mảnh sai (từ 0), \"answers\": [\"các cách sửa đúng cho mảnh sai, cách đầu là cách mẫu\"]}  (lỗi phải là lỗi người Việt hay mắc với mẫu này: trợ từ, chia sai, nhầm mẫu gần nghĩa)\n");
+    t.push_str("- {\"type\": \"conjugation\", \"hint_vi\": \"câu hoặc tình huống tiếng Việt cần dạng này\", \"base\": \"từ ở dạng gốc, ví dụ 食べる\", \"form_vi\": \"dạng cần chia, ví dụ thể て\", \"answers\": [\"dạng đã chia đúng\"], \"readings\": [\"cách viết kana của đáp án, hoặc []\"]}  (chỉ dùng khi mẫu đòi một dạng chia cụ thể)\n");
+    t.push_str("- {\"type\": \"situation\", \"hint_vi\": \"gợi ý về sắc thái\", \"question_vi\": \"câu hỏi tiếng Việt, ví dụ Tình huống nào hợp với に際して?\", \"correct\": \"tình huống hợp, tiếng Việt\", \"distractors\": [\"1 đến 3 tình huống không hợp, tiếng Việt\"]}  (dùng cho mẫu có sắc thái, mức trang trọng hoặc văn cảnh riêng)\n");
     t.push_str(&format!(
         "Mọi dạng có thêm trường \"feedback_vi\": phản hồi tiếng Việt hiện ngay sau khi người học trả lời, \
          1–2 câu, tối đa {MAX_FEEDBACK_CHARS} ký tự: vì sao đáp án đúng trong chính câu này (dấu hiệu nào trong \
@@ -306,7 +309,10 @@ pub fn grammar_exercises(input: &GrammarExercisesInput) -> String {
     out.push_str(&exercise_schema_text());
     out.push_str(&format!(
         "\nYêu cầu:\n\
-         - 3 đến 8 bài, có ít nhất {MIN_EXERCISE_KINDS} dạng bài khác nhau trong 4 dạng trên.\n\
+         - 3 đến 8 bài, có ít nhất {MIN_EXERCISE_KINDS} dạng bài khác nhau trong các dạng trên.\n\
+         - Chọn dạng theo bản chất của mẫu, mỗi dạng đo một năng lực: choice và situation đo nhận diện, \
+         cloze và conjugation đo nhớ lại, ordering và correction đo vận dụng. Không soạn ba câu choice \
+         rồi coi là ba dạng.\n\
          - Mọi bài đều có hint_vi và feedback_vi bằng tiếng Việt.\n\
          - Câu điền chỗ trống: liệt kê trong answers mọi đáp án đúng, không chỉ đáp án mẫu.\n\
          - Không dùng chỗ trống {BLANK} ở dạng bài khác ngoài choice và cloze.\n"

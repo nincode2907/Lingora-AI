@@ -1,0 +1,294 @@
+[
+  {
+    "meaning_vi": "làm cho ai đó",
+    "formation": "Verb-て + あげる",
+    "notes": "",
+    "example_ja": "友達に日本語を教えてあげました。",
+    "example_en": "I taught my friend Japanese.",
+    "explanation_vi": "",
+    "avoid_skill": null,
+    "avoid_reason_vi": null,
+    "item_id": 9101,
+    "pattern": "〜てあげる",
+    "level": 4,
+    "meaning_en": "to do something for someone",
+    "candidates": [
+      {
+        "id": 9102,
+        "pattern": "〜てくれる",
+        "level": 4,
+        "meaning_en": "(someone) does for me"
+      },
+      {
+        "id": 9103,
+        "pattern": "〜てもらう",
+        "level": 4,
+        "meaning_en": "have someone do"
+      },
+      {
+        "id": 9104,
+        "pattern": "あげる",
+        "level": 5,
+        "meaning_en": "to give"
+      },
+      {
+        "id": 9105,
+        "pattern": "くれる",
+        "level": 5,
+        "meaning_en": "to give (to me)"
+      },
+      {
+        "id": 9106,
+        "pattern": "もらう",
+        "level": 5,
+        "meaning_en": "to receive"
+      }
+    ]
+  },
+  {
+    "meaning_vi": "nếu, khi",
+    "formation": "Verb-た + ら",
+    "notes": "",
+    "example_ja": "雨が降ったら、行きません。",
+    "example_en": "If it rains, I won't go.",
+    "explanation_vi": "",
+    "avoid_skill": null,
+    "avoid_reason_vi": null,
+    "item_id": 9201,
+    "pattern": "〜たら",
+    "level": 4,
+    "meaning_en": "if; when; after",
+    "candidates": [
+      {
+        "id": 9202,
+        "pattern": "〜ば",
+        "level": 4,
+        "meaning_en": "if (conditional)"
+      },
+      {
+        "id": 9203,
+        "pattern": "〜と（if）",
+        "level": 4,
+        "meaning_en": "if; when (natural result)"
+      },
+      {
+        "id": 9204,
+        "pattern": "〜なら",
+        "level": 4,
+        "meaning_en": "if (it's the case that)"
+      },
+      {
+        "id": 9205,
+        "pattern": "〜てから",
+        "level": 5,
+        "meaning_en": "after doing"
+      }
+    ]
+  },
+  {
+    "meaning_vi": "không thể (vì hoàn cảnh, trách nhiệm)",
+    "formation": "Verb-dictionary + わけにはいかない / Verb-ない + わけにはいかない",
+    "notes": "",
+    "example_ja": "明日は大事な会議があるので、休むわけにはいかない。",
+    "example_en": "I have an important meeting tomorrow, so I can't take the day off.",
+    "explanation_vi": "",
+    "avoid_skill": null,
+    "avoid_reason_vi": null,
+    "item_id": 9301,
+    "pattern": "〜わけにはいかない",
+    "level": 3,
+    "meaning_en": "cannot afford to; must not",
+    "candidates": [
+      {
+        "id": 9302,
+        "pattern": "〜てはいけない",
+        "level": 5,
+        "meaning_en": "must not"
+      },
+      {
+        "id": 9303,
+        "pattern": "〜ざるを得ない",
+        "level": 2,
+        "meaning_en": "cannot help but"
+      },
+      {
+        "id": 9304,
+        "pattern": "〜わけがない",
+        "level": 3,
+        "meaning_en": "there's no way that"
+      },
+      {
+        "id": 9305,
+        "pattern": "〜わけではない",
+        "level": 3,
+        "meaning_en": "it doesn't mean that"
+      },
+      {
+        "id": 9306,
+        "pattern": "〜しかない",
+        "level": 3,
+        "meaning_en": "have no choice but"
+      }
+    ]
+  },
+  {
+    "meaning_vi": "bằng (phương tiện, công cụ)",
+    "formation": "Noun + で",
+    "notes": "",
+    "example_ja": "電車で会社へ行きます。",
+    "example_en": "I go to the office by train.",
+    "explanation_vi": "",
+    "avoid_skill": null,
+    "avoid_reason_vi": null,
+    "item_id": 9401,
+    "pattern": "〜で（means）",
+    "level": 5,
+    "meaning_en": "by means of; with; in (language)",
+    "candidates": [
+      {
+        "id": 9402,
+        "pattern": "〜で（place of action）",
+        "level": 5,
+        "meaning_en": "at; in (place of action)"
+      },
+      {
+        "id": 9403,
+        "pattern": "〜に（destination）",
+        "level": 5,
+        "meaning_en": "to (destination)"
+      },
+      {
+        "id": 9404,
+        "pattern": "〜を（object）",
+        "level": 5,
+        "meaning_en": "object marker"
+      },
+      {
+        "id": 9405,
+        "pattern": "〜で（cause）",
+        "level": 4,
+        "meaning_en": "because of"
+      }
+    ]
+  },
+  {
+    "meaning_vi": "thể て",
+    "formation": "Group 1: く→いて, ぐ→いで, す→して, む/ぶ/ぬ→んで, う/つ/る→って; Group 2: る→て; する→して, 来る→来て",
+    "notes": "",
+    "example_ja": "",
+    "example_en": "",
+    "explanation_vi": "",
+    "avoid_skill": null,
+    "avoid_reason_vi": null,
+    "item_id": 9501,
+    "pattern": "〜て形",
+    "level": 5,
+    "meaning_en": "te-form of verbs",
+    "candidates": [
+      {
+        "id": 9502,
+        "pattern": "〜てください",
+        "level": 5,
+        "meaning_en": "please do"
+      },
+      {
+        "id": 9503,
+        "pattern": "〜ている",
+        "level": 5,
+        "meaning_en": "be doing"
+      },
+      {
+        "id": 9504,
+        "pattern": "〜た形",
+        "level": 5,
+        "meaning_en": "ta-form"
+      }
+    ]
+  },
+  {
+    "meaning_vi": "vừa mới làm xong",
+    "formation": "Verb-た + ところ",
+    "notes": "",
+    "example_ja": "今、家に着いたところです。",
+    "example_en": "I just got home.",
+    "explanation_vi": "",
+    "avoid_skill": null,
+    "avoid_reason_vi": null,
+    "item_id": 9601,
+    "pattern": "〜たところ",
+    "level": 3,
+    "meaning_en": "just did; when I did",
+    "candidates": [
+      {
+        "id": 9602,
+        "pattern": "〜ているところ",
+        "level": 3,
+        "meaning_en": "in the middle of doing"
+      },
+      {
+        "id": 9603,
+        "pattern": "〜るところ",
+        "level": 3,
+        "meaning_en": "about to do"
+      },
+      {
+        "id": 9604,
+        "pattern": "〜たばかり",
+        "level": 3,
+        "meaning_en": "just did (subjective)"
+      },
+      {
+        "id": 9605,
+        "pattern": "〜てから",
+        "level": 5,
+        "meaning_en": "after doing"
+      }
+    ]
+  },
+  {
+    "meaning_vi": "làm cho ai đó",
+    "formation": "Verb-て + あげる",
+    "notes": "",
+    "example_ja": "友達に日本語を教えてあげました。",
+    "example_en": "I taught my friend Japanese.",
+    "explanation_vi": "",
+    "avoid_skill": "direction",
+    "avoid_reason_vi": "sai lặp ở nhóm lỗi “Nhầm mẫu gần nghĩa”: dùng てあげる khi người khác làm cho mình (đúng phải là てくれる)",
+    "item_id": 9101,
+    "pattern": "〜てあげる",
+    "level": 4,
+    "meaning_en": "to do something for someone",
+    "candidates": [
+      {
+        "id": 9102,
+        "pattern": "〜てくれる",
+        "level": 4,
+        "meaning_en": "(someone) does for me"
+      },
+      {
+        "id": 9103,
+        "pattern": "〜てもらう",
+        "level": 4,
+        "meaning_en": "have someone do"
+      },
+      {
+        "id": 9104,
+        "pattern": "あげる",
+        "level": 5,
+        "meaning_en": "to give"
+      },
+      {
+        "id": 9105,
+        "pattern": "くれる",
+        "level": 5,
+        "meaning_en": "to give (to me)"
+      },
+      {
+        "id": 9106,
+        "pattern": "もらう",
+        "level": 5,
+        "meaning_en": "to receive"
+      }
+    ]
+  }
+]

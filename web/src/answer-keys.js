@@ -74,7 +74,8 @@ export function hotkeyLabel(i) {
  */
 export function choiceOptionsOf(card) {
   const ex = card?.exercise;
-  if (ex?.type !== 'choice') return [];
+  // Bài ngữ pháp «chọn tình huống» cũng là chọn một phương án.
+  if (ex?.type !== 'choice' && ex?.type !== 'situation') return [];
   const opts = card.grammar ? ex.data?.options : ex.options;
   return Array.isArray(opts) ? opts : [];
 }

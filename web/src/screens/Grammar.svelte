@@ -1,7 +1,9 @@
 <script>
   /**
-   * Mẫu ngữ pháp theo cấp JLPT. Danh sách mẫu và cấp độ lấy từ nguồn đã nạp (AI không tự bịa danh
-   * sách hay cấp độ). Chạm một mẫu để xem giải thích, mẫu cần biết trước, mẫu dễ nhầm và bài tập.
+   * Mẫu ngữ pháp theo cấp JLPT hoặc theo nhóm chức năng (Grammar Studio). Danh sách mẫu và cấp độ lấy
+   * từ nguồn đã nạp (AI không tự bịa danh sách hay cấp độ); nhóm chức năng thuộc danh sách cố định.
+   * Các cách dùng của cùng một mẫu lõi (に có nhiều thẻ) được gom thành một cụm. Dịch hàng loạt và gắn
+   * nhóm làm ở màn quản lý AI, không ở đây.
    */
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
@@ -9,7 +11,7 @@
   import { href } from '../router.js';
   import Segmented from '../components/Segmented.svelte';
   import OriginBadge from '../components/OriginBadge.svelte';
-  import { tileText, fold, matchesQuery, countsFor, translateButton, progressLine } from '../grammar-view.js';
+  import { tileText, fold, matchesQuery, clusterByCore, groupSections } from '../grammar-view.js';
 
   // Mở lại màn hình thì hiện ngay danh sách lần trước (chỉ bản «Tất cả»), rồi tải bản mới.
   const cached = peek('/grammar');
@@ -47,49 +49,12 @@
 
   onMount(() => load());
 
-  // Dịch nhanh nghĩa ngắn và ghi chú (việc nền `grammar_gloss`): bấm chỉ xếp việc; khi còn việc đang
-  // chạy thì hỏi tiến độ nhẹ tay (4 giây một lần, tạm nghỉ khi tab ẩn) và tải lại danh sách khi có mẫu mới dịch xong.
-  const POLL_MS = 4000;
-  let translating = $state(false);
-  let ticking = false;
-  const counts = $derived(countsFor(data?.translation, level));
-  const button = $derived(translateButton(level, counts, translating, !!data?.ai_enabled));
-  const progress = $derived(progressLine(counts, !!data?.ai_enabled, brand.features.coach));
-  const polling = $derived(counts.in_flight > 0);
-
-  async function translate() {
-    translating = true;
-    error = '';
-    try {
-      const r = await api.translateGrammar(level || null);
-      data = { ...data, translation: r.translation, ai_enabled: r.ai_enabled };
-    } catch (e) {
-      error = e.message;
-    } finally {
-      translating = false;
-    }
-  }
-
-  async function tick() {
-    if (ticking || document.hidden) return;
-    ticking = true;
-    try {
-      const t = await api.grammarTranslation();
-      const before = data?.translation?.all?.translated ?? 0;
-      if (data) data = { ...data, translation: t, ai_enabled: t.ai_enabled };
-      if ((t.all?.translated ?? 0) !== before) await load(true);
-    } catch {
-      // Lần sau thử lại; lỗi mạng thoáng qua không đáng báo.
-    } finally {
-      ticking = false;
-    }
-  }
-
-  $effect(() => {
-    if (!polling) return;
-    const timer = setInterval(tick, POLL_MS);
-    return () => clearInterval(timer);
-  });
+  // Xem theo cấp JLPT hoặc theo nhóm chức năng.
+  let view = $state('level');
+  const VIEW_OPTIONS = [
+    { value: 'level', label: 'Theo cấp' },
+    { value: 'group', label: 'Theo nhóm' },
+  ];
 
   const total = $derived((data?.levels ?? []).reduce((n, l) => n + l.count, 0));
   const options = $derived([
@@ -104,18 +69,22 @@
     const items = data?.items ?? [];
     return q ? items.filter((g) => matchesQuery(g, q)) : items;
   });
-  const flat = $derived(!!q || !!level);
+  const flat = $derived(!!q || (!!level && view === 'level'));
   const visible = $derived(filtered.slice(0, shown));
   const groups = $derived.by(() => {
     if (flat) return [];
+    if (view === 'group') {
+      return groupSections(filtered, data?.groups).map((s) => ({ key: s.key || 'none', title: s.label, level: null, items: s.items }));
+    }
     const by = new Map();
     for (const g of filtered) {
       const k = g.level ?? 0;
       if (!by.has(k)) by.set(k, []);
       by.get(k).push(g);
     }
-    return [...by].map(([k, list]) => ({ key: k, level: k || null, items: list }));
+    return [...by].map(([k, list]) => ({ key: k, title: k ? `N${k}` : 'Chưa phân cấp', level: k || null, items: list }));
   });
+  const tagged = $derived((data?.items ?? []).some((g) => g.groups?.length));
   $effect(() => {
     q;
     shown = PAGE;
@@ -132,13 +101,37 @@
   >
     <span class="ja pattern">{t.main}{#if t.label}<span class="qual">{t.label}{#if t.labelEn}<span class="en" title="Tiếng Anh, chưa dịch">EN</span>{/if}</span>{/if}</span>
     {#if t.meaning}<span class="meaning">{t.meaning}{#if t.meaningEn}<span class="en" title="Tiếng Anh từ OpenJLPT, chưa dịch">EN</span>{/if}</span>{/if}
-    {#if g.scheduled || g.has_explanation}
+    {#if g.scheduled || g.has_lesson || g.has_explanation}
       <span class="foot">
         {#if g.scheduled}<span class="badge ok">Trong lịch ôn</span>{/if}
-        {#if g.has_explanation}<span class="badge">Có giải thích</span>{/if}
+        {#if g.has_lesson}<span class="badge">Có bài giảng</span>{:else if g.has_explanation}<span class="badge">Có giải thích</span>{/if}
       </span>
     {/if}
   </a>
+{/snippet}
+
+<!-- Cụm các cách dùng của cùng một mẫu lõi: một thẻ, mỗi cách dùng một dòng bấm được. -->
+{#snippet cluster(c, i)}
+  {#if c.items.length === 1}
+    {@render tile(c.items[0], i)}
+  {:else}
+    <div class="card g cl" class:reveal={!fromCache && i < 9} style="--i: {Math.min(i, 8)}">
+      <span class="ja pattern">{c.core}</span>
+      <span class="muted small">{c.items.length} cách dùng</span>
+      <ul class="uses">
+        {#each c.items as g (g.id)}
+          {@const t = tileText(g)}
+          <li>
+            <a href={href('grammar', String(g.id))}>
+              <span class="use-l">{t.label || t.main}</span>
+              {#if t.meaning}<span class="muted small use-m">{t.meaning}</span>{/if}
+              {#if g.scheduled}<span class="badge ok">Ôn</span>{/if}
+            </a>
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
 {/snippet}
 
 
@@ -195,23 +188,19 @@
         />
       </div>
     </div>
-    <div class="translate">
-      {#if !button.hidden}
-        <button class="btn soft sm" type="button" disabled={button.disabled} onclick={translate}>{button.label}</button>
-      {/if}
-      <p class="muted small tr-line" aria-live="polite" class:warn={progress.kind === 'queued' || progress.kind === 'failed'}>
-        {#if progress.kind === 'translating'}<i class="spin" aria-hidden="true"></i>{/if}
-        {#if progress.text}<span>{progress.text}</span>{/if}
-        {#if progress.done}<span class="done">{progress.done}</span>{/if}
-      </p>
+    <div class="view">
+      <Segmented options={VIEW_OPTIONS} value={view} onchange={(v) => (view = v)} label="Cách xem" minItem={110} />
     </div>
     <p class="muted small note-en">
       {#if anyVi}
         <OriginBadge origin="ai" /> Nghĩa ngắn tiếng Việt do {brand.features.coach} dịch từ nghĩa của OpenJLPT nên có thể sai; mẫu chưa dịch
-        hiện tiếng Anh (có dấu <span class="en">EN</span>). Giải thích đầy đủ xem trong từng mẫu.
+        hiện tiếng Anh (có dấu <span class="en">EN</span>). Bài giảng đầy đủ xem trong từng mẫu.
       {:else}
-        Chưa có bản dịch: danh sách đang hiện nghĩa tiếng Anh của OpenJLPT (dấu <span class="en">EN</span>). Bấm “Dịch” để
-        {brand.features.coach} dịch nghĩa ngắn sang tiếng Việt; giải thích đầy đủ soạn khi mở từng mẫu.
+        Chưa có bản dịch: danh sách đang hiện nghĩa tiếng Anh của OpenJLPT (dấu <span class="en">EN</span>). Dịch hàng loạt ở
+        <a href="#/ai">màn {brand.features.coach}</a>; bài giảng đầy đủ soạn khi mở học từng mẫu.
+      {/if}
+      {#if view === 'group' && !tagged}
+        Chưa mẫu nào được gắn nhóm: gắn hàng loạt ở <a href="#/ai">màn {brand.features.coach}</a>.
       {/if}
     </p>
 
@@ -234,15 +223,16 @@
         {/if}
       {:else}
         {#each groups as grp (grp.key)}
+          {@const clusters = clusterByCore(grp.items)}
           <section>
             <div class="section-head">
-              <h2>{grp.level ? `N${grp.level}` : 'Chưa phân cấp'}</h2>
+              <h2>{grp.title}</h2>
               <span class="muted small">{grp.items.length} mẫu</span>
             </div>
             <div class="grid-auto">
-              {#each grp.items.slice(0, GROUP_PREVIEW) as g, i (g.id)}{@render tile(g, i)}{/each}
+              {#each clusters.slice(0, level ? clusters.length : GROUP_PREVIEW) as c, i (c.core)}{@render cluster(c, i)}{/each}
             </div>
-            {#if grp.items.length > GROUP_PREVIEW && grp.level}
+            {#if !level && clusters.length > GROUP_PREVIEW && grp.level}
               <div class="more">
                 <button class="btn soft sm" type="button" onclick={() => pick(grp.level)}>
                   Xem cả {grp.items.length} mẫu N{grp.level}
@@ -285,43 +275,44 @@
     min-width: 0;
     max-width: 420px;
   }
-  .translate {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 12px;
-    margin-bottom: 8px;
+  .view {
+    max-width: 280px;
+    margin: 4px 0 8px;
   }
-  .tr-line {
+  .cl {
+    gap: 4px;
+  }
+  .uses {
+    display: grid;
+    gap: 2px;
+    margin: 6px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .uses a {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: baseline;
     gap: 2px 8px;
-    margin: 0;
+    min-height: 36px;
+    padding: 6px 8px;
+    margin: 0 -8px;
+    border-radius: 10px;
+    color: inherit;
+    text-decoration: none;
   }
-  .tr-line.warn {
-    color: var(--warn);
-  }
-  .tr-line .done {
-    color: var(--muted);
-  }
-  .spin {
-    width: 12px;
-    height: 12px;
-    border: 2px solid color-mix(in srgb, var(--theme) 25%, transparent);
-    border-top-color: var(--theme);
-    border-radius: 50%;
-    animation: spin 0.9s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
+  @media (hover: hover) {
+    .uses a:hover {
+      background: var(--surface-2);
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .spin {
-      animation: none;
-    }
+  .use-l {
+    font-weight: 600;
+    color: var(--theme-ink);
+  }
+  .use-m {
+    flex: 1 1 140px;
+    min-width: 0;
   }
   .note-en {
     margin: 0 0 14px;

@@ -20,6 +20,9 @@ export const EXERCISE_KANA = 'kana_input';
 export const EXERCISE_CLOZE = 'cloze';
 export const EXERCISE_ORDERING = 'ordering';
 export const EXERCISE_MATCHING = 'matching';
+export const EXERCISE_CORRECTION = 'correction';
+export const EXERCISE_CONJUGATION = 'conjugation';
+export const EXERCISE_SITUATION = 'situation';
 /** Mỗi câu tính tối đa 60 giây khi đo thời gian học (như máy chủ). */
 export const MAX_COUNTED_MS = 60000;
 /** Số câu dò tối đa trong một lượt ôn (như `probe::PROBES_PER_SESSION` của máy chủ). */
@@ -252,8 +255,9 @@ export class ReviewSession {
   /** «Chọn nghĩa»: gửi phương án đã chọn. */
   async choose(option) {
     const card = this.current;
-    if (!card || this.feedback || exerciseType(card) !== EXERCISE_CHOICE) return;
-    await this.submit(card, { choice: option }, EXERCISE_CHOICE);
+    const type = exerciseType(card);
+    if (!card || this.feedback || (type !== EXERCISE_CHOICE && type !== EXERCISE_SITUATION)) return;
+    await this.submit(card, { choice: option }, type);
   }
 
   /** «Gõ cách đọc»: gửi chữ đã gõ (không rỗng). */
@@ -268,8 +272,18 @@ export class ReviewSession {
   async fill(text) {
     const card = this.current;
     const typed = String(text ?? '').trim();
-    if (!card || this.feedback || !typed || exerciseType(card) !== EXERCISE_CLOZE) return;
-    await this.submit(card, { typed }, EXERCISE_CLOZE);
+    const type = exerciseType(card);
+    if (!card || this.feedback || !typed || (type !== EXERCISE_CLOZE && type !== EXERCISE_CONJUGATION)) return;
+    await this.submit(card, { typed }, type);
+  }
+
+  /** «Sửa câu sai»: gửi mảnh sếp cho là sai và chữ sửa lại (không rỗng). */
+  async correct(piece, text) {
+    const card = this.current;
+    const typed = String(text ?? '').trim();
+    if (!card || this.feedback || !typed || !Number.isInteger(piece)) return;
+    if (exerciseType(card) !== EXERCISE_CORRECTION) return;
+    await this.submit(card, { piece, typed }, EXERCISE_CORRECTION);
   }
 
   /** «Sắp xếp câu»: gửi dãy chỉ số các mảnh theo thứ tự đã ghép (phải đủ mảnh). */

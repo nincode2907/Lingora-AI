@@ -1,10 +1,12 @@
 <script>
   /**
    * Phần thân của một bài ngữ pháp, tự dựng theo dạng máy chủ gửi (`data.type`): chọn đáp án, điền
-   * chỗ trống, sắp xếp câu, ghép cặp. Máy chủ chấm; ở đây chỉ thu câu trả lời và hiện kết quả.
+   * chỗ trống, sắp xếp câu, ghép cặp, sửa câu sai, chia thể, chọn tình huống. Máy chủ chấm; ở đây chỉ
+   * thu câu trả lời và hiện kết quả.
    *
    * Props: data (bài đã ẩn đáp án), feedback ({ correct, expected, given } khi đã có kết quả),
-   * busy, onanswer(response) với response là `{ choice }`, `{ typed }`, `{ order }` hoặc `{ pairs }`.
+   * busy, onanswer(response) với response là `{ choice }`, `{ typed }`, `{ order }`, `{ pairs }` hoặc
+   * `{ piece, typed }` (sửa câu sai: chỉ số mảnh sai và chữ sửa lại).
    * Dùng trong thẻ ôn (GrammarCard) và ở trang mẫu (thử bài, không ghi lịch).
    */
   import { plainQuotes } from '../text-decode.js';
@@ -42,6 +44,9 @@
   const locked = $derived(busy || !!feedback);
 
   let typed = $state('');
+  // Sửa câu sai: mảnh sếp chọn là sai.
+  let wrongPiece = $state(null);
+  const isChoice = $derived(data.type === 'choice' || data.type === 'situation');
   // Mỗi bài được dựng lại bằng {#key} ở nơi dùng nên chỉ cần giá trị ban đầu.
   let ord = $state(untrack(() => startOrdering(data.pieces ?? [])));
   let mat = $state(untrack(() => startMatching(data.lefts ?? [], data.rights ?? [])));
@@ -56,7 +61,7 @@
       .filter(Boolean),
   );
   const eliminated = $derived(new Set((ladder?.shown ?? []).map((h) => h.eliminate).filter(Boolean)));
-  const marked = $derived(data.type === 'choice' ? markChoices(data.options, feedback) : { marks: [], missing: '' });
+  const marked = $derived(isChoice ? markChoices(data.options, feedback) : { marks: [], missing: '' });
 
   // Áp từng gợi ý mới (mỗi gợi ý một lần).
   let applied = 0;
@@ -86,6 +91,13 @@
     onanswer({ typed: t });
   }
 
+  function submitCorrection(e) {
+    e.preventDefault();
+    const t = typed.trim();
+    if (!t || wrongPiece == null || locked) return;
+    onanswer({ piece: wrongPiece, typed: t });
+  }
+
   function submitOrder() {
     if (!orderComplete(ord) || locked) return;
     onanswer({ order: answerOrder(ord) });
@@ -106,13 +118,13 @@
     <p class="hint"><span class="muted small">Gợi ý của bài:</span> {feedback.hintVi}</p>
   {/if}
 
-  {#if data.type === 'choice'}
-    <!-- Câu đối chiếu (code dựng) hỏi bằng tiếng Việt: không ép phông tiếng Nhật (dấu tiếng Việt xấu). -->
-    <p class="stem" class:ja={data.purpose !== 'contrast'}>{data.stem}</p>
+  {#if isChoice}
+    <!-- Câu đối chiếu (code dựng) và câu chọn tình huống hỏi bằng tiếng Việt: không ép phông tiếng Nhật. -->
+    <p class="stem" class:ja={data.type === 'choice' && data.purpose !== 'contrast'} class:vi={data.type === 'situation'}>{data.stem}</p>
     <div class="options">
       {#each data.options ?? [] as opt, i (i)}
         <AnswerOption
-          ja
+          ja={data.type === 'choice'}
           right={marked.marks[i] === 'right'}
           wrong={marked.marks[i] === 'wrong'}
           dim={marked.marks[i] === 'dim'}
@@ -149,6 +161,70 @@
         <button class="btn primary lg block" type="submit" disabled={locked || !typed.trim()}>Kiểm tra</button>
       {/if}
     </form>
+  {:else if data.type === 'conjugation'}
+    <p class="conj">
+      <span class="ja base">{data.stem}</span>
+      <span class="arrow" aria-hidden="true">→</span>
+      <span class="form">{data.form_vi}</span>
+    </p>
+    <form onsubmit={submitCloze}>
+      <input
+        class="ja"
+        bind:value={typed}
+        lang="ja"
+        autocomplete="off"
+        autocapitalize="off"
+        autocorrect="off"
+        spellcheck="false"
+        enterkeyhint="done"
+        placeholder="Gõ dạng đã chia"
+        aria-label="Dạng đã chia của {data.stem}"
+        disabled={locked}
+        class:right={feedback?.correct}
+        class:wrong={feedback && !feedback.correct}
+      />
+      {#if !feedback}
+        <button class="btn primary lg block" type="submit" disabled={locked || !typed.trim()}>Kiểm tra</button>
+      {/if}
+    </form>
+  {:else if data.type === 'correction'}
+    <p class="muted small">Câu dưới đây sai đúng một chỗ. Chạm mảnh sai rồi gõ cách sửa.</p>
+    <div class="sentence fixed" aria-label="Câu cần sửa">
+      {#each data.pieces ?? [] as p (p.index)}
+        <button
+          type="button"
+          class="piece ja"
+          class:picked={wrongPiece === p.index}
+          aria-pressed={wrongPiece === p.index}
+          disabled={locked}
+          onclick={() => (wrongPiece = wrongPiece === p.index ? null : p.index)}
+        >
+          {plainQuotes(p.text)}
+        </button>
+      {/each}
+    </div>
+    {#if wrongPiece != null}
+      <form onsubmit={submitCorrection}>
+        <input
+          class="ja"
+          bind:value={typed}
+          lang="ja"
+          autocomplete="off"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+          enterkeyhint="done"
+          placeholder="Sửa “{plainQuotes(data.pieces?.find((p) => p.index === wrongPiece)?.text ?? '')}” thành…"
+          aria-label="Chữ sửa lại"
+          disabled={locked}
+          class:right={feedback?.correct}
+          class:wrong={feedback && !feedback.correct}
+        />
+        {#if !feedback}
+          <button class="btn primary lg block" type="submit" disabled={locked || !typed.trim()}>Kiểm tra</button>
+        {/if}
+      </form>
+    {/if}
   {:else if data.type === 'ordering'}
     <p class="muted small">Chạm các mảnh theo đúng thứ tự để ghép thành câu.</p>
     <div
@@ -243,13 +319,13 @@
   {#if feedback}
     {#if feedback.correct}
       <ResultBanner ok title={feedback.overridden ? 'Đã tính là đúng theo ý sếp.' : 'Đúng rồi.'} />
-    {:else if data.type === 'choice' && marked.missing}
+    {:else if isChoice && marked.missing}
       <ResultBanner title={feedback.gaveUp ? 'Đáp án đã hiện:' : 'Chưa đúng. Đáp án:'}>
-        <span class="ja">{marked.missing}</span>
+        <span class:ja={data.type === 'choice'}>{marked.missing}</span>
       </ResultBanner>
-    {:else if feedback.gaveUp && data.type === 'choice'}
+    {:else if feedback.gaveUp && isChoice}
       <ResultBanner title="Đáp án đã hiện." />
-    {:else if data.type === 'choice'}
+    {:else if isChoice}
       <ResultBanner title="Chưa đúng." />
     {:else if data.type === 'matching'}
       <ResultBanner title={feedback.gaveUp ? 'Đáp án đã hiện. Các cặp đúng:' : 'Chưa đúng. Các cặp đúng:'}>
@@ -260,8 +336,8 @@
     {:else}
       <ResultBanner
         title={feedback.gaveUp
-          ? data.type === 'ordering' ? 'Đáp án đã hiện. Câu đúng:' : 'Đáp án đã hiện:'
-          : data.type === 'ordering' ? 'Chưa đúng. Câu đúng:' : 'Chưa đúng. Đáp án:'}
+          ? data.type === 'ordering' || data.type === 'correction' ? 'Đáp án đã hiện. Câu đúng:' : 'Đáp án đã hiện:'
+          : data.type === 'ordering' || data.type === 'correction' ? 'Chưa đúng. Câu đúng:' : 'Chưa đúng. Đáp án:'}
       >
         <span class="ja">{feedback.expected}</span>
       </ResultBanner>
@@ -289,6 +365,38 @@
     margin: 0;
     font-size: 1.5rem;
     line-height: 1.7;
+  }
+  .stem.vi {
+    font-size: var(--fs-lg);
+    line-height: 1.5;
+    font-weight: 600;
+  }
+  .conj {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+    margin: 0;
+  }
+  .conj .base {
+    font-size: 1.6rem;
+    font-weight: 650;
+  }
+  .conj .arrow {
+    color: var(--muted);
+  }
+  .conj .form {
+    padding: 2px 10px;
+    border-radius: 999px;
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+    font-weight: 600;
+  }
+  .piece.picked {
+    border-color: var(--danger);
+    background: var(--danger-soft);
+    color: var(--danger);
+    text-decoration: line-through;
   }
   .blank {
     display: inline-block;

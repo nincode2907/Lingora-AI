@@ -2,7 +2,8 @@
 //!
 //! Chấm bài và trả lời thẻ «dùng trong câu» đi qua `POST /api/cards/{id}/answer` (xem `mod.rs`);
 //! ở đây là phần xem, sửa liên kết, thêm vào lịch ôn và sửa lượt chấm oan. Bài làm ngay ở trang mẫu
-//! cũng đi qua `answer` (mẫu đã trong lịch ôn), nên lượt làm, phân tích lỗi và «tính là đúng» chung một luồng.
+//! («Học ngay», đợt 5) đi qua `POST /grammar/{id}/practice`: chấm như lượt ôn nhưng không cần thẻ,
+//! không đổi lịch FSRS (bảng `practice_attempt`).
 //! Không route nào gọi AI: chỉ xếp việc (chạy ở nền).
 
 use axum::extract::{Path, Query, State};
@@ -26,8 +27,11 @@ pub(super) fn routes() -> Router<AppState> {
     Router::new()
         .route("/grammar", get(list_grammar))
         .route("/grammar/translate", get(translate_status).post(translate))
+        .route("/grammar/groups", get(groups_status).post(tag_groups))
         .route("/grammar/{id}", get(get_grammar))
         .route("/grammar/{id}/schedule", post(schedule_grammar))
+        .route("/grammar/{id}/learn", post(learn_grammar))
+        .route("/grammar/{id}/practice", post(practice_grammar))
         .route("/grammar/{id}/regenerate", post(regenerate_grammar))
         .route("/grammar/{id}/links", post(add_link))
         .route("/grammar/{id}/links/remove", post(remove_link))
@@ -78,6 +82,11 @@ async fn list_grammar(
             "level": q.level,
             "ai_enabled": ai_enabled,
             "translation": ai::gloss::progress(c)?,
+            "groups": grammar::GROUPS
+                .iter()
+                .map(|(id, label)| json!({ "id": id, "label": label }))
+                .collect::<Vec<_>>(),
+            "grouping": ai::group_tag::progress(c)?,
         }))
     })
     .await
@@ -86,6 +95,30 @@ async fn list_grammar(
 
 // ---------------------------------------------------------------------------------------------
 // Dịch nhanh nghĩa ngắn và ghi chú của danh sách (việc `grammar_gloss`)
+
+/// Tiến độ gắn nhóm chức năng (không gọi AI).
+async fn groups_status(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let ai_enabled = s.ai.is_enabled();
+    with_db(&s, move |c| {
+        let mut v = ai::group_tag::progress(c)?;
+        v["ai_enabled"] = json!(ai_enabled);
+        Ok(v)
+    })
+    .await
+    .map(Json)
+}
+
+/// «Gắn nhóm chức năng» ở màn quản lý AI: xếp việc `grammar_group` cho mẫu chưa có nhóm.
+async fn tag_groups(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    let out = with_db(&s, move |c| {
+        let report = ai::group_tag::enqueue_missing(c, now)?;
+        Ok(json!({ "report": report, "grouping": ai::group_tag::progress(c)? }))
+    })
+    .await?;
+    s.ai.wake();
+    Ok(Json(out))
+}
 
 /// Tiến độ dịch theo cấp (không gọi AI): giao diện hỏi nhẹ tay khi đang có việc dịch chạy nền.
 async fn translate_status(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
@@ -138,8 +171,9 @@ async fn translate(
     })))
 }
 
-/// Mẫu «cần biết trước» kèm mức đã thuộc: `none` (chưa vào lịch), `learning` (đang học), `solid`
-/// (đã vững). Chưa vững chỉ hiện cảnh báo, chưa chặn.
+/// Mẫu «cần biết trước» hoặc «nên học trước» kèm mức đã thuộc: `none` (chưa vào lịch), `learning`
+/// (đang học), `solid` (đã vững). Ở trang mẫu chỉ là cảnh báo; bộ xếp lộ trình chỉ chặn theo
+/// «cần biết trước».
 #[derive(Serialize)]
 struct PrerequisiteView {
     id: i64,
@@ -155,6 +189,8 @@ struct ConfusableView {
     pattern: String,
     level: Option<i64>,
     origin: String,
+    /// Sếp thật sự từng nhầm hai mẫu này (suy từ lỗi sai đã phân tích).
+    personal: bool,
     /// Giải thích so sánh hai mẫu (AI soạn ở nền; chưa có thì `null`).
     explanation_vi: Option<String>,
     /// Bài đối chiếu luyện mẫu đang xem trong thế đối chiếu với mẫu này.
@@ -172,9 +208,15 @@ struct ErrorCount {
 struct GrammarPage {
     #[serde(flatten)]
     brief: GrammarBrief,
+    /// «Cần biết trước»: sếp thêm hoặc xác nhận; chặn bộ xếp lộ trình.
     prerequisites: Vec<PrerequisiteView>,
     /// Số mẫu cần biết trước mà sếp chưa thuộc vững (để hiện cảnh báo).
     prerequisites_not_solid: usize,
+    /// «Nên học trước»: AI đề xuất hoặc sếp thêm; chỉ cảnh báo.
+    recommended: Vec<PrerequisiteView>,
+    /// Mẫu cùng nhóm kiến thức và kiến thức mở rộng.
+    related: Vec<grammar::LinkedPattern>,
+    extension: Vec<grammar::LinkedPattern>,
     confusables: Vec<ConfusableView>,
     exercises: Vec<PublicExercise>,
     card: Option<CardBrief>,
@@ -187,7 +229,60 @@ struct GrammarPage {
     /// Tài liệu nguồn mà sếp chọn mẫu này từ đó.
     source_documents: Vec<content::document::DocumentRef>,
     doc_jobs: Vec<ai::JobBrief>,
+    /// Lượt làm thử ở trang mẫu (không vào lịch ôn).
+    practice: assessment::practice::Summary,
+    /// Bài giảng có cấu trúc (Grammar Studio); `None` thì giao diện dùng giải thích chữ cũ.
+    lesson: Option<LessonView>,
+    /// Cách giảng khác Coach soạn khi cách trước không hiệu quả (cách dạy khác).
+    lesson_alt: Option<LessonView>,
+    lesson_job: Option<ai::JobBrief>,
+    lesson_alt_job: Option<ai::JobBrief>,
+    /// Nhóm chức năng (mã và nhãn) và nguồn (`ai`/`manual`).
+    groups: Vec<GroupView>,
+    groups_origin: Option<String>,
     ai_enabled: bool,
+}
+
+#[derive(Serialize)]
+struct LessonView {
+    #[serde(flatten)]
+    lesson: ai::lesson_schema::Lesson,
+    origin: String,
+    /// Phương pháp khoa học bài này thật sự áp dụng, code suy từ khối có trong bài.
+    methods: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct GroupView {
+    pub id: String,
+    pub label: &'static str,
+}
+
+fn lesson_view(c: &Connection, id: i64, field: &str) -> anyhow::Result<Option<LessonView>> {
+    Ok(
+        ai::stored_lesson(c, id, field)?.map(|(lesson, origin)| LessonView {
+            methods: ai::lesson_schema::applied_method_ids(&lesson),
+            lesson,
+            origin,
+        }),
+    )
+}
+
+/// Nhóm chức năng đã gắn cho một mẫu (bỏ mã không còn trong danh sách cố định).
+pub(crate) fn groups_of(
+    c: &Connection,
+    id: i64,
+) -> anyhow::Result<(Vec<GroupView>, Option<String>)> {
+    let Some((raw, origin)) = content::field_with_origin(c, id, content::FIELD_GROUPS)? else {
+        return Ok((Vec::new(), None));
+    };
+    let ids: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+    Ok((
+        ids.into_iter()
+            .filter_map(|g| grammar::group_label(&g).map(|label| GroupView { id: g, label }))
+            .collect(),
+        Some(origin),
+    ))
 }
 
 fn prerequisite_status(c: &Connection, id: i64) -> anyhow::Result<&'static str> {
@@ -201,18 +296,24 @@ fn prerequisite_status(c: &Connection, id: i64) -> anyhow::Result<&'static str> 
 fn grammar_page(c: &Connection, id: i64, ai_enabled: bool) -> Result<GrammarPage, ApiError> {
     let brief = grammar::brief(c, id)?
         .ok_or_else(|| ApiError::NotFound(format!("Không có mẫu ngữ pháp {id}")))?;
-    let mut prerequisites = Vec::new();
-    for p in grammar::linked(c, id, content::LINK_PREREQUISITE)? {
-        let status = prerequisite_status(c, p.id)?;
-        prerequisites.push(PrerequisiteView {
-            id: p.id,
-            pattern: p.pattern,
-            level: p.level,
-            origin: p.origin,
-            status,
-        });
-    }
+    let with_status = |kind: &str| -> anyhow::Result<Vec<PrerequisiteView>> {
+        let mut out = Vec::new();
+        for p in grammar::linked(c, id, kind)? {
+            let status = prerequisite_status(c, p.id)?;
+            out.push(PrerequisiteView {
+                id: p.id,
+                pattern: p.pattern,
+                level: p.level,
+                origin: p.origin,
+                status,
+            });
+        }
+        Ok(out)
+    };
+    let prerequisites = with_status(content::LINK_PREREQUISITE)?;
+    let recommended = with_status(content::LINK_RECOMMENDED_BEFORE)?;
     let prerequisites_not_solid = prerequisites.iter().filter(|p| p.status != "solid").count();
+    let personal: Vec<i64> = content::links_from(c, id, content::LINK_PERSONAL_CONFUSION)?;
     let mut confusables = Vec::new();
     for other in grammar::linked(c, id, content::LINK_CONFUSABLE)? {
         let exercises = exercise::contrast_exercises(c, id, other.id)?
@@ -224,6 +325,7 @@ fn grammar_page(c: &Connection, id: i64, ai_enabled: bool) -> Result<GrammarPage
             pattern: other.pattern,
             level: other.level,
             origin: other.origin,
+            personal: personal.contains(&other.id),
             explanation_vi: grammar::contrast_note(c, id, other.id)?,
             exercises,
         });
@@ -241,10 +343,14 @@ fn grammar_page(c: &Connection, id: i64, ai_enabled: bool) -> Result<GrammarPage
             count,
         })
         .collect();
+    let (groups, groups_origin) = groups_of(c, id)?;
     Ok(GrammarPage {
         brief,
         prerequisites,
         prerequisites_not_solid,
+        recommended,
+        related: grammar::linked(c, id, content::LINK_RELATED)?,
+        extension: grammar::linked(c, id, content::LINK_EXTENSION)?,
         confusables,
         exercises,
         card: memory::card_of(c, id, Skill::Usage)?.map(CardBrief::from),
@@ -267,6 +373,17 @@ fn grammar_page(c: &Connection, id: i64, ai_enabled: bool) -> Result<GrammarPage
             .flatten()
             .collect(),
         source_documents,
+        practice: assessment::practice::summary(c, id)?,
+        lesson: lesson_view(c, id, content::FIELD_LESSON)?,
+        lesson_alt: lesson_view(c, id, content::FIELD_LESSON_ALT)?,
+        lesson_job: ai::job_for_item(c, ai::schema::KIND_GRAMMAR_LESSON, id)?,
+        lesson_alt_job: ai::job_by_key(
+            c,
+            ai::schema::KIND_GRAMMAR_LESSON,
+            &ai::lesson_alt_key(id),
+        )?,
+        groups,
+        groups_origin,
         ai_enabled,
     })
 }
@@ -279,6 +396,93 @@ async fn get_grammar(
     with_db(&s, move |c| grammar_page(c, id, ai_enabled))
         .await
         .map(Json)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Học ngay: soạn nội dung và làm thử, không cần thẻ
+
+fn ensure_grammar(c: &Connection, id: i64) -> Result<(), ApiError> {
+    if content::item_kind(c, id)?.as_deref() != Some(content::KIND_GRAMMAR) {
+        return Err(ApiError::NotFound(format!("Không có mẫu ngữ pháp {id}")));
+    }
+    Ok(())
+}
+
+/// «Bắt đầu học»: xếp việc soạn giải thích, bài giảng và bài tập nếu chưa có (đã có thì không gọi
+/// lại), không tạo thẻ, không đổi lịch ôn. Trả trang mẫu.
+async fn learn_grammar(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<GrammarPage>, ApiError> {
+    let now = Utc::now();
+    let ai_enabled = s.ai.is_enabled();
+    let (page, queued) = with_db(&s, move |c| {
+        ensure_grammar(c, id)?;
+        let queued = ai::enqueue_grammar_learning(c, id, now)?;
+        Ok((grammar_page(c, id, ai_enabled)?, queued))
+    })
+    .await?;
+    if queued {
+        s.ai.wake();
+    }
+    Ok(Json(page))
+}
+
+#[derive(Deserialize)]
+struct PracticeBody {
+    exercise_id: i64,
+    #[serde(default)]
+    response_ms: i64,
+    #[serde(flatten)]
+    answer: super::ResponseFields,
+}
+
+/// Làm thử một bài ở trang mẫu: chấm bằng đáp án đã lưu, ghi lượt làm thử. Không thẻ, không lịch ôn,
+/// không phân tích lỗi bằng AI.
+async fn practice_grammar(
+    State(s): State<AppState>,
+    Path(id): Path<i64>,
+    Json(body): Json<PracticeBody>,
+) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    with_db(&s, move |c| {
+        ensure_grammar(c, id)?;
+        let row = exercise::exercise(c, body.exercise_id)?
+            .filter(|r| !r.retired)
+            .ok_or_else(|| ApiError::NotFound(format!("Không có bài {}", body.exercise_id)))?;
+        if row.item_id != id {
+            return Err(ApiError::BadRequest(
+                "bài này không thuộc mẫu đang mở".to_string(),
+            ));
+        }
+        let response = super::exercise_response(&body.answer, row.payload.kind())?;
+        let verdict = assessment::grade_exercise(&row, &response).map_err(ApiError::BadRequest)?;
+        assessment::practice::record(
+            c,
+            id,
+            row.id,
+            verdict.correct,
+            &verdict.given,
+            body.response_ms,
+            now,
+        )?;
+        let contrast_note = match row.contrast_with {
+            Some(other) => grammar::contrast_note(c, id, other)?,
+            None => None,
+        };
+        Ok(json!({
+            "correct": verdict.correct,
+            "expected": verdict.expected,
+            "given": verdict.given,
+            "hint_vi": row.payload.hint_vi(),
+            "feedback_vi": row.payload.feedback_vi(),
+            "contrast_note": contrast_note,
+            "practice": assessment::practice::summary(c, id)?,
+            "in_review": memory::card_of(c, id, Skill::Usage)?.is_some(),
+        }))
+    })
+    .await
+    .map(Json)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -336,7 +540,8 @@ async fn regenerate_grammar(
         if content::item_kind(c, id)?.as_deref() != Some(content::KIND_GRAMMAR) {
             return Err(ApiError::NotFound(format!("Không có mẫu ngữ pháp {id}")));
         }
-        Ok(ai::enqueue_grammar(c, id, now, true)?)
+        let n = ai::enqueue_grammar(c, id, now, true)?;
+        Ok(n + usize::from(ai::enqueue_grammar_lesson(c, id, now, true)?.is_some()))
     })
     .await?;
     s.ai.wake();
@@ -371,9 +576,10 @@ async fn add_link(
                 ))
             }
             Err(LinkError::BadKind) => {
-                return Err(ApiError::BadRequest(
-                    "kind phải là prerequisite hoặc confusable".to_string(),
-                ))
+                return Err(ApiError::BadRequest(format!(
+                    "kind phải là một trong {}",
+                    grammar::MANUAL_LINK_KINDS.join(", ")
+                )))
             }
             Err(LinkError::Cycle) => {
                 return Err(ApiError::Conflict {
@@ -405,10 +611,13 @@ async fn remove_link(
     let now = db::ts(Utc::now());
     let ai_enabled = s.ai.is_enabled();
     with_db(&s, move |c| {
-        if body.kind != content::LINK_PREREQUISITE && body.kind != content::LINK_CONFUSABLE {
-            return Err(ApiError::BadRequest(
-                "kind phải là prerequisite hoặc confusable".to_string(),
-            ));
+        if !grammar::MANUAL_LINK_KINDS.contains(&body.kind.as_str())
+            && body.kind != content::LINK_PERSONAL_CONFUSION
+        {
+            return Err(ApiError::BadRequest(format!(
+                "kind phải là một trong {}, personal_confusion",
+                grammar::MANUAL_LINK_KINDS.join(", ")
+            )));
         }
         if !grammar::remove_link(c, id, body.target_id, &body.kind, &now)? {
             return Err(ApiError::NotFound("Không có liên kết này".to_string()));

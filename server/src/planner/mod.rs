@@ -1300,6 +1300,7 @@ impl Exercise {
                 pieces: Vec::new(),
                 lefts: Vec::new(),
                 rights: Vec::new(),
+                form_vi: None,
             }),
             recheck_id: step.recheck_id,
             hint_steps: 0,

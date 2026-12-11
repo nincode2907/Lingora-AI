@@ -57,10 +57,18 @@ pub const LINK_EXAMPLE_OF: &str = "example_of";
 pub const LINK_WORD_IN_SENTENCE: &str = "word_in_sentence";
 /// Liên kết từ → chủ đề.
 pub const LINK_TOPIC: &str = "topic";
-/// Mẫu ngữ pháp → mẫu cần biết trước (AI đề xuất, sếp sửa được).
+/// Mẫu ngữ pháp → mẫu thật sự cần biết trước. Chỉ sếp thêm hoặc xác nhận; chặn bộ xếp lộ trình.
 pub const LINK_PREREQUISITE: &str = "prerequisite";
+/// Mẫu ngữ pháp → mẫu nên học trước (AI đề xuất hoặc sếp thêm). Chỉ cảnh báo, không chặn.
+pub const LINK_RECOMMENDED_BEFORE: &str = "recommended_before";
+/// Hai mẫu cùng nhóm kiến thức (một chiều, từ mẫu đang xem).
+pub const LINK_RELATED: &str = "related";
+/// Mẫu → kiến thức mở rộng nên học sau khi đã nắm mẫu này.
+pub const LINK_EXTENSION: &str = "extension";
 /// Hai mẫu dễ nhầm; luôn có cả hai chiều.
 pub const LINK_CONFUSABLE: &str = "confusable";
+/// Hai mẫu sếp thật sự từng nhầm (suy từ lỗi sai đã phân tích); luôn có cả hai chiều.
+pub const LINK_PERSONAL_CONFUSION: &str = "personal_confusion";
 /// Mục (từ, mẫu ngữ pháp) → tài liệu nguồn mà sếp đã chọn mục đó từ.
 pub const LINK_SOURCE_DOCUMENT: &str = "source_document";
 
@@ -93,6 +101,12 @@ pub const FIELD_EXAMPLE_EN: &str = "example_en";
 /// Mẫu ngữ pháp: giải thích tiếng Việt (AI soạn, sếp sửa tay được) và cách giảng khác khi sai lặp.
 pub const FIELD_EXPLANATION_VI: &str = "explanation_vi";
 pub const FIELD_EXPLANATION_ALT: &str = "explanation_alt";
+/// Mẫu ngữ pháp: bài giảng có cấu trúc (JSON theo khuôn `grammar_lesson`, AI soạn; giải thích
+/// `explanation_vi` vẫn giữ làm bản dự phòng), cách giảng khác khi cách trước không hiệu quả, và nhóm
+/// chức năng (JSON mảng mã trong [`grammar::GROUPS`]; sếp sửa tay được, AI không ghi đè).
+pub const FIELD_LESSON: &str = "lesson";
+pub const FIELD_LESSON_ALT: &str = "lesson_alt";
+pub const FIELD_GROUPS: &str = "groups";
 /// Mẫu ngữ pháp: nghĩa ngắn tiếng Việt cho danh sách (`grammar_gloss`, AI soạn, chỉ origin `ai`) và
 /// tiếng Việt của ghi chú trong ngoặc ở khoá mẫu (`〜が（subject）` → «chủ ngữ»). Tách khỏi
 /// `meanings_vi` để việc dịch nhanh không làm soạn trước bỏ qua `grammar_enrich`; danh sách ưu tiên
@@ -261,6 +275,8 @@ pub enum FieldFormat {
     List,
     /// Một chuỗi.
     Text,
+    /// Mảng mã nhóm chức năng, chỉ trong [`grammar::GROUPS`] (có thể rỗng).
+    Groups,
 }
 
 /// Trường sếp được sửa tay, theo loại mục.
@@ -274,6 +290,7 @@ pub const EDITABLE_FIELDS: &[(&str, &str, FieldFormat)] = &[
     (KIND_SENTENCE, FIELD_TRANSLATION_VI, FieldFormat::Text),
     (KIND_GRAMMAR, FIELD_MEANINGS_VI, FieldFormat::List),
     (KIND_GRAMMAR, FIELD_EXPLANATION_VI, FieldFormat::Text),
+    (KIND_GRAMMAR, FIELD_GROUPS, FieldFormat::Groups),
 ];
 
 pub fn editable_format(kind: &str, field: &str) -> Option<FieldFormat> {
@@ -333,6 +350,24 @@ fn normalize_manual(
             }
             _ => Err("giá trị phải là chuỗi".to_string()),
         },
+        FieldFormat::Groups => {
+            let Value::Array(items) = value else {
+                return Err("giá trị phải là mảng mã nhóm".to_string());
+            };
+            let mut out: Vec<String> = Vec::new();
+            for v in items {
+                let Some(g) = v.as_str().map(str::trim) else {
+                    return Err("mỗi phần tử phải là chuỗi".to_string());
+                };
+                if grammar::group_label(g).is_none() {
+                    return Err(format!("nhóm “{g}” không có trong danh sách nhóm cố định"));
+                }
+                if !out.iter().any(|x| x == g) {
+                    out.push(g.to_string());
+                }
+            }
+            Ok(serde_json::to_string(&out).map_err(|e| e.to_string())?)
+        }
         FieldFormat::List => {
             let parts: Vec<String> = match value {
                 Value::String(s) => s.split([';', '\n']).map(|p| p.trim().to_string()).collect(),
@@ -359,6 +394,17 @@ fn normalize_manual(
             Ok(serde_json::to_string(&parts).map_err(|e| e.to_string())?)
         }
     }
+}
+
+/// Id các mục đã có trường `field` (ví dụ mẫu đã có bài giảng).
+pub fn items_with_field(conn: &Connection, field: &str) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare_cached("SELECT item_id FROM item_field WHERE field = ?1")?;
+    let rows = stmt.query_map([field], |r| r.get(0))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
 }
 
 /// Giá trị và nguồn (`source`, `ai`, `manual`) của một trường.

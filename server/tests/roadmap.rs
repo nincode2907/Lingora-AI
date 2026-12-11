@@ -924,8 +924,17 @@ fn a_pattern_whose_prerequisite_link_arrives_after_the_pick_is_not_served_until_
         served(&mut conn, now).contains(&next),
         "chưa có liên kết thì được giao"
     );
-    // AI soạn xong mẫu: lưu liên kết «cần biết trước» (cùng hàm `ai` dùng khi nhận kết quả).
-    content::grammar::set_ai_prerequisites(&conn, next, &[base], &common::now_s())
+    // AI soạn xong mẫu: chỉ lưu «nên học trước» (cùng hàm `ai` dùng khi nhận kết quả), không chặn.
+    content::grammar::set_ai_recommended(&conn, next, &[base], &common::now_s())
+        .unwrap()
+        .unwrap();
+    assert!(
+        served(&mut conn, now).contains(&next),
+        "liên kết AI đề xuất chỉ cảnh báo, không chặn"
+    );
+    assert!(!planner::held_new_items(&conn).unwrap().contains(&next));
+    // Sếp xác nhận là «cần biết trước»: từ đây mới chặn.
+    content::grammar::add_manual_link(&conn, next, base, LINK_PREREQUISITE, &common::now_s())
         .unwrap()
         .unwrap();
     let q = served(&mut conn, now);

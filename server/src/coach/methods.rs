@@ -34,10 +34,26 @@ pub struct Method {
     pub sources: Vec<String>,
 }
 
+/// Một cách dạy theo bản chất kiến thức (Pedagogy Skill). AI soạn bài giảng chọn đúng một.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TeachingSkill {
+    pub id: String,
+    pub name: String,
+    /// Loại kiến thức hợp với cách dạy này.
+    pub for_vi: String,
+    /// Khối bắt buộc có (ít nhất một).
+    pub key_blocks: Vec<String>,
+    /// Khối nên dùng.
+    pub blocks: Vec<String>,
+    pub guide: String,
+}
+
 #[derive(Debug, Deserialize)]
 struct Registry {
     evidence: HashMap<String, EvidenceLevel>,
     methods: Vec<Method>,
+    #[serde(default)]
+    teaching_skills: Vec<TeachingSkill>,
 }
 
 fn registry() -> &'static Registry {
@@ -47,6 +63,7 @@ fn registry() -> &'static Registry {
         serde_json::from_str(RAW).unwrap_or(Registry {
             evidence: HashMap::new(),
             methods: Vec::new(),
+            teaching_skills: Vec::new(),
         })
     })
 }
@@ -54,6 +71,35 @@ fn registry() -> &'static Registry {
 /// Mọi phương pháp trong kho, theo thứ tự của tệp.
 pub fn all() -> &'static [Method] {
     &registry().methods
+}
+
+/// Các cách dạy (Pedagogy Skills), theo thứ tự của tệp.
+pub fn teaching_skills() -> &'static [TeachingSkill] {
+    &registry().teaching_skills
+}
+
+pub fn skill_by_id(id: &str) -> Option<&'static TeachingSkill> {
+    teaching_skills().iter().find(|s| s.id == id)
+}
+
+/// Phương pháp khoa học bài giảng thật sự áp dụng, suy từ khối có trong bài (không theo cách dạy AI
+/// khai): ví dụ có tách thành phần → ví dụ có phân tích; so sánh → học qua so sánh; sơ đồ → học bằng
+/// hình và chữ.
+pub fn lesson_methods(block_types: &[&str]) -> Vec<&'static Method> {
+    let mut ids = Vec::new();
+    if block_types.contains(&"examples") {
+        ids.push("worked-examples");
+    }
+    if block_types.contains(&"comparison") {
+        ids.push("case-comparison");
+    }
+    if block_types
+        .iter()
+        .any(|b| matches!(*b, "direction" | "timeline" | "logic" | "conjugation"))
+    {
+        ids.push("multimedia-learning");
+    }
+    ids.into_iter().filter_map(by_id).collect()
 }
 
 pub fn by_id(id: &str) -> Option<&'static Method> {
@@ -85,6 +131,7 @@ pub fn applied(conn: &rusqlite::Connection) -> anyhow::Result<Vec<Applied>> {
     let quick = crate::planner::quick::session_count(conn)?;
     let drills = crate::planner::recheck::drill_count(conn)?;
     let goal = crate::profile::goal::current_goal(conn)?.is_some();
+    let lessons = crate::ai::studied_lesson_methods(conn)?;
     let mut out = Vec::new();
     for m in all() {
         let trace = match m.id.as_str() {
@@ -99,7 +146,10 @@ pub fn applied(conn: &rusqlite::Connection) -> anyhow::Result<Vec<Applied>> {
             "interleaving-confusables" if drills > 0 => {
                 Some(format!("{drills} lần đối chiếu cặp dễ nhầm"))
             }
-            _ => None,
+            id => lessons
+                .iter()
+                .find(|(k, _)| k == id)
+                .map(|(_, n)| format!("{n} mẫu ngữ pháp học bằng bài giảng có cấu trúc")),
         };
         if let Some(trace) = trace {
             out.push(Applied { method: m, trace });
@@ -111,6 +161,24 @@ pub fn applied(conn: &rusqlite::Connection) -> anyhow::Result<Vec<Applied>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn teaching_skills_use_known_blocks_and_lesson_methods_have_verified_sources() {
+        let blocks = crate::ai::lesson_schema::BLOCK_TYPES;
+        assert!(teaching_skills().len() >= 6);
+        for s in teaching_skills() {
+            assert!(!s.key_blocks.is_empty(), "{}", s.id);
+            for b in s.key_blocks.iter().chain(&s.blocks) {
+                assert!(blocks.contains(&b.as_str()), "{}: khối lạ {b}", s.id);
+            }
+        }
+        let ms = lesson_methods(&["core", "examples", "comparison", "direction"]);
+        assert_eq!(ms.len(), 3);
+        for m in ms {
+            assert!(!m.sources.is_empty(), "{} phải có nguồn đã kiểm", m.id);
+        }
+        assert!(lesson_methods(&["core", "pitfall"]).is_empty());
+    }
 
     #[test]
     fn registry_loads_and_every_method_has_a_fixed_evidence_level() {

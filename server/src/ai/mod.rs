@@ -16,6 +16,8 @@ pub mod chat_schema;
 pub mod client;
 pub mod coach_schema;
 pub mod gloss;
+pub mod group_tag;
+pub mod lesson_schema;
 pub mod prompt;
 pub mod schema;
 pub mod settings;
@@ -44,9 +46,10 @@ use schema::{
     TopicInput, TopicWord, WordInput, KIND_COACH_CHAT_ANSWER, KIND_COACH_CHAT_PLAN,
     KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_PACE, KIND_COACH_SESSION, KIND_COACH_WEEKLY,
     KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH, KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH,
-    KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS, KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH,
-    KIND_MISTAKE_ANALYSIS, KIND_PATH_UNITS, KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE,
-    KIND_READING_PASSAGE, KIND_TOPIC_TAG, KIND_WORD_ENRICH,
+    KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS, KIND_GRAMMAR_GROUP, KIND_GRAMMAR_LESSON,
+    KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PATH_UNITS,
+    KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE, KIND_READING_PASSAGE, KIND_TOPIC_TAG,
+    KIND_WORD_ENRICH,
 };
 
 /// Số lần thử tối đa cho một việc trước khi dừng hẳn ở «lỗi» chờ sếp kiểm (giao diện hiện toast,
@@ -394,6 +397,214 @@ pub fn enqueue_grammar_enrich(
     };
     let value = serde_json::to_value(&input)?;
     enqueue(conn, KIND_GRAMMAR_ENRICH, &item_key(id), &value, now, false).map(Some)
+}
+
+/// «Bắt đầu học» ở trang mẫu (đợt 5): xếp việc soạn giải thích, bài tập và bài giảng có cấu trúc nếu
+/// chưa có. Không tạo thẻ. Đã có kết quả cho cùng đầu vào thì không gọi lại. Trả `true` khi có việc
+/// đang chờ chạy.
+pub fn enqueue_grammar_learning(conn: &Connection, id: i64, now: DateTime<Utc>) -> Result<bool> {
+    enqueue_grammar(conn, id, now, false)?;
+    enqueue_grammar_lesson(conn, id, now, false)?;
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM ai_job WHERE input_key = ?1 AND status = 'pending'
+                        AND kind IN (?2, ?3, ?4))",
+        params![
+            item_key(id),
+            KIND_GRAMMAR_ENRICH,
+            KIND_GRAMMAR_EXERCISES,
+            KIND_GRAMMAR_LESSON
+        ],
+        |r| r.get(0),
+    )?)
+}
+
+/// Đầu vào soạn bài giảng có cấu trúc cho một mẫu. `avoid` là cách dạy cũ và lý do đổi (cách giảng
+/// khác khi cách trước không hiệu quả).
+pub fn lesson_input(
+    conn: &Connection,
+    id: i64,
+    avoid: Option<(String, String)>,
+) -> Result<Option<lesson_schema::LessonInput>> {
+    let Some(g) = grammar_content::brief(conn, id)? else {
+        return Ok(None);
+    };
+    let candidates =
+        grammar_content::confusion_candidates(conn, id, "", lesson_schema::LESSON_CANDIDATES)?;
+    let mut raw = content::fields(conn, id)?;
+    let mut field = |name: &str| raw.remove(name).unwrap_or_default();
+    let meaning_vi = g
+        .meanings_vi
+        .map(|m| m.value.join("; "))
+        .or(g.gloss_vi.map(|m| m.value))
+        .unwrap_or_default();
+    let (avoid_skill, avoid_reason_vi) = match avoid {
+        Some((skill, reason)) => (Some(skill), Some(reason)),
+        None => (None, None),
+    };
+    Ok(Some(lesson_schema::LessonInput {
+        item_id: id,
+        pattern: g.pattern,
+        level: g.level,
+        meaning_en: g.meaning_en.unwrap_or_default(),
+        meaning_vi,
+        formation: field(content::FIELD_FORMATION),
+        notes: field(content::FIELD_NOTES),
+        example_ja: field(content::FIELD_EXAMPLE_JA),
+        example_en: field(content::FIELD_EXAMPLE_EN),
+        explanation_vi: g.explanation_vi.map(|e| e.value).unwrap_or_default(),
+        candidates,
+        avoid_skill,
+        avoid_reason_vi,
+    }))
+}
+
+/// Khoá việc cách giảng khác của một mẫu.
+pub fn lesson_alt_key(item_id: i64) -> String {
+    format!("item:{item_id}:alt")
+}
+
+/// Xếp việc soạn bài giảng có cấu trúc cho một mẫu (lười: khi sếp mở học mẫu đó). Đã có kết quả cho
+/// cùng đầu vào thì không gọi lại (trừ khi `force`).
+pub fn enqueue_grammar_lesson(
+    conn: &Connection,
+    id: i64,
+    now: DateTime<Utc>,
+    force: bool,
+) -> Result<Option<i64>> {
+    let Some(input) = lesson_input(conn, id, None)? else {
+        return Ok(None);
+    };
+    let value = serde_json::to_value(&input)?;
+    enqueue(conn, KIND_GRAMMAR_LESSON, &item_key(id), &value, now, force).map(Some)
+}
+
+/// Bài giảng đã lưu ở trường `field` (`lesson` hoặc `lesson_alt`) kèm nguồn (`ai`/`manual`). Bản
+/// lưu không đọc được theo khuôn hiện tại thì coi như chưa có (giao diện dùng giải thích cũ).
+pub fn stored_lesson(
+    conn: &Connection,
+    id: i64,
+    field: &str,
+) -> Result<Option<(lesson_schema::Lesson, String)>> {
+    let fo = content::fields_with_origin(conn, id)?;
+    Ok(fo
+        .get(field)
+        .and_then(|(v, origin)| Some((serde_json::from_str(v).ok()?, origin.clone()))))
+}
+
+/// Phương pháp khoa học của bài giảng mà sếp đã thật sự học qua (mẫu có bài giảng và đã làm thử hoặc
+/// đã vào lịch ôn), kèm số mẫu. Dùng cho «phương pháp đã áp dụng với sếp» của Coach.
+pub fn studied_lesson_methods(conn: &Connection) -> Result<Vec<(String, usize)>> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for id in content::items_with_field(conn, content::FIELD_LESSON)? {
+        let studied = assessment::practice::summary(conn, id)?.attempts > 0
+            || crate::memory::card_of(conn, id, crate::memory::Skill::Usage)?.is_some();
+        if !studied {
+            continue;
+        }
+        let Some((lesson, _)) = stored_lesson(conn, id, content::FIELD_LESSON)? else {
+            continue;
+        };
+        for m in lesson_schema::applied_method_ids(&lesson) {
+            match counts.iter_mut().find(|(k, _)| *k == m) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((m, 1)),
+            }
+        }
+    }
+    Ok(counts)
+}
+
+/// Coach đổi cách dạy: sếp vẫn sai lặp lại sau khi học bằng bài giảng có cấu trúc thì xếp việc soạn
+/// cách giảng khác, cấm dùng lại cách dạy cũ. Mỗi mẫu một việc (không sinh lại khi đã có). Trả
+/// `None` khi mẫu chưa có bài giảng (khi đó dùng cách giảng lại bằng chữ cũ).
+pub fn enqueue_lesson_alt(
+    conn: &Connection,
+    id: i64,
+    category: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<i64>> {
+    let Some((lesson, _)) = stored_lesson(conn, id, content::FIELD_LESSON)? else {
+        return Ok(None);
+    };
+    let label = assessment::category_label(category)
+        .map(str::to_string)
+        .unwrap_or_else(|| category.to_string());
+    let causes: Vec<String> = mistake::of_item(conn, id, 50)?
+        .into_iter()
+        .filter(|m| m.status == "analyzed" && m.category.as_deref() == Some(category))
+        .filter_map(|m| m.cause)
+        .take(REEXPLAIN_CAUSES)
+        .collect();
+    let reason = if causes.is_empty() {
+        format!("sai lặp ở nhóm lỗi “{label}”")
+    } else {
+        format!("sai lặp ở nhóm lỗi “{label}”: {}", causes.join("; "))
+    };
+    let Some(input) = lesson_input(conn, id, Some((lesson.skill, reason)))? else {
+        return Ok(None);
+    };
+    let value = serde_json::to_value(&input)?;
+    enqueue(
+        conn,
+        KIND_GRAMMAR_LESSON,
+        &lesson_alt_key(id),
+        &value,
+        now,
+        false,
+    )
+    .map(Some)
+}
+
+/// Lưu bài giảng: bài chính vào `lesson`, cách giảng khác vào `lesson_alt` (chỉ khi trường chưa có
+/// hoặc đang là bản AI: không ghi đè bản sếp sửa tay; giải thích chữ `explanation_vi` giữ nguyên làm
+/// bản dự phòng). Bài chính còn gắn nhóm chức năng và liên kết «liên quan», «mở rộng» (chỉ thay liên
+/// kết AI, bỏ qua cặp sếp đã gỡ).
+fn apply_lesson(
+    conn: &Connection,
+    input: &lesson_schema::LessonInput,
+    lesson: &lesson_schema::Lesson,
+    now: &str,
+) -> Result<()> {
+    let id = input.item_id;
+    let json = serde_json::to_string(lesson)?;
+    if input.avoid_skill.is_some() {
+        content::set_ai_field(conn, id, content::FIELD_LESSON_ALT, &json, now)?;
+        return Ok(());
+    }
+    content::set_ai_field(conn, id, content::FIELD_LESSON, &json, now)?;
+    content::set_ai_field(
+        conn,
+        id,
+        content::FIELD_GROUPS,
+        &serde_json::to_string(&lesson.groups)?,
+        now,
+    )?;
+    let existing = |ids: &[i64]| -> Result<Vec<i64>> {
+        let mut out = Vec::new();
+        for &i in ids {
+            if content::item_kind(conn, i)?.as_deref() == Some(content::KIND_GRAMMAR) {
+                out.push(i);
+            }
+        }
+        Ok(out)
+    };
+    grammar_content::set_ai_links(
+        conn,
+        id,
+        content::LINK_RELATED,
+        &existing(&lesson.related_ids)?,
+        lesson_schema::MAX_RELATED_IDS,
+        now,
+    )?;
+    grammar_content::set_ai_links(
+        conn,
+        id,
+        content::LINK_EXTENSION,
+        &existing(&lesson.extension_ids)?,
+        lesson_schema::MAX_EXTENSION_IDS,
+        now,
+    )?;
+    Ok(())
 }
 
 /// Xếp việc soạn giải thích (kèm mẫu cần biết trước) và việc soạn bài tập cho một mẫu ngữ pháp.
@@ -1088,6 +1299,8 @@ pub fn prompt_for(kind: &str, input: &str) -> Result<String, String> {
         KIND_GRAMMAR_CONTRAST => prompt::grammar_contrast(&parse_input::<ContrastInput>(input)?),
         KIND_GRAMMAR_REEXPLAIN => prompt::grammar_reexplain(&parse_input::<ReexplainInput>(input)?),
         KIND_GRAMMAR_GLOSS => gloss::prompt(&parse_input::<gloss::GlossInput>(input)?),
+        KIND_GRAMMAR_LESSON => lesson_schema::prompt(&parse_input(input)?),
+        KIND_GRAMMAR_GROUP => group_tag::prompt(&parse_input(input)?),
         KIND_DOC_EXTRACT => prompt::doc_extract(&parse_input::<DocExtractInput>(input)?),
         KIND_DOC_ITEM_ENRICH => prompt::doc_item_enrich(&parse_input::<DocItemInput>(input)?),
         KIND_READING_PASSAGE => prompt::reading_passage(&parse_input::<ReadingInput>(input)?),
@@ -1126,6 +1339,8 @@ pub fn check_shape(kind: &str, input: &str, text: &str) -> Result<Value, String>
         KIND_GRAMMAR_CONTRAST => out(schema::validate_contrast(&parse_input(input)?, value)?),
         KIND_GRAMMAR_REEXPLAIN => out(schema::validate_reexplain(&parse_input(input)?, value)?),
         KIND_GRAMMAR_GLOSS => out(gloss::validate(&parse_input(input)?, value)?),
+        KIND_GRAMMAR_LESSON => out(lesson_schema::validate(&parse_input(input)?, value)?),
+        KIND_GRAMMAR_GROUP => out(group_tag::validate(&parse_input(input)?, value)?),
         KIND_DOC_EXTRACT => out(schema::validate_doc_extract(&parse_input(input)?, value)?),
         KIND_DOC_ITEM_ENRICH => out(schema::validate_doc_item(&parse_input(input)?, value)?),
         KIND_READING_PASSAGE => out(schema::validate_reading(&parse_input(input)?, value)?),
@@ -1272,7 +1487,7 @@ fn apply_result(
                 Ok(c) => c,
                 Err(e) => return Ok(Err(e)),
             };
-            if let Err(e) = grammar_content::set_ai_prerequisites(
+            if let Err(e) = grammar_content::set_ai_recommended(
                 conn,
                 input.item_id,
                 &checked.prerequisite_ids,
@@ -1427,6 +1642,33 @@ fn apply_result(
                 &checked.explanation_alt_vi,
                 now,
             )?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_GRAMMAR_LESSON => {
+            let input: lesson_schema::LessonInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            if content::item_kind(conn, input.item_id)?.as_deref() != Some(content::KIND_GRAMMAR) {
+                return Ok(Err(format!("không còn mẫu ngữ pháp {}", input.item_id)));
+            }
+            let checked = match lesson_schema::validate(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            apply_lesson(conn, &input, &checked, now)?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_GRAMMAR_GROUP => {
+            let input: group_tag::GroupInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let checked = match group_tag::validate(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            group_tag::apply(conn, &checked, now)?;
             Ok(Ok(serde_json::to_value(&checked)?))
         }
         KIND_GRAMMAR_GLOSS => {

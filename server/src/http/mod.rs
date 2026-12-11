@@ -549,6 +549,9 @@ struct AnswerBody {
     /// «Ghép cặp»: các cặp [vế trái, vế phải] sếp ghép.
     #[serde(default)]
     pairs: Option<Vec<(String, String)>>,
+    /// «Sửa câu sai»: chỉ số mảnh sếp chọn là sai (chữ sửa nằm ở `typed`).
+    #[serde(default)]
+    piece: Option<usize>,
     /// Số gợi ý đã mở trước khi trả lời (0–2). Đúng sau gợi ý thì chỉ được «Khó».
     #[serde(default)]
     hints_used: i64,
@@ -743,7 +746,10 @@ fn grade_answer(
         assessment::EXERCISE_CHOICE
         | assessment::EXERCISE_CLOZE
         | assessment::EXERCISE_MATCHING
-        | assessment::EXERCISE_ORDERING => grade_grammar(c, card, body, exercise_type),
+        | assessment::EXERCISE_ORDERING
+        | assessment::EXERCISE_CORRECTION
+        | assessment::EXERCISE_CONJUGATION
+        | assessment::EXERCISE_SITUATION => grade_grammar(c, card, body, exercise_type),
         other => Err(ApiError::BadRequest(format!(
             "dạng bài chưa hỗ trợ: {other}"
         ))),
@@ -809,24 +815,59 @@ fn gave_up_graded(
     })
 }
 
-/// Câu trả lời của body cho một bài ngữ pháp, theo dạng bài.
-fn grammar_response(
-    body: &AnswerBody,
+/// Các trường câu trả lời của một bài ngữ pháp (dùng chung cho lượt ôn và lượt làm thử).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub(crate) struct ResponseFields {
+    #[serde(default)]
+    pub choice: Option<String>,
+    #[serde(default)]
+    pub typed: Option<String>,
+    #[serde(default)]
+    pub order: Option<Vec<usize>>,
+    #[serde(default)]
+    pub pairs: Option<Vec<(String, String)>>,
+    #[serde(default)]
+    pub piece: Option<usize>,
+}
+
+/// Câu trả lời cho một bài ngữ pháp, theo dạng bài.
+pub(crate) fn exercise_response(
+    f: &ResponseFields,
     exercise_type: &str,
 ) -> Result<assessment::Response, ApiError> {
     let missing = |what: &str| ApiError::BadRequest(format!("thiếu {what}"));
     Ok(match exercise_type {
-        assessment::EXERCISE_CHOICE => {
-            assessment::Response::Choice(body.choice.clone().ok_or_else(|| missing("choice"))?)
+        assessment::EXERCISE_CHOICE | assessment::EXERCISE_SITUATION => {
+            assessment::Response::Choice(f.choice.clone().ok_or_else(|| missing("choice"))?)
         }
-        assessment::EXERCISE_CLOZE => {
-            assessment::Response::Typed(body.typed.clone().ok_or_else(|| missing("typed"))?)
+        assessment::EXERCISE_CLOZE | assessment::EXERCISE_CONJUGATION => {
+            assessment::Response::Typed(f.typed.clone().ok_or_else(|| missing("typed"))?)
         }
         assessment::EXERCISE_ORDERING => {
-            assessment::Response::Order(body.order.clone().ok_or_else(|| missing("order"))?)
+            assessment::Response::Order(f.order.clone().ok_or_else(|| missing("order"))?)
         }
-        _ => assessment::Response::Pairs(body.pairs.clone().ok_or_else(|| missing("pairs"))?),
+        assessment::EXERCISE_CORRECTION => assessment::Response::Correction {
+            index: f.piece.ok_or_else(|| missing("piece"))?,
+            typed: f.typed.clone().ok_or_else(|| missing("typed"))?,
+        },
+        _ => assessment::Response::Pairs(f.pairs.clone().ok_or_else(|| missing("pairs"))?),
     })
+}
+
+fn grammar_response(
+    body: &AnswerBody,
+    exercise_type: &str,
+) -> Result<assessment::Response, ApiError> {
+    exercise_response(
+        &ResponseFields {
+            choice: body.choice.clone(),
+            typed: body.typed.clone(),
+            order: body.order.clone(),
+            pairs: body.pairs.clone(),
+            piece: body.piece,
+        },
+        exercise_type,
+    )
 }
 
 /// Chấm bài ngữ pháp của thẻ «dùng trong câu»: đáp án lấy từ bài đã lưu.

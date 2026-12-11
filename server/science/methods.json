@@ -129,6 +129,45 @@
       "verified": true,
       "verified_on": "2026-12-10",
       "verified_via": "Crossref API và doi.org"
+    },
+    "sweller-cooper-1985": {
+      "authors": "Sweller, J., & Cooper, G. A.",
+      "year": 1985,
+      "title": "The use of worked examples as a substitute for problem solving in learning algebra",
+      "journal": "Cognition and Instruction",
+      "volume": "2",
+      "issue": "1",
+      "pages": "59–89",
+      "doi": "10.1207/s1532690xci0201_3",
+      "verified": true,
+      "verified_on": "2026-12-11",
+      "verified_via": "Crossref API và doi.org"
+    },
+    "alfieri-2013": {
+      "authors": "Alfieri, L., Nokes-Malach, T. J., & Schunn, C. D.",
+      "year": 2013,
+      "title": "Learning through case comparisons: A meta-analytic review",
+      "journal": "Educational Psychologist",
+      "volume": "48",
+      "issue": "2",
+      "pages": "87–113",
+      "doi": "10.1080/00461520.2013.775712",
+      "verified": true,
+      "verified_on": "2026-12-11",
+      "verified_via": "Crossref API và doi.org"
+    },
+    "mayer-moreno-2003": {
+      "authors": "Mayer, R. E., & Moreno, R.",
+      "year": 2003,
+      "title": "Nine ways to reduce cognitive load in multimedia learning",
+      "journal": "Educational Psychologist",
+      "volume": "38",
+      "issue": "1",
+      "pages": "43–52",
+      "doi": "10.1207/S15326985EP3801_6",
+      "verified": true,
+      "verified_on": "2026-12-11",
+      "verified_via": "Crossref API và doi.org"
     }
   },
   "methods": [
@@ -352,6 +391,199 @@
       "why_here": {
         "confusable_pair": "Hai mẫu dễ nhầm được đặt liền nhau để sếp tập phân biệt chúng, thay vì ôn riêng từng mẫu."
       }
+    },
+    {
+      "id": "worked-examples",
+      "category": "learning",
+      "name": "Ví dụ có phân tích",
+      "term": "Worked examples",
+      "principle": "Người mới học hiểu một quy tắc nhanh hơn khi xem vài ví dụ đã được phân tích từng bước, thay vì tự mò ngay từ đầu.",
+      "how": "Bài giảng ngữ pháp có khối “Ví dụ”: mỗi câu tách thành phần (chủ ngữ, trợ từ, mẫu đang học…) và ghi rõ trường hợp dùng. Khối này do AI soạn theo khuôn, code kiểm ví dụ có chứa đúng mẫu.",
+      "link": {
+        "href": "#/grammar",
+        "label": "Mở Ngữ pháp"
+      },
+      "caveat": "Nghiên cứu gốc làm với môn đại số, không phải ngoại ngữ. Hiệu quả giảm khi người học đã thạo (hiệu ứng đảo chiều theo trình độ), nên chỉ dùng cho mẫu sếp mới học.",
+      "evidence": "contextual",
+      "sources": [
+        "sweller-cooper-1985"
+      ],
+      "where": "server/src/ai/lesson_schema.rs, web/src/components/LessonBlock.svelte",
+      "applicable_to": [
+        "grammar_lesson"
+      ],
+      "decided_by": "code",
+      "rules": "Hiện khi bài giảng của mẫu có khối “Ví dụ” với câu đã tách thành phần.",
+      "why_here": {
+        "grammar_lesson": "Bài giảng này có các câu ví dụ đã tách thành phần, để sếp thấy mẫu vận hành trong câu thật trước khi tự làm bài."
+      }
+    },
+    {
+      "id": "case-comparison",
+      "category": "learning",
+      "name": "Học qua so sánh",
+      "term": "Case comparison",
+      "principle": "Đặt hai trường hợp gần nhau cạnh nhau và chỉ ra điểm khác giúp người học nắm đúng ranh giới của khái niệm.",
+      "how": "Bài giảng có khối “So sánh” đặt mẫu đang học cạnh các mẫu gần nghĩa có trong kho, theo từng tiêu chí (nghĩa, sắc thái, cách nối).",
+      "link": {
+        "href": "#/grammar",
+        "label": "Mở Ngữ pháp"
+      },
+      "caveat": "Bài tổng hợp gồm nhiều lĩnh vực, phần lớn không phải ngoại ngữ. Hiệu quả phụ thuộc việc chỉ rõ điểm khác; bảng so sánh chỉ đặt cạnh nhau mà không nói khác ở đâu thì ít tác dụng.",
+      "evidence": "contextual",
+      "sources": [
+        "alfieri-2013"
+      ],
+      "where": "server/src/ai/lesson_schema.rs, web/src/components/LessonBlock.svelte",
+      "applicable_to": [
+        "grammar_lesson"
+      ],
+      "decided_by": "code",
+      "rules": "Hiện khi bài giảng của mẫu có khối “So sánh” với ít nhất một mẫu gần nghĩa trong kho.",
+      "why_here": {
+        "grammar_lesson": "Mẫu này dễ lẫn với mẫu gần nghĩa, nên bài giảng đặt chúng cạnh nhau và chỉ ra điểm khác."
+      }
+    },
+    {
+      "id": "multimedia-learning",
+      "category": "learning",
+      "name": "Học bằng hình và chữ",
+      "term": "Multimedia learning",
+      "principle": "Kết hợp sơ đồ với lời giải thích ngắn giúp giảm tải cho trí nhớ làm việc so với chỉ đọc một đoạn văn dài.",
+      "how": "Với mẫu có hướng, thứ tự thời gian, quan hệ nhân quả hay quy tắc chia, bài giảng dùng sơ đồ hướng, dòng thời gian, sơ đồ logic hoặc bảng chia thể do giao diện tự vẽ từ dữ liệu, kèm một câu giải thích ngắn.",
+      "link": {
+        "href": "#/grammar",
+        "label": "Mở Ngữ pháp"
+      },
+      "caveat": "Đây là khung lý thuyết dùng để thiết kế, chưa phải bằng chứng trực tiếp cho cách trình bày của Lingora. Sơ đồ chỉ có ích khi đúng bản chất của mẫu; thêm hình cho có thì làm rối hơn.",
+      "evidence": "framework",
+      "sources": [
+        "mayer-moreno-2003"
+      ],
+      "where": "server/src/ai/lesson_schema.rs, web/src/components/LessonBlock.svelte",
+      "applicable_to": [
+        "grammar_lesson"
+      ],
+      "decided_by": "code",
+      "rules": "Hiện khi bài giảng của mẫu có sơ đồ hướng, dòng thời gian, sơ đồ logic hoặc bảng chia thể.",
+      "why_here": {
+        "grammar_lesson": "Mẫu này có hướng, thứ tự hoặc quy tắc biến đổi, nên bài giảng vẽ thành sơ đồ thay cho một đoạn văn."
+      }
+    }
+  ],
+  "teaching_skills_note": "Cách dạy theo bản chất kiến thức (Pedagogy Skills). AI soạn bài giảng chọn đúng một cách dạy cho mỗi mẫu; code kiểm bài giảng có khối chính của cách dạy đó. Chỉ báo khoa học dưới bài giảng do code suy từ khối thật sự có trong bài, không theo cách dạy AI tự khai.",
+  "teaching_skills": [
+    {
+      "id": "sentence-anatomy",
+      "name": "Phân tích thành phần câu",
+      "for_vi": "Trợ từ và khung câu: は, が, に, で, を…",
+      "key_blocks": [
+        "examples"
+      ],
+      "blocks": [
+        "core",
+        "formula",
+        "examples",
+        "comparison",
+        "pitfall"
+      ],
+      "guide": "Dạy bằng câu thật đã tách thành phần; mỗi ví dụ một trường hợp dùng. Với người mới chỉ nêu chức năng chính, chưa đi vào sắc thái nâng cao."
+    },
+    {
+      "id": "direction",
+      "name": "Sơ đồ hướng",
+      "for_vi": "Trao nhận, di chuyển, góc nhìn: あげる・くれる・もらう, 行く・来る…",
+      "key_blocks": [
+        "direction"
+      ],
+      "blocks": [
+        "core",
+        "direction",
+        "formula",
+        "examples",
+        "pitfall"
+      ],
+      "guide": "Vẽ ai trao cho ai, theo góc nhìn của ai; nói rõ chủ ngữ ở mỗi chiều."
+    },
+    {
+      "id": "timeline",
+      "name": "Dòng thời gian",
+      "for_vi": "Thứ tự và thời điểm: 前に, 後で, ている, たところ…",
+      "key_blocks": [
+        "timeline"
+      ],
+      "blocks": [
+        "core",
+        "timeline",
+        "formula",
+        "examples",
+        "pitfall"
+      ],
+      "guide": "Đặt hành động lên trục thời gian; chỉ rõ thời điểm nói và hành động nào xảy ra trước."
+    },
+    {
+      "id": "logic",
+      "name": "Sơ đồ logic",
+      "for_vi": "Điều kiện, nguyên nhân, kết quả, nhượng bộ: たら, なら, ので, わけにはいかない…",
+      "key_blocks": [
+        "logic"
+      ],
+      "blocks": [
+        "core",
+        "logic",
+        "formula",
+        "examples",
+        "comparison",
+        "pitfall"
+      ],
+      "guide": "Tách vế điều kiện hoặc lý do và vế kết quả; nói rõ quan hệ giữa hai vế."
+    },
+    {
+      "id": "conjugation-rule",
+      "name": "Quy tắc biến đổi",
+      "for_vi": "Chia thể: て形, ない形, 可能形, 受身…",
+      "key_blocks": [
+        "conjugation"
+      ],
+      "blocks": [
+        "core",
+        "conjugation",
+        "formula",
+        "examples",
+        "pitfall"
+      ],
+      "guide": "Cho quy tắc theo nhóm động từ kèm vài từ mẫu; nêu ngoại lệ hay gặp."
+    },
+    {
+      "id": "nuance-contrast",
+      "name": "So sánh sắc thái",
+      "for_vi": "Mẫu gần nghĩa khác sắc thái hoặc văn cảnh: わけ, はず, べき, に際して…",
+      "key_blocks": [
+        "comparison"
+      ],
+      "blocks": [
+        "core",
+        "formula",
+        "examples",
+        "comparison",
+        "pitfall"
+      ],
+      "guide": "So với mẫu gần nghĩa có trong kho theo tiêu chí cụ thể; ví dụ đặt trong tình huống cho thấy khi nào dùng."
+    },
+    {
+      "id": "worked-examples",
+      "name": "Ví dụ có phân tích",
+      "for_vi": "Mẫu không thuộc nhóm nào ở trên",
+      "key_blocks": [
+        "examples"
+      ],
+      "blocks": [
+        "core",
+        "formula",
+        "examples",
+        "pitfall"
+      ],
+      "guide": "Ý cốt lõi một câu, công thức, hai đến ba ví dụ đã phân tích, một lỗi dễ mắc."
     }
   ]
 }

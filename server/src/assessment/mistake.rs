@@ -1,7 +1,8 @@
 //! Học từ lỗi sai: mỗi câu sai tự chấm có một dòng `mistake`; AI phân tích nhóm lỗi và nguyên nhân ở
 //! nền (việc `mistake_analysis`), kết quả được ghi vào hồ sơ (`profile::item_error`). Nhầm giữa hai
 //! mẫu ngữ pháp thì hai mẫu được nối «dễ nhầm», AI soạn bài đối chiếu và một câu kiểm tra lại được
-//! hẹn sang ngày sau. Sai cùng nhóm lỗi đủ [`profile::REEXPLAIN_AFTER`] lần thì AI giảng lại.
+//! hẹn sang ngày sau. Sai cùng nhóm lỗi đủ [`profile::REEXPLAIN_AFTER`] lần thì AI giảng lại: mẫu đã
+//! có bài giảng có cấu trúc thì soạn cách giảng khác bằng cách dạy khác, chưa có thì giảng lại bằng chữ.
 //!
 //! Bảng của module này: `mistake`.
 
@@ -218,12 +219,19 @@ pub fn apply_analysis(
     let error_count = profile::record_error(conn, m.item_id, &analysis.category, now)?;
     let mut reexplain_queued = false;
     if error_count >= profile::REEXPLAIN_AFTER {
-        reexplain_queued =
-            ai::enqueue_reexplain(conn, m.item_id, &analysis.category, now)?.is_some();
+        // Mẫu đã học bằng bài giảng có cấu trúc: Coach đổi cách dạy (cấm lặp cách cũ). Chưa có bài
+        // giảng thì giảng lại bằng chữ như trước. Mỗi sự kiện một việc AI.
+        let alt = ai::enqueue_lesson_alt(conn, m.item_id, &analysis.category, now)?;
+        reexplain_queued = match alt {
+            Some(_) => true,
+            None => ai::enqueue_reexplain(conn, m.item_id, &analysis.category, now)?.is_some(),
+        };
     }
     let mut confusable_linked = false;
     if analysis.category == CATEGORY_CONFUSABLE {
         if let Some(other) = analysis.confused_pattern_id {
+            // Lỗi thật của sếp: ghi cả «sếp từng nhầm» bên cạnh «dễ nhầm».
+            crate::content::grammar::add_personal_confusion(conn, m.item_id, other, &db::ts(now))?;
             if crate::content::grammar::add_ai_confusable(conn, m.item_id, other, &db::ts(now))? {
                 confusable_linked = true;
                 ai::enqueue_contrast(conn, m.item_id, other, now)?;
@@ -263,7 +271,8 @@ pub enum CountOutcome {
 }
 
 /// Lưu câu trả lời của dòng lỗi thành đáp án hợp lệ của bài (đánh dấu `manual`). Chỉ với điền chỗ
-/// trống và sắp xếp câu; chọn đáp án và ghép cặp có đáp án cố định.
+/// trống, chia thể, sửa câu sai và sắp xếp câu; chọn đáp án, chọn tình huống và ghép cặp có đáp án
+/// cố định.
 fn savable(conn: &Connection, m: &MistakeRow) -> Result<Option<String>> {
     let Some(ex_id) = m.exercise_id else {
         return Ok(None);
@@ -272,7 +281,7 @@ fn savable(conn: &Connection, m: &MistakeRow) -> Result<Option<String>> {
         return Ok(None);
     };
     Ok(match &row.payload {
-        Payload::Cloze(_) => {
+        Payload::Cloze(_) | Payload::Conjugation(_) => {
             let t = m.given.trim();
             if t.is_empty() {
                 None
@@ -280,6 +289,13 @@ fn savable(conn: &Connection, m: &MistakeRow) -> Result<Option<String>> {
                 Some(t.to_string())
             }
         }
+        // Sửa câu sai: chỉ lưu chữ sửa khi sếp đã chọn đúng mảnh sai (`given` là “mảnh → chữ sửa”).
+        Payload::Correction(c) => m
+            .given
+            .split_once(" → ")
+            .filter(|(piece, _)| c.pieces.get(c.wrong_index).is_some_and(|w| w == piece))
+            .map(|(_, typed)| typed.trim().to_string())
+            .filter(|t| !t.is_empty()),
         Payload::Ordering(o) => {
             let order: Vec<usize> = serde_json::from_str(&m.given).unwrap_or_default();
             if exercise::is_permutation(&order, o.pieces.len()) {

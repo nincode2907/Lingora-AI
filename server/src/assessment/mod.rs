@@ -15,6 +15,7 @@
 
 pub mod mistake;
 pub mod placement;
+pub mod practice;
 pub mod reading;
 pub mod weak;
 
@@ -33,6 +34,9 @@ pub const EXERCISE_KANA_INPUT: &str = "kana_input";
 pub const EXERCISE_CLOZE: &str = exercise::KIND_CLOZE;
 pub const EXERCISE_MATCHING: &str = exercise::KIND_MATCHING;
 pub const EXERCISE_ORDERING: &str = exercise::KIND_ORDERING;
+pub const EXERCISE_CORRECTION: &str = exercise::KIND_CORRECTION;
+pub const EXERCISE_CONJUGATION: &str = exercise::KIND_CONJUGATION;
+pub const EXERCISE_SITUATION: &str = exercise::KIND_SITUATION;
 
 /// Các dạng bài máy chủ nhận.
 pub const EXERCISE_TYPES: &[&str] = &[
@@ -42,6 +46,9 @@ pub const EXERCISE_TYPES: &[&str] = &[
     EXERCISE_CLOZE,
     EXERCISE_MATCHING,
     EXERCISE_ORDERING,
+    EXERCISE_CORRECTION,
+    EXERCISE_CONJUGATION,
+    EXERCISE_SITUATION,
 ];
 
 /// Nhóm lỗi (danh sách cố định): mã và nhãn tiếng Việt. AI chỉ được xếp lỗi vào một trong các nhóm này.
@@ -155,6 +162,8 @@ pub enum Response {
     Order(Vec<usize>),
     /// Ghép cặp: các cặp (vế trái, vế phải) sếp ghép.
     Pairs(Vec<(String, String)>),
+    /// Sửa câu sai: mảnh sếp chọn là sai và chữ sếp gõ để thay.
+    Correction { index: usize, typed: String },
 }
 
 /// Kết quả chấm một bài ngữ pháp.
@@ -191,6 +200,34 @@ pub fn check_cloze(typed: &str, row: &ExerciseRow) -> bool {
         .chain(c.readings.iter())
         .chain(row.extra_answers.iter())
         .any(|a| normalize_answer(a) == t)
+}
+
+/// Chữ gõ trùng một đáp án, một cách đọc hoặc một đáp án sếp đã thêm (đã chuẩn hoá).
+fn typed_matches<'a>(typed: &str, answers: impl Iterator<Item = &'a String>) -> bool {
+    let t = normalize_answer(typed);
+    !t.is_empty() && answers.into_iter().any(|a| normalize_answer(a) == t)
+}
+
+/// «Chia thể»: như điền chỗ trống, so với đáp án, cách viết kana và đáp án sếp đã thêm.
+pub fn check_conjugation(typed: &str, row: &ExerciseRow) -> bool {
+    let Payload::Conjugation(c) = &row.payload else {
+        return false;
+    };
+    typed_matches(
+        typed,
+        c.answers
+            .iter()
+            .chain(c.readings.iter())
+            .chain(row.extra_answers.iter()),
+    )
+}
+
+/// «Sửa câu sai»: đúng khi chọn đúng mảnh sai và gõ một cách sửa đúng.
+pub fn check_correction(index: usize, typed: &str, row: &ExerciseRow) -> bool {
+    let Payload::Correction(c) = &row.payload else {
+        return false;
+    };
+    index == c.wrong_index && typed_matches(typed, c.answers.iter().chain(row.extra_answers.iter()))
 }
 
 /// «Sắp xếp câu»: đúng khi thứ tự là một trong các thứ tự hợp lệ của bài (thứ tự mẫu, thứ tự AI kèm,
@@ -240,6 +277,20 @@ pub fn grade_exercise(row: &ExerciseRow, response: &Response) -> Result<Verdict,
         (Payload::Matching(_), Response::Pairs(pairs)) => (
             check_matching(pairs, row),
             serde_json::to_string(pairs).map_err(|e| e.to_string())?,
+        ),
+        (Payload::Conjugation(_), Response::Typed(typed)) => {
+            (check_conjugation(typed, row), typed.trim().to_string())
+        }
+        (Payload::Situation(c), Response::Choice(chosen)) => {
+            (check_exercise_choice(chosen, &c.correct), chosen.clone())
+        }
+        (Payload::Correction(c), Response::Correction { index, typed }) => (
+            check_correction(*index, typed, row),
+            format!(
+                "{} → {}",
+                c.pieces.get(*index).cloned().unwrap_or_default(),
+                typed.trim()
+            ),
         ),
         _ => {
             return Err(format!(

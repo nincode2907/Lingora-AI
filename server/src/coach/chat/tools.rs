@@ -1195,11 +1195,15 @@ fn related_items(conn: &Connection, id: i64, out: &mut ToolOut) -> Result<()> {
         out.note(format!("Không có mục {id} trong kho."));
         return Ok(());
     };
-    let groups: [(&str, &str, bool); 6] = [
+    let groups: [(&str, &str, bool); 10] = [
+        (content::LINK_PERSONAL_CONFUSION, "sếp từng nhầm với", true),
         (content::LINK_CONFUSABLE, "dễ nhầm với", true),
         (content::LINK_CONFUSABLE, "dễ nhầm với", false),
         (content::LINK_PREREQUISITE, "cần học trước", true),
         (content::LINK_PREREQUISITE, "là nền cho", false),
+        (content::LINK_RECOMMENDED_BEFORE, "nên học trước", true),
+        (content::LINK_RELATED, "cùng nhóm kiến thức với", true),
+        (content::LINK_EXTENSION, "mở rộng thành", true),
         (content::LINK_KANJI_IN_WORD, "liên quan qua chữ Hán", true),
         (content::LINK_KANJI_IN_WORD, "liên quan qua chữ Hán", false),
     ];
