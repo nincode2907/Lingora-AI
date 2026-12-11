@@ -24,3 +24,4 @@ release/
 
 # Ảnh chụp màn của ui-lens (.ui-review.json)
 /artifacts/ui-review/
+./claude/worktree
