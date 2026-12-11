@@ -271,6 +271,10 @@ test('bằng chứng trước – sau', () => {
   assert.equal(v.afterDay, '10/12');
   assert.equal(v.after, 'Đã nhớ đúng 3 lượt liền, lịch ôn giãn 9 ngày');
   assert.equal(v.stable, true);
+  const same = proofView({ item_id: 8, text: '掛ける', wrong_day: '2026-12-11', fixed_day: '2026-12-11', correct_since: 3, wrong_total: 1, interval_days: 0, stable: false });
+  assert.equal(same.after, 'Đã nhớ lại được (3 lượt liền trong ngày)');
+  assert.equal(same.note, 'Chờ kiểm chứng khả năng ghi nhớ sau khoảng nghỉ.');
+  assert.equal(v.note, '');
   const w = weeklyEvidenceView({ item_id: 1, text: '本', answers_before: 0, first_day: '2026-12-02', correct_now: 5, answers_now: 6, interval_days: 9, solid: true });
   assert.equal(w.before, 'Chưa học');
   assert.equal(w.beforeDay, '02/12');

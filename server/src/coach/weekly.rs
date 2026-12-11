@@ -35,6 +35,16 @@ pub fn gate_passes(snap: &Snapshot) -> bool {
 
 /// Câu nói còn thiếu gì để tổng kết (cho API `needs`).
 pub fn needs_text(snap: &Snapshot) -> String {
+    // Tuần được tổng kết là tuần trọn vẹn vừa qua. Tuần đó chưa có buổi nào (sếp mới bắt đầu trong tuần
+    // này, hoặc đã nghỉ cả tuần) thì không nêu “0 ngày, 0 lượt” cạnh số liệu của tuần này.
+    if snap.study_days_cur == 0 && snap.answers_cur == 0 {
+        return format!(
+            "Tuần trước chưa có buổi học nào nên em chưa có gì để tổng kết. \
+             Số liệu sếp thấy ở các phần khác là của tuần này; \
+             sau Chủ nhật, khi tuần có ít nhất {WEEKLY_MIN_STUDY_DAYS} ngày học \
+             (hoặc {WEEKLY_MIN_ANSWERS} lượt trả lời), em sẽ tổng kết."
+        );
+    }
     format!(
         "Cần ít nhất {WEEKLY_MIN_STUDY_DAYS} ngày học (hoặc {WEEKLY_MIN_ANSWERS} lượt trả lời) trong \
          một tuần để em tổng kết; tuần vừa rồi sếp học {} ngày, {} lượt.",
@@ -293,6 +303,10 @@ mod tests {
         assert!(!gate_passes(&s));
         assert!(needs_text(&s).contains("3 ngày học"), "{}", needs_text(&s));
         assert!(needs_text(&s).contains("2 ngày, 30 lượt"));
+        // Tuần được tổng kết chưa có buổi nào (mới bắt đầu tuần này): không nêu “0 ngày, 0 lượt”.
+        let empty = needs_text(&snap(Vec::new()));
+        assert!(empty.contains("Tuần trước chưa có buổi học nào"), "{empty}");
+        assert!(!empty.contains("0 ngày"));
         // 3 ngày: đủ.
         assert!(gate_passes(&snap(spread(
             Kind::Word,

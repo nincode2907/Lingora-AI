@@ -14,6 +14,8 @@
 // bị máy chủ từ chối rồi tải lại mà lần tải lỗi, thẻ kế tiếp không lộ đáp án và thời gian trả lời
 // không tính từ lúc hiện thẻ trước.
 
+import { introBatch, labelOf, skillWord } from './lesson-intro.js';
+
 export const EXERCISE_FLIP = 'flip';
 export const EXERCISE_CHOICE = 'choice';
 export const EXERCISE_KANA = 'kana_input';
@@ -101,6 +103,66 @@ export class ReviewSession {
     // Lúc thẻ hiện lên: ghi kèm lượt trả lời (thời gian trả lời tính từ đây tới lúc trả lời).
     this.shownAt = '';
     this.shownPerf = 0;
+    // Daily Classroom: kiến thức mới được giới thiệu trước khi hỏi. `introSeen` là các mục đã giới
+    // thiệu (hoặc sếp bảo «kiểm tra luôn») trong buổi; `introList` là lô đang giới thiệu, `introAt` là
+    // trang đang xem. Trong lúc giới thiệu chưa tính giờ trả lời.
+    this.introSeen = new Set();
+    this.introList = [];
+    this.introAt = 0;
+    // Sổ ghi của buổi cho bản tổng kết kiến thức: mục mới đã luyện, câu can thiệp tự làm đúng.
+    this.log = { learned: [], fixed: [] };
+  }
+
+  /** Trang giới thiệu đang hiện: { card, index, total } hoặc null. */
+  get intro() {
+    const card = this.introList[this.introAt];
+    return card ? { card, index: this.introAt, total: this.introList.length } : null;
+  }
+
+  /** Dựng lô giới thiệu cho đầu hàng đợi (nếu thẻ đầu là kiến thức mới chưa giới thiệu). */
+  prepareIntro() {
+    this.introList = introBatch(this.cards, this.introSeen);
+    this.introAt = 0;
+  }
+
+  /**
+   * Sang trang giới thiệu kế («Em hiểu rồi») hoặc bỏ phần giới thiệu của mục này («Em biết rồi, kiểm
+   * tra luôn»). Hết lô thì vào luyện: thẻ đầu được bắt đầu lại để giờ trả lời tính từ lúc thấy câu hỏi.
+   */
+  introNext() {
+    const cur = this.introList[this.introAt];
+    if (!cur) return;
+    this.introSeen.add(cur.item_id);
+    this.introAt += 1;
+    if (this.introAt >= this.introList.length) {
+      this.introList = [];
+      this.introAt = 0;
+      this.startCard();
+    }
+    this.changed();
+  }
+
+  /** Bỏ cả lô giới thiệu còn lại: vào luyện ngay. */
+  introSkipAll() {
+    for (const c of this.introList.slice(this.introAt)) this.introSeen.add(c.item_id);
+    this.introList = [];
+    this.introAt = 0;
+    this.startCard();
+    this.changed();
+  }
+
+  /** Ghi một lượt trả lời vào sổ của buổi (cho bản tổng kết kiến thức). */
+  note(card, correct, hinted) {
+    const label = labelOf(card);
+    if (!label) return;
+    if (card.mode === 'new' && !this.log.learned.some((x) => x.item_id === card.item_id)) {
+      this.log.learned.push(label);
+    }
+    if (card.mode === 'intervene') {
+      const at = this.log.fixed.findIndex((x) => x.item_id === card.item_id);
+      if (correct && !hinted && at < 0) this.log.fixed.push({ ...label, skill: skillWord(card.intervene?.skill ?? card.skill) });
+      if (!correct && at >= 0) this.log.fixed.splice(at, 1);
+    }
   }
 
   get current() {
@@ -128,6 +190,7 @@ export class ReviewSession {
   /** Thay danh sách thẻ; thẻ đang hiện luôn được bắt đầu lại. */
   setCards(cards) {
     this.cards = cards;
+    this.prepareIntro();
     this.startCard();
   }
 
@@ -322,6 +385,9 @@ export class ReviewSession {
       });
       this.reviewed += 1;
       this.countedMs += Math.min(responseMs, MAX_COUNTED_MS);
+      // Thẻ lật: «Được», «Dễ» là tự nhớ được; câu máy chủ chấm: theo kết quả, có gợi ý thì không tính.
+      const ok = exercise === EXERCISE_FLIP ? payload.rating === 'good' || payload.rating === 'easy' : Boolean(out?.correct);
+      this.note(card, ok && !payload.gave_up, (hinted.hints_used ?? 0) > 0);
       if (exercise === EXERCISE_FLIP) {
         await this.advance();
       } else {

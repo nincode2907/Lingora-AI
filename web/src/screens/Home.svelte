@@ -17,7 +17,9 @@
   import RadarNotice from '../components/RadarNotice.svelte';
   import { actionLabel, briefHero, heroDateLine, heroEvidence, heroLayers, orbState, previousOf } from '../coach-state.js';
   import { localToday, surveyUnfinished } from '../onboarding.js';
-  import { followupOf, goalLine, heroMethod, heroOf, planHint, planProgress, planRows, reasonsOf, studyLine } from '../home-view.js';
+  import { followupOf, goalLine, heroMethod, heroOf, newBlock, planHint, planProgress, planRows, reasonsOf, studyLine } from '../home-view.js';
+  import { curriculumOf } from '../lesson-intro.js';
+  import { href } from '../router.js';
 
   // Số liệu lần trước (nếu có) hiện ngay, rồi vẫn tải bản mới; chưa có gì thì hiện khung chờ.
   const cached = {
@@ -92,6 +94,8 @@
   const layers = $derived(heroLayers(coachHero));
   const prev = $derived(previousOf(brief));
   const reasons = $derived(reasonsOf(today));
+  const curriculum = $derived(curriculumOf(today));
+  const lessonBlock = $derived(newBlock(today));
   const orb = $derived(orbState(brief, coachJobs, coachInsights, proposals));
   const pendingProposal = $derived((proposals?.pending ?? [])[0] ?? null);
   const goal = $derived(goalMeta?.goal ?? null);
@@ -153,13 +157,13 @@
 {:else if hero && briefSettled}
   <section class="hero" class:reveal={!cachedToday} aria-labelledby="hero-title">
     <div class="hero-top">
-      <span class="hero-brand">{brand.features.quick}</span>
+      <span class="hero-brand">{hero.brand ?? brand.features.quick}</span>
       <span class="hero-date">{dateLabel}</span>
     </div>
     <h1 id="hero-title">{hero.title}</h1>
     <p class="hero-sub">{hero.sub}</p>
     <div class="hero-actions">
-      <a class="start" href={hero.primary.href} title={brand.features.quick}>
+      <a class="start" href={hero.primary.href} title={hero.brand ?? brand.features.quick}>
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
           <path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
         </svg>
@@ -191,6 +195,35 @@
 
     {#if summary && summary.n5_common_total === 0}
       <p class="notice small">Kho chưa có từ N5. Xem trang <a href="#/sources">Nguồn dữ liệu</a> để biết dữ liệu gốc đã nạp chưa.</p>
+    {/if}
+
+    <!-- Giáo trình hôm nay: kiến thức mới cụ thể của buổi học (máy chủ đã chọn), xem trước được. -->
+    {#if curriculum}
+      <section class="card curriculum" class:reveal={!cachedToday} style="--i: 1" aria-label="Giáo trình hôm nay">
+        <div class="section-head first">
+          <h2>Giáo trình hôm nay</h2>
+          <span class="muted small">{curriculum.total} kiến thức mới</span>
+        </div>
+        {#each curriculum.groups as g (g.kind)}
+          <div class="cur-group">
+            <p class="eyebrow">{g.label} · {g.items.length}</p>
+            <ul class="cur-list" class:kanji={g.kind === 'kanji'}>
+              {#each g.items as it (it.item_id)}
+                {@const link = it.kind === 'kanji' ? href('kanji', it.text) : it.kind === 'grammar' ? href('grammar', String(it.item_id)) : null}
+                <li>
+                  {#if link}<a class="ja cur-text" href={link}>{it.text}</a>{:else}<span class="ja cur-text">{it.text}</span>{/if}
+                  {#if it.reading && it.reading !== it.text}<span class="ja muted small">{it.reading}</span>{/if}
+                  {#if it.meaning}<span class="small cur-meaning">{it.meaning}</span>{/if}
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/each}
+        <p class="muted small cur-foot">Trong buổi học em giới thiệu từng mục trước khi hỏi. Chạm chữ Hán hoặc mẫu ngữ pháp để xem trước.</p>
+        {#if lessonBlock && hero?.key !== 'lesson'}
+          <a class="btn soft block" href={lessonBlock.link || '#/review'}>Bắt đầu bài học hôm nay</a>
+        {/if}
+      </section>
     {/if}
 
     <!-- Kế hoạch hôm nay: danh sách việc ngắn, số thẻ thật từ máy chủ. -->
@@ -868,6 +901,53 @@
   .score-total {
     border-top: 1px solid var(--line);
     font-weight: 600;
+  }
+  .cur-group {
+    display: grid;
+    gap: 6px;
+    margin-top: 12px;
+  }
+  .cur-group .eyebrow {
+    margin: 0;
+  }
+  .cur-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+  .cur-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+  }
+  .cur-text {
+    font-size: var(--fs-lg);
+    font-weight: 650;
+  }
+  .cur-list.kanji {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  }
+  .cur-list.kanji li {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding: 10px 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+  .cur-list.kanji .cur-text {
+    font-size: 2rem;
+    line-height: 1.2;
+  }
+  .cur-foot {
+    margin: 12px 0 0;
+  }
+  .curriculum .btn {
+    margin-top: 12px;
   }
   .picks {
     margin-top: 8px;

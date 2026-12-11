@@ -161,3 +161,23 @@ test('chỉ báo phương pháp ở thẻ Hôm nay đi theo việc nút chính m
   assert.equal(heroMethod({ primary: { href: '#/review?mode=new' } }), 'spaced-repetition');
   assert.equal(heroMethod(null), null);
 });
+
+test('có kiến thức mới hôm nay: hero mời vào bài học, Lingora Quick là lối ôn nhanh', () => {
+  const today = {
+    levels: {},
+    minutes_left: 18,
+    blocks: [{ key: 'new', title: 'Học mới', total: 12, done_count: 0, done: false, required: true, link: '#/review' }],
+    picks: [
+      { item_id: 3, kind: 'grammar', text: '～が', meaning: 'đánh dấu chủ ngữ' },
+      { item_id: 1, kind: 'word', text: '大人', reading: 'おとな', meaning: 'người lớn' },
+    ],
+  };
+  const h = heroOf(today, null);
+  assert.equal(h.key, 'lesson');
+  assert.equal(h.title, 'Hôm nay mình học mẫu ～が.');
+  assert.equal(h.primary.label, 'Bắt đầu bài học hôm nay · khoảng 18 phút');
+  assert.equal(h.primary.href, '#/review');
+  assert.deepEqual(h.secondary, { label: 'Chỉ có 5 phút? Ôn nhanh', href: '#/quick' });
+  // Không có mục mới thì vẫn là lời mời 5 phút như cũ.
+  assert.equal(heroOf({ levels: {}, blocks: [], picks: [] }, null).key, 'start');
+});

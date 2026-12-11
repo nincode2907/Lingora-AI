@@ -9,6 +9,9 @@
   import StudyDone from '../components/StudyDone.svelte';
   import SessionWrap from '../components/SessionWrap.svelte';
   import { ProbeSession } from '../probe-session.js';
+  import LessonIntro from '../components/LessonIntro.svelte';
+  import LearnedSummary from '../components/LearnedSummary.svelte';
+  import { stageLabel } from '../lesson-intro.js';
 
   // Logic của lượt ôn nằm ở review-session.js (có test); màn hình chỉ hiển thị bản chụp trạng thái.
   function snapshot(s) {
@@ -27,6 +30,8 @@
       minutes: s.minutesStudied,
       probes: s.probes,
       hints: s.hints,
+      intro: s.intro,
+      log: { learned: [...s.log.learned], fixed: [...s.log.fixed] },
     };
   }
 
@@ -104,9 +109,17 @@
   {#key probe.id}
     <ProbeBox {probeSession} ondone={() => (probesDone = [...probesDone, probe.id])} />
   {/key}
+{:else if view.intro}
+  <StudyHead
+    label={stageLabel(view.intro.card, true)}
+    count="{Math.min(total, view.reviewed + 1)}/{total}"
+    done={view.reviewed}
+    {total}
+  />
+  <LessonIntro intro={view.intro} onnext={() => session.introNext()} onskip={() => session.introSkipAll()} />
 {:else if view.current}
   <StudyHead
-    label="Ôn tập"
+    label={stageLabel(view.current)}
     situation="review"
     count="{Math.min(total, view.reviewed + (view.feedback ? 0 : 1))}/{total}"
     done={view.reviewed}
@@ -114,14 +127,16 @@
   />
   <ExerciseCard {view} {session} />
 {:else}
-  <StudyDone title={view.reviewed ? 'Đã ôn hết thẻ đến hạn' : 'Không còn thẻ nào đến hạn'}>
+  <StudyDone title={view.log.learned.length ? 'Hôm nay sếp đã học được gì?' : view.reviewed ? 'Đã ôn hết thẻ đến hạn' : 'Không còn thẻ nào đến hạn'}>
     {#if view.reviewed}
+      <LearnedSummary log={view.log} />
+      <SessionWrap {weak} since={startedAt} />
+      <p class="eyebrow act">Hoạt động của buổi</p>
       <div class="stats">
         <div class="stat"><strong>{view.reviewed}</strong><span>thẻ đã ôn</span></div>
         <div class="stat"><strong>{view.minutes}</strong><span>phút</span></div>
       </div>
       {#if vsYesterday}<p class="muted" data-testid="vs-yesterday">{vsYesterday.text}</p>{/if}
-      <SessionWrap {weak} since={startedAt} />
     {/if}
     {#if view.nextDue}
       <p class="muted">Thẻ kế tiếp đến hạn lúc {formatTime(view.nextDue)}.</p>
@@ -141,6 +156,9 @@
     width: 100%;
     max-width: 320px;
     grid-template-columns: repeat(2, 1fr);
+  }
+  .act {
+    margin: 4px 0 -4px;
   }
   .stat {
     justify-items: center;

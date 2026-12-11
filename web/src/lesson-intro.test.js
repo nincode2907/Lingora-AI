@@ -1,0 +1,118 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { curriculumOf, introBatch, introOf, knowledgeSummary, labelOf, stageLabel } from './lesson-intro.js';
+import { ReviewSession } from './review-session.js';
+
+const word = (id, extra = {}) => ({
+  card_id: id * 10,
+  item_id: id,
+  skill: 'meaning',
+  mode: 'new',
+  word: { written: `語${id}`, reading: `よみ${id}`, meanings: ['word'], meanings_vi: { value: [`nghĩa ${id}`] }, examples: [] },
+  ...extra,
+});
+const kanji = (id) => ({
+  card_id: id * 10,
+  item_id: id,
+  skill: 'kanji',
+  mode: 'new',
+  kanji: {
+    literal: '人',
+    han_viet: ['nhân'],
+    han_viet_verified: true,
+    meanings: ['person'],
+    on: ['ジン', 'ニン'],
+    kun: ['ひと'],
+    words: [
+      { id: 1, written: '日本人', reading: 'にほんじん', meaning: 'người Nhật', kanji_reading: 'じん' },
+      { id: 2, written: '一人', reading: 'ひとり', meaning: 'một người', kanji_reading: null },
+    ],
+  },
+});
+
+test('lô giới thiệu: thẻ mới liền nhau cùng loại, mỗi mục một lần, tối đa 4', () => {
+  const cards = [word(1), word(1, { card_id: 11, skill: 'reading' }), word(2), word(3), word(4), word(5), kanji(9)];
+  assert.deepEqual(introBatch(cards, new Set()).map((c) => c.item_id), [1, 2, 3, 4]);
+  assert.deepEqual(introBatch(cards, new Set([1])), [], 'thẻ đầu đã giới thiệu: vào luyện');
+  assert.deepEqual(introBatch([{ ...word(1), mode: 'review' }, word(2)], new Set()), [], 'thẻ ôn không giới thiệu');
+  assert.deepEqual(introBatch([word(1), kanji(9)], new Set()).map((c) => c.item_id), [1], 'không trộn loại trong một lô');
+});
+
+test('trang giới thiệu: từ, chữ Hán (học cách đọc qua từ), ngữ pháp (bài giảng hoặc giải thích)', () => {
+  const w = introOf(word(1));
+  assert.equal(w.head, '語1');
+  assert.equal(w.meaning.text, 'nghĩa 1');
+  const k = introOf(kanji(9));
+  assert.equal(k.hanViet, 'nhân');
+  assert.equal(k.meaning.provisional, true);
+  assert.equal(k.words.length, 2);
+  assert.equal(k.manyReadings, true);
+  const g = introOf({ item_id: 5, mode: 'new', grammar: { pattern: '～が', gloss_vi: { value: 'đánh dấu chủ ngữ' }, explanation_vi: { value: 'Giải thích.' } } });
+  assert.equal(g.meaning.text, 'đánh dấu chủ ngữ');
+  assert.equal(g.lesson, null);
+  assert.equal(g.explanation, 'Giải thích.');
+  const withLesson = introOf({ item_id: 5, mode: 'new', grammar: { pattern: '～が' }, lesson: { blocks: [{ type: 'core', text_vi: 'x' }] } });
+  assert.equal(withLesson.lesson.blocks.length, 1);
+});
+
+test('tên giai đoạn và nhãn mục', () => {
+  assert.equal(stageLabel(word(1), true), 'Kiến thức mới · Từ vựng');
+  assert.equal(stageLabel(kanji(9)), 'Luyện kiến thức mới · Chữ Hán');
+  assert.equal(stageLabel({ ...word(1), mode: 'intervene' }), 'Củng cố cùng Coach');
+  assert.equal(stageLabel({ ...word(1), mode: 'review' }), 'Ôn lại');
+  assert.deepEqual(labelOf(kanji(9)), { kind: 'kanji', item_id: 9, text: '人', reading: 'nhân', meaning: 'person' });
+});
+
+test('phiên học: giới thiệu trước, hết lô mới tính giờ và hỏi; tổng kết ghi mục mới và câu can thiệp tự làm đúng', async () => {
+  let t = 0;
+  const cards = [word(1), word(2), { ...word(3), mode: 'intervene', intervene: { skill: 'reading' }, exercise: { type: 'choice', options: ['a'] } }];
+  const api = {
+    queue: async () => ({ cards: cards.splice(0), next_due: null }),
+    answer: async () => ({ correct: true }),
+  };
+  const s = new ReviewSession({ api, perf: () => t });
+  await s.load();
+  assert.equal(s.intro.total, 2);
+  assert.equal(s.intro.card.item_id, 1);
+  t = 5000;
+  s.introNext();
+  assert.equal(s.intro.card.item_id, 2);
+  t = 9000;
+  s.introNext();
+  assert.equal(s.intro, null);
+  assert.equal(s.shownPerf, 9000, 'giờ trả lời tính từ lúc hết phần giới thiệu');
+  s.flip();
+  await s.grade('good');
+  assert.equal(s.intro, null, 'mục 2 đã giới thiệu: không lặp lại');
+  s.flip();
+  await s.grade('again');
+  await s.choose('a');
+  const sum = knowledgeSummary(s.log);
+  assert.deepEqual(sum.groups.map((g) => [g.kind, g.items.length]), [['word', 2]]);
+  assert.deepEqual(sum.fixed.map((x) => [x.item_id, x.skill]), [[3, 'cách đọc']]);
+});
+
+test('bỏ phần giới thiệu: vào luyện ngay', async () => {
+  const api = { queue: async () => ({ cards: [word(1), word(2)], next_due: null }) };
+  const s = new ReviewSession({ api, perf: () => 0 });
+  await s.load();
+  s.introSkipAll();
+  assert.equal(s.intro, null);
+  assert.equal(s.current.item_id, 1);
+});
+
+test('giáo trình hôm nay: gom theo loại, tiêu đề theo mẫu ngữ pháp', () => {
+  const today = {
+    picks: [
+      { item_id: 1, kind: 'word', text: '大人', reading: 'おとな', meaning: 'người lớn' },
+      { item_id: 2, kind: 'kanji', text: '人', meaning: 'người' },
+      { item_id: 3, kind: 'grammar', text: '～が', meaning: 'đánh dấu chủ ngữ' },
+    ],
+  };
+  const c = curriculumOf(today);
+  assert.deepEqual(c.groups.map((g) => g.kind), ['grammar', 'kanji', 'word']);
+  assert.equal(c.title, 'Hôm nay mình học mẫu ～が');
+  assert.equal(c.counts, '1 mẫu ngữ pháp, 1 chữ Hán, 1 từ');
+  assert.equal(curriculumOf({ picks: [today.picks[0]] }).title, 'Hôm nay mình học 1 từ');
+  assert.equal(curriculumOf({ picks: [] }), null);
+});

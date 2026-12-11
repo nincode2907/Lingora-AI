@@ -400,6 +400,21 @@ Không thêm tính năng lớn (phạm vi 2.0 đã chốt); chỉ sửa chỗ s�
 
 Để sau: “Science Layer rõ hơn nhưng tối giản” (nhận xét chưa nêu cụ thể chỗ nào; chờ sếp chỉ màn).
 
+## Daily Classroom, vòng 1 (`nhanxet.md` 11/12/2026: “dạy trước khi kiểm tra”)
+
+Sếp yêu cầu làm tiếp sau khi phạm vi 2.0 đã chốt. Không viết lại FSRS, lộ trình hay Coach: thêm một lớp điều phối buổi học phía trên, chạy hoàn toàn bằng code và nội dung đã lưu (không thêm lời gọi AI, không thêm bảng).
+
+| Mức | Việc | Cách làm |
+| --- | --- | --- |
+| P0 | Giới thiệu kiến thức mới trước khi hỏi | Thẻ `mode = new` ở đầu hàng đợi được gom thành lô tối đa 4 mục cùng loại (`web/src/lesson-intro.js`, `ReviewSession.intro`); mỗi mục một trang “Kiến thức mới” (`LessonIntro.svelte`): từ có cách đọc, nghĩa, câu ví dụ; chữ Hán có âm Hán Việt đã xác thực, nghĩa, On/Kun, “Ghi nhớ qua từ vựng” và lưu ý nhiều cách đọc; ngữ pháp có bài giảng có cấu trúc đã lưu (`QueueCard.lesson`) hoặc giải thích đã lưu. Hết lô mới luyện; giờ trả lời tính từ lúc thấy câu hỏi. “Sếp biết rồi? Kiểm tra luôn” bỏ phần giới thiệu. Mỗi mục giới thiệu một lần trong buổi. Áp dụng cho cả Ôn tập lẫn Lingora Quick. |
+| P0 | Coach can thiệp đúng kỹ năng đang yếu | `assessment::weak::trouble_on`: câu “Coach can thiệp” chỉ gắn vào thẻ của đúng kỹ năng gặp khó (yếu cách đọc thì thẻ “hiểu nghĩa” của cùng mục là câu ôn thường). |
+| P0 | Giáo trình cụ thể trên Hôm nay | Thẻ “Giáo trình hôm nay” liệt kê mục mới theo loại kèm cách đọc, nghĩa (`curriculumOf` từ `today.picks`); chạm chữ Hán hay mẫu để xem trước. |
+| P1 | Tách bài học khỏi ôn nhanh | Hero “Bài học hôm nay”: “Hôm nay mình học mẫu …”, nút chính “Bắt đầu bài học hôm nay · khoảng N phút” (màn Ôn tập, có giới thiệu), nút phụ “Chỉ có 5 phút? Ôn nhanh” (Lingora Quick). Không có mục mới thì giữ lời mời 5 phút cũ. Đầu lượt ghi giai đoạn: “Ôn lại”, “Kiến thức mới · …”, “Luyện kiến thức mới · …”, “Củng cố cùng Coach”. |
+| P1 | Tổng kết kiến thức thay cho chỉ thống kê | Màn kết thúc: “Kiến thức mới hôm nay” theo loại (từ sổ ghi của phiên), “Tiến bộ quan sát được” (câu can thiệp tự làm đúng, không gợi ý; ghi rõ còn chờ kiểm chứng sau khoảng nghỉ), “Cần củng cố tiếp”, rồi mới tới số phút và số thẻ. Không có gì mới thì không tạo lời khen. |
+| P2 | Bằng chứng tiến bộ | Sai rồi nhớ lại ngay trong ngày: “Đã nhớ lại được … Chờ kiểm chứng khả năng ghi nhớ sau khoảng nghỉ”. Kỳ 7 ngày khi mới dùng 2 ngày ghi “2/2 ngày” (`HeroPeriod.span_days`). Tổng kết tuần không còn “0 ngày, 0 lượt” khi tuần trước chưa có buổi nào. |
+
+Chưa làm ở vòng này (cần bàn tiếp): bài đọc kết nối kiến thức trong ngày (cần lời gọi AI theo sự kiện và khuôn mới), bài tập “có hướng dẫn” riêng cho mục mới (thêm dạng bài phải thêm khuôn và phần kiểm), animation chuyển giai đoạn, danh sách 23 kiến thức theo kỹ năng ở màn Tiến bộ, thêm phương pháp vào Science Layer (phải tra nguồn trước).
+
 ## Thứ tự và phụ thuộc
 
 1. Đợt 1 và 2 không cần gì thêm, làm ngay.

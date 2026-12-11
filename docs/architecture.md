@@ -508,6 +508,12 @@ Cùng khoá thì chỉ một việc (dedupe của `ai_job`). Kết quả sai khu
 - Màn kết thúc: `GET /quick/{id}` thêm `weak` (mục cần củng cố của buổi, tối đa `END_WEAK_MAX`) và `goal_reached`; `POST /quick/{id}/finish` thêm cả `coach_queued`. Ôn tập dùng `GET /api/weak?since=<RFC 3339>`. Nhận xét của Coach ở màn kết thúc là nhận định `session` đã lưu, tạo từ lúc buổi bắt đầu (`sessionInsight`); màn hình hỏi lại `GET /coach/insights` vài lần trong lúc việc nền chạy.
 - Chế độ tập trung trên điện thoại (`body.focus`, màn Ôn tập và Quick): ẩn cả thanh tab lẫn thanh thương hiệu (`--topbar-h: 0`), `main` chừa `safe-area-inset-top`; sang câu mới thì cuộn về đầu. «Đã biết», «Bỏ…», «Sửa nghĩa» nằm trong menu ba chấm (`ItemMenu.svelte`).
 
+### Daily Classroom (vòng 1)
+
+- Không có bảng hay việc AI mới. `QueueCard.lesson`: bài giảng có cấu trúc đã lưu, chỉ kèm thẻ ngữ pháp `mode = new`. `QueueCard.mode = intervene` chỉ khi kỹ năng của thẻ trùng kỹ năng gặp khó (`assessment::weak::trouble_on`).
+- Giao diện (`web/src/lesson-intro.js`, có test): `introBatch` (lô giới thiệu ở đầu hàng đợi), `introOf` (nội dung trang theo loại), `stageLabel`, `knowledgeSummary`, `curriculumOf`. `ReviewSession` giữ `introSeen`, `introList` và sổ `log { learned, fixed }`; `QuickSession` thừa hưởng. Thành phần: `LessonIntro.svelte`, `LearnedSummary.svelte`; màn Hôm nay có hero `lesson` và thẻ “Giáo trình hôm nay”.
+- `HeroPeriod.span_days` (màn Tiến bộ) và `coach::weekly::needs_text` khi tuần được tổng kết chưa có buổi nào.
+
 ### Lộ trình có con số (đợt 3)
 
 - Lịch ôn mô phỏng: `memory::SimCard` bọc thẻ FSRS (chỉ `memory/scheduler.rs` chạm rs-fsrs); `memory::scheduled_cards` đọc thẻ đã có lịch. Bộ mô phỏng ở `planner::roadmap::forecast` (module con, dùng được hàm riêng của `roadmap`).

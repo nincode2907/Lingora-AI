@@ -3,6 +3,7 @@
 // `levels`, `blocks`, `minutes_left` đều lấy từ /today). Kiểm bằng `node --test`.
 
 import { daysUntil, examCountdown } from './dash-view.js';
+import { curriculumOf } from './lesson-intro.js';
 
 /** Tên gọn của mục tiêu: «JLPT N2». */
 export function goalName(goal) {
@@ -131,6 +132,20 @@ export function heroOf(today, goal) {
       primary: { label: 'Học thêm 5 phút', href: '#/quick' },
       secondary: null,
       meta: '',
+    };
+  }
+  // Có kiến thức mới hôm nay: mời vào bài học (giới thiệu rồi mới luyện); Lingora Quick là lối ôn nhanh.
+  const cur = curriculumOf(today);
+  if (cur && newBlock(today)) {
+    const mins = today?.minutes_left > 0 ? ` · khoảng ${today.minutes_left} phút` : '';
+    return {
+      key: 'lesson',
+      brand: 'Bài học hôm nay',
+      title: `${cur.title}.`,
+      sub: `Em giới thiệu từng kiến thức mới trước, rồi mình mới luyện và kiểm tra. Hôm nay có ${cur.counts}.`,
+      primary: { label: `Bắt đầu bài học hôm nay${mins}`, href: newBlock(today).link || '#/review' },
+      secondary: { label: 'Chỉ có 5 phút? Ôn nhanh', href: '#/quick' },
+      meta: 'Làm tới đâu lưu tới đó, dừng lúc nào cũng được.',
     };
   }
   return {

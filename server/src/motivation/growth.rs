@@ -224,6 +224,9 @@ pub struct HeroPeriod {
     pub stabilised: ByKind,
     pub minutes: i64,
     pub days_studied: i64,
+    /// Số ngày của kỳ tính từ ngày sếp bắt đầu dùng app (kỳ 7 ngày mà mới dùng 2 ngày thì là 2), để
+    /// giao diện nói “học 2/2 ngày”, không nói “2/7 ngày” như một nhận xét về thói quen khi chưa đủ dữ liệu.
+    pub span_days: i64,
     pub answers: i64,
     pub series: Vec<SeriesPoint>,
 }
@@ -273,6 +276,11 @@ fn hero_period(
             d += Duration::days(1);
         }
     }
+    let full = (to - from).num_days() + 1;
+    let span_days = match memory::first_answer_at(conn)? {
+        Some(first) => ((to - planner::local_day(first).max(from)).num_days() + 1).clamp(1, full),
+        None => full,
+    };
     Ok(HeroPeriod {
         key: key.into(),
         label: label.into(),
@@ -283,6 +291,7 @@ fn hero_period(
         stabilised,
         minutes: time::minutes_of(seconds),
         days_studied: acts.values().filter(|a| a.studied()).count() as i64,
+        span_days,
         answers: acts.values().map(|a| a.answers).sum(),
         series,
     })

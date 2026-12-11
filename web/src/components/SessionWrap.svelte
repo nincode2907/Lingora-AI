@@ -45,7 +45,7 @@
 
 {#if weak?.length}
   <div class="wrap-block weak" data-testid="session-weak">
-    <h2 class="small">Cần củng cố ({weak.length})</h2>
+    <h2 class="small">Cần củng cố tiếp ({weak.length})</h2>
     <ul>
       {#each weak as w (w.item_id + ':' + w.skill)}
         {@const link = linkOf(w)}

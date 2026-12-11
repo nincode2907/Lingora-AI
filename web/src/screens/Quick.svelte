@@ -14,6 +14,8 @@
   import StudyDone from '../components/StudyDone.svelte';
   import SessionWrap from '../components/SessionWrap.svelte';
   import { quickDone } from '../home-finish.js';
+  import LessonIntro from '../components/LessonIntro.svelte';
+  import LearnedSummary from '../components/LearnedSummary.svelte';
 
   function snapshot(s) {
     return {
@@ -36,6 +38,8 @@
       vsYesterday: s.vsYesterday,
       probeSession: s.probeSession,
       hints: s.hints,
+      intro: s.intro,
+      log: { learned: [...s.log.learned], fixed: [...s.log.fixed] },
     };
   }
 
@@ -96,6 +100,14 @@
 {:else if askProbe}
   <div class="qbar">{@render exit()}</div>
   <ProbeBox probeSession={view.probeSession} ondone={() => (probeClosed = true)} />
+{:else if view.intro}
+  <StudyHead
+    label="{brand.features.quick} · kiến thức mới"
+    count="{Math.min(view.total, answered + 1)}/{view.total}"
+    done={answered}
+    total={view.total}
+  />
+  <LessonIntro intro={view.intro} onnext={() => session.introNext()} onskip={() => session.introSkipAll()} />
 {:else if view.current}
   <!-- StudyHead đã có nút «Thoát». -->
   <StudyHead
@@ -123,6 +135,7 @@
       {#if view.vsYesterday}
         <p class="muted small" data-testid="vs-yesterday">{view.vsYesterday.text}</p>
       {/if}
+      <LearnedSummary log={view.log} />
       <SessionWrap weak={view.summary?.weak ?? null} since={startedAt} />
       {#snippet actions()}
         <button class="btn primary lg block" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>

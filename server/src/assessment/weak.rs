@@ -454,9 +454,36 @@ pub fn repeat_troubles(
         .collect()
 }
 
+/// Mục gặp khó lặp lại có áp vào thẻ kỹ năng `skill` không: Coach chỉ can thiệp ở đúng thẻ của kỹ năng
+/// đang yếu (yếu cách đọc thì thẻ “hiểu nghĩa” của cùng mục vẫn là câu ôn thường; trả lời đúng nghĩa
+/// không giải quyết lỗ hổng về cách đọc).
+pub fn trouble_on<'a>(
+    troubles: &'a HashMap<i64, Trouble>,
+    item_id: i64,
+    skill: &str,
+) -> Option<&'a Trouble> {
+    troubles.get(&item_id).filter(|t| t.skill == skill)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coach_intervenes_only_on_the_card_of_the_weak_skill() {
+        let mut troubles = HashMap::new();
+        troubles.insert(
+            7,
+            Trouble {
+                days: 2,
+                skill: "reading".to_string(),
+                stage: GapStage::Open,
+            },
+        );
+        assert!(trouble_on(&troubles, 7, "reading").is_some());
+        assert!(trouble_on(&troubles, 7, "meaning").is_none());
+        assert!(trouble_on(&troubles, 8, "reading").is_none());
+    }
 
     fn row(item: i64, skill: &str, rating: i64, hints: i64, gave_up: bool) -> AnswerRow {
         AnswerRow {

@@ -38,6 +38,7 @@
               <span class="tag">Sau{p.afterDay ? ` · ${p.afterDay}` : ''}</span>
               <span>{p.after}</span>
               {#if p.stable}<span class="badge ok">ghi nhớ ổn định</span>{/if}
+              {#if p.note}<span class="muted small">{p.note}</span>{/if}
             </div>
           </div>
         </article>

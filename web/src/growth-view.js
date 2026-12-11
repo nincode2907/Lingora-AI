@@ -86,7 +86,8 @@ export function heroSentence(p) {
   if (!p) return '';
   const lead = PERIOD_PHRASE[p.key] ?? 'Trong kỳ này';
   const gained = p.stabilised?.total ?? 0;
-  const span = p.key === '7d' ? 7 : p.key === '30d' ? 30 : 1;
+  // Mới dùng app chưa hết kỳ thì mẫu số là số ngày từ lúc bắt đầu (máy chủ tính `span_days`).
+  const span = p.span_days ?? (p.key === '7d' ? 7 : p.key === '30d' ? 30 : 1);
   const days = p.key === 'today' ? '' : ` học ${p.days_studied}/${span} ngày`;
   if (gained > 0) {
     return p.key === 'today'
@@ -372,13 +373,18 @@ function ddmm(day) {
 /** Một cặp trước – sau của máy chủ → { text, before, after, stable }. */
 export function proofView(p) {
   const days = Math.max(0, p.interval_days ?? 0);
+  const sameDay = !p.stable && !!p.wrong_day && p.wrong_day === p.fixed_day;
   return {
     key: p.item_id,
     text: p.text,
     beforeDay: ddmm(p.wrong_day),
     before: p.wrong_total > 1 ? `Chưa nhớ được (sai ${p.wrong_total} lần)` : 'Chưa nhớ được',
     afterDay: ddmm(p.fixed_day),
-    after: `Đã nhớ đúng ${p.correct_since} lượt liền${days > 0 ? `, lịch ôn giãn ${days} ngày` : ''}`,
+    after: sameDay
+      ? `Đã nhớ lại được (${p.correct_since} lượt liền trong ngày)`
+      : `Đã nhớ đúng ${p.correct_since} lượt liền${days > 0 ? `, lịch ôn giãn ${days} ngày` : ''}`,
+    // Nhớ lại ngay trong ngày vừa sai chưa phải ghi nhớ qua khoảng nghỉ: công nhận tiến bộ, không khẳng định đã thuộc.
+    note: sameDay ? 'Chờ kiểm chứng khả năng ghi nhớ sau khoảng nghỉ.' : '',
     stable: !!p.stable,
   };
 }

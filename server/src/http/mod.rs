@@ -292,6 +292,10 @@ struct QueueCard {
     mode: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     intervene: Option<Intervene>,
+    /// Bài giảng có cấu trúc đã lưu của mẫu ngữ pháp, chỉ kèm thẻ mới (`mode = new`): giao diện giới
+    /// thiệu kiến thức trước khi hỏi (Daily Classroom). Chưa có bài giảng thì dùng giải thích đã lưu.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lesson: Option<crate::ai::lesson_schema::Lesson>,
 }
 
 #[derive(Serialize)]
@@ -418,7 +422,14 @@ fn present_card(
             planner::hint::cues(c, &card, exercise.exercise_id, step.map(|s| s.partner_id))?.len();
     }
     let next_intervals = memory::next_intervals(&card, Utc::now())?;
-    let trouble = troubles.get(&card.item_id);
+    // Coach chỉ can thiệp ở đúng thẻ của kỹ năng đang gặp khó: yếu cách đọc thì thẻ “đọc được” mới là
+    // câu can thiệp; thẻ “hiểu nghĩa” của cùng mục vẫn là câu ôn thường, không mang lời “gặp khó”.
+    let trouble = assessment::weak::trouble_on(troubles, card.item_id, &card.skill);
+    let lesson = if is_usage && card.state == "new" && trouble.is_none() {
+        crate::ai::stored_lesson(c, card.item_id, content::FIELD_LESSON)?.map(|(l, _)| l)
+    } else {
+        None
+    };
     let mode = if trouble.is_some() {
         "intervene"
     } else if card.state == "new" {
@@ -472,6 +483,7 @@ fn present_card(
         }),
         mode,
         intervene,
+        lesson,
     }))
 }
 
