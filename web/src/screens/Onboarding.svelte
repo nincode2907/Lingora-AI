@@ -11,6 +11,7 @@
   import { api } from '../api.js';
   import { MODE_CHANGE, examMin, localToday, startState } from '../onboarding.js';
   import { fullDay, goalHeadline } from '../dash-view.js';
+  import { answerKeyAction } from '../answer-keys.js';
 
   const KINDS = [
     { code: 'jlpt', label: 'Thi JLPT' },
@@ -172,13 +173,28 @@
     }
   }
 
+  // Bài dò: phím 1–9 chọn phương án, phím 0 là «Không biết» (bài dò không hiện kết quả từng câu).
+  function onKey(e) {
+    if (step !== 'placement' || !question) return;
+    const act = answerKeyAction(e, {
+      count: question.options.length,
+      answered: false,
+      busy,
+      zero: true,
+      blocked: !!document.getElementById('more-sheet'),
+    });
+    if (!act) return;
+    e.preventDefault();
+    choose(act.type === 'unknown' ? null : question.options[act.index]);
+  }
+
   async function bulk(level) {
     busy = true;
     error = '';
     try {
       const r = await api.knownBulk(level);
       bulkNote =
-        `N${level}: đánh dấu «đã biết» ${r.marked} mục, giữ nguyên ${r.kept} mục đã có trạng thái` +
+        `N${level}: đánh dấu “đã biết” ${r.marked} mục, giữ nguyên ${r.kept} mục đã có trạng thái` +
         (r.gaps_kept ? ` và ${r.gaps_kept} mục trả lời sai (vẫn là lỗ hổng để lấp).` : '.');
       outcome = { ...outcome, suggest_bulk_levels: outcome.suggest_bulk_levels.filter((l) => l !== level) };
     } catch (err) {
@@ -201,6 +217,8 @@
     location.hash = '#/roadmap';
   }
 </script>
+
+<svelte:window onkeydown={onKey} />
 
 <header class="page-head">
   <div>
@@ -249,7 +267,7 @@
       {meta.goal.minutes_per_day} phút/ngày{meta.goal.exam_date ? ` · thi ngày ${fullDay(meta.goal.exam_date)}` : ''}{meta.goal.self_level ? ` · tự đánh giá N${meta.goal.self_level}` : ''}
     </p>
     <p class="why">
-      Còn một bước: bài dò khoảng 20 câu chọn đáp án, để {brand.features.path} biết sếp đã nắm những gì. Không chắc thì chọn «Không biết»; kết quả chỉ để xếp lộ trình, không chấm điểm.
+      Còn một bước: bài dò khoảng 20 câu chọn đáp án, để {brand.features.path} biết sếp đã nắm những gì. Không chắc thì chọn “Không biết”; kết quả chỉ để xếp lộ trình, không chấm điểm.
     </p>
     <div class="actions submit-row">
       <button class="btn primary lg go" type="button" disabled={busy} onclick={resumePlacement}>Làm bài dò (~20 câu)</button>
@@ -359,11 +377,13 @@
         {#if question.hint}<p class="muted small center">{question.hint}</p>{/if}
         <div class="options">
           {#each question.options as o, i (i)}
-            <button class="btn opt" type="button" disabled={busy} onclick={() => choose(o)}>{o}</button>
+            <button class="btn opt" type="button" disabled={busy} onclick={() => choose(o)}>
+              <span class="opt-text">{o}</span>{#if i < 9}<kbd aria-hidden="true">{i + 1}</kbd>{/if}
+            </button>
           {/each}
         </div>
         <div class="skip">
-          <button class="btn link" type="button" disabled={busy} onclick={() => choose(null)}>Không biết</button>
+          <button class="btn link" type="button" disabled={busy} onclick={() => choose(null)}>Không biết <kbd aria-hidden="true">0</kbd></button>
         </div>
       </div>
     {/key}
@@ -374,7 +394,7 @@
       <h2 class="first">Kết quả bài dò</h2>
       <div class="stats three">
         <div class="stat"><strong>{outcome.correct}/{outcome.total}</strong><span>câu đúng</span></div>
-        <div class="stat"><strong>{outcome.known_marked}</strong><span>mục «biết từ trước»</span></div>
+        <div class="stat"><strong>{outcome.known_marked}</strong><span>mục “biết từ trước”</span></div>
         <div class="stat"><strong>{outcome.gaps}</strong><span>lỗ hổng để lấp</span></div>
       </div>
       <ul class="levels">
@@ -390,7 +410,7 @@
         <div class="panel bulk">
           <h3>Đánh dấu hàng loạt</h3>
           <p class="muted small">
-            Các cấp này sếp gần như đúng hết. Đánh dấu «đã biết» thì mục chưa học của cấp đó không hiện thành bài mới
+            Các cấp này sếp gần như đúng hết. Đánh dấu “đã biết” thì mục chưa học của cấp đó không hiện thành bài mới
             (vẫn được hỏi lại bằng câu dò). Mục vừa trả lời sai vẫn là lỗ hổng.
           </p>
           <div class="actions">
@@ -403,7 +423,7 @@
       {#if bulkNote}<p class="muted small">{bulkNote}</p>{/if}
     {:else if resumed}
       <h2 class="first">Bài dò đã nộp</h2>
-      <p class="muted">Kết quả đã ghi (mục đúng là «biết từ trước», mục sai là lỗ hổng). Bước cuối: lập lộ trình.</p>
+      <p class="muted">Kết quả đã ghi (mục đúng là “biết từ trước”, mục sai là lỗ hổng). Bước cuối: lập lộ trình.</p>
     {:else}
       <h2 class="first">Chưa dựng được bài dò</h2>
       <p class="muted">{test?.note ?? 'Kho chưa đủ mục để dò.'} Vẫn lập lộ trình được.</p>
@@ -705,6 +725,27 @@
     padding: 10px 16px;
     font-size: var(--fs-lg);
     text-align: center;
+  }
+  /* Gợi ý phím tắt của bài dò: chỉ hiện trên máy có chuột và bàn phím. */
+  .q kbd {
+    display: none;
+    min-width: 1.7em;
+    margin-left: 8px;
+    padding: 0 6px;
+    border: 1px solid var(--line-strong);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .q kbd {
+      display: inline-block;
+    }
   }
   .skip {
     display: flex;

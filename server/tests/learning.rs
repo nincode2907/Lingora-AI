@@ -386,15 +386,18 @@ fn quick_pack_size_follows_real_response_times() {
     assert_eq!(pack.ms_per_card, 40_000);
 }
 
+/// Thẻ đến hạn vào trước; còn chỗ thì thêm nhiều mục mới (từ bài đã soạn trước); hết mục mới thì
+/// ôn sớm thẻ đã học chưa đến hạn (ticket #54: gói phải đủ dài đúng 5 phút).
 #[test]
-fn quick_pack_takes_most_urgent_due_cards_and_at_most_one_new_item() {
+fn quick_pack_takes_due_cards_then_new_items_then_early_reviews() {
     let mut conn = db::open_in_memory().unwrap();
     let s = seed(&conn);
     // Bài đã soạn nhưng chưa thêm vào lịch: nguồn mục mới.
     let lesson_id = planner::create_lesson(&mut conn, &planner::LessonBasis::Level(5), t0())
         .unwrap()
         .unwrap();
-    let first = lesson::lesson_items(&conn, lesson_id).unwrap()[0];
+    let lesson_items = lesson::lesson_items(&conn, lesson_id).unwrap();
+    let first = lesson_items[0];
     // Hai từ đang học, đã ôn vài lượt.
     let mut learned = Vec::new();
     for w in [s.sensei, s.hon] {
@@ -405,8 +408,6 @@ fn quick_pack_takes_most_urgent_due_cards_and_at_most_one_new_item() {
             learned.push(c);
         }
     }
-    // Một thẻ chưa đến hạn không được lấy để lấp chỗ.
-    let not_due = learned[0];
     let at = t0() + Duration::minutes(20);
     let due_ids: Vec<i64> = memory::due_cards(&conn, at)
         .unwrap()
@@ -419,22 +420,155 @@ fn quick_pack_takes_most_urgent_due_cards_and_at_most_one_new_item() {
     for d in &due_ids {
         assert!(ids.contains(d), "thẻ đến hạn phải vào gói");
     }
-    let not_due_card = memory::get_card(&conn, not_due).unwrap().unwrap();
-    if not_due_card.due > at {
-        assert!(
-            !ids.contains(&not_due),
-            "không lấp chỗ bằng thẻ chưa đến hạn"
-        );
-    }
-    let new_items: std::collections::HashSet<i64> = pack
+    // Nhiều mục mới (không còn giới hạn 1 mục), trong suất từ mới của ngày.
+    let quota = planner::roadmap::daily_quota(&conn, at, day()).unwrap();
+    let new_in_pack: std::collections::HashSet<i64> = pack
         .cards
         .iter()
         .filter(|c| c.state == "new")
         .map(|c| c.item_id)
         .collect();
-    assert!(new_items.len() <= 1, "{new_items:?}");
-    // Từ của bài không tính vào giới hạn ngày.
-    assert_eq!(planner::picked_on(&conn, day()).unwrap(), 0);
+    assert!(new_in_pack.len() > 1, "{new_in_pack:?}");
+    assert!(
+        pack.new_items.len() as i64 <= quota.words,
+        "{:?}",
+        pack.new_items
+    );
+    assert_eq!(
+        new_in_pack,
+        pack.new_items.iter().copied().collect(),
+        "new_items khớp các mục mới trong gói"
+    );
+    // Từ của bài không tính vào giới hạn ngày; chỉ từ lấy theo thứ tự học mới tính.
+    let from_order = pack
+        .new_items
+        .iter()
+        .filter(|i| !lesson_items.contains(i))
+        .count() as i64;
+    assert_eq!(planner::picked_on(&conn, day()).unwrap(), from_order);
+    // Hết mục mới (kho thử chỉ có 6 từ) thì thẻ đã học chưa đến hạn vào gói dưới dạng «ôn sớm».
+    for c in &learned {
+        let card = memory::get_card(&conn, *c).unwrap().unwrap();
+        if card.due > at {
+            assert!(
+                pack.early.contains(c),
+                "thẻ chưa đến hạn {c} phải là ôn sớm"
+            );
+        } else {
+            assert!(!pack.early.contains(c), "thẻ đến hạn {c} không phải ôn sớm");
+        }
+    }
+    for e in &pack.early {
+        assert!(ids.contains(e));
+    }
+}
+
+/// Ít thẻ đến hạn mà ngày còn suất từ mới: gói lấy nhiều mục mới theo thứ tự học, đủ ít nhất
+/// [`quick::MIN_CARDS`] câu (không còn gói 2–3 câu như ticket #54).
+#[test]
+fn quick_pack_with_few_due_cards_fills_with_new_items_from_daily_quota() {
+    let mut conn = db::open_in_memory().unwrap();
+    let mut words = Vec::new();
+    for i in 0..12 {
+        words.push(common::word(
+            &conn,
+            &format!("語{i}"),
+            &format!("ご{i}"),
+            5,
+            i + 1,
+            "word",
+        ));
+    }
+    // Một từ đã học, thẻ của nó đến hạn.
+    profile::start_learning(&conn, words[0], t0()).unwrap();
+    let c = memory::ensure_card(&conn, words[0], Skill::Meaning, t0()).unwrap();
+    answer(&mut conn, c, Grade::Good, t0(), 3000);
+    let at = t0() + Duration::days(30);
+    let pack = quick::build_pack(&mut conn, at, day()).unwrap();
+    assert!(
+        pack.cards.len() >= quick::MIN_CARDS,
+        "gói có {} câu",
+        pack.cards.len()
+    );
+    assert!(pack.new_items.len() >= 2, "{:?}", pack.new_items);
+    let quota = planner::roadmap::daily_quota(&conn, at, day()).unwrap();
+    assert!(pack.new_items.len() as i64 <= quota.words);
+    assert_eq!(
+        planner::picked_on(&conn, day()).unwrap(),
+        pack.new_items.len() as i64,
+        "mục mới theo thứ tự học tính vào suất của ngày"
+    );
+    assert!(
+        pack.early.is_empty(),
+        "không có thẻ đã học nào chưa đến hạn"
+    );
+}
+
+/// Hết suất mục mới (mọi từ đã học) và không thẻ nào đến hạn: ôn sớm thẻ đã học, độ nhớ thấp nhất
+/// trước, đủ ít nhất [`quick::MIN_CARDS`] câu.
+#[test]
+fn quick_pack_without_due_or_new_items_reviews_early_weakest_first() {
+    let mut conn = db::open_in_memory().unwrap();
+    let mut cards = Vec::new();
+    let mut last = t0();
+    for i in 0..12 {
+        let w = common::word(
+            &conn,
+            &format!("語{i}"),
+            &format!("ご{i}"),
+            5,
+            i + 1,
+            "word",
+        );
+        profile::start_learning(&conn, w, t0()).unwrap();
+        let c = memory::ensure_card(&conn, w, Skill::Meaning, t0()).unwrap();
+        // Cùng lịch giãn tới 30 ngày, lệch nhau từng giờ: thẻ ôn sớm hơn có độ nhớ thấp hơn lúc này.
+        last = last.max(grow(&mut conn, c, t0() + Duration::hours(i), 30));
+        cards.push(c);
+    }
+    // Ngay sau lượt ôn cuối: chưa thẻ nào đến hạn.
+    let now = last + Duration::hours(1);
+    assert!(memory::due_cards(&conn, now).unwrap().is_empty());
+    let pack = quick::build_pack(&mut conn, now, day()).unwrap();
+    assert!(pack.new_items.is_empty());
+    assert!(
+        pack.cards.len() >= quick::MIN_CARDS,
+        "gói có {} câu",
+        pack.cards.len()
+    );
+    assert_eq!(pack.early.len(), pack.cards.len(), "mọi câu đều là ôn sớm");
+    let r: Vec<f64> = pack
+        .early
+        .iter()
+        .map(|id| {
+            memory::get_card(&conn, *id)
+                .unwrap()
+                .unwrap()
+                .retrievability(now)
+                .unwrap()
+        })
+        .collect();
+    let mut sorted = r.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    assert_eq!(r, sorted, "độ nhớ thấp nhất trước");
+}
+
+/// Kho gần trống: gói ngắn hơn cỡ ước và có lý do.
+#[test]
+fn quick_pack_short_when_nothing_left_has_reason() {
+    let mut conn = db::open_in_memory().unwrap();
+    let w = common::word(&conn, "語", "ご", 5, 1, "word");
+    profile::start_learning(&conn, w, t0()).unwrap();
+    let c = memory::ensure_card(&conn, w, Skill::Meaning, t0()).unwrap();
+    answer(&mut conn, c, Grade::Good, t0(), 3000);
+    let pack = quick::build_pack(&mut conn, t0() + Duration::minutes(1), day()).unwrap();
+    assert!(pack.cards.len() < pack.target);
+    assert!(!pack.cards.is_empty());
+    let reason = pack.short_reason.expect("gói ngắn phải có lý do");
+    assert!(
+        reason.contains(&format!("{} câu", pack.cards.len())),
+        "{reason}"
+    );
 }
 
 /// Thẻ «nhìn nghĩa nhớ từ» vừa mở của từ đã học vẫn vào gói (không chiếm suất mục mới), và tổng kết
@@ -479,9 +613,10 @@ fn quick_pack_keeps_unlocked_recall_cards_without_using_the_new_item_slot() {
     assert_eq!(sum.new_items, 0, "từ đã ôn từ trước không phải mục mới");
 }
 
-/// Bài vừa thêm vào lịch: thẻ mới của nhiều từ cùng đến hạn, nhưng gói chỉ có một mục mới.
+/// Bài vừa thêm vào lịch: thẻ mới của nhiều từ cùng đến hạn; gói lấy nhiều mục mới, không quá suất
+/// từ mới còn lại của ngày.
 #[test]
-fn quick_pack_after_scheduling_a_lesson_has_one_new_item() {
+fn quick_pack_after_scheduling_a_lesson_takes_new_items_within_quota() {
     let mut conn = db::open_in_memory().unwrap();
     seed(&conn);
     let lesson_id = planner::create_lesson(&mut conn, &planner::LessonBasis::Level(5), t0())
@@ -490,6 +625,15 @@ fn quick_pack_after_scheduling_a_lesson_has_one_new_item() {
     planner::schedule_lesson(&mut conn, lesson_id, t0(), day())
         .unwrap()
         .unwrap();
+    // Mục mới đã có thẻ đến hạn (từ của bài và chữ Hán của các từ đó).
+    let due_new: std::collections::HashSet<i64> = memory::due_cards(&conn, t0())
+        .unwrap()
+        .iter()
+        .filter(|c| c.state == "new")
+        .map(|c| c.item_id)
+        .collect();
+    let quota = planner::roadmap::daily_quota(&conn, t0(), day()).unwrap();
+    let budget = (quota.words - planner::picked_on(&conn, day()).unwrap()).max(1) as usize;
     let pack = quick::build_pack(&mut conn, t0(), day()).unwrap();
     let new_items: std::collections::HashSet<i64> = pack
         .cards
@@ -497,8 +641,10 @@ fn quick_pack_after_scheduling_a_lesson_has_one_new_item() {
         .filter(|c| c.state == "new")
         .map(|c| c.item_id)
         .collect();
-    assert_eq!(new_items.len(), 1, "{new_items:?}");
-    assert_eq!(pack.new_item, new_items.into_iter().next());
+    assert!(new_items.len() > 1, "{new_items:?}");
+    assert_eq!(new_items.len(), due_new.len().min(budget), "{new_items:?}");
+    assert_eq!(pack.new_item, pack.new_items.first().copied());
+    assert_eq!(new_items, pack.new_items.iter().copied().collect());
 }
 
 #[test]

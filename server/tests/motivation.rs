@@ -218,7 +218,7 @@ fn two_weeks_of_study_time_progress_calendar_streak_and_achievements() {
     assert_eq!(p.timeline.last().unwrap().solid, direct);
     assert!(
         p.timeline.windows(2).all(|w| w[0].solid <= w[1].solid),
-        "toàn «Được»/«Dễ» thì không giảm"
+        "toàn “Được”/“Dễ” thì không giảm"
     );
 
     // Lịch ô màu và độ đều đặn.
@@ -388,7 +388,7 @@ fn learn_more_label_waits_for_answers_and_due_cards_stay_required() {
     assert!(v.levels.goal && v.quota.extra > 0);
     assert!(
         !v.extra,
-        "mới bấm «Học thêm», chưa trả lời thẻ nào trong lô mới"
+        "mới bấm “Học thêm”, chưa trả lời thẻ nào trong lô mới"
     );
 
     // Một thẻ đã học đến hạn lại trong ngày (như thẻ FSRS đến hạn buổi chiều).

@@ -9,12 +9,12 @@ test('chưa có mục tiêu: khảo sát lần đầu từ form', () => {
   assert.deepEqual(startState(null), { mode: MODE_FIRST, step: 'form' });
 });
 
-test('tải lại giữa bài dò (đã có mục tiêu, lộ trình chưa chốt): vẫn làm bài dò, không thành «đổi mục tiêu»', () => {
+test('tải lại giữa bài dò (đã có mục tiêu, lộ trình chưa chốt): vẫn làm bài dò, không thành “đổi mục tiêu”', () => {
   const s = startState({ goal, survey_pending: true, placement_done: false });
   assert.deepEqual(s, { mode: MODE_FIRST, step: 'form' });
 });
 
-test('tải lại sau khi nộp bài dò mà chưa lập lộ trình: sang bước «Lập lộ trình»', () => {
+test('tải lại sau khi nộp bài dò mà chưa lập lộ trình: sang bước “Lập lộ trình”', () => {
   const s = startState({ goal, survey_pending: true, placement_done: true });
   assert.deepEqual(s, { mode: MODE_FIRST, step: 'result' });
 });

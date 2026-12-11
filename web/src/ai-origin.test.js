@@ -4,7 +4,7 @@ import { joinLabels, aiFieldsOfWord, aiFieldsOfKanji, aiFieldsOfGrammar } from '
 
 const sv = (value, origin) => ({ value, origin });
 
-test('ghép nhãn: chữ đầu viết hoa, «và» trước nhãn cuối', () => {
+test('ghép nhãn: chữ đầu viết hoa, “và” trước nhãn cuối', () => {
   assert.equal(joinLabels([]), '');
   assert.equal(joinLabels(['nghĩa']), 'Nghĩa');
   assert.equal(joinLabels(['nghĩa', 'câu ví dụ', 'âm Hán Việt']), 'Nghĩa, câu ví dụ và âm Hán Việt');

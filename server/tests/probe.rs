@@ -27,7 +27,7 @@ fn wrong_probe_puts_the_item_back_into_learning_with_cards_and_a_reason() {
     let known: HashSet<i64> = ids[..10].iter().copied().collect();
     assert!(
         cards.iter().all(|c| known.contains(&c.question.item_id)),
-        "chỉ dò mục «đã biết»"
+        "chỉ dò mục “đã biết”"
     );
     // Mở lại khi chưa trả lời: cùng các câu đó, không thêm.
     let again = probe::todays(&conn, now, day, probe::PROBES_PER_SESSION).unwrap();

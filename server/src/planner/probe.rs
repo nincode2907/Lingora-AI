@@ -235,7 +235,7 @@ fn reopen(
         }
     }
     let reason = format!(
-        "Câu dò sai: «{}» trước đó đánh dấu «đã biết», nay quay lại lịch học và là lỗ hổng cần lấp.",
+        "Câu dò sai: “{}” trước đó đánh dấu “đã biết”, nay quay lại lịch học và là lỗ hổng cần lấp.",
         q.prompt
     );
     record_pick(conn, item, &reason, PICK_PROBE, now, today)?;

@@ -70,7 +70,7 @@ test('mới học vài ngày: có phần mở đầu và lịch, chưa có biể
   assert.equal(f.chart, false);
   assert.equal(f.tiles, false);
   assert.equal(f.radar, false);
-  assert.equal(f.weekly, true, 'có «cần thêm» của Coach');
+  assert.equal(f.weekly, true, 'có “cần thêm” của Coach');
   assert.equal(sectionFlags(d, { coachOk: false, weekly: null }).weekly, false, 'Coach 404 thì ẩn');
 });
 
@@ -313,7 +313,7 @@ test('chỉ số tuần: hướng tốt theo `better`, đơn vị', () => {
   assert.equal(metricView({ prev: 100, cur: 200, unit: 'seconds', better: 'up' }).cur, '3 phút');
 });
 
-test('khối Coach: nhận định, lời nhắn hôm nay, hay câu «cần thêm»; không có gì thì ẩn', () => {
+test('khối Coach: nhận định, lời nhắn hôm nay, hay câu “cần thêm”; không có gì thì ẩn', () => {
   const items = { items: [{ id: 1, text: 'Sếp học đều' }, { id: 2, text: '  ' }] };
   assert.equal(coachMode(items, null), 'insights');
   assert.equal(topInsights(items).length, 1);

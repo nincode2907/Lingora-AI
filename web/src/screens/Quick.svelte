@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
-  import { QuickSession, OUTCOME_DONE, OUTCOME_MORE } from '../quick-session.js';
+  import { QuickSession, OUTCOME_DONE, OUTCOME_MORE, quickMinutesLabel } from '../quick-session.js';
   import ExerciseCard from '../components/ExerciseCard.svelte';
   import ProbeBox from '../components/ProbeBox.svelte';
   import StudyHead from '../components/StudyHead.svelte';
@@ -27,6 +27,9 @@
       feedback: s.feedback,
       reviewed: s.reviewed,
       total: s.total,
+      target: s.target,
+      msPerCard: s.msPerCard,
+      shortReason: s.shortReason,
       done: s.done,
       summary: s.summary,
       vsYesterday: s.vsYesterday,
@@ -91,18 +94,21 @@
 {:else if view.current}
   <!-- StudyHead đã có nút «Thoát». -->
   <StudyHead
-    label="{brand.features.quick} · 5 phút"
+    label="{brand.features.quick} · {quickMinutesLabel(view.total, view.target, view.msPerCard)}"
     count="{Math.min(view.total, answered + 1)}/{view.total}"
     done={answered}
     total={view.total}
   />
+  {#if view.shortReason && answered === 0}
+    <p class="short muted small" data-testid="quick-short">{view.shortReason}</p>
+  {/if}
   <ExerciseCard {view} {session} />
 {:else if view.done}
   {#if view.total === 0}
     <section class="card raised empty reveal">
       <div class="empty-icon" aria-hidden="true">✓</div>
       <h1>Hiện chưa có gì để học</h1>
-      <p>Không có thẻ đến hạn và chưa có mục mới. Thêm một bài ở mục «Bài học».</p>
+      <p>Không có thẻ đến hạn và chưa có mục mới. Thêm một bài ở mục “Bài học”.</p>
       <a class="btn primary" href="#/lessons">Mở Bài học</a>
       <button class="btn link" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>Xong hôm nay</button>
     </section>
@@ -152,6 +158,9 @@
       background: var(--theme-soft);
       color: var(--theme-ink);
     }
+  }
+  .short {
+    margin: -4px 0 10px;
   }
   .empty h1 {
     font-size: var(--fs-xl);

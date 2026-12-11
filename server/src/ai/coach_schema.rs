@@ -240,12 +240,12 @@ fn check_text(
     }
     if uses_wrong_address(&t) {
         return Err(format!(
-            "{what} gọi người học là «bạn»: Coach xưng «em» và gọi người học là «sếp»"
+            "{what} gọi người học là “bạn”: Coach xưng “em” và gọi người học là “sếp”"
         ));
     }
     if let Some(term) = mentions_missing_topic(&t, &basis.allowed_topics) {
         return Err(format!(
-            "{what} nhắc «{term}» nhưng chưa đủ dữ liệu về chủ đề đó"
+            "{what} nhắc “{term}” nhưng chưa đủ dữ liệu về chủ đề đó"
         ));
     }
     Ok(t)
@@ -256,7 +256,7 @@ fn check_keys(keys: Vec<String>, what: &str, basis: &Basis) -> Result<Vec<String
     for k in keys {
         if !basis.facts.iter().any(|f| f.key == k) {
             return Err(format!(
-                "{what} trỏ tới sự kiện «{k}» không có trong số liệu đã gửi"
+                "{what} trỏ tới sự kiện “{k}” không có trong số liệu đã gửi"
             ));
         }
         if !out.contains(&k) {
@@ -327,12 +327,12 @@ fn check_memory(
     for e in m.entries {
         if !candidates.iter().any(|c| c.id == e.id) {
             return Err(format!(
-                "mục trí nhớ «{}» không nằm trong danh sách ứng viên",
+                "mục trí nhớ “{}” không nằm trong danh sách ứng viên",
                 e.id
             ));
         }
         if !seen.insert(e.id.clone()) {
-            return Err(format!("mục trí nhớ «{}» bị lặp", e.id));
+            return Err(format!("mục trí nhớ “{}” bị lặp", e.id));
         }
         entries.push(EntryOut {
             text: check_text(&e.text, "mục trí nhớ", ENTRY, basis)?,
@@ -422,7 +422,7 @@ fn check_proposal(p: ProposalOut, input: &WeeklyInput) -> Result<ProposalOut, St
             ] {
                 if now != was && !basis.allowed_topics.iter().any(|t| t == topic) {
                     return Err(format!(
-                        "đề xuất đổi phần «{topic}» nhưng chưa đủ dữ liệu về loại đó"
+                        "đề xuất đổi phần “{topic}” nhưng chưa đủ dữ liệu về loại đó"
                     ));
                 }
             }

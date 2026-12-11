@@ -9,7 +9,7 @@
   import AiNote from './AiNote.svelte';
   import { aiFieldsOfGrammar } from '../ai-origin.js';
 
-  let { card, feedback = null, busy = false, onanswer, ladder = null } = $props();
+  let { card, feedback = null, busy = false, onanswer, ladder = null, hotkeys = false } = $props();
 
   const grammar = $derived(card.grammar);
   const vi = $derived(grammar?.meanings_vi?.value?.length ? grammar.meanings_vi.value : null);
@@ -25,6 +25,7 @@
     <span class="badge">Dùng trong câu</span>
     {#if grammar?.level}<span class="badge">N{grammar.level}</span>{/if}
     {#if recheck}<span class="badge warn">Kiểm tra lại: hai mẫu dễ nhầm</span>{/if}
+    {#if card.early}<span class="badge warn" title="Thẻ chưa đến hạn, ôn sớm để buổi học đủ 5 phút">Ôn sớm</span>{/if}
   </div>
   {#if contrast}
     <p class="contrast-head" data-testid="contrast-head">
@@ -32,7 +33,7 @@
     </p>
   {/if}
   {#key card.card_id}
-    <ExerciseBody data={card.exercise.data} {feedback} {busy} {onanswer} {ladder} />
+    <ExerciseBody data={card.exercise.data} {feedback} {busy} {onanswer} {ladder} {hotkeys} />
   {/key}
   <!-- Mẫu được hé lộ sau khi trả lời: một dòng gọn. Khối giải thích lớn chỉ hiện khi đã có giải thích lưu sẵn. -->
   {#if feedback && grammar}

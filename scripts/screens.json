@@ -48,6 +48,7 @@
       "viewports": [
         "small",
         "mobile",
+        "laptop",
         "desktop"
       ]
     },
@@ -57,6 +58,8 @@
       "route": "/#/review",
       "viewports": [
         "small",
+        "mobile",
+        "laptop",
         "desktop"
       ],
       "actions": [
@@ -81,6 +84,7 @@
       "viewports": [
         "small",
         "mobile",
+        "laptop",
         "desktop"
       ]
     },

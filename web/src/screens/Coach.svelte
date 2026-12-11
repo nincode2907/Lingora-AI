@@ -225,7 +225,7 @@
     notice = '';
     try {
       applySettings(await api.saveAiSettings(settingsPayload(model, reasoning, byKind)));
-      notice = 'Đã lưu. Việc chạy sau dùng cài đặt mới; việc đã xong giữ nguyên (bấm «Soạn lại» ở từng mục nếu muốn soạn lại).';
+      notice = 'Đã lưu. Việc chạy sau dùng cài đặt mới; việc đã xong giữ nguyên (bấm “Soạn lại” ở từng mục nếu muốn soạn lại).';
     } catch (e) {
       error = e.message;
     } finally {
@@ -712,12 +712,12 @@
         <ul class="what-list">
           <li><strong>Nhận định và đề xuất</strong><span>Nhìn lại buổi học và tuần học, chỉ nói khi có số liệu làm căn cứ; đổi kế hoạch lớn phải chờ sếp duyệt.</span></li>
           <li><strong>Từ vựng</strong><span>Nghĩa tiếng Việt, âm Hán Việt, câu ví dụ.</span></li>
-          <li><strong>Kanji</strong><span>Nghĩa và mẹo nhớ (đánh dấu rõ «AI», sếp sửa được).</span></li>
+          <li><strong>Kanji</strong><span>Nghĩa và mẹo nhớ (đánh dấu rõ “AI”, sếp sửa được).</span></li>
           <li><strong>Ngữ pháp</strong><span>Giải thích, bài tập, so sánh các mẫu dễ nhầm.</span></li>
           <li><strong>Tài liệu và đọc hiểu</strong><span>Rút từ, mẫu từ tài liệu của sếp; viết bài đọc.</span></li>
         </ul>
         <p class="muted small">
-          Mọi thứ Coach viết đều được dán nhãn «AI» và bản sếp tự sửa luôn được giữ. Coach chạy ở nền, không có nút gọi AI mỗi lần bấm.
+          Mọi thứ Coach viết đều được dán nhãn “AI” và bản sếp tự sửa luôn được giữ. Coach chạy ở nền, không có nút gọi AI mỗi lần bấm.
         </p>
       </aside>
     </div>
@@ -751,7 +751,7 @@
             {/each}
           </div>
         {:else if listed.recent.length === 0}
-          <p class="muted">Không có việc nào{status ? ` ở trạng thái «${STATUS_LABELS[status]}»` : ''}.</p>
+          <p class="muted">Không có việc nào{status ? ` ở trạng thái “${STATUS_LABELS[status]}”` : ''}.</p>
         {:else}
           <ul class="list jobs">
             {#each listed.recent.slice(0, shown) as j (j.id)}

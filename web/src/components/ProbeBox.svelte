@@ -6,6 +6,8 @@
    */
   import AnswerOption from './AnswerOption.svelte';
   import ResultBanner from './ResultBanner.svelte';
+  import { answerKeyAction, hotkeyLabel } from '../answer-keys.js';
+  import { markChoices } from '../choice-mark.js';
 
   let { probeSession, ondone } = $props();
 
@@ -16,6 +18,29 @@
   let given = $state(null);
 
   const q = $derived(probeSession.probe?.question);
+  // Tô đúng/sai: câu đã trả lời từ trước (`already`) thì không tô.
+  const marked = $derived(
+    result && !result.already
+      ? markChoices(q?.options, { correct: result.correct, expected: result.expected, given })
+      : { marks: [], missing: '' },
+  );
+
+  // Phím 1–9 chọn phương án, 0 là «Không biết»; có kết quả thì Enter / Space để tiếp tục.
+  function onKey(e) {
+    if (!q) return;
+    const act = answerKeyAction(e, {
+      count: q.options.length,
+      answered: !!result,
+      busy,
+      zero: true,
+      blocked: !!document.getElementById('more-sheet'),
+    });
+    if (!act) return;
+    e.preventDefault();
+    if (act.type === 'choose') pick(q.options[act.index]);
+    else if (act.type === 'unknown') pick(null);
+    else ondone?.();
+  }
 
   async function pick(choice) {
     busy = true;
@@ -33,11 +58,13 @@
   }
 </script>
 
+<svelte:window onkeydown={onKey} />
+
 {#if q}
   <section class="card raised probe" aria-live="polite">
     <div class="meta">
       <span class="badge">Câu dò nhanh</span>
-      <span class="muted small">mục sếp đã đánh dấu «đã biết»</span>
+      <span class="muted small">mục sếp đã đánh dấu “đã biết”</span>
     </div>
     <div class="ask">
       <p class="prompt ja">{q.prompt}</p>
@@ -48,11 +75,11 @@
     {#if error}<p class="error">{error}</p>{/if}
     {#if result}
       <div class="options">
-        {#each q.options as o (o)}
+        {#each q.options as o, i (o)}
           <AnswerOption
-            right={!result.already && o === result.expected}
-            wrong={!result.already && !result.correct && given === o}
-            dim={o !== result.expected && given !== o}
+            right={marked.marks[i] === 'right'}
+            wrong={marked.marks[i] === 'wrong'}
+            dim={result.already ? o !== result.expected && given !== o : marked.marks[i] === 'dim'}
             disabled
           >
             {o}
@@ -62,21 +89,25 @@
       {#if result.already}
         <p class="muted">Câu này đã được trả lời rồi.</p>
       {:else if result.correct}
-        <ResultBanner ok title="Đúng rồi.">Mục này giữ nguyên «đã biết».</ResultBanner>
+        <ResultBanner ok title="Đúng rồi.">Mục này giữ nguyên “đã biết”.</ResultBanner>
       {:else}
-        <!-- Phương án đúng đã được tô ✓ nên chỉ một dòng, không nhắc lại đáp án. -->
-        <ResultBanner title="Chưa đúng." />
+        <!-- Phương án đúng đã được tô ✓ nên chỉ một dòng; không phương án nào khớp thì nhắc đáp án. -->
+        {#if marked.missing}
+          <ResultBanner title="Chưa đúng. Đáp án:">{marked.missing}</ResultBanner>
+        {:else}
+          <ResultBanner title="Chưa đúng." />
+        {/if}
         <p class="muted small">Mục này quay lại lịch học để ôn lại.</p>
       {/if}
-      <button class="btn primary lg block" type="button" onclick={() => ondone?.()}>Tiếp tục</button>
+      <button class="btn primary lg block" type="button" onclick={() => ondone?.()}>Tiếp tục <kbd class="onprimary">Enter</kbd></button>
     {:else}
       <div class="options">
-        {#each q.options as o (o)}
-          <AnswerOption disabled={busy} onclick={() => pick(o)}>{o}</AnswerOption>
+        {#each q.options as o, i (o)}
+          <AnswerOption disabled={busy} hotkey={hotkeyLabel(i)} onclick={() => pick(o)}>{o}</AnswerOption>
         {/each}
       </div>
       <div class="secondary">
-        <button class="btn sm sec" type="button" disabled={busy} onclick={() => pick(null)}>Không biết</button>
+        <button class="btn sm sec" type="button" disabled={busy} onclick={() => pick(null)}>Không biết <kbd>0</kbd></button>
         <button class="btn sm sec" type="button" disabled={busy} onclick={skip}>Bỏ qua câu này</button>
       </div>
     {/if}
@@ -130,5 +161,30 @@
     border-color: var(--line);
     color: var(--muted);
     font-weight: 500;
+  }
+  /* Gợi ý phím tắt: chỉ hiện trên máy có chuột và bàn phím. */
+  kbd {
+    display: none;
+    min-width: 1.7em;
+    margin-left: 4px;
+    padding: 0 6px;
+    border: 1px solid currentColor;
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    font: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+    opacity: 0.6;
+  }
+  kbd.onprimary {
+    border-color: rgba(255, 255, 255, 0.55);
+    opacity: 0.85;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    kbd {
+      display: inline-block;
+    }
   }
 </style>

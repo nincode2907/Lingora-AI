@@ -56,7 +56,7 @@ fn choice_json() -> Value {
 }
 
 fn cloze_json() -> Value {
-    json!({"type": "cloze", "stem": "私は毎日＿＿を読みます。", "hint_vi": "Điền danh từ: «sách».",
+    json!({"type": "cloze", "stem": "私は毎日＿＿を読みます。", "hint_vi": "Điền danh từ: “sách”.",
            "answers": ["本", "雑誌"], "readings": ["ほん", "ざっし"]})
 }
 
@@ -556,7 +556,7 @@ async fn wrong_answer_schedules_a_contrast_pair_that_leads_the_next_queue() {
         assert!(c["exercise"].get("exercise_id").is_none());
         assert_eq!(
             c["exercise"]["hint_steps"], 1,
-            "chỉ có «loại một phương án»"
+            "chỉ có “loại một phương án”"
         );
         // Không lộ ghi chú đối chiếu trước khi trả lời.
         assert!(!q.to_string().contains("ý chủ quan; ので"));
@@ -565,11 +565,11 @@ async fn wrong_answer_schedules_a_contrast_pair_that_leads_the_next_queue() {
     assert!(cards[1]["exercise"].get("recheck_id").is_none());
     assert_eq!(
         cards[0]["exercise"]["data"]["stem"],
-        "Mẫu nào có nghĩa «vì (chủ quan)»?"
+        "Mẫu nào có nghĩa “vì (chủ quan)”?"
     );
     assert_eq!(
         cards[1]["exercise"]["data"]["stem"],
-        "Mẫu nào có nghĩa «vì (khách quan)»?"
+        "Mẫu nào có nghĩa “vì (khách quan)”?"
     );
 
     // Gợi ý của câu đối chiếu: loại một phương án sai.

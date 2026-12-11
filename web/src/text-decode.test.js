@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decodeJapaneseText, japaneseScore } from './text-decode.js';
+import { decodeJapaneseText, japaneseScore, plainQuotes, plainQuotesDeep } from './text-decode.js';
 
 // Byte mẫu viết tay (không cần thư viện mã hoá): 「日本語の文章です。」
 const TEXT = '日本語の文章です。';
@@ -40,4 +40,33 @@ test('chữ Nhật được điểm cao hơn chữ giải mã nhầm', () => {
   assert.ok(japaneseScore(TEXT) > 0.9);
   assert.ok(japaneseScore('ｱｲｳ\u0085') < 0);
   assert.equal(japaneseScore('   '), 0);
+});
+
+test('plainQuotes: «x» thành “x”, chuỗi không có «» giữ nguyên', () => {
+  assert.equal(plainQuotes('Âm Hán Việt «gian vi» không thể hiện rõ nghĩa.'), 'Âm Hán Việt “gian vi” không thể hiện rõ nghĩa.');
+  assert.equal(plainQuotes('Học 22 từ của « Từ vựng N5 · phần 1 »'), 'Học 22 từ của “Từ vựng N5 · phần 1”');
+  assert.equal(plainQuotes('không đổi'), 'không đổi');
+  assert.equal(plainQuotes(null), null);
+  assert.equal(plainQuotes(3), 3);
+});
+
+test('plainQuotesDeep: đổi mọi chuỗi lồng nhau, giữ nguyên chất liệu trả lời', () => {
+  const data = {
+    reason: 'Từ trong bài «Từ vựng N5»',
+    word: { han_viet_warning: { value: '«gian vi» dễ hiểu sai', origin: 'ai' } },
+    list: ['«a»', 1, null, true],
+    exercise: { options: ['«giữ»'], data: { pieces: ['«x»'], lefts: ['«l»'], rights: ['«r»'] } },
+    hints: [{ eliminate: '«o»', text: '«t»' }],
+  };
+  const out = plainQuotesDeep(data);
+  assert.equal(out.reason, 'Từ trong bài “Từ vựng N5”');
+  assert.equal(out.word.han_viet_warning.value, '“gian vi” dễ hiểu sai');
+  assert.deepEqual(out.list, ['“a”', 1, null, true]);
+  assert.deepEqual(out.exercise.options, ['«giữ»']);
+  assert.deepEqual(out.exercise.data.pieces, ['«x»']);
+  assert.deepEqual(out.exercise.data.lefts, ['«l»']);
+  assert.equal(out.hints[0].eliminate, '«o»');
+  assert.equal(out.hints[0].text, '“t”');
+  // Không sửa đối tượng gốc.
+  assert.equal(data.reason, 'Từ trong bài «Từ vựng N5»');
 });

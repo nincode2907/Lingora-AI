@@ -78,7 +78,7 @@ pub fn accept_document_candidates(
         }
         if !document::is_addable(&c) {
             return Ok(Some(Err(format!(
-                "«{}» không thêm được vào kho",
+                "“{}” không thêm được vào kho",
                 c.surface
             ))));
         }
@@ -95,13 +95,13 @@ pub fn accept_document_candidates(
                 let (Some(w), Some(r), Some(seq)) = (&c.dict_written, &c.dict_reading, &c.dict_seq)
                 else {
                     return Ok(Some(Err(format!(
-                        "«{}» không thêm được vào kho",
+                        "“{}” không thêm được vào kho",
                         c.surface
                     ))));
                 };
                 let Some(form) = dictionary::form(&tx, w, r, seq)? else {
                     return Ok(Some(Err(format!(
-                        "«{w}» không còn trong bảng tra JMdict (nạp lại dữ liệu gốc?)"
+                        "“{w}” không còn trong bảng tra JMdict (nạp lại dữ liệu gốc?)"
                     ))));
                 };
                 (document::create_dictionary_word(&tx, &form, &now_s)?, true)
@@ -135,7 +135,7 @@ pub fn accept_document_candidates(
             if new_cards > 0 {
                 let what = if is_grammar { "Mẫu" } else { "Từ" };
                 let reason = format!(
-                    "{what} sếp chọn từ tài liệu «{}»; không tính vào giới hạn {NEW_WORDS_PER_DAY} từ mới mỗi ngày.",
+                    "{what} sếp chọn từ tài liệu “{}”; không tính vào giới hạn {NEW_WORDS_PER_DAY} từ mới mỗi ngày.",
                     doc.title
                 );
                 record_pick(&tx, item, &reason, PICK_DOCUMENT, now, today)?;

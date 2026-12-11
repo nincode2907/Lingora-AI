@@ -29,10 +29,13 @@
   import AnswerOption from './AnswerOption.svelte';
   import ResultBanner from './ResultBanner.svelte';
   import HintLadder from './HintLadder.svelte';
+  import { markChoices } from '../choice-mark.js';
+  import { hotkeyLabel } from '../answer-keys.js';
 
   // `ladder`: thang gợi ý của thẻ ôn (trang mẫu không có). Gợi ý loại phương án, đặt sẵn mảnh đầu
-  // câu hay ghép sẵn một cặp thì áp vào đây.
-  let { data, feedback = null, busy = false, onanswer, ladder = null } = $props();
+  // câu hay ghép sẵn một cặp thì áp vào đây. `hotkeys`: hiện phím 1–4 trên phương án (thẻ ôn có phím
+  // tắt; trang mẫu nhiều bài một lúc thì không).
+  let { data, feedback = null, busy = false, onanswer, ladder = null, hotkeys = false } = $props();
 
   const BLANK = '＿＿';
   const locked = $derived(busy || !!feedback);
@@ -52,6 +55,7 @@
       .filter(Boolean),
   );
   const eliminated = $derived(new Set((ladder?.shown ?? []).map((h) => h.eliminate).filter(Boolean)));
+  const marked = $derived(data.type === 'choice' ? markChoices(data.options, feedback) : { marks: [], missing: '' });
 
   // Áp từng gợi ý mới (mỗi gợi ý một lần).
   let applied = 0;
@@ -108,11 +112,12 @@
       {#each data.options ?? [] as opt, i (i)}
         <AnswerOption
           ja
-          right={!!feedback && opt === feedback.expected}
-          wrong={!!feedback && !feedback.correct && feedback.given === opt}
-          dim={!!feedback && opt !== feedback.expected && feedback.given !== opt}
+          right={marked.marks[i] === 'right'}
+          wrong={marked.marks[i] === 'wrong'}
+          dim={marked.marks[i] === 'dim'}
           eliminated={!feedback && eliminated.has(opt)}
           disabled={locked}
+          hotkey={hotkeys && !feedback ? hotkeyLabel(i) : ''}
           onclick={() => onanswer({ choice: opt })}
         >
           {opt}
@@ -176,7 +181,7 @@
           disabled={locked || sentence.length === 0}
           onclick={() => {
             ord = reset(ord);
-            // Gợi ý «đặt sẵn mảnh đầu» vẫn còn hiệu lực sau khi xếp lại.
+            // Gợi ý “đặt sẵn mảnh đầu” vẫn còn hiệu lực sau khi xếp lại.
             for (const h of ladder?.shown ?? []) if (h.place != null) ord = pick(ord, h.place);
           }}
         >
@@ -237,6 +242,10 @@
   {#if feedback}
     {#if feedback.correct}
       <ResultBanner ok title={feedback.overridden ? 'Đã tính là đúng theo ý sếp.' : 'Đúng rồi.'} />
+    {:else if data.type === 'choice' && marked.missing}
+      <ResultBanner title={feedback.gaveUp ? 'Đáp án đã hiện:' : 'Chưa đúng. Đáp án:'}>
+        <span class="ja">{marked.missing}</span>
+      </ResultBanner>
     {:else if feedback.gaveUp && data.type === 'choice'}
       <ResultBanner title="Đáp án đã hiện." />
     {:else if data.type === 'choice'}

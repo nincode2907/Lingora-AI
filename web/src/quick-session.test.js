@@ -1,7 +1,7 @@
 // Kiểm logic buổi 5 phút (chạy: `npm test`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { QuickSession, OUTCOME_DONE, OUTCOME_MORE } from './quick-session.js';
+import { QuickSession, OUTCOME_DONE, OUTCOME_MORE, markEarly, quickMinutesLabel } from './quick-session.js';
 
 function card(cardId, itemId, type = 'flip') {
   return { card_id: cardId, item_id: itemId, skill: 'meaning', exercise: { type }, word: { written: `w${itemId}` } };
@@ -63,6 +63,8 @@ test('mọi lượt gửi kèm session_id; hết gói thì có tổng kết, kh�
   assert.deepEqual(s.feedback, {
     correct: false,
     expected: 'học sinh',
+    // Máy chủ giả không gửi expected_list.
+    expectedList: null,
     given: 'giáo viên',
     hintsUsed: 0,
     gaveUp: false,
@@ -77,7 +79,7 @@ test('mọi lượt gửi kèm session_id; hết gói thì có tổng kết, kh�
     overrideError: '',
     saved: false,
   });
-  assert.equal(s.done, false, 'chờ bấm «Tiếp»');
+  assert.equal(s.done, false, 'chờ bấm “Tiếp”');
   await s.next();
   assert.equal(s.done, true);
   assert.equal(s.summary.cards_reviewed, 2);
@@ -85,7 +87,7 @@ test('mọi lượt gửi kèm session_id; hết gói thì có tổng kết, kh�
   assert.equal(api.calls.start, 1);
 });
 
-test('«học thêm 5 phút» lưu lựa chọn rồi mở buổi mới; «xong hôm nay» chỉ lưu', async () => {
+test('“học thêm 5 phút” lưu lựa chọn rồi mở buổi mới; “xong hôm nay” chỉ lưu', async () => {
   const api = fakeApi({
     starts: [
       { session_id: 1, target: 8, cards: [card(1, 10)] },
@@ -178,4 +180,36 @@ test('gói có câu dò: giữ lại để màn hình hỏi; mở buổi mới t
   await s.grade('good');
   assert.equal(await s.finish(OUTCOME_MORE), true);
   assert.equal(s.probeSession.pending, false, 'buổi mới không có câu dò');
+});
+
+test('nhãn số phút: gói đủ cỡ là 5 phút, gói ngắn ghi số phút ước thật', () => {
+  assert.equal(quickMinutesLabel(25, 25, 12000), '5 phút');
+  assert.equal(quickMinutesLabel(30, 25, 12000), '5 phút');
+  // 3 câu × 40 giây = 2 phút (ảnh của ticket #54: thanh 2/3 mà ghi 5 phút).
+  assert.equal(quickMinutesLabel(3, 8, 40000), '~2 phút');
+  // Rất ngắn vẫn ghi tối thiểu 1 phút; không bao giờ vượt 5 phút.
+  assert.equal(quickMinutesLabel(1, 25, 5000), '~1 phút');
+  assert.equal(quickMinutesLabel(7, 8, 60000), '~5 phút');
+  // Thiếu dữ liệu (máy chủ cũ, gói rỗng): giữ nhãn cũ.
+  assert.equal(quickMinutesLabel(3, 25, 0), '5 phút');
+  assert.equal(quickMinutesLabel(0, 25, 12000), '5 phút');
+});
+
+test('thẻ ôn sớm được gắn cờ early, thẻ khác giữ nguyên', () => {
+  const cards = markEarly([card(1, 10), card(2, 20)], [2]);
+  assert.equal(cards[0].early, undefined);
+  assert.equal(cards[1].early, true);
+  assert.deepEqual(markEarly([card(1, 10)], undefined), [card(1, 10)]);
+});
+
+test('buổi học giữ thời gian mỗi câu, lý do gói ngắn và cờ ôn sớm của máy chủ', async () => {
+  const api = fakeApi({
+    starts: [{ session_id: 3, target: 25, ms_per_card: 12000, short_reason: 'Lúc này chỉ còn 2 câu', early: [2], cards: [card(1, 10), card(2, 20)] }],
+  });
+  const s = new QuickSession({ api });
+  await s.load();
+  assert.equal(s.msPerCard, 12000);
+  assert.equal(s.shortReason, 'Lúc này chỉ còn 2 câu');
+  assert.equal(s.cards[1].early, true);
+  assert.equal(s.cards[0].early, undefined);
 });

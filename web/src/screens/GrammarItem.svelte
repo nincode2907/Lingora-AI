@@ -390,14 +390,14 @@
           {#if data.exercises.length}
             {#if data.card}
               <p class="hint">
-                Làm ở đây được ghi như một lượt ôn: tính vào lịch ôn, lỗi sai được phân tích và ghi vào «Lỗi hay mắc».
+                Làm ở đây được ghi như một lượt ôn: tính vào lịch ôn, lỗi sai được phân tích và ghi vào “Lỗi hay mắc”.
               </p>
               {#each data.exercises as ex (ex.id)}
                 {@render practice(ex)}
               {/each}
             {:else}
               <p class="hint">
-                Có {data.exercises.length} bài. Bấm «Thêm vào lịch ôn» để làm bài tại đây: lượt làm được ghi lại để tính
+                Có {data.exercises.length} bài. Bấm “Thêm vào lịch ôn” để làm bài tại đây: lượt làm được ghi lại để tính
                 lịch ôn, tìm lỗi hay mắc và sửa khi bị chấm sai oan.
               </p>
             {/if}

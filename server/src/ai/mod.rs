@@ -1302,7 +1302,7 @@ fn apply_result(
             // Căn cứ của việc này là liên kết «dễ nhầm»; đã bị thu hồi (lỗi gốc được tính là đúng,
             // hoặc sếp gỡ) thì không lưu bài đối chiếu.
             if !crate::content::has_link(conn, input.a.id, input.b.id, content::LINK_CONFUSABLE)? {
-                let skipped = "hai mẫu không còn được nối «dễ nhầm»";
+                let skipped = "hai mẫu không còn được nối “dễ nhầm”";
                 return Ok(Ok(serde_json::json!({ "skipped": skipped })));
             }
             grammar_content::set_contrast_note(
@@ -1459,7 +1459,7 @@ fn apply_result(
                 Err(e) => return Ok(Err(e)),
             };
             if input.mode != reading_content::SOURCE_LEARNED {
-                return Ok(Err("bằng chứng tiến bộ chỉ dùng bài «từ mục đã học»".into()));
+                return Ok(Err("bằng chứng tiến bộ chỉ dùng bài “từ mục đã học”".into()));
             }
             // Cùng phần kiểm với bài đọc: đủ mọi mục đã gửi, đúng nguyên dạng, 2–3 câu hỏi.
             let checked = match schema::validate_reading(&input, value) {

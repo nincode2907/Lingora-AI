@@ -416,7 +416,7 @@ pub fn build_questions(
     }
     let note = (!short.is_empty()).then(|| {
         format!(
-            "Bài dò ngắn hơn dự kiến ({}): kho chưa đủ mục chưa học có nghĩa và phương án nhiễu, hoặc mẫu chưa có bài «chọn đáp án» đã lưu. App không tự sinh câu tại chỗ.",
+            "Bài dò ngắn hơn dự kiến ({}): kho chưa đủ mục chưa học có nghĩa và phương án nhiễu, hoặc mẫu chưa có bài “chọn đáp án” đã lưu. App không tự sinh câu tại chỗ.",
             short.join(", ")
         )
     });

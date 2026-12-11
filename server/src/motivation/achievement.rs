@@ -110,7 +110,7 @@ pub fn check(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<
             give(
                 &format!("recalled_{step}"),
                 &format!("Nhớ được {step} lượt ôn"),
-                &format!("{step} lượt ôn lại thẻ đã học mà vẫn nhớ (chọn «Được» hoặc «Dễ», hay trả lời đúng)."),
+                &format!("{step} lượt ôn lại thẻ đã học mà vẫn nhớ (chọn “Được” hoặc “Dễ”, hay trả lời đúng)."),
             )?;
         }
     }

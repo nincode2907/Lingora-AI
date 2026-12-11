@@ -73,6 +73,7 @@
     <!-- Mặt trước: cả thẻ là một nút lật. -->
     <div
       class="face front card raised"
+      class:out={flipped}
       role="button"
       tabindex={flipped ? -1 : 0}
       inert={flipped}
@@ -90,6 +91,7 @@
         {#if word?.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
         {#if grammar?.level}<span class="badge">N{grammar.level}</span>{/if}
         {#if card.state === 'new'}<span class="badge ok">Mới</span>{/if}
+        {#if card.early}<span class="badge warn" title="Thẻ chưa đến hạn, ôn sớm để buổi học đủ 5 phút">Ôn sớm</span>{/if}
       </div>
 
       <!-- Vùng chữ: cùng chỗ, cùng cỡ ở mặt sau. -->
@@ -117,7 +119,7 @@
     </div>
 
     <!-- Mặt sau: đáp án. Chưa lật thì không nhận chạm hay phím Tab (inert). -->
-    <div class="face back card raised" inert={!flipped} aria-hidden={!flipped}>
+    <div class="face back card raised" class:out={!flipped} inert={!flipped} aria-hidden={!flipped}>
       <div class="meta">
         <span class="badge">{SKILL_LABEL[card.skill] ?? card.skill}</span>
         {#if word?.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
@@ -292,6 +294,7 @@
     perspective: 1600px;
   }
   .flip {
+    position: relative;
     display: grid;
     transform-style: preserve-3d;
     transition: transform var(--dur-slow) var(--ease-out);
@@ -299,20 +302,24 @@
   .flip.flipped {
     transform: rotateY(180deg);
   }
-  /* Chiều cao tối thiểu đủ cho hầu hết mặt sau, để nút chấm bên dưới ở yên một chỗ giữa các thẻ. */
+  /* Thẻ cao vừa nội dung của mặt đang hiện (ticket #54: mặt trước không còn khoảng trống lớn theo
+     chiều cao mặt sau). Mặt đang úp ra khỏi dòng chảy, phủ đúng khung của mặt đang hiện. */
   .face {
     grid-area: 1 / 1;
     display: grid;
     align-content: start;
     gap: 12px;
-    min-height: 340px;
     backface-visibility: hidden;
     -webkit-backface-visibility: hidden;
   }
+  .face.out {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
   @media (min-width: 768px) {
     .face {
-      min-height: 480px;
-      padding: 26px 28px;
+      padding: 22px 28px;
     }
   }
   .back {

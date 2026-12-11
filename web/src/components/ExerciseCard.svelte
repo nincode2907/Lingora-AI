@@ -8,6 +8,7 @@
   import { cubicOut } from 'svelte/easing';
   import { exerciseType, hintStepsOf } from '../review-session.js';
   import { intervalLabels } from '../interval-format.js';
+  import { answerKeyAction, choiceOptionsOf, eliminatedIndexes } from '../answer-keys.js';
   import FlipCard from './FlipCard.svelte';
   import ChoiceCard from './ChoiceCard.svelte';
   import KanaInput from './KanaInput.svelte';
@@ -69,6 +70,9 @@
           reveal: () => session.revealAnswer(),
         },
   );
+  // Câu chọn đáp án: phím 1–9 chọn phương án theo thứ tự (bỏ qua phương án đã bị gợi ý loại).
+  const choiceOptions = $derived(choiceOptionsOf(card));
+  const eliminatedIdx = $derived(eliminatedIndexes(choiceOptions, hintsShown));
   // Khoảng chờ kế tiếp của từng nút (máy chủ tính sẵn trong hàng đợi); máy chủ cũ không có thì để trống.
   const ivs = $derived(intervalLabels(card));
 
@@ -84,7 +88,7 @@
     if (!card || view.busy) return;
     const name = card.word?.written ?? card.kanji?.literal ?? card.grammar?.pattern ?? '';
     const what = isKanji ? 'chữ' : isGrammar ? 'mẫu' : 'từ';
-    if (kind === 'drop' && !confirm(`Bỏ ${what} «${name}»? Mục này sẽ không hiện lại.`)) return;
+    if (kind === 'drop' && !confirm(`Bỏ ${what} “${name}”? Mục này sẽ không hiện lại.`)) return;
     session.setItem(kind);
   }
 
@@ -96,7 +100,7 @@
       return;
     }
     if (!card || view.busy || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    // H: gợi ý kế tiếp (chỉ khi không đang gõ). Không đụng Space, Enter, 1–4.
+    // H: gợi ý kế tiếp (chỉ khi không đang gõ).
     if (!view.feedback && type !== 'flip' && (e.key === 'h' || e.key === 'H') && !e.altKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       session.requestHint();
@@ -106,13 +110,24 @@
     if (e.target.closest?.('nav') || document.getElementById('more-sheet')) return;
     // Liên kết đang focus (như «Thoát») tự xử lý Enter và phím cách.
     if (e.target.closest?.('a[href]') && (e.key === 'Enter' || e.key === ' ')) return;
-    // Nút đang focus (như «Sửa») tự xử lý Enter và phím cách.
-    if (view.feedback && (e.key === 'Enter' || e.key === ' ') && !(e.target instanceof HTMLButtonElement)) {
-      e.preventDefault();
-      session.next();
+    // Câu do máy chủ chấm: phím 1–9 chọn phương án (câu chọn đáp án), Enter / Space sang câu khi đã có
+    // kết quả (nút đang focus như «Sửa» tự xử lý hai phím này).
+    if (type !== 'flip') {
+      const act = answerKeyAction(e, {
+        count: choiceOptions.length,
+        answered: !!view.feedback,
+        busy: view.busy,
+        eliminated: eliminatedIdx,
+      });
+      if (act?.type === 'choose') {
+        e.preventDefault();
+        session.choose(choiceOptions[act.index]);
+      } else if (act?.type === 'next') {
+        e.preventDefault();
+        session.next();
+      }
       return;
     }
-    if (type !== 'flip') return;
     if (!view.flipped && (e.key === ' ' || e.key === 'Enter')) {
       e.preventDefault();
       session.flip();
@@ -131,7 +146,7 @@
       <div class="item" in:enter|global out:leave>
         <div class="main" class:isflip={type === 'flip'}>
         {#if isGrammar && type !== 'flip'}
-          <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} {ladder} />
+          <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} {ladder} hotkeys />
         {:else if type === 'choice'}
           <ChoiceCard {card} feedback={view.feedback} busy={view.busy} onchoose={(o) => session.choose(o)} {ladder} />
         {:else if type === 'kana_input'}
@@ -165,7 +180,11 @@
         <!-- Chấm sai oan thì sửa ngay: ghi thêm bản sửa (lượt gốc giữ nguyên), lịch ôn xếp như đã trả lời «Được». -->
         <OverrideBar fb={fb?.gaveUp ? null : fb} busy={view.busy} {canSave} oncount={(save) => session.countCorrect(save)} />
 
+        <!-- Nút chính (Lật thẻ, 4 nút chấm, Tiếp) và hàng «Đã biết / Bỏ từ này» chung một vùng dính
+             đáy màn hình, nên luôn thấy mà không phải cuộn kể cả khi mặt sau thẻ dài (ticket #54). -->
         <div class="actions" class:sticky={type === 'flip' || !!view.feedback}>
+          {#if type === 'flip' || view.feedback}
+          <div class="primary-row">
           {#if type === 'flip'}
             {#if view.flipped}
               <div class="grades" role="group" aria-label="Nhớ được đến đâu">
@@ -192,21 +211,23 @@
               Tiếp <kbd class="onprimary">Enter</kbd>
             </button>
           {/if}
-        </div>
-        </div>
-
-        {#if allowItemActions}
-          <div class="secondary" role="group" aria-label="Quản lý mục này">
-            <button class="btn sm sec" disabled={view.busy} onclick={() => setItem('known')}>
-              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
-              Đã biết
-            </button>
-            <button class="btn sm sec drop" disabled={view.busy} onclick={() => setItem('drop')}>
-              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M4.2 11.8l7.6-7.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
-              {isKanji ? 'Bỏ chữ này' : isGrammar ? 'Bỏ mẫu này' : 'Bỏ từ này'}
-            </button>
           </div>
-        {/if}
+          {/if}
+
+          {#if allowItemActions}
+            <div class="secondary" role="group" aria-label="Quản lý mục này">
+              <button class="btn sm sec" disabled={view.busy} onclick={() => setItem('known')}>
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                Đã biết
+              </button>
+              <button class="btn sm sec drop" disabled={view.busy} onclick={() => setItem('drop')}>
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6" /><path d="M4.2 11.8l7.6-7.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
+                {isKanji ? 'Bỏ chữ này' : isGrammar ? 'Bỏ mẫu này' : 'Bỏ từ này'}
+              </button>
+            </div>
+          {/if}
+        </div>
+        </div>
       </div>
     {/key}
   </div>
@@ -229,12 +250,6 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
-  }
-  /* Máy tính: thẻ lật cao tối thiểu đủ cho hầu hết mặt sau để hàng nút chấm ở yên một chỗ. */
-  @media (min-width: 768px) {
-    .main.isflip {
-      min-height: 600px;
-    }
   }
   /* Điện thoại: mỗi câu cao tối thiểu bằng màn hình, nút chính (Lật thẻ, 4 nút chấm, Tiếp) đẩy xuống đáy
      nên luôn ở đúng một chỗ giữa các thẻ (giữ thói quen ngón tay), kể cả khi thẻ ngắn. */
@@ -264,25 +279,31 @@
     touch-action: manipulation;
   }
 
-  /* Vùng nút chấm cao cố định (nút «Lật thẻ» và 4 nút chấm cùng chiều cao) để không nhảy giữa các thẻ. */
+  /* Vùng nút: nút chính («Lật thẻ» và 4 nút chấm cùng chiều cao, để không nhảy giữa các thẻ) rồi
+     hàng «Đã biết / Bỏ từ này». */
   .actions {
     display: grid;
-    min-height: 64px;
+    gap: 8px;
     align-content: start;
     margin-top: auto;
   }
   .actions:empty {
     display: none;
   }
-  /* Điện thoại: hàng nút chính dính đáy (trên thanh tab) để thẻ có đáp án dài vẫn chấm được ngay. */
-  @media (max-width: 767.98px) {
-    .actions.sticky {
-      position: sticky;
-      bottom: calc(var(--tabbar-space) + 8px);
-      z-index: 2;
-      padding: 10px 0 2px;
-      background: linear-gradient(to top, var(--bg) 78%, transparent);
-    }
+  /* Hàng nút chính cao cố định để không nhảy giữa «Lật thẻ» và 4 nút chấm. */
+  .primary-row {
+    display: grid;
+    min-height: 64px;
+    align-content: start;
+  }
+  /* Hàng nút dính đáy màn hình (trên thanh tab ở điện thoại) để thẻ có đáp án dài vẫn chấm được ngay,
+     không phải cuộn (cả máy tính: màn 1440×900). */
+  .actions.sticky {
+    position: sticky;
+    bottom: calc(var(--tabbar-space) + 8px);
+    z-index: 2;
+    padding: 10px 0 2px;
+    background: linear-gradient(to top, var(--bg) 78%, transparent);
   }
 
   .grades {
@@ -404,11 +425,20 @@
     opacity: 0.85;
   }
 
-  /* «Đã biết» / «Bỏ từ này»: hành động phụ, nhạt hơn nút chấm nhưng rõ là nút bấm. */
+  /* «Đã biết» / «Bỏ từ này»: hành động phụ, gọn và nhạt hơn nút chấm nhưng rõ là nút bấm. */
   .secondary {
     display: flex;
+    justify-content: center;
     gap: 8px;
-    padding-top: 4px;
+  }
+  .secondary .btn.sec {
+    min-height: 36px;
+    padding-block: 4px;
+  }
+  @media (min-width: 768px) {
+    .secondary .btn.sec {
+      flex: 0 1 200px;
+    }
   }
   .btn.sec {
     flex: 1;

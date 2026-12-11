@@ -475,6 +475,10 @@ struct AnswerResponse {
     /// Câu chấm tự động: đáp án đúng để hiện lại.
     #[serde(skip_serializing_if = "Option::is_none")]
     expected: Option<String>,
+    /// «Chọn nghĩa»: danh sách nghĩa được tính là đúng. Một nghĩa có thể chứa «; » (như «mắc lỗi;
+    /// làm sai») nên giao diện so từng phương án với danh sách này, không tách chuỗi `expected`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_list: Option<Vec<String>>,
     /// Câu sai đã ghi (AI phân tích nhóm lỗi ở nền). Có thể sửa bằng «tính là đúng» qua `log_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     mistake_id: Option<i64>,
@@ -503,6 +507,8 @@ struct Graded {
     /// Câu chấm tự động: đúng hay sai (`None` với thẻ lật).
     correct: Option<bool>,
     expected: Option<String>,
+    /// «Chọn nghĩa»: các nghĩa được tính là đúng (xem `AnswerResponse::expected_list`).
+    expected_list: Option<Vec<String>>,
     /// Câu sếp trả lời (để ghi kèm dòng lỗi).
     given: Option<String>,
     /// Bài ngữ pháp đã chấm.
@@ -515,9 +521,16 @@ impl Graded {
             grade: assessment::grade_for(correct),
             correct: Some(correct),
             expected: Some(expected),
+            expected_list: None,
             given: Some(given),
             exercise_id: None,
         }
+    }
+
+    /// «Chọn nghĩa»: kèm danh sách nghĩa đúng.
+    fn with_list(mut self, list: Vec<String>) -> Self {
+        self.expected_list = Some(list);
+        self
     }
 }
 
@@ -537,7 +550,7 @@ fn grade_answer(
         if let Some(partner) = body.contrast_with {
             if exercise_type != assessment::EXERCISE_CHOICE {
                 return Err(ApiError::BadRequest(
-                    "bước đối chiếu chỉ dùng dạng «chọn đáp án»".to_string(),
+                    "bước đối chiếu chỉ dùng dạng “chọn đáp án”".to_string(),
                 ));
             }
             let chosen = body
@@ -559,6 +572,7 @@ fn grade_answer(
                 grade,
                 correct: None,
                 expected: None,
+                expected_list: None,
                 given: None,
                 exercise_id: None,
             })
@@ -566,7 +580,7 @@ fn grade_answer(
         assessment::EXERCISE_CHOICE if !is_usage => {
             if card.skill != memory::Skill::Meaning.as_str() {
                 return Err(ApiError::BadRequest(
-                    "«chọn nghĩa» chỉ dùng cho thẻ hiểu nghĩa".to_string(),
+                    "“chọn nghĩa” chỉ dùng cho thẻ hiểu nghĩa".to_string(),
                 ));
             }
             let chosen = body
@@ -577,16 +591,12 @@ fn grade_answer(
                 .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
             let meanings = word.display_meanings().to_vec();
             let correct = assessment::check_choice(chosen, &meanings);
-            Ok(Graded::auto(
-                correct,
-                meanings.join("; "),
-                chosen.to_string(),
-            ))
+            Ok(Graded::auto(correct, meanings.join("; "), chosen.to_string()).with_list(meanings))
         }
         assessment::EXERCISE_KANA_INPUT => {
             if card.skill != memory::Skill::Reading.as_str() {
                 return Err(ApiError::BadRequest(
-                    "«gõ cách đọc» chỉ dùng cho thẻ đọc được".to_string(),
+                    "“gõ cách đọc” chỉ dùng cho thẻ đọc được".to_string(),
                 ));
             }
             let typed = body
@@ -620,6 +630,7 @@ fn gave_up_graded(
             "thẻ lật không có thang gợi ý".to_string(),
         ));
     }
+    let mut expected_list = None;
     let (expected, exercise_id) = if card.skill == memory::Skill::Usage.as_str() {
         if let Some(partner) = body.contrast_with {
             let q = planner::contrast::question(c, card.item_id, partner)?
@@ -642,7 +653,12 @@ fn gave_up_graded(
         let word = content::word_view(c, card.item_id)?
             .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
         match exercise_type {
-            assessment::EXERCISE_CHOICE => (word.display_meanings().join("; "), None),
+            assessment::EXERCISE_CHOICE => {
+                let meanings = word.display_meanings().to_vec();
+                let joined = meanings.join("; ");
+                expected_list = Some(meanings);
+                (joined, None)
+            }
             assessment::EXERCISE_KANA_INPUT => (word.reading, None),
             other => {
                 return Err(ApiError::BadRequest(format!(
@@ -655,6 +671,7 @@ fn gave_up_graded(
         grade: assessment::grade_for(false),
         correct: Some(false),
         expected: Some(expected),
+        expected_list,
         given: Some(GAVE_UP_GIVEN.to_string()),
         exercise_id,
     })
@@ -689,7 +706,7 @@ fn grade_grammar(
 ) -> Result<Graded, ApiError> {
     if card.skill != memory::Skill::Usage.as_str() {
         return Err(ApiError::BadRequest(format!(
-            "dạng bài «{exercise_type}» chỉ dùng cho thẻ mẫu ngữ pháp"
+            "dạng bài “{exercise_type}” chỉ dùng cho thẻ mẫu ngữ pháp"
         )));
     }
     let ex_id = body
@@ -704,7 +721,7 @@ fn grade_grammar(
     }
     if row.payload.kind() != exercise_type {
         return Err(ApiError::BadRequest(format!(
-            "bài {ex_id} là dạng «{}», không phải «{exercise_type}»",
+            "bài {ex_id} là dạng “{}”, không phải “{exercise_type}”",
             row.payload.kind()
         )));
     }
@@ -714,6 +731,7 @@ fn grade_grammar(
         grade: assessment::grade_for(verdict.correct),
         correct: Some(verdict.correct),
         expected: Some(verdict.expected),
+        expected_list: None,
         given: Some(verdict.given),
         exercise_id: Some(ex_id),
     })
@@ -776,7 +794,7 @@ async fn answer(
                         profile::ItemState::Dropped => {
                             "Mục này đã bị bỏ (có thể ở thiết bị khác); lượt này không được lưu."
                         }
-                        _ => "Mục này đã được đánh dấu «đã biết»; lượt này không được lưu.",
+                        _ => "Mục này đã được đánh dấu “đã biết”; lượt này không được lưu.",
                     }
                     .to_string(),
                 });
@@ -885,6 +903,7 @@ async fn answer(
             rating: rating_name(grade),
             correct: graded.correct,
             expected: graded.expected,
+            expected_list: graded.expected_list,
             mistake_id,
             hint_vi,
             contrast_note,
@@ -1060,7 +1079,7 @@ async fn edit_field(
                 Err(ApiError::NotFound(format!("Không có mục {item_id}")))
             }
             Err(content::EditError::NotEditable) => Err(ApiError::BadRequest(format!(
-                "Trường «{field}» không sửa tay được ở mục này"
+                "Trường “{field}” không sửa tay được ở mục này"
             ))),
             Err(content::EditError::BadValue(m)) => Err(ApiError::BadRequest(m)),
         }
@@ -1311,6 +1330,13 @@ struct QuickStart {
     /// Thời gian mỗi câu dùng để ước (mili giây).
     ms_per_card: i64,
     new_item: Option<i64>,
+    /// Mọi mục mới của gói.
+    new_items: Vec<i64>,
+    /// Id các thẻ «ôn sớm» (chưa đến hạn), giao diện gắn nhãn trên thẻ.
+    early: Vec<i64>,
+    /// Gói ngắn hơn cỡ ước: lý do (hết nội dung để học lúc này).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    short_reason: Option<String>,
     cards: Vec<QueueCard>,
     /// Một câu dò cho mục «đã biết» (Mốc 5), nếu có.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1339,6 +1365,9 @@ async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiE
                 target: pack.target,
                 ms_per_card: pack.ms_per_card,
                 new_item: pack.new_item,
+                new_items: pack.new_items,
+                early: pack.early,
+                short_reason: pack.short_reason,
                 cards,
                 probe: pack.probe,
             },

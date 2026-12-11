@@ -106,7 +106,7 @@ pub fn question(conn: &Connection, item_id: i64, partner_id: i64) -> Result<Opti
     );
     let options = exercise::shuffled(&options, lo.wrapping_mul(1_000_003).wrapping_add(hi));
     Ok(Some(Question {
-        stem: format!("Mẫu nào có nghĩa «{meaning}»?"),
+        stem: format!("Mẫu nào có nghĩa “{meaning}”?"),
         options,
         correct: a.pattern,
     }))

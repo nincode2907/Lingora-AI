@@ -5,7 +5,8 @@
    * sai thì lắc; phương án không liên quan mờ đi để mắt dừng ở kết quả.
    *
    * Props: selected (đang chọn, chưa chấm), right, wrong, dim (mờ đi), eliminated (đã loại bằng
-   * gợi ý: gạch ngang, không chọn được), disabled, ja (chữ Nhật), onclick, children.
+   * gợi ý: gạch ngang, không chọn được), disabled, ja (chữ Nhật), hotkey (phím tắt chọn phương án,
+   * hiện ở góc phải trên máy có chuột và bàn phím), onclick, children.
    */
   let {
     selected = false,
@@ -15,6 +16,7 @@
     eliminated = false,
     disabled = false,
     ja = false,
+    hotkey = '',
     onclick,
     children,
   } = $props();
@@ -43,6 +45,7 @@
     {/if}
   </span>
   <span class="text">{@render children?.()}</span>
+  {#if hotkey && !eliminated}<kbd class="hk" aria-hidden="true">{hotkey}</kbd>{/if}
   {#if right}<span class="sr-only">(đáp án đúng)</span>{/if}
   {#if wrong}<span class="sr-only">(sếp đã chọn, chưa đúng)</span>{/if}
   {#if eliminated}<span class="sr-only">(đã loại bằng gợi ý)</span>{/if}
@@ -135,6 +138,27 @@
     opacity: 0.45;
     text-decoration: line-through;
     background: var(--surface-2);
+  }
+  /* Phím tắt: chỉ hiện trên máy có chuột và bàn phím (điện thoại không có bàn phím số). */
+  .hk {
+    display: none;
+    flex: none;
+    min-width: 1.7em;
+    padding: 0 6px;
+    border: 1px solid var(--line-strong);
+    border-bottom-width: 2px;
+    border-radius: 6px;
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.5;
+    text-align: center;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .hk {
+      display: inline-block;
+    }
   }
   .option.right {
     border-color: var(--theme);
