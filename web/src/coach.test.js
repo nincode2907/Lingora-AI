@@ -79,7 +79,7 @@ test('tóm tắt việc bằng lời thường, không lộ danh sách mã', () 
   assert.equal(summarizeJob({ kind: 'la_lam', input_key: '' }), 'la_lam');
 });
 
-test('lý do và nhóm «đang chuẩn bị»', () => {
+test('lý do và nhóm “đang chuẩn bị”', () => {
   const e = 'kết quả sai khuôn, đã bỏ: đoạn văn cần 150–400 ký tự, có 85';
   assert.equal(lastProblem({ error: e }), 'đoạn văn quá ngắn (85/150 ký tự)');
   assert.equal(plainReason({ error: e }), 'Lần trước: đoạn văn quá ngắn (85/150 ký tự).');
@@ -92,7 +92,7 @@ test('lý do và nhóm «đang chuẩn bị»', () => {
   assert.equal(isPreparing({ status: 'done' }), false);
 });
 
-test('«đang chuẩn bị» và «cần thử lại» nhất quán: việc chờ có lỗi không đếm là đang chuẩn bị', () => {
+test('“đang chuẩn bị” và “cần thử lại” nhất quán: việc chờ có lỗi không đếm là đang chuẩn bị', () => {
   const jobs = {
     counts: { pending: 3, running: 1, done: 9, failed: 1 },
     recent: [

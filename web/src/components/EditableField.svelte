@@ -104,7 +104,7 @@
       {:else}
         <input bind:value={draft} class:ja autocomplete="off" use:focusEnd />
       {/if}
-      {#if list}<p class="hint">Nhiều nghĩa thì cách nhau bằng dấu «;».</p>{/if}
+      {#if list}<p class="hint">Nhiều nghĩa thì cách nhau bằng dấu “;”.</p>{/if}
       <div class="btns">
         <button class="btn primary sm" type="submit" disabled={busy}>Lưu</button>
         <button class="btn link" type="button" onclick={cancel} disabled={busy}>Huỷ</button>

@@ -209,6 +209,20 @@ pub fn upcoming_cards(conn: &Connection, now: DateTime<Utc>, limit: i64) -> Resu
     Ok(out)
 }
 
+/// Thẻ đã học (không còn là thẻ mới) nhưng chưa đến hạn, hạn sớm trước. Dùng cho «ôn sớm» khi
+/// buổi 5 phút hết thẻ đến hạn và hết suất mục mới.
+pub fn learned_not_due(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<CardRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {CARD_COLUMNS} FROM review_card WHERE due > ?1 AND state <> 'new' ORDER BY due, id"
+    ))?;
+    let rows = stmt.query_map([db::ts(now)], read_card)?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
 /// Một lượt trả lời gửi từ giao diện.
 #[derive(Debug, Clone)]
 pub struct Answer {

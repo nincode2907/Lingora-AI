@@ -176,7 +176,7 @@ pub fn gakusei_reply(meaning: &str) -> String {
     serde_json::json!({
         "meanings_vi": [meaning, "sinh viên"],
         "han_viet": "học sinh",
-        "han_viet_warning": "«Học sinh» trong tiếng Nhật thường chỉ sinh viên đại học.",
+        "han_viet_warning": "“Học sinh” trong tiếng Nhật thường chỉ sinh viên đại học.",
         "examples": [{
             "ja": "私は大学の学生です。",
             "reading": "わたしはだいがくのがくせいです。",

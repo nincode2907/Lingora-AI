@@ -210,7 +210,7 @@ pub fn session(
             now,
         )?,
         (reason, _) => tracing::info!(
-            "bỏ thẻ «Hôm nay» của việc {job_id}: {}",
+            "bỏ thẻ “Hôm nay” của việc {job_id}: {}",
             reason.as_deref().unwrap_or("không đọc được ngày")
         ),
     }

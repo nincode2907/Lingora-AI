@@ -748,7 +748,7 @@ pub fn facts(snap: &Snapshot, x: &Extras) -> Vec<Fact> {
             key: "milestone".into(),
             label: "Cột mốc gần nhất".into(),
             value: format!(
-                "«{}»: còn {} ngày; chặng hiện tại đã làm {}/{} mục",
+                "“{}”: còn {} ngày; chặng hiện tại đã làm {}/{} mục",
                 m.title, m.days_left, m.done, m.total
             ),
             n: m.total as i64,

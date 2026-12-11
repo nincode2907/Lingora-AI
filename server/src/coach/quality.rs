@@ -109,7 +109,7 @@ pub fn lint(text: &str) -> Vec<Issue> {
     }
     if !text
         .trim_end()
-        .ends_with(['.', '!', '?', '…', '»', ')', '」'])
+        .ends_with(['.', '!', '?', '…', '”', ')', '」'])
     {
         out.push(Issue::NoEndPunctuation);
     }
@@ -132,9 +132,9 @@ pub fn lint_ai(text: &str, max_sentences: usize) -> Vec<Issue> {
 /// Câu tiếng Việt mô tả một lỗi (để báo lại cho AI khi thử lại).
 pub fn describe(i: &Issue) -> String {
     match i {
-        Issue::WrongAddress => "gọi người học là «bạn» (phải gọi «sếp»)".into(),
-        Issue::EmptyPraise(p) => format!("khen chung chung «{p}» (khen phải chỉ ra điều cụ thể)"),
-        Issue::BeforeApp(p) => format!("nhận xét về giai đoạn trước khi dùng app («{p}»)"),
+        Issue::WrongAddress => "gọi người học là “bạn” (phải gọi “sếp”)".into(),
+        Issue::EmptyPraise(p) => format!("khen chung chung “{p}” (khen phải chỉ ra điều cụ thể)"),
+        Issue::BeforeApp(p) => format!("nhận xét về giai đoạn trước khi dùng app (“{p}”)"),
         Issue::RepeatedSentence => "có câu lặp lại".into(),
         Issue::Broken(w) => format!("câu bị hỏng ({w})"),
         Issue::NoEndPunctuation => "không kết thúc bằng dấu câu".into(),

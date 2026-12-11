@@ -7,6 +7,7 @@
    * busy, onanswer(response) với response là `{ choice }`, `{ typed }`, `{ order }` hoặc `{ pairs }`.
    * Dùng trong thẻ ôn (GrammarCard) và ở trang mẫu (thử bài, không ghi lịch).
    */
+  import { plainQuotes } from '../text-decode.js';
   import { untrack } from 'svelte';
   import {
     startOrdering,
@@ -29,10 +30,13 @@
   import AnswerOption from './AnswerOption.svelte';
   import ResultBanner from './ResultBanner.svelte';
   import HintLadder from './HintLadder.svelte';
+  import { markChoices } from '../choice-mark.js';
+  import { hotkeyLabel } from '../answer-keys.js';
 
   // `ladder`: thang gợi ý của thẻ ôn (trang mẫu không có). Gợi ý loại phương án, đặt sẵn mảnh đầu
-  // câu hay ghép sẵn một cặp thì áp vào đây.
-  let { data, feedback = null, busy = false, onanswer, ladder = null } = $props();
+  // câu hay ghép sẵn một cặp thì áp vào đây. `hotkeys`: hiện phím 1–4 trên phương án (thẻ ôn có phím
+  // tắt; trang mẫu nhiều bài một lúc thì không).
+  let { data, feedback = null, busy = false, onanswer, ladder = null, hotkeys = false } = $props();
 
   const BLANK = '＿＿';
   const locked = $derived(busy || !!feedback);
@@ -52,6 +56,7 @@
       .filter(Boolean),
   );
   const eliminated = $derived(new Set((ladder?.shown ?? []).map((h) => h.eliminate).filter(Boolean)));
+  const marked = $derived(data.type === 'choice' ? markChoices(data.options, feedback) : { marks: [], missing: '' });
 
   // Áp từng gợi ý mới (mỗi gợi ý một lần).
   let applied = 0;
@@ -108,14 +113,15 @@
       {#each data.options ?? [] as opt, i (i)}
         <AnswerOption
           ja
-          right={!!feedback && opt === feedback.expected}
-          wrong={!!feedback && !feedback.correct && feedback.given === opt}
-          dim={!!feedback && opt !== feedback.expected && feedback.given !== opt}
+          right={marked.marks[i] === 'right'}
+          wrong={marked.marks[i] === 'wrong'}
+          dim={marked.marks[i] === 'dim'}
           eliminated={!feedback && eliminated.has(opt)}
           disabled={locked}
+          hotkey={hotkeys && !feedback ? hotkeyLabel(i) : ''}
           onclick={() => onanswer({ choice: opt })}
         >
-          {opt}
+          {plainQuotes(opt)}
         </AnswerOption>
       {/each}
     </div>
@@ -153,7 +159,7 @@
     >
       {#each sentence as p (p.index)}
         <button type="button" class="piece ja" disabled={locked} onclick={() => (ord = unpick(ord, p.index))}>
-          {p.text}
+          {plainQuotes(p.text)}
         </button>
       {:else}
         <span class="placeholder faint small">Chạm mảnh bên dưới để đặt vào đây</span>
@@ -163,7 +169,7 @@
       <div class="bank" aria-label="Các mảnh còn lại">
         {#each bank as p (p.index)}
           <button type="button" class="piece ja" disabled={locked} onclick={() => (ord = pick(ord, p.index))}>
-            {p.text}
+            {plainQuotes(p.text)}
           </button>
         {/each}
       </div>
@@ -176,7 +182,7 @@
           disabled={locked || sentence.length === 0}
           onclick={() => {
             ord = reset(ord);
-            // Gợi ý «đặt sẵn mảnh đầu» vẫn còn hiệu lực sau khi xếp lại.
+            // Gợi ý “đặt sẵn mảnh đầu” vẫn còn hiệu lực sau khi xếp lại.
             for (const h of ladder?.shown ?? []) if (h.place != null) ord = pick(ord, h.place);
           }}
         >
@@ -200,7 +206,7 @@
             disabled={locked}
             onclick={() => (mat = tapLeft(mat, l))}
           >
-            <span class="txt">{l}</span>
+            <span class="txt">{plainQuotes(l)}</span>
             {#if l in mat.pairs}<span class="no" aria-label="cặp {pairNo[l]}">{pairNo[l]}</span>{/if}
           </button>
         {/each}
@@ -215,7 +221,7 @@
             disabled={locked}
             onclick={() => (mat = tapRight(mat, r))}
           >
-            <span class="txt">{r}</span>
+            <span class="txt">{plainQuotes(r)}</span>
             {#if owner !== null}<span class="no" aria-label="cặp {pairNo[owner]}">{pairNo[owner]}</span>{/if}
           </button>
         {/each}
@@ -237,6 +243,10 @@
   {#if feedback}
     {#if feedback.correct}
       <ResultBanner ok title={feedback.overridden ? 'Đã tính là đúng theo ý sếp.' : 'Đúng rồi.'} />
+    {:else if data.type === 'choice' && marked.missing}
+      <ResultBanner title={feedback.gaveUp ? 'Đáp án đã hiện:' : 'Chưa đúng. Đáp án:'}>
+        <span class="ja">{marked.missing}</span>
+      </ResultBanner>
     {:else if feedback.gaveUp && data.type === 'choice'}
       <ResultBanner title="Đáp án đã hiện." />
     {:else if data.type === 'choice'}

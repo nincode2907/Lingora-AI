@@ -3,9 +3,15 @@
 //!
 //! - Cỡ gói: 300 giây chia cho trung vị thời gian trả lời thật (mỗi câu tính tối đa 60 giây;
 //!   chưa có dữ liệu thì 12 giây một câu), giới hạn [`MIN_CARDS`]–[`MAX_CARDS`] câu.
-//! - Thẻ đến hạn gấp nhất (hạn sớm nhất) vào trước; cả gói có tối đa 1 mục mới (thẻ mới đã đến hạn
-//!   tính vào đó; chưa có thì còn chỗ mới thêm). Không lấy thẻ chưa đến hạn để lấp chỗ (không làm
-//!   tỉ lệ đúng đẹp giả tạo); ngoại lệ duy nhất là câu kiểm tra lại đã tới ngày (vào gói trước, như ở Ôn tập).
+//! - Gói phải đủ dài đúng 5 phút (ticket #54), lấp theo thứ tự:
+//!   1. câu kiểm tra lại đã tới ngày (như ở Ôn tập), rồi thẻ đến hạn gấp nhất (hạn sớm nhất);
+//!   2. còn chỗ thì xếp thêm mục mới chưa có trong lịch, nhiều mục miễn còn trong suất từ mới của
+//!      ngày ([`roadmap::daily_quota`] trừ số từ đã xếp hôm nay, kể cả từ Quick tự xếp; hết suất thì
+//!      chỉ còn 1 mục khi gói chưa có mục mới và hôm nay chưa xếp mục mới nào). Thẻ mới đã đến hạn
+//!      sẵn (mục Hôm nay đã xếp, bài vừa thêm vào lịch) đã tính suất lúc xếp nên vào ở bước 1;
+//!   3. vẫn còn chỗ thì «ôn sớm»: thẻ đã học nhưng chưa đến hạn, độ nhớ FSRS thấp nhất trước, mỗi thẻ
+//!      gắn nhãn «Ôn sớm» trên giao diện ([`Pack::early`]).
+//! - Hết cả ba nguồn thì gói ngắn hơn cỡ ước, kèm lý do ([`Pack::short_reason`]).
 //! - Thứ tự «buổi học có đà» theo độ nhớ FSRS: dễ trước, khó giữa, nhẹ cuối.
 
 use std::cmp::Ordering;
@@ -16,9 +22,9 @@ use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::Connection;
 
 use super::{
-    contrast, contrast_front, picked_on, probe, recheck_cards, record_pick, record_pick_scored,
-    roadmap, score, spread_by, undeliverable_items, unlock_recall_cards, PICK_DAILY, PICK_QUICK,
-    START_LEVEL, WORD_SKILLS,
+    contrast, contrast_front, picked_kind_on, picked_on, probe, recheck_cards, record_pick,
+    record_pick_scored, roadmap, score, spread_by, undeliverable_items, unlock_recall_cards,
+    PICK_DAILY, PICK_QUICK, START_LEVEL, WORD_SKILLS,
 };
 use crate::content::{self, lesson, LANG_JA};
 use crate::memory::{self, CardRow, MAX_COUNTED_MS};
@@ -62,8 +68,14 @@ pub struct Pack {
     pub cards: Vec<CardRow>,
     /// Cỡ gói ước cho 5 phút.
     pub target: usize,
-    /// Mục mới thêm vào gói (nếu còn chỗ).
+    /// Mục mới đầu tiên của gói (nếu có); đủ danh sách ở `new_items`.
     pub new_item: Option<i64>,
+    /// Mọi mục mới của gói (mục chưa có thẻ nào từng được ôn), theo thứ tự thêm.
+    pub new_items: Vec<i64>,
+    /// Id các thẻ «ôn sớm» (chưa đến hạn, thêm vào khi hết thẻ đến hạn và hết suất mục mới).
+    pub early: Vec<i64>,
+    /// Gói ngắn hơn cỡ ước: lý do (hết nội dung thật để học lúc này). Gói rỗng thì không có.
+    pub short_reason: Option<String>,
     /// Thời gian mỗi câu dùng để ước cỡ gói (mili giây).
     pub ms_per_card: i64,
     /// Một câu dò cho mục «đã biết» (nếu còn mục để dò), xen vào giữa gói.
@@ -80,9 +92,7 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     let ms_per_card = seconds_per_card_ms(&recent);
     let target = target_size(&recent);
     let hidden = undeliverable_items(conn)?;
-    // Cả gói có tối đa một mục mới (mục chưa có thẻ nào từng được ôn), kể cả khi thẻ mới đã đến hạn sẵn
-    // (ví dụ vừa thêm bài vào lịch). Thẻ mới của mục khác để dành cho lượt ôn thường.
-    let mut new_item = None;
+    let mut new_items: Vec<i64> = Vec::new();
     // Câu kiểm tra lại đã tới ngày vào gói trước (kể cả thẻ chưa đến hạn FSRS), cùng quy tắc với Ôn tập.
     let mut cards: Vec<CardRow> = recheck_cards(conn, today, &hidden)?;
     // Bước đối chiếu cặp dễ nhầm đứng đầu gói (tối đa 2 cặp, ngoài cỡ gói); hai thẻ của một cặp luôn
@@ -100,27 +110,57 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
         {
             continue;
         }
-        // «Mới» tính theo cả mục: thẻ vừa mở của từ đã học (nhìn nghĩa nhớ từ) không chiếm suất.
-        if c.state == "new" && !memory::item_reviewed(conn, c.item_id)? {
-            match new_item {
-                None => new_item = Some(c.item_id),
-                Some(id) if id != c.item_id => continue,
-                Some(_) => {}
-            }
+        // Thẻ mới của mục đã xếp vào lịch (Hôm nay, bài học) đã tính vào suất lúc xếp nên vào gói như
+        // thẻ đến hạn khác. «Mới» tính theo cả mục: thẻ vừa mở của từ đã học không phải mục mới.
+        if c.state == "new"
+            && !memory::item_reviewed(conn, c.item_id)?
+            && !new_items.contains(&c.item_id)
+        {
+            new_items.push(c.item_id);
         }
         cards.push(c);
     }
-    if new_item.is_none() && cards.len() < target {
-        if let Some(item) = pick_new_item(conn, now, today)? {
-            new_item = Some(item);
-            for c in memory::cards_of_item(conn, item)? {
-                let is_word_skill = WORD_SKILLS.iter().any(|s| s.as_str() == c.skill);
-                if is_word_skill && cards.len() < target && !cards.iter().any(|x| x.id == c.id) {
-                    cards.push(c);
-                }
+    // Còn chỗ: xếp thêm mục chưa có trong lịch (từ bài đã soạn, rồi theo lộ trình) cho tới khi đủ gói
+    // hoặc hết suất còn lại của ngày. Suất tính cả từ Quick đã tự xếp hôm nay (kể cả từ bài soạn sẵn).
+    let budget = new_budget(conn, now, today, new_items.is_empty())?;
+    let mut added = 0;
+    while cards.len() < target && added < budget {
+        let Some(item) = pick_new_item(conn, now, today)? else {
+            break;
+        };
+        added += 1;
+        new_items.push(item);
+        for c in memory::cards_of_item(conn, item)? {
+            let is_word_skill = WORD_SKILLS.iter().any(|s| s.as_str() == c.skill);
+            if is_word_skill && cards.len() < target && !cards.iter().any(|x| x.id == c.id) {
+                cards.push(c);
             }
         }
     }
+    // Vẫn còn chỗ: ôn sớm thẻ đã học, độ nhớ thấp nhất trước.
+    let mut early = Vec::new();
+    if cards.len() < target {
+        let mut pool: Vec<(f64, CardRow)> = memory::learned_not_due(conn, now)?
+            .into_iter()
+            .filter(|c| {
+                !hidden.contains(&c.item_id)
+                    && !steps.contains_key(&c.id)
+                    && !cards.iter().any(|x| x.id == c.id)
+            })
+            .map(|c| (c.retrievability(now).unwrap_or(1.0), c))
+            .collect();
+        pool.sort_by(|a, b| {
+            a.0.partial_cmp(&b.0)
+                .unwrap_or(Ordering::Equal)
+                .then(a.1.due.cmp(&b.1.due))
+                .then(a.1.id.cmp(&b.1.id))
+        });
+        for (_, c) in pool.into_iter().take(target - cards.len()) {
+            early.push(c.id);
+            cards.push(c);
+        }
+    }
+    let short_reason = short_reason(cards.len(), target);
     let probe = if cards.is_empty() {
         None
     } else {
@@ -131,10 +171,42 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     Ok(Pack {
         cards: ordered,
         target,
-        new_item,
+        new_item: new_items.first().copied(),
+        new_items,
+        early,
+        short_reason,
         ms_per_card,
         probe,
         contrast: steps,
+    })
+}
+
+/// Số mục mới Quick còn được tự xếp: suất từ mới của ngày trừ số từ đã xếp hôm nay (lượt chọn hằng
+/// ngày và lượt Quick tự xếp). Hết suất thì chỉ còn tối thiểu 1 mục như luật cũ, khi gói chưa có mục
+/// mới nào và hôm nay chưa xếp mục mới nào.
+fn new_budget(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+    pack_has_no_new: bool,
+) -> Result<usize> {
+    let quota = roadmap::daily_quota(conn, now, today)?;
+    let picked = picked_on(conn, today)? + picked_kind_on(conn, today, PICK_QUICK)?;
+    let left = usize::try_from(quota.words - picked).unwrap_or(0);
+    Ok(if left == 0 && pack_has_no_new && picked == 0 {
+        1
+    } else {
+        left
+    })
+}
+
+/// Lý do gói ngắn hơn cỡ ước (đã lấy hết thẻ đến hạn, hết suất mục mới và hết thẻ để ôn sớm).
+/// Gói đủ cỡ hoặc rỗng (giao diện đã có màn «chưa có gì để học») thì không có.
+pub fn short_reason(len: usize, target: usize) -> Option<String> {
+    (len > 0 && len < target).then(|| {
+        format!(
+            "Lúc này chỉ còn {len} câu: đã hết thẻ đến hạn, hết suất mục mới của hôm nay và không còn thẻ đã học để ôn sớm."
+        )
     })
 }
 
@@ -263,5 +335,13 @@ mod tests {
         assert_eq!(target_size(&[60_000; 9]), 8);
         // Một câu bỏ quên 10 phút chỉ tính 60 giây; trung vị không bị kéo.
         assert_eq!(target_size(&[15_000, 15_000, 600_000]), 20);
+    }
+
+    #[test]
+    fn short_reason_only_when_pack_is_short_but_not_empty() {
+        assert_eq!(short_reason(0, 25), None);
+        assert_eq!(short_reason(25, 25), None);
+        let r = short_reason(3, 25).unwrap();
+        assert!(r.contains("3 câu"), "{r}");
     }
 }

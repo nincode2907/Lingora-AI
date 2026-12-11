@@ -297,7 +297,7 @@ async fn schedule_grammar(
         if planner::excluded_items(c)?.contains(&id) {
             return Err(ApiError::Conflict {
                 code: super::CODE_ITEM_HIDDEN,
-                message: "Mẫu này đã bị bỏ, đã đánh dấu «đã biết» hoặc không còn trong danh sách."
+                message: "Mẫu này đã bị bỏ, đã đánh dấu “đã biết” hoặc không còn trong danh sách."
                     .to_string(),
             });
         }
@@ -378,7 +378,7 @@ async fn add_link(
             Err(LinkError::Cycle) => {
                 return Err(ApiError::Conflict {
                     code: "prerequisite_cycle",
-                    message: "Thêm mẫu này làm điều kiện sẽ tạo vòng «cần biết trước».".to_string(),
+                    message: "Thêm mẫu này làm điều kiện sẽ tạo vòng “cần biết trước”.".to_string(),
                 })
             }
             Err(LinkError::TooMany) => {
@@ -447,11 +447,11 @@ fn rejection(r: OverrideResult, log_id: i64) -> ApiError {
         OverrideResult::NoSnapshot => ApiError::Conflict {
             code: "no_snapshot",
             message:
-                "Lượt này ghi trước khi có tính năng «tính là đúng» nên không dựng lại lịch được."
+                "Lượt này ghi trước khi có tính năng “tính là đúng” nên không dựng lại lịch được."
                     .to_string(),
         },
         OverrideResult::Done(_) => {
-            ApiError::Internal(anyhow::anyhow!("kết quả «Done» không phải lý do từ chối"))
+            ApiError::Internal(anyhow::anyhow!("kết quả “Done” không phải lý do từ chối"))
         }
     }
 }

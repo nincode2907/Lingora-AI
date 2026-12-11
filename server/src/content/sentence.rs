@@ -149,7 +149,7 @@ pub fn check_example_targets(
             match match_token(conn, t)? {
                 Some(other) if other != word_id => {
                     return Ok(Err(format!(
-                        "câu ví dụ {}: «{}【{}】» khớp với mục {other} trong kho, không phải từ «{written}【{reading}】»",
+                        "câu ví dụ {}: “{}【{}】” khớp với mục {other} trong kho, không phải từ “{written}【{reading}】”",
                         i + 1,
                         t.base,
                         t.reading
@@ -160,7 +160,7 @@ pub fn check_example_targets(
         }
         if !found {
             return Ok(Err(format!(
-                "câu ví dụ {} không có thành phần nào là từ «{written}【{reading}】»",
+                "câu ví dụ {} không có thành phần nào là từ “{written}【{reading}】”",
                 i + 1
             )));
         }

@@ -82,7 +82,7 @@ fn pick<T: Clone>(items: &[T], seed: u64) -> Option<T> {
 fn eliminate_cue(wrong: &[String], seed: u64) -> Option<Cue> {
     let opt = pick(wrong, seed)?;
     let mut cue = Cue::structure(format!(
-        "Loại bớt một phương án: «{opt}» không phải đáp án."
+        "Loại bớt một phương án: “{opt}” không phải đáp án."
     ));
     cue.eliminate = Some(opt);
     Some(cue)
@@ -174,7 +174,7 @@ pub fn cues(
         .map(|h| h.value.trim())
         .filter(|h| !h.is_empty())
     {
-        out.push(Cue::stored(format!("Âm Hán Việt: «{hv}».")));
+        out.push(Cue::stored(format!("Âm Hán Việt: “{hv}”.")));
     }
     let ex = planner::exercise_for_on(conn, card, planner::local_day(chrono::Utc::now()))?;
     match ex.kind {

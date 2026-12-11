@@ -24,3 +24,5 @@ release/
 
 # Ảnh chụp màn của ui-lens (.ui-review.json)
 /artifacts/ui-review/
+# Worktree cục bộ của Claude Code: thư mục làm việc phụ, không đưa vào git.
+/.claude/worktrees/

@@ -13,8 +13,19 @@ use crate::content::grammar::{Candidate, MAX_PREREQUISITES};
 use crate::content::reading::{MAX_PASSAGE_CHARS, MIN_PASSAGE_CHARS};
 use crate::content::topic::TOPICS;
 
-const RULES: &str = "Chỉ trả về đúng MỘT đối tượng JSON theo khuôn dưới đây, không thêm chữ nào \
-khác, không thêm trường nào khác. Viết tiếng Việt có dấu, tự nhiên, ngắn gọn.";
+/// Cách trích dẫn trong chữ AI viết (ticket #54): người học không muốn thấy dấu ngoặc nhọn kép.
+/// Ký tự ghi bằng mã `\u{ab}` `\u{bb}` để mã nguồn không chứa dấu đó trong chuỗi hiển thị.
+macro_rules! quote_rule {
+    () => {
+        "Khi cần trích một từ, một nghĩa hay tên mục, dùng ngoặc kép thường “…”; không dùng dấu \u{ab} \u{bb}."
+    };
+}
+
+const RULES: &str = concat!(
+    "Chỉ trả về đúng MỘT đối tượng JSON theo khuôn dưới đây, không thêm chữ nào \
+khác, không thêm trường nào khác. Viết tiếng Việt có dấu, tự nhiên, ngắn gọn. ",
+    quote_rule!()
+);
 
 fn json_list(items: &[String]) -> String {
     serde_json::to_string(items).unwrap_or_else(|_| "[]".to_string())
@@ -46,7 +57,7 @@ pub fn word_enrich(input: &WordInput) -> String {
          {{\n\
            \"meanings_vi\": [\"1 đến {max_m} nghĩa tiếng Việt, nghĩa thường dùng trước\"],\n\
            \"han_viet\": \"âm Hán Việt của cả từ, mỗi chữ Hán một tiếng, viết thường, cách nhau một dấu cách; null nếu từ không có chữ Hán hoặc âm Hán Việt không giúp hiểu từ\",\n\
-           \"han_viet_warning\": \"một câu cảnh báo nếu âm Hán Việt dễ làm người Việt hiểu sai nghĩa (ví dụ 勉強 «miễn cưỡng» nhưng nghĩa là học); null nếu không cần\",\n\
+           \"han_viet_warning\": \"một câu cảnh báo nếu âm Hán Việt dễ làm người Việt hiểu sai nghĩa (ví dụ 勉強 “miễn cưỡng” nhưng nghĩa là học); null nếu không cần\",\n\
            \"examples\": [\n\
              {{\n\
                \"ja\": \"câu ví dụ tiếng Nhật ngắn (tối đa {max_s} ký tự), dùng từ trên, từ vựng dễ ở cấp {level}\",\n\
@@ -204,7 +215,7 @@ pub fn grammar_enrich(input: &GrammarInput) -> String {
         out.push_str("Phần trong （…） hoặc (…) của mẫu là ghi chú phân biệt hoặc phần có thể lược bỏ của dữ liệu gốc, không phải phần cố định của mẫu.\n\n");
     }
     out.push_str(&source_notes(input));
-    out.push_str("Các mẫu đã có trong kho mà bạn được chọn làm «cần biết trước» (chỉ chọn id trong danh sách này):\n");
+    out.push_str("Các mẫu đã có trong kho mà bạn được chọn làm “cần biết trước” (chỉ chọn id trong danh sách này):\n");
     out.push_str(&candidate_lines(&input.candidates));
     out.push_str(&format!(
         "\n\nKhuôn JSON:\n\
@@ -306,7 +317,7 @@ pub fn mistake_analysis(input: &MistakeInput) -> String {
     out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
     out.push_str(RULES);
     out.push_str(&format!(
-        "\n\nNgười học vừa trả lời sai một câu về {kind} «{subject}» (cấp JLPT {level}; nghĩa: {meaning}).\n\
+        "\n\nNgười học vừa trả lời sai một câu về {kind} “{subject}” (cấp JLPT {level}; nghĩa: {meaning}).\n\
          Dạng bài: {ty}\nCâu hỏi: {question}\nĐáp án đúng: {expected}\nNgười học đã trả lời: {given}\n\n\
          Nhóm lỗi (chọn đúng MỘT mã):\n{cats}\n\n\
          Mẫu ngữ pháp có thể bị nhầm (chỉ dùng khi nhóm lỗi là confusable; chỉ chọn id trong danh sách này):\n{cands}\n\n",
@@ -396,7 +407,7 @@ pub fn grammar_reexplain(input: &ReexplainInput) -> String {
     out.push_str(&format!(
         "\n\nMẫu ngữ pháp: {} (cấp JLPT {}). Nghĩa tiếng Anh: {}.\n\
          Giải thích hiện có (người học vẫn sai): {}\n\n\
-         Người học đã sai nhiều lần ở nhóm lỗi «{}». Nguyên nhân của vài lần gần nhất:\n{}\n\n\
+         Người học đã sai nhiều lần ở nhóm lỗi “{}”. Nguyên nhân của vài lần gần nhất:\n{}\n\n\
          Hãy giảng lại mẫu này theo một cách KHÁC giải thích hiện có (ví dụ khác, so sánh khác, mẹo nhớ khác), tập trung vào đúng nhóm lỗi đó.\n\n",
         input.pattern,
         level_text(input.level),
@@ -575,7 +586,7 @@ pub fn reading_passage(input: &ReadingInput) -> String {
 /// Lời nhắc cho lần thử lại: lần trước app đã bỏ kết quả vì `reason` (lý do kiểm khuôn).
 pub fn with_retry_note(mut prompt: String, reason: &str) -> String {
     prompt.push_str(&format!(
-        "\n\nLƯU Ý: lần trả lời trước của bạn bị app bỏ vì: «{reason}». \
+        "\n\nLƯU Ý: lần trả lời trước của bạn bị app bỏ vì: “{reason}”. \
          Lần này sửa đúng lỗi đó, giữ nguyên mọi yêu cầu ở trên và chỉ trả một đối tượng JSON.\n"
     ));
     prompt
@@ -602,7 +613,7 @@ pub fn plan_review(input: &crate::ai::schema::PlanReviewInput) -> String {
          - Thời gian đặt mỗi ngày: {} phút; kỹ năng tạm bỏ: {}\n\
          - Mục mới mỗi ngày theo kế hoạch: {}\n\
          - Thời gian học thật trung bình: {:.1} phút/ngày; số ngày có học: {}/7\n\
-         - Buổi 5 phút: {} lần chọn «học thêm 5 phút», {} lần «xong hôm nay»\n\
+         - Buổi 5 phút: {} lần chọn “học thêm 5 phút”, {} lần “xong hôm nay”\n\
          - Mục mới đã học trong tuần: {}; tỉ lệ nhớ lại: {}\n\
          - Thẻ đang đến hạn: {}\n\
          - Nhóm lỗi nhiều nhất: {}\n\
@@ -648,7 +659,7 @@ pub fn plan_review(input: &crate::ai::schema::PlanReviewInput) -> String {
 pub fn progress_evidence(input: &ReadingInput) -> String {
     let mut out = reading_passage(input);
     out.push_str(
-        "- Đây là đoạn «bằng chứng tiến bộ»: mọi mục trong danh sách là mục người học mới biết trong 7 ngày qua; \
+        "- Đây là đoạn “bằng chứng tiến bộ”: mọi mục trong danh sách là mục người học mới biết trong 7 ngày qua; \
          viết sao cho người học thấy mình đọc hiểu được nhờ các mục đó.\n",
     );
     out
@@ -670,55 +681,55 @@ pub const COACH_GOAL_PROMPT_VERSION: i64 = 1;
 /// Lưu ý đi kèm mọi văn mẫu: học giọng và cách lập luận, không chép số liệu.
 const EXAMPLE_NOTE: &str = "Văn mẫu dưới đây (từ `docs/coach-mau.md`) chỉ để bạn học giọng và cách lập \
 luận: quan sát một hai dữ kiện cụ thể → ý nghĩa → quyết định của hôm nay và lý do → một việc làm được \
-ngay. Mọi con số và tên mục trong văn mẫu là minh hoạ; chỉ dùng số liệu ở mục «Số liệu».";
+ngay. Mọi con số và tên mục trong văn mẫu là minh hoạ; chỉ dùng số liệu ở mục “Số liệu”.";
 
 /// Văn mẫu cho lời chào đầu ngày (mẫu 3, 4, 5 của `docs/coach-mau.md`, viết lại theo ba lớp: con số do
 /// app hiển thị) và những câu không được nói.
 const DAILY_EXAMPLES: &str = "\
 Văn mẫu 1 (ngày thứ hai, lịch ôn nhẹ):\n\
-  title: «Hôm nay là cơ hội để tiến thêm một bước»\n\
-  insight (early_learning): «Hôm qua sếp đã bắt đầu hành trình N2.»\n\
-  strategy (learn_new): «Sáng nay lịch ôn nhẹ, nên chúng ta có thể dành nhiều thời gian hơn cho kiến \
-thức mới.»\n\
+  title: “Hôm nay là cơ hội để tiến thêm một bước”\n\
+  insight (early_learning): “Hôm qua sếp đã bắt đầu hành trình N2.”\n\
+  strategy (learn_new): “Sáng nay lịch ôn nhẹ, nên chúng ta có thể dành nhiều thời gian hơn cho kiến \
+thức mới.”\n\
 Văn mẫu 2 (còn lỗ hổng):\n\
-  title: «Hôm nay tập trung củng cố»\n\
+  title: “Hôm nay tập trung củng cố”\n\
   insight: null\n\
-  strategy (consolidate_first): «Em muốn hoàn thành phần lấp lỗ hổng trước khi mở rộng kiến thức mới. \
-Hiện chưa đủ dữ liệu để tăng tốc độ học.»\n\
+  strategy (consolidate_first): “Em muốn hoàn thành phần lấp lỗ hổng trước khi mở rộng kiến thức mới. \
+Hiện chưa đủ dữ liệu để tăng tốc độ học.”\n\
 Văn mẫu 3 (tiếp nối buổi trước):\n\
-  insight (recent_mistakes): «Buổi trước sếp nhớ được cách đọc của 以上 nhưng còn sai nghĩa, còn 変わる \
-phải dùng gợi ý.»\n\
-  strategy (consolidate_first): «Em sẽ cho hai từ này quay lại trong lượt ôn để kiểm tra khả năng tự \
-nhớ, thay vì lặp lại bài trắc nghiệm cũ.»\n\
+  insight (recent_mistakes): “Buổi trước sếp nhớ được cách đọc của 以上 nhưng còn sai nghĩa, còn 変わる \
+phải dùng gợi ý.”\n\
+  strategy (consolidate_first): “Em sẽ cho hai từ này quay lại trong lượt ôn để kiểm tra khả năng tự \
+nhớ, thay vì lặp lại bài trắc nghiệm cũ.”\n\
 Không được nói (và vì sao):\n\
-- «Sếp có 7 thẻ đến hạn; em đề xuất ôn trước rồi học mới.» (chỉ đọc lại một con số, không có lý do; \
+- “Sếp có 7 thẻ đến hạn; em đề xuất ôn trước rồi học mới.” (chỉ đọc lại một con số, không có lý do; \
 con số do app hiển thị)\n\
-- «Nhịp học trong tuần còn thưa…», «Tần suất học chưa ổn định…» khi loại habit_consistency chưa đủ dữ \
+- “Nhịp học trong tuần còn thưa…”, “Tần suất học chưa ổn định…” khi loại habit_consistency chưa đủ dữ \
 liệu (tính cả những ngày trước khi bắt đầu)\n\
-- «Cố lên, bạn làm rất tốt!» (khen không căn cứ, sai xưng hô)\n";
+- “Cố lên, bạn làm rất tốt!” (khen không căn cứ, sai xưng hô)\n";
 
 /// Văn mẫu cho nhận xét sau buổi học (mẫu 6, 8 của `docs/coach-mau.md`), theo ba lớp.
 const SESSION_EXAMPLES: &str = "\
 Văn mẫu 1:\n\
-  insight (recent_mistakes): «Sếp đã nhớ đúng cách đọc かける và いじょう; nghĩa của 以上 vẫn cần củng \
-cố, còn 変わる đã phải sử dụng gợi ý.»\n\
-  strategy (consolidate_first): «Em đề xuất kiểm tra lại hai từ này trong những lượt ôn thích hợp trước \
-khi học thêm từ mới.»\n\
+  insight (recent_mistakes): “Sếp đã nhớ đúng cách đọc かける và いじょう; nghĩa của 以上 vẫn cần củng \
+cố, còn 変わる đã phải sử dụng gợi ý.”\n\
+  strategy (consolidate_first): “Em đề xuất kiểm tra lại hai từ này trong những lượt ôn thích hợp trước \
+khi học thêm từ mới.”\n\
 Văn mẫu 2:\n\
-  insight (skill_weakness): «Sếp làm khá tốt phần nhận diện nghĩa, nhưng khi tự nhập cách đọc thì cần \
-nhiều thời gian hơn.»\n\
-  strategy (review_then_new): «Em muốn tăng nhẹ bài gõ kana trong những buổi tiếp theo, thay vì tăng số \
-lượng từ mới.»\n\
+  insight (skill_weakness): “Sếp làm khá tốt phần nhận diện nghĩa, nhưng khi tự nhập cách đọc thì cần \
+nhiều thời gian hơn.”\n\
+  strategy (review_then_new): “Em muốn tăng nhẹ bài gõ kana trong những buổi tiếp theo, thay vì tăng số \
+lượng từ mới.”\n\
 Văn mẫu 3:\n\
-  insight (skill_strength): «Khả năng ghi nhớ đang tốt và vẫn còn thời gian trong ngân sách học.»\n\
-  strategy (learn_new): «Có thể thử thêm một từ mỗi ngày; em sẽ xem lại sau một tuần.»\n";
+  insight (skill_strength): “Khả năng ghi nhớ đang tốt và vẫn còn thời gian trong ngân sách học.”\n\
+  strategy (learn_new): “Có thể thử thêm một từ mỗi ngày; em sẽ xem lại sau một tuần.”\n";
 
 /// Mô tả cổng dữ liệu cho lời nhắc: trạng thái người học, loại nhận định được và không được đưa ra,
 /// chiến lược được chọn.
 fn eligibility_text(el: &Eligibility) -> String {
     let l = &el.learner;
     let mut out = format!(
-        "Trạng thái người học (app tính): vòng đời «{}»{}; tình trạng học tập «{}».\n",
+        "Trạng thái người học (app tính): vòng đời “{}”{}; tình trạng học tập “{}”.\n",
         l.lifecycle.label(),
         match l.age_days {
             Some(n) => format!(
@@ -779,23 +790,27 @@ trước và vì sao\", \"evidence_keys\": [\"mã sự kiện\"]}}";
 const LIVE_NOTE: &str = "Ngay dưới lời của bạn, app tự hiển thị con số sống (thẻ đến hạn, thẻ lấp lỗ \
 hổng, bài mới theo loại, đã xong 5 phút chưa) và nút bắt đầu. Vì vậy trong `title`, `insight.text`, \
 `strategy.text`: không viết chữ số nào (tên cấp như N2 thì được), không lặp lại con số, không viết lời \
-mời bắt đầu. Không khen chung chung («tuyệt vời», «cố lên»).";
+mời bắt đầu. Không khen chung chung (“tuyệt vời”, “cố lên”).";
 
 /// Luật chung của mọi việc Coach (xưng hô, cổng dữ liệu, căn cứ).
-const COACH_RULES: &str = "\
+const COACH_RULES: &str = concat!(
+    "\
 Bạn là Lingora Coach, trợ lý của một người Việt đang học tiếng Nhật. Trong mọi chữ bạn viết: tự xưng \
-«em», gọi người học là «sếp», không dùng «bạn»; giọng thân thiện, trung thực, ngắn gọn, không phô \
+“em”, gọi người học là “sếp”, không dùng “bạn”; giọng thân thiện, trung thực, ngắn gọn, không phô \
 trương, không dùng biểu tượng cảm xúc.\n\
 LUẬT BẮT BUỘC:\n\
-- Chỉ dùng các sự kiện trong mục «Số liệu» bên dưới; mỗi sự kiện có mã (key). Không tự bịa số liệu, \
+- Chỉ dùng các sự kiện trong mục “Số liệu” bên dưới; mỗi sự kiện có mã (key). Không tự bịa số liệu, \
 không nhắc con số nào ngoài các sự kiện đó.\n\
 - Không khen và không chê khi không có sự kiện làm căn cứ. Không gán điểm yếu hay điểm mạnh mà số \
 liệu chưa nói.\n\
-- Tuyệt đối không nhắc tới chủ đề trong mục «Chưa đủ dữ liệu»: không nhận định gì về chúng.\n\
+- Tuyệt đối không nhắc tới chủ đề trong mục “Chưa đủ dữ liệu”: không nhận định gì về chúng.\n\
 - Mọi nhận định, thẻ, tổng kết phải kèm `evidence_keys`: mảng 1–5 mã sự kiện (chỉ dùng mã có trong \
-«Số liệu») làm căn cứ. App tự gắn con số vào căn cứ, bạn không viết số vào đó.\n\
+“Số liệu”) làm căn cứ. App tự gắn con số vào căn cứ, bạn không viết số vào đó.\n\
 - Bạn chỉ đề xuất, không tự đổi lịch ôn, không sửa dữ liệu học; mọi thay đổi chiến lược do sếp duyệt.\n\
-- Không viết lại các nhận định đã có ở mục «Nhận định gần đây».";
+- Không viết lại các nhận định đã có ở mục “Nhận định gần đây”.",
+    "\n- ",
+    quote_rule!()
+);
 
 fn basis_text(b: &Basis) -> String {
     let mut out = String::from("Số liệu (app tự tính từ lịch sử học thật):\n");
@@ -862,7 +877,7 @@ pub fn coach_session(input: &SessionInput) -> String {
     let mut out = String::new();
     out.push_str(COACH_RULES);
     out.push_str(&format!(
-        "\n\nDịp này: {when}. Hãy viết thẻ «Hôm nay» cho phần còn lại của hôm nay (nhận định về buổi vừa \
+        "\n\nDịp này: {when}. Hãy viết thẻ “Hôm nay” cho phần còn lại của hôm nay (nhận định về buổi vừa \
          xong và chiến lược tiếp theo), tối đa 3 nhận định mới và diễn đạt lại trí nhớ.\n\
          Mục tiêu: {}. Phút mỗi ngày: {}. Thẻ đang đến hạn: {}. Đang nghỉ: {}.\n",
         input.goal.as_deref().unwrap_or("chưa đặt"),
@@ -906,13 +921,13 @@ pub fn coach_daily(input: &DailyInput) -> String {
     let mut out = String::new();
     out.push_str(COACH_RULES);
     out.push_str(&format!(
-        "\n\nDịp này: sếp vừa mở app lần đầu trong ngày {} ({}). Hãy viết thẻ «Hôm nay»: một nhận định nối \
+        "\n\nDịp này: sếp vừa mở app lần đầu trong ngày {} ({}). Hãy viết thẻ “Hôm nay”: một nhận định nối \
          buổi học gần nhất với hôm nay (nếu có loại phù hợp) và chiến lược của hôm nay kèm lý do. Thẻ chỉ \
-         dùng trong hôm nay nên được nói «hôm qua», «hôm nay».\n\
+         dùng trong hôm nay nên được nói “hôm qua”, “hôm nay”.\n\
          Mục tiêu: {}. Phút mỗi ngày: {}. Chiến lược đang theo: {}. Đang nghỉ: {}.\n\
          Kế hoạch hôm nay (app đã tính): {} thẻ ôn đến hạn, {} thẻ lấp lỗ hổng, {} thẻ mới gồm {} từ, {} chữ, \
          {} mẫu; {}.\n\
-         Khi nói về kế hoạch, gọi là «từ mới», «chữ mới», «mẫu mới» và «thẻ»; một từ có hai thẻ (nghĩa, \
+         Khi nói về kế hoạch, gọi là “từ mới”, “chữ mới”, “mẫu mới” và “thẻ”; một từ có hai thẻ (nghĩa, \
          cách đọc) nên đừng gọi số thẻ là số từ.\n",
         input.day,
         input
@@ -1008,7 +1023,7 @@ pub fn coach_weekly(input: &WeeklyInput) -> String {
     out.push_str(&basis_text(&input.basis));
     match &input.review {
         Some(r) => out.push_str(&format!(
-            "\nĐề xuất trước của em đã áp dụng xong: «{}». App đã đánh giá: kết luận «{}» ({}). \
+            "\nĐề xuất trước của em đã áp dụng xong: “{}”. App đã đánh giá: kết luận “{}” ({}). \
              Hãy giải thích kết quả này cho sếp ở `review_text` (10–300 ký tự), đúng kết luận trên, \
              không đổi kết luận.\n",
             r.title,
@@ -1155,6 +1170,14 @@ mod tests {
         assert!(p.contains("không bịa từ"), "{p}");
         // Chưa rõ cấp: lấy N5 làm mức dễ.
         assert!(reading_passage(&reading_input(None)).contains("cấp JLPT N5 hoặc dễ hơn"));
+    }
+
+    #[test]
+    fn every_prompt_asks_for_plain_quotes_instead_of_guillemets() {
+        for rules in [RULES, COACH_RULES] {
+            assert!(rules.contains("ngoặc kép thường"), "{rules}");
+            assert!(rules.contains('\u{ab}'), "nêu rõ ký tự không được dùng");
+        }
     }
 
     #[test]

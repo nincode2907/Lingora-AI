@@ -15,10 +15,10 @@
 
 {#if fb}
   {#if fb.gaveUp}
-    <p class="note small muted">Đã xem đáp án: tính là «Quên», thẻ sẽ quay lại sớm.</p>
+    <p class="note small muted">Đã xem đáp án: tính là “Quên”, thẻ sẽ quay lại sớm.</p>
   {:else if fb.hintsUsed > 0}
     <p class="note small muted">
-      Có dùng gợi ý nên {fb.correct ? 'thẻ tính là «Khó» và ' : 'thẻ '}sẽ quay lại sớm hơn.
+      Có dùng gợi ý nên {fb.correct ? 'thẻ tính là “Khó” và ' : 'thẻ '}sẽ quay lại sớm hơn.
     </p>
   {/if}
 {:else}
@@ -35,7 +35,7 @@
         <button type="button" class="link-btn give-up" disabled={ladder.locked} onclick={ladder.reveal}>Xem đáp án</button>
       {/if}
       <span class="quiet faint small">
-        {ladder.remaining > 0 ? 'Dùng gợi ý thì thẻ sẽ quay lại sớm hơn.' : 'Xem đáp án tính là «Quên».'}
+        {ladder.remaining > 0 ? 'Dùng gợi ý thì thẻ sẽ quay lại sớm hơn.' : 'Xem đáp án tính là “Quên”.'}
       </span>
     </div>
     {#if ladder.error}<p class="error small">{ladder.error}</p>{/if}

@@ -18,7 +18,7 @@
   <div class="override reveal">
     {#if fb.overridden}
       <p class="muted small">
-        Đã tính là đúng: lịch ôn xếp như khi trả lời «{fb.hintsUsed > 0 ? 'Khó' : 'Được'}»{fb.hintsUsed > 0 ? ' (đã dùng gợi ý)' : ''}.{#if fb.saved} Câu trả lời này sẽ được nhận là đúng từ lần sau.{/if}
+        Đã tính là đúng: lịch ôn xếp như khi trả lời “{fb.hintsUsed > 0 ? 'Khó' : 'Được'}”{fb.hintsUsed > 0 ? ' (đã dùng gợi ý)' : ''}.{#if fb.saved} Câu trả lời này sẽ được nhận là đúng từ lần sau.{/if}
       </p>
     {:else if canOverride}
       <span class="ask small muted">Chấm sai oan?</span>
@@ -30,7 +30,7 @@
         <button class="btn sm" disabled={busy} onclick={() => oncount(true)}>Tính là đúng và nhớ câu này</button>
       {/if}
     {:else if expired}
-      <p class="muted small">Chỉ sửa được lượt trả lời mới nhất của thẻ; câu này đã có lượt sau nên hết quyền «Tính là đúng».</p>
+      <p class="muted small">Chỉ sửa được lượt trả lời mới nhất của thẻ; câu này đã có lượt sau nên hết quyền “Tính là đúng”.</p>
     {/if}
     {#if fb.overrideError}<p class="error small">{fb.overrideError}</p>{/if}
   </div>

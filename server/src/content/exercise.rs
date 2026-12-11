@@ -173,7 +173,7 @@ fn check_distinct(what: &str, items: &[String]) -> std::result::Result<(), Strin
     let mut seen = std::collections::HashSet::new();
     for i in items {
         if !seen.insert(norm_key(i)) {
-            return Err(format!("{what} có phần tử trùng: «{i}»"));
+            return Err(format!("{what} có phần tử trùng: “{i}”"));
         }
     }
     Ok(())
@@ -204,7 +204,7 @@ pub fn validate_payload(p: &Payload) -> std::result::Result<(), String> {
             let blanks = c.stem.matches(BLANK).count();
             if blanks != 1 {
                 return Err(format!(
-                    "câu điền chỗ trống phải có đúng một chỗ trống «{BLANK}», có {blanks}"
+                    "câu điền chỗ trống phải có đúng một chỗ trống “{BLANK}”, có {blanks}"
                 ));
             }
             if c.answers.is_empty() || c.answers.len() > MAX_CLOZE_ANSWERS {
@@ -219,7 +219,7 @@ pub fn validate_payload(p: &Payload) -> std::result::Result<(), String> {
             }
             for r in &c.readings {
                 if !is_kana_text(r) {
-                    return Err(format!("cách đọc «{r}» phải chỉ gồm kana"));
+                    return Err(format!("cách đọc “{r}” phải chỉ gồm kana"));
                 }
                 check_text("cách đọc", r, MAX_OPTION_CHARS)?;
             }

@@ -147,7 +147,7 @@ Phần gọi nằm gọn trong `server/src/ai/client.rs`; đổi giao thức ch�
 
 ### Buổi 5 phút (Lingora Quick)
 
-- `planner::quick`: cỡ gói = 300 giây ÷ trung vị `response_ms` của 200 lượt gần nhất (mỗi lượt tối đa 60 giây; chưa có dữ liệu thì 12 giây), giới hạn 8–30. Thẻ đến hạn sớm nhất trước; cả gói có tối đa 1 mục mới (mục có thẻ chưa ôn lần nào), kể cả thẻ mới đã đến hạn sẵn như từ của bài vừa thêm vào lịch; chưa có mục mới thì còn chỗ mới thêm 1 (từ chưa học đầu tiên của bài đã soạn chưa thêm vào lịch; không có thì từ N5 kế tiếp nếu ngày còn chỗ). Không lấy thẻ chưa đến hạn để lấp chỗ.
+- `planner::quick`: cỡ gói = 300 giây ÷ trung vị `response_ms` của 200 lượt gần nhất (mỗi lượt tối đa 60 giây; chưa có dữ liệu thì 12 giây), giới hạn 8–30. Lấp gói theo thứ tự (ticket #54): (1) thẻ đến hạn sớm nhất; (2) mục mới (mục có thẻ chưa ôn lần nào), nhiều mục miễn không quá suất từ mới còn lại của ngày (`roadmap::daily_quota` trừ `picked_on`, tối thiểu 1), kể cả thẻ mới đã đến hạn sẵn như từ của bài vừa thêm vào lịch; nguồn mục mới: từ chưa học đầu tiên của bài đã soạn chưa thêm vào lịch, không có thì từ kế tiếp theo lộ trình nếu ngày còn chỗ; (3) «ôn sớm»: thẻ đã học chưa đến hạn (`memory::learned_not_due`), độ nhớ FSRS thấp nhất trước, id ghi ở `Pack::early` để giao diện gắn nhãn «Ôn sớm». Gói vẫn ngắn hơn cỡ ước thì kèm `short_reason`.
 - Thứ tự theo độ nhớ FSRS lúc mở buổi (R = (1 + 19/81 · t/S)^-0.5; thẻ mới tính là khó nhất): ¼ dễ nhất đầu, nhóm khó ở giữa, nhóm dễ kế tiếp ở cuối.
 - `study_session` (migration `0006`, module `motivation`), `review_log.session_id`. Tổng kết: số thẻ khác nhau đã ôn, số mục lần đầu ôn trong buổi, số phút (làm tròn lên, mỗi câu tối đa 60 giây), lựa chọn `more` hoặc `done`.
 

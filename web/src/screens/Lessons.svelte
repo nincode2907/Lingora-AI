@@ -175,7 +175,7 @@
 <p class="explain">
   Kho từ và ngữ pháp JLPT đã nạp sẵn{#if bank}: {fmt(bank.counts.words)} từ, {fmt(bank.import.grammar?.imported)} mẫu ngữ pháp{/if}.
   Mỗi lần bấm <strong>Tạo bài</strong> là một lô khoảng {wordsPerLesson} từ chưa học (hoặc vài mẫu ngữ pháp) lấy ra từ kho, nên số bài ít không có nghĩa là thiếu dữ liệu.
-  Từ mới cũng đến mỗi ngày qua <a href="#/">«Học mới» ở Hôm nay</a>.
+  Từ mới cũng đến mỗi ngày qua <a href="#/">“Học mới” ở Hôm nay</a>.
 </p>
 
 {#if error}<p class="error">{error}</p>{/if}
@@ -247,7 +247,7 @@
         <span class="empty-icon ja" aria-hidden="true">語</span>
         <h2>Sếp chưa tạo bài nào</h2>
         <p>
-          Kho từ đã sẵn sàng. Chọn một cấp hoặc chủ đề ở khung «Tạo bài mới» để lấy lô {wordsPerLesson} từ đầu tiên.
+          Kho từ đã sẵn sàng. Chọn một cấp hoặc chủ đề ở khung “Tạo bài mới” để lấy lô {wordsPerLesson} từ đầu tiên.
         </p>
         <button class="btn primary" type="button" onclick={openCreate}>Chọn cấp để tạo bài</button>
       </div>

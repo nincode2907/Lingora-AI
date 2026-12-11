@@ -168,7 +168,7 @@
       <h2>Chưa có mẫu ngữ pháp nào trong kho</h2>
       <p>
         Danh sách mẫu theo cấp JLPT lấy từ OpenJLPT ({brand.features.coach} không tự bịa danh sách hay cấp độ) và hiện
-        ở đây sau lần nạp dữ liệu gốc. Đã nạp xong mà vẫn trống thì xem trang «Nguồn dữ liệu» và log của container.
+        ở đây sau lần nạp dữ liệu gốc. Đã nạp xong mà vẫn trống thì xem trang “Nguồn dữ liệu” và log của container.
       </p>
       <a class="btn soft" href="#/sources">Xem nguồn dữ liệu</a>
     </section>
@@ -210,7 +210,7 @@
         <OriginBadge origin="ai" /> Nghĩa ngắn tiếng Việt do {brand.features.coach} dịch từ nghĩa của OpenJLPT nên có thể sai; mẫu chưa dịch
         hiện tiếng Anh (có dấu <span class="en">EN</span>). Giải thích đầy đủ xem trong từng mẫu.
       {:else}
-        Chưa có bản dịch: danh sách đang hiện nghĩa tiếng Anh của OpenJLPT (dấu <span class="en">EN</span>). Bấm «Dịch» để
+        Chưa có bản dịch: danh sách đang hiện nghĩa tiếng Anh của OpenJLPT (dấu <span class="en">EN</span>). Bấm “Dịch” để
         {brand.features.coach} dịch nghĩa ngắn sang tiếng Việt; giải thích đầy đủ soạn khi mở từng mẫu.
       {/if}
     </p>
@@ -218,7 +218,7 @@
     <div class="lists" class:busy>
       {#if flat}
         {#if filtered.length === 0}
-          <p class="card empty">Không có mẫu nào khớp «{query}»{level ? ` ở N${level}` : ''}.</p>
+          <p class="card empty">Không có mẫu nào khớp “{query}”{level ? ` ở N${level}` : ''}.</p>
         {:else}
           <p class="muted small count">{filtered.length} mẫu{q ? ' khớp' : ''}</p>
           <div class="grid-auto">

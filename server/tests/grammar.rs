@@ -69,7 +69,7 @@ fn cloze_json() -> Value {
     json!({
         "type": "cloze",
         "stem": "私は毎日＿＿を読みます。",
-        "hint_vi": "Điền danh từ: «sách» hoặc «tạp chí».",
+        "hint_vi": "Điền danh từ: “sách” hoặc “tạp chí”.",
         "answers": ["本", "雑誌"],
         "readings": ["ほん", "ざっし"]
     })
@@ -78,7 +78,7 @@ fn cloze_json() -> Value {
 fn ordering_json() -> Value {
     json!({
         "type": "ordering",
-        "hint_vi": "Sắp xếp thành câu «Tôi muốn ăn sushi».",
+        "hint_vi": "Sắp xếp thành câu “Tôi muốn ăn sushi”.",
         "sentence": "私はすしを食べたいです。",
         "pieces": ["私は", "すしを", "食べたい", "です。"],
         "alt_orders": [[1, 0, 2, 3]]
@@ -105,7 +105,7 @@ fn exercises_reply() -> String {
 fn enrich_reply(prereqs: &[i64]) -> String {
     json!({
         "meanings_vi": ["vì", "bởi vì"],
-        "explanation_vi": "«〜から» nêu lý do theo ý chủ quan của người nói, đặt sau mệnh đề lý do.",
+        "explanation_vi": "“〜から” nêu lý do theo ý chủ quan của người nói, đặt sau mệnh đề lý do.",
         "prerequisite_ids": prereqs
     })
     .to_string()
@@ -599,7 +599,7 @@ fn count_as_correct_reschedules_like_good_and_keeps_the_original_log() {
     let wrong_due = memory::get_card(&conn, card).unwrap().unwrap().due;
     assert_ne!(
         wrong_due, good.due,
-        "chấm sai thì lịch ngắn hơn lịch «Được»"
+        "chấm sai thì lịch ngắn hơn lịch “Được”"
     );
 
     let out =
@@ -789,7 +789,7 @@ async fn confusing_two_patterns_links_them_queues_contrast_and_rechecks_next_day
         (m, choice.id)
     };
     let contrast_reply = json!({
-        "explanation_vi": "«〜から» là lý do chủ quan, «〜ので» là lý do khách quan, lịch sự hơn.",
+        "explanation_vi": "“〜から” là lý do chủ quan, “〜ので” là lý do khách quan, lịch sự hơn.",
         "exercises": [
             {"about_id": kara, "exercise": choice_json()},
             {"about_id": node, "exercise": cloze_json()}
@@ -799,7 +799,7 @@ async fn confusing_two_patterns_links_them_queues_contrast_and_rechecks_next_day
     let fake = ScriptedAi::new(move |req| match req.kind.as_str() {
         KIND_MISTAKE_ANALYSIS => Ok(json!({
             "category": "confusable",
-            "cause_vi": "Nhầm «〜から» với «〜ので» khi nêu lý do.",
+            "cause_vi": "Nhầm “〜から” với “〜ので” khi nêu lý do.",
             "confused_pattern_id": node
         })
         .to_string()),
@@ -1035,7 +1035,7 @@ async fn three_errors_in_the_same_category_queue_exactly_one_reexplain_that_keep
             "cách giảng lại phải dựa vào nguyên nhân đã ghi"
         );
         Ok(
-            json!({"explanation_alt_vi": "Hãy nghĩ «から» như dấu «vì thế» đặt ngay sau lý do."})
+            json!({"explanation_alt_vi": "Hãy nghĩ “から” như dấu “vì thế” đặt ngay sau lý do."})
                 .to_string(),
         )
     });
@@ -1194,7 +1194,7 @@ async fn count_as_correct_retracts_the_ai_confusable_link_and_skips_the_pending_
     }
     // Việc soạn bài đối chiếu đã xếp trước đó chạy sau: không lưu gì vì căn cứ đã bị thu hồi.
     let contrast_reply = json!({
-        "explanation_vi": "«〜から» là lý do chủ quan, «〜ので» là lý do khách quan.",
+        "explanation_vi": "“〜から” là lý do chủ quan, “〜ので” là lý do khách quan.",
         "exercises": [
             {"about_id": kara, "exercise": choice_json()},
             {"about_id": node, "exercise": cloze_json()}

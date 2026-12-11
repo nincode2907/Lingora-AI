@@ -3,10 +3,13 @@
    * «Chọn nghĩa»: hiện từ, sếp chọn một trong các nghĩa (máy chủ soạn phương án từ nghĩa đã lưu và
    * chấm). Có kết quả thì tô phương án đúng và phương án đã chọn.
    */
+  import { plainQuotes } from '../text-decode.js';
   import AnswerOption from './AnswerOption.svelte';
   import ResultBanner from './ResultBanner.svelte';
   import AiNote from './AiNote.svelte';
   import HintLadder from './HintLadder.svelte';
+  import { markChoices } from '../choice-mark.js';
+  import { hotkeyLabel } from '../answer-keys.js';
 
   let { card, feedback = null, busy = false, onchoose, ladder = null } = $props();
 
@@ -18,13 +21,15 @@
   const long = $derived([...word.written].length > 4);
   // Ghi chú đã lưu của từ (cảnh báo Hán Việt dễ nhầm): chỉ hiện khi trả lời sai và thật sự có nội dung.
   const note = $derived(word.han_viet_warning?.value ? word.han_viet_warning : null);
-  const correctSet = $derived(new Set((feedback?.expected ?? '').split('; ').filter(Boolean)));
+  // Tô đúng/sai từng phương án; sai mà không phương án nào khớp đáp án thì `missing` hiện thành dòng riêng.
+  const marked = $derived(markChoices(card.exercise.options, feedback));
 </script>
 
 <div class="card raised choice" class:ok={feedback?.correct} class:bad={feedback && !feedback.correct}>
   <div class="meta">
     <span class="badge">Chọn nghĩa</span>
     {#if word.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
+    {#if card.early}<span class="badge warn" title="Thẻ chưa đến hạn, ôn sớm để buổi học đủ 5 phút">Ôn sớm</span>{/if}
   </div>
   <div class="front">
     {#if !kanaOnly}<div class="reading ja">{word.reading}</div>{/if}
@@ -34,24 +39,29 @@
   <div class="options">
     {#each card.exercise.options as opt, i (i)}
       <AnswerOption
-        right={!!feedback && correctSet.has(opt)}
-        wrong={!!feedback && !feedback.correct && feedback.given === opt}
-        dim={!!feedback && !correctSet.has(opt) && feedback.given !== opt}
+        right={marked.marks[i] === 'right'}
+        wrong={marked.marks[i] === 'wrong'}
+        dim={marked.marks[i] === 'dim'}
         eliminated={!feedback && eliminated.has(opt)}
         disabled={busy || !!feedback}
+        hotkey={feedback ? '' : hotkeyLabel(i)}
         onclick={() => onchoose(opt)}
       >
-        {opt}
+        {plainQuotes(opt)}
       </AnswerOption>
     {/each}
   </div>
   {#if ladder}<HintLadder {ladder} />{/if}
-  <!-- Phương án đã có ✓ / ✕ nên chỉ một dòng kết quả, không nhắc lại đáp án. -->
+  <!-- Phương án đã có ✓ / ✕ nên chỉ một dòng kết quả; chỉ nhắc đáp án khi không phương án nào khớp. -->
   {#if feedback}
     {#if feedback.correct}
       <ResultBanner ok title="Đúng rồi." />
     {:else}
-      <ResultBanner title={feedback.gaveUp ? 'Đáp án đã hiện.' : 'Chưa đúng.'} />
+      {#if marked.missing}
+        <ResultBanner title={feedback.gaveUp ? 'Đáp án đã hiện.' : 'Chưa đúng.'}>Đáp án đúng: <strong>{marked.missing}</strong></ResultBanner>
+      {:else}
+        <ResultBanner title={feedback.gaveUp ? 'Đáp án đã hiện.' : 'Chưa đúng.'} />
+      {/if}
       {#if note}
         <div class="note">
           <span class="ic" aria-hidden="true">⚠</span>

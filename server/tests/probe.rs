@@ -27,7 +27,7 @@ fn wrong_probe_puts_the_item_back_into_learning_with_cards_and_a_reason() {
     let known: HashSet<i64> = ids[..10].iter().copied().collect();
     assert!(
         cards.iter().all(|c| known.contains(&c.question.item_id)),
-        "chỉ dò mục «đã biết»"
+        "chỉ dò mục “đã biết”"
     );
     // Mở lại khi chưa trả lời: cùng các câu đó, không thêm.
     let again = probe::todays(&conn, now, day, probe::PROBES_PER_SESSION).unwrap();
@@ -191,5 +191,44 @@ fn probes_join_the_review_queue_only_when_there_are_cards() {
     assert!(
         q.probes.is_empty(),
         "không có thẻ để ôn thì không tự mở câu dò"
+    );
+}
+
+/// Câu dò sai trả mọi nghĩa đúng thành danh sách: một nghĩa có thể chứa "; " (như "mắc lỗi; làm
+/// sai") nên giao diện không phải tách chuỗi `expected` mới tô được phương án đúng.
+#[test]
+fn wrong_probe_returns_each_accepted_meaning_as_a_list() {
+    let mut conn = db::open_in_memory().unwrap();
+    let ids = kana_words(&conn, 5, 30, 100);
+    for id in &ids {
+        lingora::content::set_ai_field(
+            &conn,
+            *id,
+            "meanings_vi",
+            &serde_json::to_string(&[format!("mắc lỗi {id}; làm sai"), "nhầm lẫn".into()]).unwrap(),
+            &common::now_s(),
+        )
+        .unwrap();
+    }
+    goal::mark_known_bulk(&conn, &ids[..10], noon(0)).unwrap();
+    let now = noon(1);
+    let day = planner::local_day(now);
+    let cards = probe::todays(&conn, now, day, 1).unwrap();
+    let item = cards[0].question.item_id;
+    let tx = conn.transaction().unwrap();
+    let out = probe::answer(&tx, cards[0].id, None, 4000, None, now, day)
+        .unwrap()
+        .unwrap();
+    tx.commit().unwrap();
+    assert!(!out.correct);
+    let first = format!("mắc lỗi {item}; làm sai");
+    assert_eq!(
+        out.expected_list,
+        vec![first.clone(), "nhầm lẫn".to_string()]
+    );
+    assert!(
+        cards[0].question.options.contains(&first),
+        "phương án đúng là nghĩa đầu, nguyên văn: {:?}",
+        cards[0].question.options
     );
 }

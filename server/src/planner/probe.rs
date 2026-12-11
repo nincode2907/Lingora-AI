@@ -144,6 +144,8 @@ pub struct ProbeOutcome {
     pub item_id: i64,
     pub correct: bool,
     pub expected: String,
+    /// Mọi phương án được tính là đúng (một nghĩa có thể chứa "; " nên giao diện không tách `expected`).
+    pub expected_list: Vec<String>,
     /// Câu sai: mục đã quay lại lịch học.
     pub reopened: bool,
 }
@@ -203,6 +205,7 @@ pub fn answer(
         item_id: item,
         correct,
         expected: q.expected,
+        expected_list: q.accepted,
         reopened,
     }))
 }
@@ -235,7 +238,7 @@ fn reopen(
         }
     }
     let reason = format!(
-        "Câu dò sai: «{}» trước đó đánh dấu «đã biết», nay quay lại lịch học và là lỗ hổng cần lấp.",
+        "Câu dò sai: “{}” trước đó đánh dấu “đã biết”, nay quay lại lịch học và là lỗ hổng cần lấp.",
         q.prompt
     );
     record_pick(conn, item, &reason, PICK_PROBE, now, today)?;

@@ -108,7 +108,7 @@ fn right_answers_become_known_wrong_ones_become_gaps_and_known_items_are_never_n
         .collect();
     assert_eq!(
         gaps, wrong,
-        "mọi câu sai hoặc «Không biết» là lỗ hổng, câu đúng thì không"
+        "mọi câu sai hoặc “Không biết” là lỗ hổng, câu đúng thì không"
     );
 
     // Nộp lại: bị từ chối, không ghi thêm.
@@ -129,7 +129,7 @@ fn right_answers_become_known_wrong_ones_become_gaps_and_known_items_are_never_n
     }
     assert!(
         picked.is_disjoint(&known),
-        "mục «đã biết» bị chọn làm bài mới"
+        "mục “đã biết” bị chọn làm bài mới"
     );
     let first_day: Vec<_> = planner::picks_on(&conn, day).unwrap();
     assert!(
@@ -329,7 +329,7 @@ fn opening_today_before_the_survey_picks_nothing_for_the_placement_test_or_bulk_
     let q = planner::review_queue(&mut conn, now, day, 50).unwrap();
     assert!(
         q.cards.iter().all(|c| !ids.contains(&c.item_id)),
-        "mục đã đánh dấu «đã biết» không được thành thẻ mới"
+        "mục đã đánh dấu “đã biết” không được thành thẻ mới"
     );
 }
 
@@ -493,7 +493,7 @@ fn few_vietnamese_meanings_do_not_make_the_same_three_options_repeat() {
     let mut seen = HashSet::new();
     for q in &questions {
         for o in q.options.iter().filter(|o| !q.accepted.contains(o)) {
-            assert!(seen.insert(o.clone()), "nhiễu «{o}» lặp lại ở nhiều câu");
+            assert!(seen.insert(o.clone()), "nhiễu “{o}” lặp lại ở nhiều câu");
         }
     }
     assert_eq!(seen.len(), 3 * questions.len());
@@ -560,7 +560,7 @@ fn used_distractors_are_avoided_but_reused_when_nothing_else_is_left() {
     for o in next.options.iter().filter(|o| !next.accepted.contains(o)) {
         assert!(
             !used.contains(o.as_str()),
-            "dùng lại «{o}» khi còn nghĩa mới"
+            "dùng lại “{o}” khi còn nghĩa mới"
         );
     }
     // Hết nghĩa mới: vẫn dựng được câu (dùng lại) thay vì bỏ câu.

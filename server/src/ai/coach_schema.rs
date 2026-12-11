@@ -287,12 +287,12 @@ fn check_text(
     }
     if uses_wrong_address(&t) {
         return Err(format!(
-            "{what} gọi người học là «bạn»: Coach xưng «em» và gọi người học là «sếp»"
+            "{what} gọi người học là “bạn”: Coach xưng “em” và gọi người học là “sếp”"
         ));
     }
     if let Some(term) = mentions_missing_topic(&t, &basis.allowed_topics) {
         return Err(format!(
-            "{what} nhắc «{term}» nhưng chưa đủ dữ liệu về chủ đề đó"
+            "{what} nhắc “{term}” nhưng chưa đủ dữ liệu về chủ đề đó"
         ));
     }
     Ok(t)
@@ -300,7 +300,7 @@ fn check_text(
 
 /// Thêm dấu chấm khi câu thiếu dấu kết thúc (lỗi nhỏ, không đáng bỏ cả kết quả).
 fn end_sentence(t: String) -> String {
-    if t.trim_end().ends_with(['.', '!', '?', '…', '»', ')', '」']) {
+    if t.trim_end().ends_with(['.', '!', '?', '…', '”', ')', '」']) {
         t
     } else {
         format!("{}.", t.trim_end())
@@ -333,7 +333,7 @@ fn check_keys(keys: Vec<String>, what: &str, basis: &Basis) -> Result<Vec<String
     for k in keys {
         if !basis.facts.iter().any(|f| f.key == k) {
             return Err(format!(
-                "{what} trỏ tới sự kiện «{k}» không có trong số liệu đã gửi"
+                "{what} trỏ tới sự kiện “{k}” không có trong số liệu đã gửi"
             ));
         }
         if !out.contains(&k) {
@@ -406,13 +406,13 @@ fn check_insights(
         if let Some(allowed) = el.and_then(|e| kind_keys(&i.kind, e)) {
             if allowed.is_empty() {
                 return Err(format!(
-                    "nhận định loại «{}» chưa đủ dữ liệu (cổng dữ liệu không cho phép)",
+                    "nhận định loại “{}” chưa đủ dữ liệu (cổng dữ liệu không cho phép)",
                     i.kind
                 ));
             }
             if let Some(k) = keys.iter().find(|k| !allowed.contains(k)) {
                 return Err(format!(
-                    "nhận định loại «{}» không được dựa vào sự kiện «{k}»",
+                    "nhận định loại “{}” không được dựa vào sự kiện “{k}”",
                     i.kind
                 ));
             }
@@ -438,12 +438,12 @@ fn check_memory(
     for e in m.entries {
         if !candidates.iter().any(|c| c.id == e.id) {
             return Err(format!(
-                "mục trí nhớ «{}» không nằm trong danh sách ứng viên",
+                "mục trí nhớ “{}” không nằm trong danh sách ứng viên",
                 e.id
             ));
         }
         if !seen.insert(e.id.clone()) {
-            return Err(format!("mục trí nhớ «{}» bị lặp", e.id));
+            return Err(format!("mục trí nhớ “{}” bị lặp", e.id));
         }
         entries.push(EntryOut {
             text: check_text(&e.text, "mục trí nhớ", ENTRY, basis)?,
@@ -476,7 +476,7 @@ fn check_brief(raw: BriefOut, basis: &Basis, el: &Eligibility) -> Result<BriefOu
                 parse_type(&i.kind).ok_or_else(|| format!("loại nhận định lạ: {}", i.kind))?;
             let Some(allowed) = el.insight(kind) else {
                 return Err(format!(
-                    "nhận định loại «{}» ({}) chưa đủ dữ liệu, không được đưa ra",
+                    "nhận định loại “{}” ({}) chưa đủ dữ liệu, không được đưa ra",
                     i.kind,
                     kind.label()
                 ));
@@ -486,7 +486,7 @@ fn check_brief(raw: BriefOut, basis: &Basis, el: &Eligibility) -> Result<BriefOu
             let keys = check_keys(i.evidence_keys, "brief.insight", basis)?;
             if let Some(k) = keys.iter().find(|k| !allowed.keys.contains(k)) {
                 return Err(format!(
-                    "nhận định loại «{}» không được dựa vào sự kiện «{k}»",
+                    "nhận định loại “{}” không được dựa vào sự kiện “{k}”",
                     i.kind
                 ));
             }
@@ -502,7 +502,7 @@ fn check_brief(raw: BriefOut, basis: &Basis, el: &Eligibility) -> Result<BriefOu
         parse_type(&s.kind).ok_or_else(|| format!("loại chiến lược lạ: {}", s.kind))?;
     if !el.allows_strategy(kind) {
         return Err(format!(
-            "chiến lược «{}» ({}) không hợp với kế hoạch hôm nay",
+            "chiến lược “{}” ({}) không hợp với kế hoạch hôm nay",
             s.kind,
             kind.label()
         ));
@@ -606,7 +606,7 @@ fn check_proposal(p: ProposalOut, input: &WeeklyInput) -> Result<ProposalOut, St
             ] {
                 if now != was && !basis.allowed_topics.iter().any(|t| t == topic) {
                     return Err(format!(
-                        "đề xuất đổi phần «{topic}» nhưng chưa đủ dữ liệu về loại đó"
+                        "đề xuất đổi phần “{topic}” nhưng chưa đủ dữ liệu về loại đó"
                     ));
                 }
             }

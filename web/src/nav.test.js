@@ -23,7 +23,7 @@ test('tên Coach lấy từ brand.json', () => {
   assert.equal(items.find((i) => i.key === 'coach').label, 'Lingora Coach');
 });
 
-test('thanh trên đầu: Hôm nay và Ôn tập đứng đầu; mọi mục khác nằm trong «Thêm» của laptop', () => {
+test('thanh trên đầu: Hôm nay và Ôn tập đứng đầu; mọi mục khác nằm trong “Thêm” của laptop', () => {
   assert.deepEqual(
     pick(items, TOP_KEYS).map((i) => i.label),
     ['Hôm nay', 'Ôn tập', 'Bài học', 'Ngữ pháp', 'Lộ trình', 'Tiến bộ'],
@@ -38,7 +38,7 @@ test('thanh trên đầu: Hôm nay và Ôn tập đứng đầu; mọi mục kh�
   assert.equal(moreActive(items, 'grammar-item', TOP_KEYS), false);
 });
 
-test('«Phương pháp học» nằm trong «Thêm», mở #/science và giữ mục sáng kể cả khi có mỏ neo', () => {
+test('“Phương pháp học” nằm trong “Thêm”, mở #/science và giữ mục sáng kể cả khi có mỏ neo', () => {
   const sci = items.find((i) => i.key === 'science');
   assert.equal(sci.label, 'Phương pháp học');
   assert.equal(sci.href, '#/science');
@@ -56,7 +56,7 @@ test('«Phương pháp học» nằm trong «Thêm», mở #/science và giữ m
   assert.deepEqual(parse('#/lesson/3'), { name: 'lesson', id: 3 });
 });
 
-test('thanh tab có 4 mục chính, mỗi mục có icon; «Thêm» chứa mọi mục còn lại', () => {
+test('thanh tab có 4 mục chính, mỗi mục có icon; “Thêm” chứa mọi mục còn lại', () => {
   const tabs = pick(items, TAB_KEYS);
   assert.deepEqual(
     tabs.map((i) => i.label),
@@ -81,7 +81,7 @@ test('mục đang sáng theo màn hiện tại, kể cả màn con', () => {
   assert.equal(activeKey(items, parse('#/kanji/学').name), null);
 });
 
-test('nút «Thêm» sáng khi màn hiện tại thuộc «Thêm», không sáng ở tab chính hay màn không thuộc mục nào', () => {
+test('nút “Thêm” sáng khi màn hiện tại thuộc “Thêm”, không sáng ở tab chính hay màn không thuộc mục nào', () => {
   assert.equal(moreActive(items, 'grammar-item'), true);
   assert.equal(moreActive(items, 'ai'), true);
   assert.equal(moreActive(items, 'review'), false);

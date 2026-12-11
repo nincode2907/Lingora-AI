@@ -233,7 +233,7 @@ fn evidence_is_computed_from_the_answer_history_with_sample_sizes() {
         rw.value
     );
     let conf = f("confusable");
-    assert!(conf.enough, "hai mẫu nối «dễ nhầm» cùng sai");
+    assert!(conf.enough, "hai mẫu nối “dễ nhầm” cùng sai");
     assert_eq!(conf.n, 1);
     assert!(f("study_days").enough);
     assert!(!g.snap.on_break().is_some());

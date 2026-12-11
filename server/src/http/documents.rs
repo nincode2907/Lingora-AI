@@ -165,7 +165,7 @@ async fn create_pdf_document(
         pdf::PdfError::Unsupported(_) => coded(
             StatusCode::NOT_IMPLEMENTED,
             CODE_PDF_UNSUPPORTED,
-            format!("{e}. Sếp mở PDF, chép chữ rồi dán vào ô «Dán chữ»."),
+            format!("{e}. Sếp mở PDF, chép chữ rồi dán vào ô “Dán chữ”."),
         ),
         pdf::PdfError::NoText => coded(
             StatusCode::UNPROCESSABLE_ENTITY,

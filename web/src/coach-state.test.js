@@ -29,7 +29,7 @@ const job = (kind, status, error = null) => ({ id: 1, kind, status, error });
 const jobs = (...recent) => ({ counts: {}, recent });
 const ready = { state: 'ready', message: 'Chào sếp' };
 
-test('orb: chỉ việc Coach đang chạy mới là «analyzing»', () => {
+test('orb: chỉ việc Coach đang chạy mới là “analyzing”', () => {
   assert.equal(orbState(ready, jobs(job('coach_session', 'running')), null, null), 'analyzing');
   assert.equal(orbState(ready, jobs(job('coach_weekly', 'running')), null, null), 'analyzing');
   assert.equal(orbState(ready, jobs(job('coach_goal', 'running')), null, null), 'analyzing');
@@ -38,7 +38,7 @@ test('orb: chỉ việc Coach đang chạy mới là «analyzing»', () => {
   assert.equal(orbState(ready, jobs(job('reading_passage', 'running')), null, null), 'ready');
 });
 
-test('orb: brief «analyzing» mà không có việc Coach nào thì không animate', () => {
+test('orb: brief “analyzing” mà không có việc Coach nào thì không animate', () => {
   const b = { state: 'analyzing', message: null };
   assert.equal(orbState(b, jobs(), null, null), 'idle');
   assert.equal(orbState(b, null, null, null), 'idle');
@@ -61,7 +61,7 @@ test('orb: offline, needs_data theo brief', () => {
   assert.equal(orbState({ state: 'offline' }, jobs(job('coach_session', 'running')), null, null), 'analyzing');
 });
 
-test('orb: «new» khi có nhận định chưa xem hoặc đề xuất chờ duyệt', () => {
+test('orb: “new” khi có nhận định chưa xem hoặc đề xuất chờ duyệt', () => {
   assert.equal(orbState(ready, jobs(), { items: [{ unseen: false }, { unseen: true }] }, null), 'new');
   assert.equal(orbState(ready, jobs(), { items: [] }, { pending: [{ id: 1 }], history: [] }), 'new');
   assert.equal(orbState(ready, jobs(), { items: [{ unseen: false }] }, { pending: [], history: [] }), 'ready');
