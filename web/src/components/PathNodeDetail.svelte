@@ -5,7 +5,16 @@
    * Dùng ở cột bên (màn rộng) và trong tấm trượt (điện thoại).
    */
   import brand from '../../../assets/brand/brand.json';
-  import { chapterEyebrow, coachLine, dayRange, doneRatio, nodeCounts } from '../path-view.js';
+  import OriginBadge from './OriginBadge.svelte';
+  import {
+    chapterEyebrow,
+    coachLine,
+    dayRange,
+    doneRatio,
+    nodeCounts,
+    unitStateRows,
+    UNIT_PHASE_LABELS,
+  } from '../path-view.js';
 
   let { node, chapter, perDay = 0 } = $props();
 
@@ -16,9 +25,30 @@
 <div class="detail">
   <div class="top">
     <span class="eyebrow">{chapterEyebrow(chapter)}</span>
-    <span class="badge" class:ok={node.status === 'done' || node.status === 'current'}>{node.star ? 'cột mốc · ' : ''}{STATUS[node.status]}</span>
+    <span class="badge" class:ok={node.status === 'done' || node.status === 'current'}>{node.star ? 'cột mốc · ' : ''}{node.unit && node.status === 'done' ? UNIT_PHASE_LABELS[node.unit.phase].toLowerCase() : STATUS[node.status]}</span>
   </div>
+  {#if node.unit}<p class="eyebrow unit-eyebrow">Unit {node.unit.seq}</p>{/if}
   <h3>{node.label}</h3>
+  {#if node.unit}
+    <div class="unit">
+      <p><strong>Sau Unit này:</strong> {node.unit.can_do}</p>
+      <div class="unit-why">
+        <p class="small"><strong>Vì sao em nhóm các mục này?</strong> {node.unit.why}</p>
+        <p class="faint small"><OriginBadge origin="ai" /> {brand.features.coach} đặt tên và nhóm trong các mục app đã chọn; thứ tự giữa các Unit và lịch ôn do app giữ.</p>
+      </div>
+      <ul class="states" aria-label="Bốn trạng thái của Unit">
+        {#each unitStateRows(node.unit) as r (r.key)}
+          <li>
+            <span class="small">{r.label}</span>
+            <strong>{r.n}/{r.total}</strong>
+            <div class="progress" style="--p: {doneRatio(r.n, r.total)}"></div>
+            <span class="faint small">{r.note}</span>
+          </li>
+        {/each}
+      </ul>
+      <p class="faint small">Các số có thể giao nhau. Unit không khoá: mục chưa vững vẫn được ôn trong lúc sếp học tiếp.</p>
+    </div>
+  {/if}
 
   {#if node.total > 0}
     <p class="counts">
@@ -57,6 +87,35 @@
 </div>
 
 <style>
+  .unit {
+    display: grid;
+    gap: 10px;
+  }
+  .unit p {
+    margin: 0;
+  }
+  .unit-eyebrow {
+    margin: 0;
+  }
+  .unit-why {
+    display: grid;
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--theme-soft);
+  }
+  .states {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .states li {
+    display: grid;
+    gap: 2px;
+  }
   .detail {
     display: grid;
     gap: 12px;

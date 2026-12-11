@@ -153,6 +153,13 @@ export function simVerdict(option) {
 export function coachLine(node, perDay = 0) {
   if (!node) return '';
   if (node.star) return 'Em dùng cột mốc này để ôn lại cả cụm vừa học trước khi sếp đi tiếp.';
+  const u = node.unit;
+  if (u && node.status === 'done') {
+    const left = u.states.total - u.states.solid;
+    return u.phase === 'solid'
+      ? 'Unit này đã vững. Em vẫn giữ lịch ôn để sếp không quên.'
+      : `Sếp đã học hết Unit này. Còn ${left} mục chưa vững, em vẫn xếp ôn trong lúc sếp học tiếp, không cần dừng lại.`;
+  }
   if (node.status === 'done') return 'Phần này sếp xong rồi. Em giữ lịch ôn để các mục vững dần.';
   if (node.status === 'current') {
     const span = node.start && node.end ? Math.max(1, (daysUntil(node.end, node.start) ?? 0) + 1) : 0;
@@ -162,6 +169,28 @@ export function coachLine(node, perDay = 0) {
       : 'Em chia phần này vừa sức. Sếp học đều từng ngày là đủ.';
   }
   return 'Chưa tới lượt. Sếp xem trước được; bài mỗi ngày em vẫn xếp theo thứ tự của lộ trình.';
+}
+
+/** Giai đoạn của một Unit (máy chủ tính: còn mục chưa học, đang củng cố, đã vững). */
+export const UNIT_PHASE_LABELS = {
+  learning: 'Đang học',
+  consolidating: 'Đã học hết, đang củng cố',
+  solid: 'Đã vững',
+};
+
+/**
+ * Bốn trạng thái của Unit, có thể giao nhau (vận dụng và ghi nhớ không phải hai bậc nối tiếp):
+ * [{ key, label, n, total, note }].
+ */
+export function unitStateRows(u) {
+  if (!u?.states) return [];
+  const s = u.states;
+  return [
+    { key: 'learned', label: 'Đã học', n: s.learned, total: s.total, note: 'đã gặp và trả lời ít nhất một lần' },
+    { key: 'consolidating', label: 'Đang củng cố', n: s.consolidating, total: s.total, note: 'đã học, chưa vững hoặc còn lỗ hổng' },
+    { key: 'solid', label: 'Đã vững', n: s.solid, total: s.total, note: 'thẻ đã vững theo lịch ôn, không còn lỗ hổng' },
+    { key: 'applied', label: 'Đã vận dụng', n: s.applied, total: s.total, note: 'dùng đúng trong câu sau một khoảng nghỉ' },
+  ];
 }
 
 /** Các cấp trong phạm vi mục tiêu (dễ trước): N5 → cấp đích, cùng luật với máy chủ (`Goal::floor_level`). */

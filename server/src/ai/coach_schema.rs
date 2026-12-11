@@ -1097,7 +1097,7 @@ pub struct PaceOptionIn {
 pub struct PaceInput {
     pub goal_id: i64,
     pub goal: String,
-    /// Tín hiệu do code tính: `increase`, `keep`, `decrease`.
+    /// Tín hiệu do code tính: `increase`, `keep`, `ease_backlog` (thẻ tồn), `ease_recall` (nhớ kém).
     pub signal: String,
     pub signal_reason: String,
     pub facts: Vec<PaceFact>,
@@ -1237,9 +1237,11 @@ pub fn validate_pace(input: &PaceInput, value: Value) -> Result<PaceResult, Stri
             .iter()
             .find(|o| o.current)
             .map_or(0, |o| o.minutes);
-        if input.signal != "increase" && opt.minutes > current {
+        // Kiểm lời khuyên theo điều kiện học: chỉ khi app thấy có thể tăng mới được khuyên phương án
+        // khác nhịp hiện tại (giảm tải vì thẻ tồn hay nhớ kém là giữ phút, đổi cơ cấu, không đổi tổng).
+        if input.signal != "increase" && (opt.minutes > current || !opt.current) {
             return Err(format!(
-                "tín hiệu của app là “{}” nên không được khuyên tăng thời gian",
+                "tín hiệu của app là “{}” nên chỉ được khuyên giữ nhịp hiện tại hoặc none",
                 input.signal
             ));
         }
@@ -1251,6 +1253,178 @@ pub fn validate_pace(input: &PaceInput, value: Value) -> Result<PaceResult, Stri
         recommend: rec,
         reason,
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// `path_units` v1: Lingora Coach nhóm các mục code đã chọn thành Unit (đợt 3b)
+
+pub const UNITS_VERSION: i64 = 1;
+/// Cỡ một Unit (số mục).
+pub const UNIT_MIN_ITEMS: usize = 6;
+pub const UNIT_MAX_ITEMS: usize = 30;
+
+/// Một mục code đã chọn cho cửa sổ nhóm Unit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnitItemIn {
+    pub id: i64,
+    /// `word`, `grammar`, `kanji`.
+    pub kind: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meaning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnitsInput {
+    pub goal_id: i64,
+    pub goal: String,
+    /// Mục theo thứ tự học của code (cửa sổ vài ngày tới).
+    pub items: Vec<UnitItemIn>,
+    /// Cặp (mục cần biết trước, mục sau) trong cửa sổ.
+    #[serde(default)]
+    pub prereqs: Vec<(i64, i64)>,
+    pub max_units: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitOut {
+    pub title: String,
+    /// Năng lực đạt được sau Unit, bắt đầu bằng “Sếp có thể”.
+    pub can_do: String,
+    /// Vì sao các mục này học cùng nhau.
+    pub why: String,
+    /// Mục của Unit theo thứ tự học đề xuất.
+    pub item_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UnitsResult {
+    pub units: Vec<UnitOut>,
+}
+
+fn has_digit(t: &str) -> bool {
+    t.chars()
+        .any(|c| c.is_ascii_digit() || ('０'..='９').contains(&c))
+}
+
+fn check_unit_text(
+    text: &str,
+    what: &str,
+    (lo, hi): (usize, usize),
+    max_sentences: usize,
+) -> Result<String, String> {
+    let t = text.trim().to_string();
+    if !(lo..=hi).contains(&chars(&t)) {
+        return Err(format!("{what} cần {lo}–{hi} ký tự, có {}", chars(&t)));
+    }
+    if has_digit(&t) {
+        return Err(format!("{what} không được có chữ số (số do app tính)"));
+    }
+    let low = t.to_lowercase();
+    if let Some(p) = EXAM_PROMISES.iter().find(|p| low.contains(**p)) {
+        return Err(format!("{what} hứa “{p}”"));
+    }
+    check_quality(&t, what, max_sentences, true)?;
+    Ok(end_sentence(t))
+}
+
+/// Kiểm kết quả `path_units` v1: mọi mục của cửa sổ có mặt đúng một lần (không sót, không trùng, không
+/// mã lạ, không mục ngoài phạm vi code đã chọn), cỡ Unit trong giới hạn, mục cần biết trước đứng trước,
+/// tên, năng lực đầu ra và lý do đúng khuôn.
+pub fn validate_units(input: &UnitsInput, value: Value) -> Result<UnitsResult, String> {
+    let raw: UnitsResult = parse(value, "path_units v1")?;
+    let n = input.items.len();
+    if raw.units.is_empty() || raw.units.len() > input.max_units.max(1) {
+        return Err(format!(
+            "cần 1–{} Unit, có {}",
+            input.max_units.max(1),
+            raw.units.len()
+        ));
+    }
+    let known: HashSet<i64> = input.items.iter().map(|i| i.id).collect();
+    let mut pos: std::collections::HashMap<i64, (usize, usize)> = std::collections::HashMap::new();
+    let mut unknown = Vec::new();
+    let mut dup = Vec::new();
+    for (u, unit) in raw.units.iter().enumerate() {
+        for (j, id) in unit.item_ids.iter().enumerate() {
+            if !known.contains(id) {
+                unknown.push(*id);
+            } else if pos.insert(*id, (u, j)).is_some() {
+                dup.push(*id);
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(format!("mã mục không có trong cửa sổ: {unknown:?}"));
+    }
+    if !dup.is_empty() {
+        return Err(format!("mục bị xếp hai lần: {dup:?}"));
+    }
+    let missing: Vec<i64> = input
+        .items
+        .iter()
+        .map(|i| i.id)
+        .filter(|id| !pos.contains_key(id))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!("thiếu mục: {missing:?}"));
+    }
+    for (u, unit) in raw.units.iter().enumerate() {
+        let len = unit.item_ids.len();
+        let lo = if n < UNIT_MIN_ITEMS {
+            1
+        } else {
+            UNIT_MIN_ITEMS
+        };
+        if !(lo..=UNIT_MAX_ITEMS).contains(&len) {
+            return Err(format!(
+                "Unit {} có {len} mục, cần {lo}–{UNIT_MAX_ITEMS}",
+                u + 1
+            ));
+        }
+    }
+    for (a, b) in &input.prereqs {
+        if let (Some(pa), Some(pb)) = (pos.get(a), pos.get(b)) {
+            if pa >= pb {
+                return Err(format!(
+                    "mục {b} cần biết mục {a} trước, nhưng {a} không đứng trước {b}"
+                ));
+            }
+        }
+    }
+    let mut units = Vec::new();
+    let mut titles = HashSet::new();
+    for (u, unit) in raw.units.into_iter().enumerate() {
+        let what = |f: &str| format!("Unit {} {f}", u + 1);
+        let title = unit.title.trim().trim_end_matches('.').to_string();
+        if !(3..=40).contains(&chars(&title)) {
+            return Err(format!("{} cần 3–40 ký tự", what("title")));
+        }
+        if has_digit(&title) {
+            return Err(format!("{} không được có chữ số", what("title")));
+        }
+        if !titles.insert(title.to_lowercase()) {
+            return Err(format!("{} trùng tên Unit khác", what("title")));
+        }
+        let can_do = check_unit_text(&unit.can_do, &what("can_do"), (20, 160), 1)?;
+        if !can_do.starts_with("Sếp có thể ") {
+            return Err(format!("{} phải bắt đầu bằng “Sếp có thể”", what("can_do")));
+        }
+        let why = check_unit_text(&unit.why, &what("why"), (30, 260), 2)?;
+        units.push(UnitOut {
+            title,
+            can_do,
+            why,
+            item_ids: unit.item_ids,
+        });
+    }
+    Ok(UnitsResult { units })
 }
 
 #[cfg(test)]
@@ -1327,8 +1501,9 @@ mod pace_tests {
     #[test]
     fn advice_follows_the_code_signal_and_budget() {
         assert!(validate_pace(&input("keep"), good("opt1")).is_err());
-        assert!(validate_pace(&input("decrease"), good("opt1")).is_err());
-        assert!(validate_pace(&input("decrease"), good("opt0")).is_ok());
+        assert!(validate_pace(&input("ease_backlog"), good("opt1")).is_err());
+        assert!(validate_pace(&input("ease_backlog"), good("opt0")).is_ok());
+        assert!(validate_pace(&input("ease_recall"), good("opt0")).is_ok());
         assert!(validate_pace(&input("keep"), good("none")).is_ok());
         let err = validate_pace(&input("increase"), good("opt2")).unwrap_err();
         assert!(err.contains("ngân sách"), "{err}");
@@ -1342,5 +1517,81 @@ mod pace_tests {
         let mut v = good("opt0");
         v["options"].as_array_mut().unwrap().pop();
         assert!(validate_pace(&input("keep"), v).is_err());
+    }
+}
+
+#[cfg(test)]
+mod units_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn input(n: i64) -> UnitsInput {
+        UnitsInput {
+            goal_id: 1,
+            goal: "JLPT N5".into(),
+            items: (1..=n)
+                .map(|id| UnitItemIn {
+                    id,
+                    kind: if id % 5 == 0 { "grammar" } else { "word" }.into(),
+                    text: format!("語{id}"),
+                    reading: None,
+                    meaning: None,
+                    level: Some(5),
+                })
+                .collect(),
+            prereqs: vec![(5, 10)],
+            max_units: 4,
+        }
+    }
+
+    fn unit(title: &str, ids: Vec<i64>) -> serde_json::Value {
+        json!({
+            "title": title,
+            "can_do": "Sếp có thể đọc và hiểu những câu đơn giản về sinh hoạt hằng ngày",
+            "why": "Các từ và mẫu câu này dùng cùng nhau trong một bài đọc về sinh hoạt hằng ngày.",
+            "item_ids": ids,
+        })
+    }
+
+    #[test]
+    fn every_item_exactly_once() {
+        let ok = json!({"units": [unit("Một ngày của sếp", (1..=6).collect()), unit("Đi học và đi làm", (7..=12).collect())]});
+        let r = validate_units(&input(12), ok).unwrap();
+        assert_eq!(r.units.len(), 2);
+        assert!(r.units[0].can_do.ends_with('.'));
+        let tiny = json!({"units": [unit("Một ngày của sếp", (1..=6).collect()), unit("Đi học", (7..=12).collect()), unit("Đi chợ", vec![13])]});
+        assert!(validate_units(&input(13), tiny)
+            .unwrap_err()
+            .contains("Unit 3 có 1 mục"));
+        let missing = json!({"units": [unit("Một ngày của sếp", (1..=6).collect()), unit("Đi học", vec![7,8,9,10,11,6])]});
+        assert!(validate_units(&input(12), missing)
+            .unwrap_err()
+            .contains("hai lần"));
+        let unknown = json!({"units": [unit("Một ngày của sếp", (1..=6).collect()), unit("Đi học", vec![7,8,9,10,11,99])]});
+        assert!(validate_units(&input(12), unknown)
+            .unwrap_err()
+            .contains("99"));
+        let short =
+            json!({"units": [unit("Một ngày của sếp", (1..=12).filter(|i| *i != 4).collect())]});
+        assert!(validate_units(&input(12), short)
+            .unwrap_err()
+            .contains("thiếu"));
+    }
+
+    #[test]
+    fn prerequisite_goes_first_and_text_is_checked() {
+        let wrong = json!({"units": [unit("Một ngày của sếp", vec![1,2,3,4,10,6]), unit("Đi học", vec![7,8,9,5,11,12])]});
+        assert!(validate_units(&input(12), wrong)
+            .unwrap_err()
+            .contains("trước"));
+        let mut u = unit("Một ngày của sếp", (1..=12).collect());
+        u["can_do"] = json!("Học xong là chắc chắn đỗ kỳ thi tháng tới rồi đó sếp");
+        assert!(validate_units(&input(12), json!({"units": [u]})).is_err());
+        let digits = json!({"units": [unit("Unit 3 sinh hoạt", (1..=12).collect())]});
+        assert!(validate_units(&input(12), digits)
+            .unwrap_err()
+            .contains("chữ số"));
+        let extra = json!({"units": [{"title": "Một ngày", "can_do": "x", "why": "y", "item_ids": [1], "order": 1}]});
+        assert!(validate_units(&input(12), extra).is_err());
     }
 }

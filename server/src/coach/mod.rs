@@ -78,7 +78,9 @@ impl TeachMethod {
 
 /// Vòng đời can thiệp. Bắt đầu: mục gặp khó ở [`REPEAT_WRONG_DAYS`] ngày học khác nhau trong
 /// [`GAP_LOOKBACK_DAYS`] ngày mà lỗ hổng còn mở (vòng 1). Mỗi ngày gặp khó thêm là một vòng mới. Kết thúc:
-/// lỗ hổng tới mức nhớ lâu (`GapStage::Retained`), hoặc không gặp khó trong [`GAP_LOOKBACK_DAYS`] ngày.
+/// lỗ hổng tới mức nhớ lâu (`GapStage::Retained`: đã củng cố), hoặc tạm dừng khi không gặp khó trong
+/// [`GAP_LOOKBACK_DAYS`] ngày. Tạm dừng không phải đã khắc phục: lỗ hổng ở trạng thái “chưa kiểm chứng”
+/// (`assessment::weak::GapStatus::Unverified`) cho tới khi có lượt tự nhớ lại sau khoảng nghỉ.
 /// Trả (vòng, cách giảng) từ số ngày gặp khó.
 pub fn intervention(trouble_days: i64) -> (i64, TeachMethod) {
     let round = (trouble_days - REPEAT_WRONG_DAYS + 1).max(1);
@@ -246,6 +248,7 @@ pub fn goal_key(goal_id: i64) -> String {
 pub fn job_summary(kind: &str, key: &str) -> Option<String> {
     use crate::ai::schema::{
         KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_PACE, KIND_COACH_SESSION, KIND_COACH_WEEKLY,
+        KIND_PATH_UNITS,
     };
     match kind {
         KIND_COACH_SESSION => Some("Coach xem lại buổi học vừa xong".to_string()),
@@ -262,6 +265,7 @@ pub fn job_summary(kind: &str, key: &str) -> Option<String> {
         }
         KIND_COACH_GOAL => Some("Coach cập nhật chiến lược theo mục tiêu mới".to_string()),
         KIND_COACH_PACE => Some("Coach so sánh các phương án nhịp học".to_string()),
+        KIND_PATH_UNITS => Some("Coach nhóm các bài sắp học thành Unit".to_string()),
         KIND_COACH_DAILY => {
             let day = key.strip_prefix("day:").unwrap_or("");
             Some(match chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") {

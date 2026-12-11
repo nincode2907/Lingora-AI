@@ -1,7 +1,9 @@
 //! Lời Coach so ba phương án nhịp học ở màn Lộ trình (đợt 3).
 //!
 //! Code tính hết: ba phương án (`planner::roadmap::forecast::pace_options`), tải ôn 30 ngày, tín hiệu
-//! tăng / giữ / giảm theo ngưỡng ở một chỗ ([`signal`]). AI (`coach_pace`) chỉ phân tích và so sánh;
+//! theo ngưỡng ở một chỗ ([`signal`]): có thể tăng, giữ, hoặc giảm tải theo đúng nguyên nhân (thẻ tồn
+//! thì giữ phút và để thẻ ôn đi trước; tỉ lệ nhớ giảm thì bớt mục mới và xem lại cách học). Giảm tải
+//! không có nghĩa là giảm số phút. AI (`coach_pace`) chỉ phân tích và so sánh;
 //! mọi con số trong lời AI là mã `{key}` do code điền (Grounded Numbers), nên số luôn khớp bộ mô
 //! phỏng. Mỗi mục tiêu tối đa một việc mỗi tuần; chưa đủ dữ liệu hoặc ngắt codex-server thì dùng lời
 //! do code soạn từ cùng số liệu.
@@ -26,15 +28,24 @@ pub const RAISE_MIN_RECALL: f64 = 0.90;
 pub const RAISE_MAX_LOAD: f64 = 0.70;
 /// …và học ít nhất chừng này ngày mỗi tuần.
 pub const RAISE_MIN_DAYS_PER_WEEK: i64 = 5;
-/// Giảm: tỉ lệ nhớ dưới mức này…
+/// Giảm tải vì tỉ lệ nhớ: dưới mức này.
 pub const LOWER_BELOW_RECALL: f64 = 0.80;
-/// …hoặc kịch bản thông thường vượt ngân sách từ chừng này ngày trong 30 ngày tới.
+/// Giảm tải vì thẻ tồn: kịch bản thông thường cần quá ngân sách từ chừng này ngày trong 30 ngày tới…
 pub const LOWER_OVER_DAYS: i64 = 5;
+/// …hoặc còn thẻ tồn cuối 30 ngày từ chừng này thẻ.
+pub const LOWER_END_BACKLOG: i64 = 20;
+
+pub const SIGNAL_INCREASE: &str = "increase";
+pub const SIGNAL_KEEP: &str = "keep";
+/// Quá tải vì thẻ tồn: giữ số phút, thẻ ôn đi trước, mục mới tự giảm.
+pub const SIGNAL_EASE_BACKLOG: &str = "ease_backlog";
+/// Tỉ lệ nhớ giảm: giữ số phút, bớt mục mới, xem lại cách học.
+pub const SIGNAL_EASE_RECALL: &str = "ease_recall";
 
 /// Tín hiệu do code tính.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Signal {
-    /// `increase`, `keep`, `decrease`.
+    /// [`SIGNAL_INCREASE`], [`SIGNAL_KEEP`], [`SIGNAL_EASE_BACKLOG`] hoặc [`SIGNAL_EASE_RECALL`].
     pub key: &'static str,
     pub reason: String,
 }
@@ -48,23 +59,30 @@ fn pct(x: f64) -> i64 {
 pub fn signal(fc: &Forecast) -> Signal {
     let normal = fc.scenarios.iter().find(|s| s.scenario.key == "normal");
     let over = normal.map_or(0, |s| s.over_budget_days);
+    let backlog = normal.map_or(0, |s| s.end_backlog);
     let avg = normal.map_or(0.0, |s| s.avg_minutes);
     let budget = fc.minutes_per_day as f64;
     let r = &fc.recall;
-    if over >= LOWER_OVER_DAYS {
-        return Signal {
-            key: "decrease",
-            reason: format!("lịch ôn mô phỏng vượt ngân sách {over} ngày trong 30 ngày tới"),
-        };
-    }
     if r.observed && r.rate < LOWER_BELOW_RECALL {
         return Signal {
-            key: "decrease",
+            key: SIGNAL_EASE_RECALL,
             reason: format!(
                 "tỉ lệ nhớ 30 ngày là {}%, dưới {}%",
                 pct(r.rate),
                 pct(LOWER_BELOW_RECALL)
             ),
+        };
+    }
+    if over >= LOWER_OVER_DAYS || backlog >= LOWER_END_BACKLOG {
+        return Signal {
+            key: SIGNAL_EASE_BACKLOG,
+            reason: if backlog > 0 {
+                format!(
+                    "lịch ôn mô phỏng cần quá ngân sách {over} ngày trong 30 ngày tới, cuối kỳ còn khoảng {backlog} thẻ tồn"
+                )
+            } else {
+                format!("lịch ôn mô phỏng cần quá ngân sách {over} ngày trong 30 ngày tới")
+            },
         };
     }
     if r.observed
@@ -73,7 +91,7 @@ pub fn signal(fc: &Forecast) -> Signal {
         && fc.days_per_week >= RAISE_MIN_DAYS_PER_WEEK
     {
         return Signal {
-            key: "increase",
+            key: SIGNAL_INCREASE,
             reason: format!(
                 "tỉ lệ nhớ {}%, phút ôn trung bình khoảng {} trên {} phút, học {} ngày mỗi tuần",
                 pct(r.rate),
@@ -84,7 +102,7 @@ pub fn signal(fc: &Forecast) -> Signal {
         };
     }
     Signal {
-        key: "keep",
+        key: SIGNAL_KEEP,
         reason: if r.observed {
             format!(
                 "tỉ lệ nhớ {}%, phút ôn trung bình khoảng {} trên {} phút",
@@ -168,6 +186,13 @@ pub fn facts(b: &Basis, fc: &Forecast, opts: &[PaceOption]) -> Vec<PaceFact> {
             minutes(n.peak_minutes),
         ));
     }
+    if let Some(n) = fc.scenarios.iter().find(|s| s.scenario.key == "normal") {
+        out.push(f(
+            "backlog_end".into(),
+            "Thẻ tồn cuối 30 ngày tới (thông thường)",
+            format!("{} thẻ", thousands(n.end_backlog)),
+        ));
+    }
     if let Some(h) = fc.scenarios.iter().find(|s| s.scenario.key == "hard") {
         out.push(f(
             "load_hard_avg".into(),
@@ -206,6 +231,20 @@ pub fn facts(b: &Basis, fc: &Forecast, opts: &[PaceOption]) -> Vec<PaceFact> {
             format!("{k}_month12"),
             "Phút cần trung bình mỗi ngày học ở tháng thứ mười hai",
             minutes(o.minutes_month12),
+        ));
+        out.push(f(
+            format!("{k}_split"),
+            "Cơ cấu thời gian tháng đầu mỗi ngày học",
+            format!(
+                "{} ôn, {} học mới",
+                minutes(o.review_minutes_month1),
+                minutes(o.new_minutes_month1)
+            ),
+        ));
+        out.push(f(
+            format!("{k}_backlog"),
+            "Thẻ tồn nhiều nhất trong một năm",
+            format!("{} thẻ", thousands(o.max_backlog)),
         ));
         out.push(f(
             format!("{k}_over"),
@@ -282,9 +321,12 @@ pub struct Advice {
     pub options: Vec<PaceTradeoff>,
     pub recommend: String,
     pub reason: String,
-    /// Ngày tính số liệu của lời này.
+    /// Ngày tính số liệu của lời này. Con số trong lời luôn là số của đúng lần tính đó (bản mô phỏng
+    /// lời đang dùng), không điền số mới vào lời cũ.
     pub as_of: String,
     pub signal: String,
+    /// Số liệu hôm nay đã khác lúc Coach so sánh (lời vẫn đúng với số của ngày `as_of`).
+    pub stale: bool,
 }
 
 fn render(input: &PaceInput, r: &PaceResult, source: &'static str) -> Option<Advice> {
@@ -306,6 +348,7 @@ fn render(input: &PaceInput, r: &PaceResult, source: &'static str) -> Option<Adv
         reason: fill(&r.reason)?,
         as_of: input.as_of.clone(),
         signal: input.signal.clone(),
+        stale: false,
     })
 }
 
@@ -323,22 +366,21 @@ pub fn rule_advice(input: &PaceInput) -> Advice {
         })
         .collect();
     let (recommend, reason) = match input.signal.as_str() {
-        "decrease" => {
-            let current = input
-                .options
-                .iter()
-                .find(|o| o.current)
-                .map_or(0, |o| o.minutes);
-            let lower = input
-                .options
-                .iter()
-                .find(|o| o.minutes < current && o.feasible);
-            (
-                lower.map_or("opt0", |o| o.key.as_str()).to_string(),
-                format!("Nên giảm tải: {}.", input.signal_reason),
-            )
-        }
-        "increase" => (
+        SIGNAL_EASE_BACKLOG => (
+            "opt0".to_string(),
+            format!(
+                "Nên giữ số phút và để thẻ ôn đi trước, app sẽ tự bớt mục mới cho tới khi hết thẻ tồn: {}. Giảm phút lúc này làm thẻ tồn nhiều thêm.",
+                input.signal_reason
+            ),
+        ),
+        SIGNAL_EASE_RECALL => (
+            "opt0".to_string(),
+            format!(
+                "Nên giữ số phút, bớt mục mới và xem lại cách học những mục hay quên: {}.",
+                input.signal_reason
+            ),
+        ),
+        SIGNAL_INCREASE => (
             "none".to_string(),
             format!("Có thể thử tăng: {}.", input.signal_reason),
         ),
@@ -361,6 +403,7 @@ pub fn rule_advice(input: &PaceInput) -> Advice {
         reason: String::new(),
         as_of: input.as_of.clone(),
         signal: input.signal.clone(),
+        stale: false,
     })
 }
 
@@ -385,7 +428,8 @@ pub fn advice(conn: &Connection, current: &PaceInput) -> Result<Advice> {
             if !same_options(&i, current) {
                 return Ok(rule_advice(current));
             }
-            if let Some(a) = render(&i, &r, "ai") {
+            if let Some(mut a) = render(&i, &r, "ai") {
+                a.stale = i.facts != current.facts || i.signal != current.signal;
                 return Ok(a);
             }
         }
@@ -396,7 +440,7 @@ pub fn advice(conn: &Connection, current: &PaceInput) -> Result<Advice> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::planner::roadmap::forecast::{RecallRate, Scenario, ScenarioLoad};
+    use crate::planner::roadmap::forecast::{confidence, RecallRate, Scenario, ScenarioLoad};
 
     fn fc(rate: Option<f64>, avg: f64, over: i64, dpw: i64) -> Forecast {
         let load = |key: &'static str, avg: f64, over: i64| ScenarioLoad {
@@ -406,16 +450,23 @@ mod tests {
                 recall: 0.9,
             },
             reviews: vec![],
+            required_minutes: vec![],
+            completed_minutes: vec![],
+            backlog: vec![],
             avg_minutes: avg,
             peak_minutes: avg * 1.5,
             over_budget_days: over,
+            max_backlog: 0,
+            end_backlog: 0,
+        };
+        let recall = RecallRate {
+            rate: rate.unwrap_or(0.9),
+            answers: if rate.is_some() { 200 } else { 10 },
+            observed: rate.is_some(),
         };
         Forecast {
-            recall: RecallRate {
-                rate: rate.unwrap_or(0.9),
-                answers: if rate.is_some() { 200 } else { 10 },
-                observed: rate.is_some(),
-            },
+            confidence: confidence(&recall, 20, 40),
+            recall,
             ms_per_card: 8000,
             minutes_per_day: 20,
             days_per_week: dpw,
@@ -437,8 +488,10 @@ mod tests {
         assert_eq!(signal(&fc(Some(0.93), 17.0, 0, 6)).key, "keep");
         // Học thưa: giữ.
         assert_eq!(signal(&fc(Some(0.93), 10.0, 0, 3)).key, "keep");
-        assert_eq!(signal(&fc(Some(0.75), 10.0, 0, 6)).key, "decrease");
-        assert_eq!(signal(&fc(Some(0.93), 10.0, 6, 6)).key, "decrease");
+        assert_eq!(signal(&fc(Some(0.75), 10.0, 0, 6)).key, SIGNAL_EASE_RECALL);
+        assert_eq!(signal(&fc(Some(0.93), 10.0, 6, 6)).key, SIGNAL_EASE_BACKLOG);
+        // Nhớ kém xét trước: quá tải vì nhớ kém thì sửa cách học, không chỉ dời thẻ.
+        assert_eq!(signal(&fc(Some(0.75), 10.0, 6, 6)).key, SIGNAL_EASE_RECALL);
         // Chưa đủ lượt ôn: không tăng.
         assert_eq!(signal(&fc(None, 5.0, 0, 7)).key, "keep");
     }

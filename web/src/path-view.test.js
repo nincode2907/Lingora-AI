@@ -135,3 +135,31 @@ test('đường mờ: cùng hình dạng với đường thật, nút xám, chư
   assert.equal(p.chapters[0].nodes[4].star, true);
   assert.equal(ghostPath(null).chapters.length, 3);
 });
+
+test('Unit: bốn trạng thái và lời Coach khi học hết nhưng chưa vững', async () => {
+  const { unitStateRows, coachLine, UNIT_PHASE_LABELS } = await import('./path-view.js');
+  const unit = {
+    seq: 3,
+    title: 'Một ngày của sếp',
+    can_do: 'Sếp có thể đọc câu đơn giản về sinh hoạt hằng ngày.',
+    why: 'Các từ dùng cùng nhau.',
+    states: { total: 36, learned: 36, consolidating: 18, solid: 18, applied: 12 },
+    phase: 'consolidating',
+  };
+  const rows = unitStateRows(unit);
+  assert.deepEqual(
+    rows.map((r) => [r.key, r.n]),
+    [
+      ['learned', 36],
+      ['consolidating', 18],
+      ['solid', 18],
+      ['applied', 12],
+    ],
+  );
+  assert.deepEqual(unitStateRows(null), []);
+  const line = coachLine({ status: 'done', total: 36, unit });
+  assert.match(line, /Còn 18 mục chưa vững/);
+  assert.match(line, /không cần dừng lại/);
+  assert.match(coachLine({ status: 'done', total: 36, unit: { ...unit, phase: 'solid' } }), /đã vững/);
+  assert.equal(UNIT_PHASE_LABELS.consolidating, 'Đã học hết, đang củng cố');
+});

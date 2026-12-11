@@ -257,7 +257,12 @@ async fn get_roadmap(State(s): State<AppState>) -> Result<Json<Value>, ApiError>
         let reviews = review::list(&tx)?;
         tx.commit()?;
         // Lần rà hằng tuần: chỉ xếp việc để chạy ở nền, kết quả chờ sếp duyệt.
-        let queued = queue_weekly_ai(c, now, day);
+        let mut queued = queue_weekly_ai(c, now, day);
+        // Sự kiện “Unit sắp hết” (hoặc chưa có Unit): Coach nhóm cửa sổ vài ngày học tới.
+        queued |= planner::units::maybe_enqueue(c, now, day).unwrap_or_else(|e| {
+            tracing::warn!("không xếp được việc nhóm Unit của Coach: {e:#}");
+            false
+        });
         Ok((
             json!({ "roadmap": r, "reviews": reviews, "survey_pending": survey_pending }),
             queued,
@@ -448,7 +453,7 @@ async fn get_forecast(State(s): State<AppState>) -> Result<Json<Value>, ApiError
         };
         let fc = forecast::forecast(&b);
         let signal = crate::coach::pace::signal(&fc);
-        let options = forecast::pace_options(&b, signal.key == "decrease");
+        let options = forecast::pace_options(&b);
         let input = crate::coach::pace::input(&b, &fc, &options, day);
         let queued =
             crate::coach::pace::maybe_enqueue(c, &b, &input, now, day).unwrap_or_else(|e| {

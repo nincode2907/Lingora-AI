@@ -270,7 +270,7 @@
           </li>
           <li>
             <span class="g-ico" aria-hidden="true">3</span>
-            <div><strong>Ngày dự kiến học vững phạm vi</strong><span class="muted small">Tính từ nhịp học thật của sếp, kèm bảng so sánh số phút mỗi ngày.</span></div>
+            <div><strong>Ngày dự kiến hoàn thành phạm vi học và củng cố</strong><span class="muted small">Tính từ nhịp học thật của sếp, kèm bảng so sánh số phút mỗi ngày.</span></div>
           </li>
         </ul>
         <a class="btn link sm change" href="#/onboarding">Mục tiêu chưa đúng? Chỉnh lại</a>
@@ -391,7 +391,7 @@
               <span>Học hết <strong>{fullDay(data.eta.intro_done)}</strong></span>
               {#if data.goal.exam_date}<span class="sep" aria-hidden="true">·</span><span>thi <strong>{fullDay(data.goal.exam_date)}</strong></span>{/if}
             </p>
-            <p class="muted small">Dự kiến vững {fullDay(data.eta.date)} (học hết cộng khoảng {data.eta.solid_lag_days} ngày để vững){data.eta.fits_exam === true ? ', trước ngày thi.' : data.eta.fits_exam === false ? ', sau ngày thi.' : '.'}</p>
+            <p class="muted small">Dự kiến hoàn thành học và củng cố {fullDay(data.eta.date)} (học hết cộng khoảng {data.eta.solid_lag_days} ngày đệm){data.eta.fits_exam === true ? ', trước ngày thi.' : data.eta.fits_exam === false ? ', sau ngày thi.' : '.'}</p>
           {:else}
             <p class="fc-line">Cần thêm dữ liệu học</p>
             <p class="muted small">{data.eta.note}</p>
@@ -416,15 +416,15 @@
           <div class="sim-out" aria-live="polite">
             {#if simPick.date}
               <div>
-                <p class="eyebrow">Dự kiến học vững phạm vi</p>
+                <p class="eyebrow">Dự kiến hoàn thành phạm vi học và củng cố</p>
                 <p class="num-xl sim-date" class:late={verdict.tone === 'late'}>{fullDay(simPick.date)}</p>
               </div>
               {#if verdict.text}<p class="verdict {verdict.tone}">{verdict.text}</p>{/if}
               <p class="muted small">
-                Học hết {fullDay(simPick.intro_done)}, cộng khoảng {data.eta.solid_lag_days} ngày để vững.
+                Học hết {fullDay(simPick.intro_done)}, cộng khoảng {data.eta.solid_lag_days} ngày đệm để củng cố.
                 Mỗi ngày chừng {simPick.per_day} mục mới ({simPick.words} từ · {simPick.grammar} mẫu · {simPick.kanji} chữ Hán).
               </p>
-              <p class="faint small">Học vững phạm vi chưa phải là chắc chắn đỗ: app chưa đo kỹ năng làm đề thi và chưa có phần nghe.</p>
+              <p class="faint small">Đây là ước tính từ nhịp học mới, lịch ôn mô phỏng và khoảng đệm, không khẳng định sếp sẽ vững hết vào ngày đó, cũng không phải ngày chắc chắn đỗ (app chưa đo kỹ năng làm đề thi, chưa có phần nghe).</p>
             {:else}
               <p class="eta-none">Chưa ước được</p>
               <p class="muted small">Với {simPick.minutes} phút mỗi ngày, có loại mục chưa có chỗ nào trong ngày nên chưa tính được ngày học hết.</p>
@@ -491,12 +491,12 @@
             <p class="eyebrow">Dự báo</p>
             {#if data.eta.date}
               <p class="num-xl eta-date">{fullDay(data.eta.date)}</p>
-              <p class="muted small">Ngày dự kiến học vững phạm vi = ngày học hết ({fullDay(data.eta.intro_done)}) cộng khoảng {data.eta.solid_lag_days} ngày để các mục vững{data.eta.fits_exam === true ? '; trước ngày thi.' : data.eta.fits_exam === false ? '; sau ngày thi.' : '.'}</p>
+              <p class="muted small">Ngày dự kiến hoàn thành phạm vi học và củng cố = ngày học hết ({fullDay(data.eta.intro_done)}) cộng khoảng {data.eta.solid_lag_days} ngày đệm để củng cố{data.eta.fits_exam === true ? '; trước ngày thi.' : data.eta.fits_exam === false ? '; sau ngày thi.' : '.'}</p>
             {:else}
               <p class="eta-none">Cần thêm dữ liệu học</p>
               <p class="muted small">Ngày dự kiến được tính từ nhịp học thật. Sau vài ngày học, Lingora Path sẽ ước được.</p>
             {/if}
-            {#if data.eta.date}<p class="muted small">Đây là ngày học xong và nhớ vững các mục trong phạm vi, không phải ngày chắc chắn đỗ: app chưa đo kỹ năng làm đề thi và chưa có phần nghe (xem bốn chỉ số ở trên).</p>{/if}
+            {#if data.eta.date}<p class="muted small">Đây là ngày dự kiến học xong phạm vi cộng khoảng đệm để củng cố, ước từ nhịp học và lịch ôn mô phỏng; chưa khẳng định được sếp sẽ vững hết vào ngày đó, cũng không phải ngày chắc chắn đỗ (xem bốn chỉ số độ phủ, ghi nhớ, vận dụng, sẵn sàng thi ở trên).</p>{/if}
             {#each data.warnings as w (w)}
               <p class="notice small warn-line"><strong>Lưu ý nếu sếp thi:</strong> {w}</p>
             {/each}

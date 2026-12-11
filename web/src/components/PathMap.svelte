@@ -84,6 +84,7 @@
   }
 
   function statusText(n) {
+    if (n.unit && n.status === 'done') return n.unit.phase === 'solid' ? 'đã vững' : 'đã học hết, đang củng cố';
     if (n.status === 'done') return 'đã xong';
     if (n.status === 'current') return 'đang ở đây';
     return 'sắp tới';
@@ -93,7 +94,9 @@
   function nodeMeta(n) {
     if (n.total <= 0) return [];
     const when = n.status === 'done' ? '' : dayRange(n.start, n.end);
-    return [`${n.total} mục`, when].filter(Boolean);
+    const unit = n.unit ? `Unit ${n.unit.seq}` : '';
+    const phase = n.unit && n.status === 'done' && n.unit.phase !== 'solid' ? 'đang củng cố' : '';
+    return [unit, `${n.total} mục`, phase || when].filter(Boolean);
   }
 </script>
 

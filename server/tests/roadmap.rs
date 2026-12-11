@@ -1557,3 +1557,153 @@ fn resubmitting_the_same_goal_keeps_one_version() {
         .unwrap();
     assert_ne!(first, changed);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Unit do Lingora Coach nhóm (đợt 3b)
+
+#[tokio::test]
+async fn coach_groups_the_next_window_into_units_and_the_planner_follows_them() {
+    use lingora::ai::coach_schema::UnitsInput;
+    use lingora::planner::units;
+
+    let conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 80, 100);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(
+        &conn,
+        &new_goal("jlpt", Some(5), 15, &["listening"]),
+        "thử",
+        now,
+    );
+    assert!(units::maybe_enqueue(&conn, now, day).unwrap());
+    assert!(
+        !units::maybe_enqueue(&conn, now, day).unwrap(),
+        "đang có việc chờ: không xếp thêm"
+    );
+    let input: String = conn
+        .query_row(
+            "SELECT input FROM ai_job WHERE kind = ?1",
+            [schema::KIND_PATH_UNITS],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let input: UnitsInput = serde_json::from_str(&input).unwrap();
+    let ids: Vec<i64> = input.items.iter().map(|i| i.id).collect();
+    assert!(ids.len() >= 12, "{}", ids.len());
+    // Cửa sổ là đúng phần đầu hàng chờ của code.
+    let g = goal::current_goal(&conn).unwrap().unwrap();
+    let ctx = score::Context::load(&conn, &g).unwrap();
+    let head: Vec<i64> = ctx
+        .candidates(content::KIND_WORD)
+        .0
+        .iter()
+        .take(ids.len())
+        .map(|s| s.item.id)
+        .collect();
+    assert_eq!(head, ids);
+
+    // Coach chia hai Unit, đảo thứ tự trong mỗi Unit.
+    let half = ids.len() / 2;
+    let mut first: Vec<i64> = ids[..half].to_vec();
+    let mut second: Vec<i64> = ids[half..].to_vec();
+    first.reverse();
+    second.reverse();
+    let reply = json!({"units": [
+        {
+            "title": "Đồ vật quanh nhà",
+            "can_do": "Sếp có thể gọi tên các đồ vật quen thuộc trong nhà",
+            "why": "Các từ này cùng chỉ đồ vật trong nhà nên dễ gặp lại trong một bài đọc ngắn.",
+            "item_ids": second,
+        },
+        {
+            "title": "Một ngày của sếp",
+            "can_do": "Sếp có thể đọc những câu đơn giản về sinh hoạt hằng ngày",
+            "why": "Các từ này dùng cùng nhau khi kể một ngày bình thường, sếp sẽ gặp lại chúng trong ngữ cảnh.",
+            "item_ids": first,
+        },
+    ]})
+    .to_string();
+    let db = Arc::new(Mutex::new(conn));
+    let ai_client = ScriptedAi::new(move |_| Ok(reply.clone()));
+    let out = ai::run_once(&db, &ai_client, now).await.unwrap().unwrap();
+    assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
+    let conn = db.lock().unwrap();
+
+    // Thứ tự giữa các Unit theo code (Unit chứa mục đứng sớm đi trước), trong Unit theo Coach.
+    let stored = units::stored(&conn, g.id).unwrap();
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored[0].title, "Một ngày của sếp");
+    assert_eq!(stored[0].seq, 1);
+    let ctx = score::Context::load(&conn, &g).unwrap();
+    let (cands, _) = ctx.candidates(content::KIND_WORD);
+    assert_eq!(
+        cands[0].item.id,
+        ids[half - 1],
+        "bộ xếp theo thứ tự trong Unit"
+    );
+    assert!(cands[0]
+        .detail
+        .parts
+        .iter()
+        .any(|p| p.code == "unit" && p.label.contains("Một ngày của sếp")));
+    // Đủ mục trong Unit cho vài ngày: chưa nhóm tiếp.
+    assert!(!units::maybe_enqueue(&conn, now, day).unwrap());
+
+    // Đường đi: mỗi Unit là một nút mang tên, năng lực và bốn trạng thái.
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    let nodes: Vec<_> = r
+        .path
+        .chapters
+        .iter()
+        .flat_map(|c| c.nodes.iter())
+        .filter(|n| n.unit.is_some())
+        .collect();
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes[0].label, "Một ngày của sếp");
+    let u = nodes[0].unit.as_ref().unwrap();
+    assert_eq!(u.states.total, half);
+    assert_eq!(u.states.learned, 0);
+    assert_eq!(u.phase, "learning");
+    assert!(u.can_do.starts_with("Sếp có thể"));
+    assert_eq!(nodes[0].total, half);
+}
+
+#[tokio::test]
+async fn units_that_skip_an_item_are_rejected_and_the_path_stays_code_built() {
+    use lingora::planner::units;
+
+    let conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 40, 100);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(
+        &conn,
+        &new_goal("jlpt", Some(5), 15, &["listening"]),
+        "thử",
+        now,
+    );
+    assert!(units::maybe_enqueue(&conn, now, day).unwrap());
+    let db = Arc::new(Mutex::new(conn));
+    let bad = ScriptedAi::new(|_| {
+        Ok(json!({"units": [{
+            "title": "Một ngày của sếp",
+            "can_do": "Sếp có thể đọc những câu đơn giản về sinh hoạt hằng ngày",
+            "why": "Các từ này dùng cùng nhau khi kể một ngày bình thường của sếp.",
+            "item_ids": [1, 2, 3, 4, 5, 6],
+        }]})
+        .to_string())
+    });
+    let out = ai::run_once(&db, &bad, now).await.unwrap().unwrap();
+    assert!(matches!(out, RunOutcome::Failed { .. }), "{out:?}");
+    let conn = db.lock().unwrap();
+    let g = goal::current_goal(&conn).unwrap().unwrap();
+    assert!(units::stored(&conn, g.id).unwrap().is_empty());
+    let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
+    assert!(r
+        .path
+        .chapters
+        .iter()
+        .flat_map(|c| c.nodes.iter())
+        .all(|n| n.unit.is_none()));
+}

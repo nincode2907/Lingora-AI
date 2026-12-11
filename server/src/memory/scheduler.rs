@@ -141,6 +141,24 @@ impl SimCard {
         self.0.due
     }
 
+    /// Hệ số nhớ khi ôn trễ: xác suất còn nhớ lúc `now` chia cho lúc đến hạn (1 khi ôn đúng hạn hoặc
+    /// thẻ chưa có độ ổn định). Thẻ tồn càng lâu càng dễ quên.
+    pub fn overdue_factor(&self, now: DateTime<Utc>) -> f64 {
+        let c = &self.0;
+        if c.stability <= 0.0 || now <= c.due {
+            return 1.0;
+        }
+        let r = |t: DateTime<Utc>| {
+            let days = ((t - c.last_review).num_milliseconds().max(0) as f64) / 86_400_000.0;
+            (1.0 + FACTOR * days / c.stability).powf(DECAY)
+        };
+        let at_due = r(c.due);
+        if at_due <= 0.0 {
+            return 1.0;
+        }
+        (r(now) / at_due).clamp(0.0, 1.0)
+    }
+
     /// Ôn một lượt lúc `now`: nhớ được thì «Được», không thì «Quên». Trả hạn mới.
     pub fn review(&mut self, recalled: bool, now: DateTime<Utc>) -> DateTime<Utc> {
         let fsrs = FSRS::new(Parameters::default());

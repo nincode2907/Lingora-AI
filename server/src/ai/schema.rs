@@ -50,6 +50,9 @@ pub const KIND_COACH_GOAL: &str = "coach_goal";
 pub const KIND_COACH_DAILY: &str = "coach_daily";
 /// Lingora Coach: so ba phương án nhịp học của lộ trình bằng con số của bộ mô phỏng (đợt 3).
 pub const KIND_COACH_PACE: &str = "coach_pace";
+/// Lingora Coach: nhóm các mục code đã chọn (cửa sổ vài ngày tới) thành Unit có tên, năng lực đầu ra và
+/// lý do (đợt 3b).
+pub const KIND_PATH_UNITS: &str = "path_units";
 
 pub const WORD_ENRICH_VERSION: i64 = 1;
 pub const KANJI_ENRICH_VERSION: i64 = 1;
@@ -70,9 +73,10 @@ pub const COACH_WEEKLY_VERSION: i64 = super::coach_schema::WEEKLY_VERSION;
 pub const COACH_GOAL_VERSION: i64 = super::coach_schema::GOAL_VERSION;
 pub const COACH_DAILY_VERSION: i64 = super::coach_schema::DAILY_VERSION;
 pub const COACH_PACE_VERSION: i64 = super::coach_schema::PACE_VERSION;
+pub const PATH_UNITS_VERSION: i64 = super::coach_schema::UNITS_VERSION;
 
 /// Mọi loại việc AI (theo thứ tự các mốc). Thêm loại mới thì thêm cả ở [`version_of`].
-pub const ALL_KINDS: [&str; 19] = [
+pub const ALL_KINDS: [&str; 20] = [
     KIND_WORD_ENRICH,
     KIND_KANJI_ENRICH,
     KIND_TOPIC_TAG,
@@ -92,6 +96,7 @@ pub const ALL_KINDS: [&str; 19] = [
     KIND_COACH_GOAL,
     KIND_COACH_DAILY,
     KIND_COACH_PACE,
+    KIND_PATH_UNITS,
 ];
 
 /// Phiên bản khuôn hiện hành của một loại việc.
@@ -116,6 +121,7 @@ pub fn version_of(kind: &str) -> Option<i64> {
         KIND_COACH_GOAL => Some(COACH_GOAL_VERSION),
         KIND_COACH_DAILY => Some(COACH_DAILY_VERSION),
         KIND_COACH_PACE => Some(COACH_PACE_VERSION),
+        KIND_PATH_UNITS => Some(PATH_UNITS_VERSION),
         _ => None,
     }
 }

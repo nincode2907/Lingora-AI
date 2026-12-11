@@ -437,7 +437,8 @@ fn ai_layers(
         serde_json::from_value(v["evidence_ids"].clone()).unwrap_or_default()
     };
     // Mục cần củng cố mà lời AI nói tới: còn lỗ hổng nào chưa khắc phục không. Trả lời đúng ngay sau
-    // khi xem đáp án chưa tính; phải tự nhớ đúng ở một ngày sau (`assessment::weak::GapStage`).
+    // khi xem đáp án chưa tính; phải tự nhớ đúng sau khoảng nghỉ. Lâu không học thì lỗ hổng là “chưa
+    // kiểm chứng”, vẫn chưa xong (`assessment::weak::GapStatus`), không mất đi như đã khắc phục.
     let mut ids = ids_of(&layers["insight"]);
     ids.extend(ids_of(&layers["strategy"]));
     ids.sort_unstable();
@@ -445,10 +446,10 @@ fn ai_layers(
     let unresolved = if ids.is_empty() {
         false
     } else {
-        let from = now - Duration::days(super::GAP_LOOKBACK_DAYS);
-        let stages = crate::assessment::weak::gap_stages(conn, &ids, from, now)?;
+        let statuses =
+            crate::assessment::weak::gap_statuses(conn, &ids, now, super::GAP_LOOKBACK_DAYS)?;
         ids.iter()
-            .any(|id| stages.get(id).is_some_and(|s| !s.resolved()))
+            .any(|id| statuses.get(id).is_some_and(|s| !s.resolved()))
     };
     let insight = layers
         .get("insight")

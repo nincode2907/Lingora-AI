@@ -148,14 +148,24 @@ Nhận xét vòng 3 thêm bốn yêu cầu, đã gộp vào các dòng dưới: 
   - *(xong: `planner::roadmap::forecast`; mô phỏng FSRS thật theo tỉ lệ nhớ của từng kịch bản thay cho giả định “mỗi lần đều nhớ”; giả định ghi trong `assumptions` và hiện ở màn Lộ trình)*
 - Điều chỉnh nhịp (đề xuất chờ duyệt; giai đoạn đầu luôn chờ duyệt, chưa có mức tự điều chỉnh): tăng khi tỷ lệ nhớ cao và thời gian ôn còn trong ngân sách qua nhiều buổi; giảm khi thẻ tồn hoặc tỷ lệ nhớ giảm. Ngưỡng nằm một chỗ, có test. *(xong phần tín hiệu tăng / giữ / giảm: `coach::pace::signal`; sếp đổi nhịp bằng nút ở phương án, chưa có đề xuất tự sinh)*
 - Tư vấn khi chậm (mẫu 9): ba lựa chọn kèm số. *(xong: ba phương án nhịp, việc AI `coach_pace` mỗi tuần một lần so sánh đánh đổi; không có AI thì code soạn lời bằng cùng bảng số)*
-- Unit do AI đề xuất (điều chỉnh 11/12/2026): việc `path_units` nhận các mục code đã chọn, AI đề xuất cách nhóm thành Unit, thứ tự trong Unit, tên và năng lực đạt được. Code kiểm: đúng tập mục đã chọn, mỗi mục đúng một lần, không phá liên kết tiên quyết, cỡ Unit trong giới hạn; sai thì dùng cách chia của code. Đổi thứ tự giữa các Unit hay phạm vi lộ trình vẫn chờ sếp duyệt. Tiến độ node chia bốn trạng thái: đã học, đang củng cố, đã vững, đã vận dụng. *(dời sang đợt 3b: cần dữ liệu lộ trình ổn định trước)*
-- Cột mốc nhiều tầng (nỗ lực, thói quen, kiến thức, năng lực), không quy thành điểm. *(dời sang đợt 3b)*
+- Unit do AI đề xuất (điều chỉnh 11/12/2026): việc `path_units` nhận các mục code đã chọn, AI đề xuất cách nhóm thành Unit, thứ tự trong Unit, tên và năng lực đạt được. Code kiểm: đúng tập mục đã chọn, mỗi mục đúng một lần, không phá liên kết tiên quyết, cỡ Unit trong giới hạn; sai thì dùng cách chia của code. Đổi thứ tự giữa các Unit hay phạm vi lộ trình vẫn chờ sếp duyệt. Tiến độ node chia bốn trạng thái: đã học, đang củng cố, đã vững, đã vận dụng. *(xong ở đợt 3b: `planner::units`, việc AI `path_units`; Coach nhóm cửa sổ vài ngày học tới, code kiểm và giữ thứ tự giữa các Unit; bốn trạng thái có thể giao nhau, Unit không khoá sếp)*
+- Cột mốc nhiều tầng (nỗ lực, thói quen, kiến thức, năng lực), không quy thành điểm. *(chưa làm: nhận xét vòng 4 dồn đợt 3b vào Unit và bốn trạng thái; làm khi sếp muốn, trước hoặc cùng đợt 4)*
 - Bốn chỉ số tách nhau ở màn Lộ trình: độ phủ, ghi nhớ, vận dụng, sẵn sàng thi (luôn “Chưa đánh giá”). Ngày học hết ghi là “học vững phạm vi”, kèm câu “không phải ngày chắc chắn đỗ”. *(xong)*
 - Con số có nguồn (Grounded Numbers, nhận xét vòng 3): ở màn Lộ trình và trong chat, AI được nhắc tới số liệu nhưng chỉ bằng mã tham chiếu (`fact_refs`); code điền con số thật lúc hiển thị và từ chối mã không có. Thẻ Hôm nay vẫn giữ luật "AI không viết chữ số". *(xong ở màn Lộ trình: mã viết dạng `{key}` trong câu; chat dùng lại ở đợt 4)*
 
 **Xong khi**: màn Lộ trình hiện bảng tích lũy và «thêm 1 từ» bằng số của chính sếp; mỗi con số ghi là lượng tiếp cận, không phải lượng đã thuộc; test cho phép tính tích lũy, chặn trần và dự báo lịch ôn.
 
-Trạng thái: phần code và test đã xong (test thư viện, Coach, `http_api`, `motivation`, test giao diện). Đợt 3b (Unit do AI đề xuất, bốn trạng thái node, cột mốc nhiều tầng) làm sau. Kiểm trên khung 360px, toàn bộ test và Docker Compose chạy một lần sau đợt 6 theo ý sếp.
+### Sửa theo nhận xét vòng 4 về đợt 3a (11/12/2026)
+
+- 3.1 Hết thời hạn can thiệp không phải đã khắc phục: thêm trạng thái lỗ hổng `GapStatus` (đang xử lý, chưa kiểm chứng, mở lại, đã củng cố, có bằng chứng vận dụng) trên lịch sử 90 ngày; nhận định về mục sai không còn coi “lâu không gặp” là xong. Ghi rõ 8 giờ là luật kỹ thuật khởi đầu. *(xong, có test)*
+- 3.2 Giảm tải không nhất thiết giảm phút: tín hiệu tách nguyên nhân (thẻ tồn: giữ phút, thẻ ôn trước; nhớ kém: giữ phút, bớt mục mới, xem lại cách học); bỏ phương án giảm phút; mỗi phương án hiện cơ cấu thời gian (phút ôn, phút học mới). *(xong)*
+- 3.3 Bộ mô phỏng tách phút cần, phút làm được và thẻ tồn; phần không kịp dồn sang ngày sau, ôn trễ thì dễ quên hơn. *(xong, có test)*
+- 3.4 Kiểm lời khuyên theo điều kiện học (chỉ “có thể tăng” mới được khuyên phương án khác nhịp hiện tại); lời AI giữ số của đúng lần tính, số hôm nay khác thì ghi rõ. Lớp “đánh giá chất lượng lời tư vấn” để sau. *(xong phần kiểm)*
+- 3.5 Độ tin cậy của dự báo: dữ liệu ban đầu / cá nhân hoá (mức “được hiệu chỉnh” chưa có: cần lưu dự báo để đối chiếu). *(xong)*
+- 3.6 Đổi chữ thành “Dự kiến hoàn thành phạm vi học và củng cố”, kèm câu không khẳng định sẽ vững hết hay đỗ. *(xong)*
+- Mục 4 (Simulator trên màn Lộ trình): bảng “hiện tại / thêm 1 từ / chênh lệch” theo mốc, kèm phút cần hai bên và bước tiếp theo (đổi số phút phải bấm chọn). *(xong)*
+
+Trạng thái: phần code và test đã xong (test thư viện, Coach, `http_api`, `motivation`, test giao diện). Kiểm trên khung 360px, toàn bộ test và Docker Compose chạy một lần sau đợt 6 theo ý sếp.
 
 ## Đợt 4 · Chat với Coach
 

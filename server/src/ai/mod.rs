@@ -42,8 +42,9 @@ use schema::{
     TopicInput, TopicWord, WordInput, KIND_COACH_DAILY, KIND_COACH_GOAL, KIND_COACH_PACE,
     KIND_COACH_SESSION, KIND_COACH_WEEKLY, KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH,
     KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH, KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS,
-    KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PLAN_REVIEW,
-    KIND_PROGRESS_EVIDENCE, KIND_READING_PASSAGE, KIND_TOPIC_TAG, KIND_WORD_ENRICH,
+    KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PATH_UNITS,
+    KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE, KIND_READING_PASSAGE, KIND_TOPIC_TAG,
+    KIND_WORD_ENRICH,
 };
 
 /// Số lần thử tối đa cho một việc trước khi dừng hẳn ở «lỗi» chờ sếp kiểm (giao diện hiện toast,
@@ -804,6 +805,29 @@ pub fn latest_done(
         .optional()?)
 }
 
+/// Mọi kết quả đã xong (khuôn hiện hành) có mã bắt đầu bằng `key_prefix`, cũ trước: (đầu vào, kết quả).
+pub fn done_results(
+    conn: &Connection,
+    kind: &str,
+    key_prefix: &str,
+) -> Result<Vec<(String, String)>> {
+    let version = schema::version_of(kind).unwrap_or(0);
+    let mut stmt = conn.prepare_cached(
+        "SELECT input, result FROM ai_job
+         WHERE kind = ?1 AND schema_version = ?2 AND status = 'done' AND result IS NOT NULL
+           AND substr(input_key, 1, length(?3)) = ?3
+         ORDER BY COALESCE(finished_at, updated_at), id",
+    )?;
+    let rows = stmt.query_map(params![kind, version, key_prefix], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
 pub fn job_keys(conn: &Connection, kind: &str) -> Result<std::collections::HashSet<String>> {
     let version = schema::version_of(kind).unwrap_or(0);
     let mut stmt =
@@ -1072,6 +1096,7 @@ pub fn prompt_for(kind: &str, input: &str) -> Result<String, String> {
         KIND_COACH_GOAL => prompt::coach_goal(&parse_input(input)?),
         KIND_COACH_DAILY => prompt::coach_daily(&parse_input(input)?),
         KIND_COACH_PACE => prompt::coach_pace(&parse_input(input)?),
+        KIND_PATH_UNITS => prompt::path_units(&parse_input(input)?),
         other => return Err(format!("loại việc AI lạ: {other}")),
     })
 }
@@ -1107,6 +1132,7 @@ pub fn check_shape(kind: &str, input: &str, text: &str) -> Result<Value, String>
         KIND_COACH_GOAL => out(coach_schema::validate_goal(&parse_input(input)?, value)?),
         KIND_COACH_DAILY => out(coach_schema::validate_daily(&parse_input(input)?, value)?),
         KIND_COACH_PACE => out(coach_schema::validate_pace(&parse_input(input)?, value)?),
+        KIND_PATH_UNITS => out(coach_schema::validate_units(&parse_input(input)?, value)?),
         other => Err(format!("loại việc AI lạ: {other}")),
     }
 }
@@ -1564,6 +1590,17 @@ fn apply_result(
                 Err(e) => return Ok(Err(e)),
             };
             match coach_schema::validate_pace(&input, value) {
+                Ok(c) => Ok(Ok(serde_json::to_value(&c)?)),
+                Err(e) => Ok(Err(e)),
+            }
+        }
+        // Unit: chỉ lưu kết quả đã kiểm vào chính việc này; bộ xếp đọc lại (`planner::units`).
+        KIND_PATH_UNITS => {
+            let input: coach_schema::UnitsInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            match coach_schema::validate_units(&input, value) {
                 Ok(c) => Ok(Ok(serde_json::to_value(&c)?)),
                 Err(e) => Ok(Err(e)),
             }

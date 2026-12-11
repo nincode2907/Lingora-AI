@@ -154,16 +154,23 @@ pub struct SimInput {
 /// Số thẻ của một mục mới: từ hai thẻ (nghĩa, cách đọc), mẫu và chữ Hán một thẻ.
 const CARDS_PER_ITEM: [i64; 3] = [2, 1, 1];
 
-/// Kết quả một lần mô phỏng.
+/// Kết quả một lần mô phỏng. Tách nhu cầu (phút cần) khỏi khả năng xử lý (phút đã làm, không quá
+/// ngân sách): thẻ đến hạn không kịp ôn trong ngân sách là tồn đọng, chuyển sang ngày học sau.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SimRun {
-    /// Lượt ôn mỗi ngày (kể cả lượt lặp trong ngày của thẻ mới).
+    /// Lượt đã làm mỗi ngày (kể cả lượt lặp trong ngày của thẻ mới).
     pub reviews: Vec<i64>,
-    /// Phút cần mỗi ngày (ôn + mục mới + bài đọc); ngày nghỉ là 0.
+    /// Phút đã làm mỗi ngày (ôn + mục mới + bài đọc), trong ngân sách; ngày nghỉ là 0.
     pub minutes: Vec<f64>,
+    /// Phần phút đã làm dành cho mục mới.
+    pub new_minutes: Vec<f64>,
+    /// Phút cần mỗi ngày: phút đã làm cộng phần thẻ tồn (ít nhất một lượt mỗi thẻ).
+    pub required: Vec<f64>,
+    /// Thẻ đến hạn chưa kịp ôn cuối mỗi ngày, chuyển sang ngày học sau.
+    pub backlog: Vec<i64>,
     /// Mục mới đã học tích lũy tới hết ngày `d` [từ, mẫu, chữ Hán].
     pub introduced: Vec<[i64; 3]>,
-    /// Số ngày học thời gian cần vượt ngân sách quá [`OVER_BUDGET_SLACK`].
+    /// Số ngày học phút cần vượt ngân sách quá [`OVER_BUDGET_SLACK`].
     pub over_budget_days: i64,
     /// Số ngày học phải giảm mục mới vì thẻ ôn chiếm chỗ.
     pub squeezed_days: i64,
@@ -173,6 +180,10 @@ pub struct SimRun {
 
 /// Chạy tiếp lịch của `existing` (thẻ đang có, kèm hạn) và các thẻ mới theo `input`, từ đầu ngày
 /// `start` (giờ UTC của 0:00 hôm nay theo giờ địa phương).
+///
+/// Mỗi ngày học: thẻ đến hạn ôn trước, thẻ hạn sớm nhất trước, tới khi hết ngân sách; thẻ còn lại
+/// là tồn đọng, dồn sang ngày học sau (ôn trễ thì xác suất nhớ giảm theo đường cong quên). Mục mới
+/// chỉ lấy phần ngân sách còn lại sau thẻ ôn và bài đọc.
 pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) -> SimRun {
     let h = input.horizon_days.max(1) as usize;
     let day_of = |t: DateTime<Utc>| -> i64 { (t - start).num_seconds().div_euclid(86_400) };
@@ -188,6 +199,9 @@ pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) ->
     let mut out = SimRun {
         reviews: vec![0; h],
         minutes: vec![0.0; h],
+        new_minutes: vec![0.0; h],
+        required: vec![0.0; h],
+        backlog: vec![0; h],
         introduced: Vec::with_capacity(h),
         over_budget_days: 0,
         squeezed_days: 0,
@@ -199,9 +213,10 @@ pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) ->
         let day_start = start + Duration::days(d as i64);
         let day_end = day_start + Duration::days(1);
         let t = day_start + Duration::hours(STUDY_HOUR);
-        let due = std::mem::take(&mut buckets[d]);
+        let mut due = std::mem::take(&mut buckets[d]);
         if !is_study_day(d as i64, input.days_per_week) {
             // Ngày nghỉ: thẻ đến hạn dồn sang ngày sau.
+            out.backlog[d] = due.len() as i64;
             buckets[d + 1].extend(due);
             out.introduced.push(total);
             continue;
@@ -210,7 +225,8 @@ pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) ->
         let mut run = |i: usize, cards: &mut Vec<SimCard>, rng: &mut Rng, reviews: &mut i64| {
             let mut now = t.max(cards[i].due());
             for _ in 0..MAX_SAME_DAY {
-                let recalled = rng.next_f64() < input.recall;
+                let p = input.recall * cards[i].overdue_factor(now);
+                let recalled = rng.next_f64() < p;
                 let next = cards[i].review(recalled, now);
                 *reviews += 1;
                 if next >= day_end {
@@ -222,8 +238,16 @@ pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) ->
             }
             buckets[(d + 1).min(h)].push(i);
         };
+        // Thẻ đến hạn sớm nhất trước; hết ngân sách thì phần còn lại thành tồn đọng.
+        due.sort_by_key(|i| (cards[*i].due(), *i));
+        let mut left = Vec::new();
         for i in due {
-            run(i, &mut cards, &mut rng, &mut reviews);
+            let used = reviews as f64 * spc + input.reading_ms as f64;
+            if used >= budget_ms {
+                left.push(i);
+            } else {
+                run(i, &mut cards, &mut rng, &mut reviews);
+            }
         }
         // Mục mới: thời gian còn sau thẻ ôn và bài đọc, mỗi thẻ mới chừng ANSWERS_PER_NEW_CARD lượt.
         let used = reviews as f64 * spc + input.reading_ms as f64;
@@ -241,6 +265,7 @@ pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) ->
             let scale = room_cards as f64 / want_cards as f64;
             std::array::from_fn(|k| (want[k] as f64 * scale).floor() as i64)
         };
+        let before_new = reviews;
         for k in 0..3 {
             for _ in 0..take[k] * CARDS_PER_ITEM[k] {
                 cards.push(SimCard::fresh(t));
@@ -249,12 +274,17 @@ pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) ->
             }
             total[k] += take[k];
         }
-        let need = reviews as f64 * spc + input.reading_ms as f64;
+        let done_ms = reviews as f64 * spc + input.reading_ms as f64;
+        let need_ms = done_ms + left.len() as f64 * spc;
         out.reviews[d] = reviews;
-        out.minutes[d] = need / 60_000.0;
-        if need > budget_ms * (1.0 + OVER_BUDGET_SLACK) {
+        out.minutes[d] = done_ms / 60_000.0;
+        out.new_minutes[d] = (reviews - before_new) as f64 * spc / 60_000.0;
+        out.required[d] = need_ms / 60_000.0;
+        out.backlog[d] = left.len() as i64;
+        if need_ms > budget_ms * (1.0 + OVER_BUDGET_SLACK) {
             out.over_budget_days += 1;
         }
+        buckets[d + 1].extend(left);
         out.introduced.push(total);
         if out.done_day.is_none() && all_left > 0 && total.iter().sum::<i64>() >= all_left {
             out.done_day = Some(d as i64);
@@ -310,10 +340,72 @@ pub fn observed_days_per_week(conn: &Connection, now: DateTime<Utc>) -> Result<i
     Ok(((days.len() as f64 * 7.0 / span as f64).round() as i64).clamp(1, 7))
 }
 
+/// Độ tin cậy của dự báo: phân loại theo lượng dữ liệu, không phải thang thống kê.
+/// Cá nhân hoá: tỉ lệ nhớ đo được, đủ ngày học…
+pub const CONFIDENCE_MIN_STUDY_DAYS: usize = 14;
+/// …và đủ lượt ôn sau khoảng nghỉ dài (lịch ôn đã chạy qua những khoảng thật).
+pub const CONFIDENCE_SPACED_GAP_DAYS: i64 = 7;
+pub const CONFIDENCE_MIN_SPACED: i64 = 30;
+
+/// Mức dữ liệu của dự báo. `calibrated` (đã đối chiếu dự báo cũ với kết quả thật) chưa có: cần lưu dự
+/// báo để so về sau.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Confidence {
+    /// `initial` (dữ liệu ban đầu) hoặc `personal` (cá nhân hoá).
+    pub level: &'static str,
+    pub label: &'static str,
+    pub study_days: usize,
+    pub spaced_reviews: i64,
+    pub detail: String,
+}
+
+/// Phân loại độ tin cậy từ số ngày học, lượt ôn sau khoảng nghỉ và việc tỉ lệ nhớ đã đo được chưa.
+pub fn confidence(recall: &RecallRate, study_days: usize, spaced_reviews: i64) -> Confidence {
+    let personal = recall.observed
+        && study_days >= CONFIDENCE_MIN_STUDY_DAYS
+        && spaced_reviews >= CONFIDENCE_MIN_SPACED;
+    let basis = format!(
+        "{study_days} ngày học, {spaced_reviews} lượt ôn sau khoảng nghỉ từ {CONFIDENCE_SPACED_GAP_DAYS} ngày"
+    );
+    if personal {
+        Confidence {
+            level: "personal",
+            label: "Dự báo cá nhân hoá",
+            study_days,
+            spaced_reviews,
+            detail: format!("Theo {basis} và tỉ lệ nhớ đo được của sếp."),
+        }
+    } else {
+        Confidence {
+            level: "initial",
+            label: "Dữ liệu ban đầu",
+            study_days,
+            spaced_reviews,
+            detail: format!(
+                "Mới có {basis}; dự báo dùng giả định và kết quả những buổi đầu. Cần từ {CONFIDENCE_MIN_STUDY_DAYS} ngày học, {CONFIDENCE_MIN_SPACED} lượt ôn sau khoảng nghỉ{} để cá nhân hoá.",
+                if recall.observed { "" } else { " và đủ lượt ôn để đo tỉ lệ nhớ" }
+            ),
+        }
+    }
+}
+
+fn study_day_count(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
+    let Some(first) = memory::first_answer_at(conn)? else {
+        return Ok(0);
+    };
+    let days: HashSet<NaiveDate> =
+        memory::answers_between(conn, first, now + Duration::seconds(1))?
+            .iter()
+            .map(|a| local_day(a.answered_at))
+            .collect();
+    Ok(days.len())
+}
+
 /// Tham số chung lấy từ dữ liệu thật cho mọi phép mô phỏng của một lần tải màn hình.
 pub struct Basis {
     pub goal: Goal,
     pub recall: RecallRate,
+    pub confidence: Confidence,
     pub ms_per_card: i64,
     pub reading_on: bool,
     pub on: [bool; 3],
@@ -334,8 +426,14 @@ impl Basis {
         let ctx = Context::load(conn, &g)?;
         let counts = Pool::load(&ctx).counts();
         let cards = live_cards(conn, now)?;
+        let recall = recall_rate(conn, now)?;
         Ok(Some(Basis {
-            recall: recall_rate(conn, now)?,
+            confidence: confidence(
+                &recall,
+                study_day_count(conn, now)?,
+                memory::spaced_review_count(conn, CONFIDENCE_SPACED_GAP_DAYS)?,
+            ),
+            recall,
             ms_per_card: params.spc,
             reading_on: params.reading_on,
             on: params.on,
@@ -397,15 +495,25 @@ impl Basis {
 pub struct ScenarioLoad {
     #[serde(flatten)]
     pub scenario: Scenario,
+    /// Lượt đã làm mỗi ngày.
     pub reviews: Vec<i64>,
+    /// Phút cần mỗi ngày (nhu cầu), phút làm được trong ngân sách, thẻ tồn cuối ngày.
+    pub required_minutes: Vec<f64>,
+    pub completed_minutes: Vec<f64>,
+    pub backlog: Vec<i64>,
+    /// Phút cần trung bình và cao nhất mỗi ngày học.
     pub avg_minutes: f64,
     pub peak_minutes: f64,
     pub over_budget_days: i64,
+    /// Thẻ tồn nhiều nhất và cuối 30 ngày.
+    pub max_backlog: i64,
+    pub end_backlog: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Forecast {
     pub recall: RecallRate,
+    pub confidence: Confidence,
     pub ms_per_card: i64,
     pub minutes_per_day: i64,
     pub days_per_week: i64,
@@ -421,8 +529,9 @@ fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
+/// Phút cần (nhu cầu) trung bình và cao nhất của các ngày học trong `[from, to)`.
 fn study_stats(run: &SimRun, from: usize, to: usize) -> (f64, f64) {
-    let days: Vec<f64> = run.minutes[from.min(run.minutes.len())..to.min(run.minutes.len())]
+    let days: Vec<f64> = run.required[from.min(run.required.len())..to.min(run.required.len())]
         .iter()
         .copied()
         .filter(|m| *m > 0.0)
@@ -445,6 +554,11 @@ pub fn forecast(b: &Basis) -> Forecast {
             let (avg, peak) = study_stats(&run, 0, FORECAST_DAYS as usize);
             ScenarioLoad {
                 scenario: s,
+                required_minutes: run.required.iter().map(|m| round1(*m)).collect(),
+                completed_minutes: run.minutes.iter().map(|m| round1(*m)).collect(),
+                max_backlog: run.backlog.iter().copied().max().unwrap_or(0),
+                end_backlog: run.backlog.last().copied().unwrap_or(0),
+                backlog: run.backlog,
                 reviews: run.reviews,
                 avg_minutes: avg,
                 peak_minutes: peak,
@@ -454,6 +568,7 @@ pub fn forecast(b: &Basis) -> Forecast {
         .collect();
     Forecast {
         recall: b.recall.clone(),
+        confidence: b.confidence.clone(),
         ms_per_card: b.ms_per_card,
         minutes_per_day: minutes,
         days_per_week: b.days_per_week,
@@ -478,6 +593,8 @@ pub struct Checkpoint {
     /// Phút cần trung bình và cao nhất mỗi ngày học trong 30 ngày trước mốc.
     pub avg_minutes: f64,
     pub peak_minutes: f64,
+    /// Thẻ tồn (đến hạn mà chưa kịp ôn) ở cuối mốc.
+    pub backlog: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -485,6 +602,8 @@ pub struct Accumulation {
     pub input: SimInput,
     pub checkpoints: Vec<Checkpoint>,
     pub over_budget_days: i64,
+    /// Thẻ tồn nhiều nhất trong cả tầm mô phỏng.
+    pub max_backlog: i64,
     pub squeezed_days: i64,
     /// Ngày (từ hôm nay) học xong phạm vi, nếu trong một năm.
     pub done_day: Option<i64>,
@@ -510,11 +629,13 @@ fn accumulation_of(input: &SimInput, run: &SimRun) -> Accumulation {
                 kanji: t[2],
                 avg_minutes: avg,
                 peak_minutes: peak,
+                backlog: run.backlog.get(d as usize - 1).copied().unwrap_or(0),
             }
         })
         .collect();
     let last = run.introduced.last().copied().unwrap_or([0; 3]);
     Accumulation {
+        max_backlog: run.backlog.iter().copied().max().unwrap_or(0),
         capped: (0..3).any(|k| input.remaining[k] > 0 && last[k] >= input.remaining[k]),
         input: input.clone(),
         checkpoints,
@@ -594,7 +715,8 @@ pub fn simulation(b: &Basis, p: SimParams) -> Simulation {
             "Mỗi lượt trả lời khoảng {} giây, theo thời gian trả lời thật.",
             (b.ms_per_card as f64 / 1000.0).round() as i64
         ),
-        "Thẻ đến hạn được ôn trước; mục mới chỉ học trong thời gian còn lại của ngày.".to_string(),
+        "Mỗi ngày chỉ làm trong ngân sách phút: thẻ đến hạn ôn trước (hạn sớm nhất trước), phần không kịp thành thẻ tồn, dồn sang ngày học sau và dễ quên hơn vì ôn trễ; mục mới chỉ học trong thời gian còn lại.".to_string(),
+        "“Phút cần” là thời gian để làm hết việc đến hạn, có thể cao hơn ngân sách; “thẻ tồn” là phần chưa kịp làm.".to_string(),
         "Con số là lượng tiếp cận, không phải lượng đã thuộc.".to_string(),
     ];
     if dpw < 7 {
@@ -633,6 +755,11 @@ pub struct PaceOption {
     pub minutes_month12: f64,
     pub peak_minutes: f64,
     pub over_budget_days: i64,
+    /// Cơ cấu thời gian tháng đầu (phút làm được trung bình mỗi ngày học): ôn và học mới.
+    pub review_minutes_month1: f64,
+    pub new_minutes_month1: f64,
+    /// Thẻ tồn nhiều nhất trong năm.
+    pub max_backlog: i64,
     pub done_day: Option<i64>,
     pub current: bool,
     /// Nhãn do code đặt theo kết quả (giữ thói quen, mở rộng, cần theo dõi tải ôn…).
@@ -642,22 +769,31 @@ pub struct PaceOption {
 /// Mốc phút cho phương án khác nhịp hiện tại.
 const OPTION_MINUTES: [i64; 8] = [10, 15, 20, 30, 45, 60, 90, 120];
 
-/// Ba mức phút, nhịp hiện tại đứng đầu. Thường là hai mức kế tiếp lớn hơn; khi `lower` (tín hiệu nên
-/// giảm tải) là một mức nhỏ hơn và một mức lớn hơn, để sếp có lựa chọn giảm tải.
-pub fn option_minutes(current: i64, lower: bool) -> [i64; 3] {
+/// Ba mức phút: nhịp hiện tại và hai mức kế tiếp lớn hơn. Không có phương án giảm phút: quá tải vì
+/// thẻ tồn thì giữ phút và để thẻ ôn đi trước (bộ xếp đã tự bớt mục mới), giảm phút lúc đó còn làm thẻ
+/// tồn nhiều hơn; thiếu thời gian thật thì sếp đổi số phút ở mục tiêu.
+pub fn option_minutes(current: i64) -> [i64; 3] {
     let mut up = OPTION_MINUTES.iter().copied().filter(|m| *m > current);
     let a = up.next().unwrap_or(current + 30);
-    let down = OPTION_MINUTES.iter().copied().rfind(|m| *m < current);
-    match down {
-        Some(d) if lower => [current, d, a],
-        _ => [current, a, up.next().unwrap_or(a + 30)],
-    }
+    [current, a, up.next().unwrap_or(a + 30)]
 }
 
-pub fn pace_options(b: &Basis, lower: bool) -> Vec<PaceOption> {
+/// Cơ cấu thời gian (phút ôn, phút học mới) trung bình mỗi ngày học trong `days` ngày đầu.
+fn time_split(run: &SimRun, days: usize) -> (f64, f64) {
+    let n = days.min(run.minutes.len());
+    let study: Vec<usize> = (0..n).filter(|d| run.minutes[*d] > 0.0).collect();
+    if study.is_empty() {
+        return (0.0, 0.0);
+    }
+    let k = study.len() as f64;
+    let new = study.iter().map(|d| run.new_minutes[*d]).sum::<f64>() / k;
+    let all = study.iter().map(|d| run.minutes[*d]).sum::<f64>() / k;
+    (round1(all - new), round1(new))
+}
+
+pub fn pace_options(b: &Basis) -> Vec<PaceOption> {
     let horizon = *CHECKPOINTS.last().unwrap_or(&365);
-    let current = b.goal.minutes_per_day;
-    option_minutes(current, lower)
+    option_minutes(b.goal.minutes_per_day)
         .into_iter()
         .enumerate()
         .map(|(i, m)| {
@@ -669,12 +805,11 @@ pub fn pace_options(b: &Basis, lower: bool) -> Vec<PaceOption> {
             let (m3, _) = study_stats(&run, 60, 90);
             let (m12, peak) = study_stats(&run, (horizon - 30) as usize, horizon as usize);
             let over = run.over_budget_days;
+            let (rev1, new1) = time_split(&run, FORECAST_DAYS as usize);
             let label = if over > 7 {
                 "Vượt ngân sách thời gian, cần theo dõi tải ôn".to_string()
             } else if i == 0 {
                 "Giữ nhịp hiện tại, ưu tiên duy trì thói quen".to_string()
-            } else if m < current {
-                "Giảm tải ôn, giữ thói quen học đều".to_string()
             } else if run.done_day.is_some() {
                 "Học hết phạm vi trong một năm".to_string()
             } else {
@@ -693,6 +828,9 @@ pub fn pace_options(b: &Basis, lower: bool) -> Vec<PaceOption> {
                 minutes_month12: m12,
                 peak_minutes: peak,
                 over_budget_days: over,
+                review_minutes_month1: rev1,
+                new_minutes_month1: new1,
+                max_backlog: run.backlog.iter().copied().max().unwrap_or(0),
                 done_day: run.done_day,
                 current: i == 0,
                 label,
@@ -829,6 +967,57 @@ mod tests {
     }
 
     #[test]
+    fn work_over_the_budget_becomes_backlog_not_lost() {
+        // 300 thẻ đến hạn cùng lúc, 10 phút một ngày (75 lượt, 8 giây mỗi lượt): không làm hết trong
+        // một ngày, phần còn lại thành thẻ tồn và được làm ở những ngày sau.
+        let s = start();
+        let cards: Vec<SimCard> = (0..300)
+            .map(|_| {
+                let mut c = SimCard::fresh(s - Duration::days(30));
+                c.review(true, s - Duration::days(30));
+                c.review(true, s - Duration::days(29));
+                c
+            })
+            .collect();
+        let inp = input([0, 0, 0], 10, 0.9, 10);
+        let run = simulate(&cards, &inp, s);
+        assert!(
+            run.minutes[0] <= 10.0 + 0.2,
+            "phút làm được không quá ngân sách"
+        );
+        assert!(
+            run.required[0] > 10.0,
+            "phút cần vẫn tính cả phần không kịp"
+        );
+        assert!(run.backlog[0] > 0);
+        assert!(
+            run.backlog[1] < run.backlog[0],
+            "thẻ tồn giảm dần khi được làm tiếp"
+        );
+        let done: i64 = run.reviews.iter().sum();
+        assert!(
+            done >= 300,
+            "mọi thẻ tồn đều được làm trong tầm mô phỏng, có {done}"
+        );
+        assert!(run.over_budget_days >= 1);
+        // Không có mục mới ngày còn thẻ tồn.
+        assert_eq!(run.new_minutes[0], 0.0);
+    }
+
+    #[test]
+    fn confidence_needs_days_spaced_reviews_and_measured_recall() {
+        let r = |observed| RecallRate {
+            rate: 0.9,
+            answers: 100,
+            observed,
+        };
+        assert_eq!(confidence(&r(true), 20, 40).level, "personal");
+        assert_eq!(confidence(&r(false), 20, 40).level, "initial");
+        assert_eq!(confidence(&r(true), 10, 40).level, "initial");
+        assert_eq!(confidence(&r(true), 20, 5).level, "initial");
+    }
+
+    #[test]
     fn study_days_spread_over_the_week() {
         let count = |k| (0..7).filter(|d| is_study_day(*d, k)).count();
         assert_eq!(count(7), 7);
@@ -925,13 +1114,9 @@ mod tests {
 
     #[test]
     fn option_minutes_go_up_from_the_current_pace() {
-        assert_eq!(option_minutes(20, false), [20, 30, 45]);
-        assert_eq!(option_minutes(25, false), [25, 30, 45]);
-        assert_eq!(option_minutes(120, false), [120, 150, 180]);
-        assert_eq!(option_minutes(90, false), [90, 120, 150]);
-        // Nên giảm tải: một mức nhỏ hơn và một mức lớn hơn; không có mức nhỏ hơn thì như thường.
-        assert_eq!(option_minutes(20, true), [20, 15, 30]);
-        assert_eq!(option_minutes(25, true), [25, 20, 30]);
-        assert_eq!(option_minutes(10, true), [10, 15, 20]);
+        assert_eq!(option_minutes(20), [20, 30, 45]);
+        assert_eq!(option_minutes(25), [25, 30, 45]);
+        assert_eq!(option_minutes(120), [120, 150, 180]);
+        assert_eq!(option_minutes(90), [90, 120, 150]);
     }
 }

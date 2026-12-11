@@ -1,6 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadSeries, niceMax, ticks, dayLabel, checkpointRows, plusOneText, adviceFor, kindsLine } from './forecast-view.js';
+import {
+  loadSeries,
+  niceMax,
+  ticks,
+  dayLabel,
+  checkpointRows,
+  plusOneText,
+  plusOneRows,
+  signed,
+  splitText,
+  adviceFor,
+  kindsLine,
+} from './forecast-view.js';
 
 const fc = {
   ms_per_card: 6000,
@@ -57,4 +69,28 @@ test('lời Coach theo phương án', () => {
   const advice = { options: [{ key: 'opt1', tradeoff: 'Lên nhanh hơn.' }] };
   assert.equal(adviceFor(advice, 'opt1'), 'Lên nhanh hơn.');
   assert.equal(adviceFor(advice, 'opt2'), '');
+});
+
+test('phút cần lấy từ máy chủ khi có (kể cả phần thẻ tồn)', () => {
+  const s = loadSeries({
+    ms_per_card: 6000,
+    known: [],
+    scenarios: [{ key: 'normal', label: 'Thông thường', reviews: [10], required_minutes: [32], backlog: [90] }],
+  });
+  assert.deepEqual(s[1].values, [32]);
+  assert.deepEqual(s[1].backlog, [90]);
+});
+
+test('bảng hiện tại so với thêm 1 từ', () => {
+  const sim = {
+    base: { checkpoints: [{ days: 30, words: 100, avg_minutes: 10 }, { days: 365, words: 1248, avg_minutes: 14 }] },
+    plus_one: { checkpoints: [{ days: 30, words: 125, avg_minutes: 11 }, { days: 365, words: 1560, avg_minutes: 16 }] },
+  };
+  const rows = plusOneRows(sim);
+  assert.equal(rows[0].diff, 25);
+  assert.equal(rows[1].label, '1 năm');
+  assert.equal(signed(rows[1].diff), '+312');
+  assert.equal(signed(0), '0');
+  assert.deepEqual(plusOneRows(null), []);
+  assert.equal(splitText({ review_minutes_month1: 12, new_minutes_month1: 8 }), '12 phút ôn · 8 phút học mới');
 });

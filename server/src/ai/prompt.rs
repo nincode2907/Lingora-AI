@@ -676,7 +676,7 @@ pub fn progress_evidence(input: &ReadingInput) -> String {
 
 use super::coach_schema::{
     Basis, Candidate as MemoryCandidate, DailyInput, GoalInput, PaceInput, SessionInput,
-    WeeklyInput,
+    UnitsInput, WeeklyInput,
 };
 use crate::coach::eligibility::Eligibility;
 
@@ -1106,8 +1106,11 @@ LUẬT BẮT BUỘC:\n\
 {opt1_year}; app tự điền số. Chỉ dùng mã có trong mục “Số liệu”.\n\
 - Các con số là lượng tiếp cận và tải ôn ước tính, không phải lượng đã thuộc. Không hứa đỗ hay đạt \
 trình độ: học hết phạm vi kiến thức không đồng nghĩa với đỗ kỳ thi (app chưa có nghe hiểu và đề thi).\n\
-- Không khuyên phương án ghi “vượt ngân sách”. Tín hiệu của app là “giữ” hoặc “giảm” thì không khuyên \
-tăng thời gian; khi đó có thể khuyên giữ nhịp hiện tại (opt0) hoặc không khuyên (none).\n\
+- Không khuyên phương án ghi “vượt ngân sách”. Chỉ khi tín hiệu là “có thể tăng” mới được khuyên phương \
+án khác nhịp hiện tại; các tín hiệu khác thì khuyên giữ nhịp hiện tại (opt0) hoặc không khuyên (none).\n\
+- Giảm tải không có nghĩa là giảm số phút. Quá tải vì thẻ tồn: giữ số phút, thẻ ôn đi trước, app tự bớt \
+mục mới (giảm phút lúc đó làm thẻ tồn nhiều thêm); dùng mã cơ cấu thời gian (…_split) để nói phút ôn \
+và phút học mới. Tỉ lệ nhớ giảm: giữ số phút, bớt mục mới, xem lại cách học.\n\
 - Bạn chỉ đề xuất; sếp tự chọn và duyệt.\n",
     );
     out.push_str(&format!(
@@ -1115,7 +1118,8 @@ tăng thời gian; khi đó có thể khuyên giữ nhịp hiện tại (opt0) h
         input.goal,
         match input.signal.as_str() {
             "increase" => "có thể tăng",
-            "decrease" => "nên giảm",
+            "ease_backlog" => "quá tải vì thẻ tồn, giữ phút và để thẻ ôn đi trước",
+            "ease_recall" => "tỉ lệ nhớ giảm, giữ phút và bớt mục mới",
             _ => "giữ",
         },
         input.signal_reason
@@ -1148,6 +1152,73 @@ tăng thời gian; khi đó có thể khuyên giữ nhịp hiện tại (opt0) h
   \"options\": [{\"key\": \"mã phương án\", \"tradeoff\": \"1–2 câu, 20–280 ký tự: được gì, đổi lại gì\"}],  // đủ mọi phương án\n\
   \"recommend\": \"mã phương án nên chọn, hoặc none\",\n\
   \"reason\": \"1–2 câu, 20–320 ký tự: vì sao\"\n\
+}\n",
+    );
+    out
+}
+
+/// Lời nhắc cho `path_units` v1: nhóm các mục code đã chọn thành Unit theo năng lực.
+pub fn path_units(input: &UnitsInput) -> String {
+    let mut out = String::new();
+    out.push_str(
+        "Bạn là Lingora Coach, trợ lý của một người Việt đang học tiếng Nhật. Tự xưng “em”, gọi người \
+học là “sếp”, không dùng “bạn”; giọng thân thiện, trung thực, ngắn gọn, không dùng biểu tượng cảm xúc.\n\
+Việc: nhóm các mục dưới đây (app đã chọn cho vài ngày học tới) thành các Unit có ý nghĩa sư phạm: những \
+từ, chữ Hán và mẫu ngữ pháp dùng được cùng nhau trong một tình huống hoặc một năng lực (giới thiệu bản thân, \
+sinh hoạt hằng ngày, nói về thời gian và địa điểm, kể lại một việc…), để sếp gặp lại chúng trong ngữ \
+cảnh. Không chia ngẫu nhiên rồi đặt tên chung chung.\n\
+LUẬT BẮT BUỘC:\n\
+- Mỗi mã mục xuất hiện đúng một lần trong đúng một Unit; không bỏ sót, không thêm mã khác.\n",
+    );
+    out.push_str(&format!(
+        "- Mỗi Unit {}–{} mục; tối đa {} Unit.\n",
+        super::coach_schema::UNIT_MIN_ITEMS,
+        super::coach_schema::UNIT_MAX_ITEMS,
+        input.max_units
+    ));
+    out.push_str(
+        "- Trong một Unit, xếp mục theo thứ tự nên học; mục cần biết trước phải đứng trước mục cần nó.\n\
+- Bạn chỉ nhóm và đặt tên trong các mục này; không đổi phạm vi, không đổi lịch ôn. Thứ tự giữa các \
+Unit do app giữ theo thứ tự học hiện có.\n\
+- title: 3–40 ký tự, tên tình huống hay năng lực (ví dụ “Một ngày của sếp”), không chữ số, không ghi cấp.\n\
+- can_do: một câu bắt đầu bằng “Sếp có thể”, năng lực sau Unit, khiêm tốn và kiểm được; không hứa đỗ thi.\n\
+- why: 1–2 câu vì sao các mục này học cùng nhau. Không viết chữ số.\n",
+    );
+    out.push_str(&format!(
+        "\nMục tiêu: {}.\n\nMục (mã · loại · chữ · cách đọc · nghĩa):\n",
+        input.goal
+    ));
+    for it in &input.items {
+        out.push_str(&format!(
+            "- {} · {} · {}{}{}\n",
+            it.id,
+            match it.kind.as_str() {
+                "word" => "từ",
+                "grammar" => "mẫu ngữ pháp",
+                "kanji" => "chữ Hán",
+                other => other,
+            },
+            it.text,
+            it.reading
+                .as_deref()
+                .map(|r| format!(" · {r}"))
+                .unwrap_or_default(),
+            it.meaning
+                .as_deref()
+                .map(|m| format!(" · {m}"))
+                .unwrap_or_default(),
+        ));
+    }
+    if !input.prereqs.is_empty() {
+        out.push_str("\nCần biết trước (mục trước → mục sau):\n");
+        for (a, b) in &input.prereqs {
+            out.push_str(&format!("- {a} → {b}\n"));
+        }
+    }
+    out.push_str(
+        "\nKhuôn JSON (đúng các trường này, không thêm):\n\
+{\n\
+  \"units\": [{\"title\": \"…\", \"can_do\": \"Sếp có thể …\", \"why\": \"…\", \"item_ids\": [mã, …]}]\n\
 }\n",
     );
     out

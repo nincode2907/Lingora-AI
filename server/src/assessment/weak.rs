@@ -197,7 +197,8 @@ pub struct Gap {
 
 /// Khoảng nghỉ thực tế tối thiểu (giờ) giữa lần gặp khó và lượt đúng để tính là nhớ lâu. Chỉ đổi ngày
 /// thì chưa đủ: 23:59 sai và 00:01 đúng là hai ngày học nhưng cách nhau hai phút. 8 giờ bao được một
-/// đêm ngủ (học tối, ôn sáng hôm sau).
+/// đêm ngủ (học tối, ôn sáng hôm sau). Đây là luật kỹ thuật khởi đầu để tách “vừa xem đáp án” khỏi
+/// “tự nhớ lại”, không phải mốc khoa học xác nhận trí nhớ dài hạn; lịch ôn FSRS vẫn tiếp tục kiểm.
 pub const RETENTION_MIN_HOURS: i64 = 8;
 
 /// Dạng bài đặt mục trong ngữ cảnh câu.
@@ -259,6 +260,110 @@ pub fn gap_of(rows: &[&AnswerRow], day: impl Fn(DateTime<Utc>) -> NaiveDate) -> 
         last_trouble = Some(a.answered_at);
     }
     gap
+}
+
+/// Trạng thái xử lý của một lỗ hổng theo thời gian, khác với giai đoạn: hết thời hạn can thiệp không có
+/// nghĩa là đã khắc phục. Không học thêm thì lỗ hổng “chưa kiểm chứng”, không phải “đã xong”.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GapStatus {
+    /// Gặp khó gần đây, chưa tự nhớ lại sau khoảng nghỉ: đang xử lý.
+    Active,
+    /// Gặp khó đã lâu (quá thời hạn can thiệp) mà chưa có bằng chứng nhớ lại: tạm dừng can thiệp, chưa
+    /// kiểm chứng.
+    Unverified,
+    /// Đã từng nhớ lại sau khoảng nghỉ rồi lại gặp khó: mở lại.
+    Reopened,
+    /// Tự nhớ đúng sau khoảng nghỉ: đã củng cố.
+    Consolidated,
+    /// Dùng đúng trong câu sau khoảng nghỉ: có bằng chứng vận dụng.
+    Applied,
+}
+
+impl GapStatus {
+    pub fn resolved(self) -> bool {
+        matches!(self, GapStatus::Consolidated | GapStatus::Applied)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GapStatus::Active => "Đang xử lý",
+            GapStatus::Unverified => "Chưa kiểm chứng, tạm dừng can thiệp",
+            GapStatus::Reopened => "Mở lại",
+            GapStatus::Consolidated => "Đã củng cố",
+            GapStatus::Applied => "Có bằng chứng vận dụng",
+        }
+    }
+}
+
+/// Trạng thái của một lỗ hổng (một mục, một kỹ năng) từ các lượt theo thứ tự thời gian. `active_days`:
+/// thời hạn can thiệp tính từ lần gặp khó gần nhất. `None` khi không có lần gặp khó nào.
+pub fn gap_status_of(
+    rows: &[&AnswerRow],
+    day: impl Fn(DateTime<Utc>) -> NaiveDate,
+    now: DateTime<Utc>,
+    active_days: i64,
+) -> Option<GapStatus> {
+    let mut reopened = false;
+    let mut last_trouble = None;
+    for (i, a) in rows.iter().enumerate() {
+        if reason_of(a).is_some() {
+            // Gặp khó lại sau khi đã củng cố: mở lại.
+            if gap_of(&rows[..i], &day).is_some_and(|g| g.stage.resolved()) {
+                reopened = true;
+            }
+            last_trouble = Some(a.answered_at);
+        }
+    }
+    let gap = gap_of(rows, &day)?;
+    Some(match gap.stage {
+        GapStage::Applied => GapStatus::Applied,
+        GapStage::Retained => GapStatus::Consolidated,
+        _ if reopened => GapStatus::Reopened,
+        _ if last_trouble.is_some_and(|t| now - t > chrono::Duration::days(active_days)) => {
+            GapStatus::Unverified
+        }
+        _ => GapStatus::Active,
+    })
+}
+
+/// Lịch sử xét trạng thái lỗ hổng: dài hơn thời hạn can thiệp để lỗ hổng đã quá hạn vẫn còn đó (chưa
+/// kiểm chứng), không biến mất như đã xong.
+pub const GAP_HISTORY_DAYS: i64 = 90;
+
+/// Trạng thái lỗ hổng của từng mục trong `ids` (lịch sử [`GAP_HISTORY_DAYS`] ngày). Một mục lấy trạng
+/// thái chưa xong nếu có kỹ năng nào chưa xong.
+pub fn gap_statuses(
+    conn: &Connection,
+    ids: &[i64],
+    now: DateTime<Utc>,
+    active_days: i64,
+) -> Result<HashMap<i64, GapStatus>> {
+    let mut out: HashMap<i64, GapStatus> = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let from = now - chrono::Duration::days(GAP_HISTORY_DAYS);
+    let rows = crate::memory::answers_between(conn, from, now + chrono::Duration::seconds(1))?;
+    let mut by_card: HashMap<(i64, &str), Vec<&AnswerRow>> = HashMap::new();
+    for a in rows.iter().filter(|a| ids.contains(&a.item_id)) {
+        by_card
+            .entry((a.item_id, a.skill.as_str()))
+            .or_default()
+            .push(a);
+    }
+    for ((item, _), list) in by_card {
+        if let Some(st) = gap_status_of(&list, crate::planner::local_day, now, active_days) {
+            out.entry(item)
+                .and_modify(|s| {
+                    if s.resolved() && !st.resolved() {
+                        *s = st;
+                    }
+                })
+                .or_insert(st);
+        }
+    }
+    Ok(out)
 }
 
 /// Giai đoạn lỗ hổng của từng mục trong `ids`, xét các lượt từ `from` tới `now`. Mỗi mục lấy giai
@@ -482,6 +587,39 @@ mod gap_tests {
             at(11, 7, "meaning", "choice", 3, 0, false),
         ];
         assert_eq!(stage(&rows), Some(GapStage::Retained));
+    }
+
+    #[test]
+    fn quiet_days_are_unverified_not_resolved() {
+        let status = |rows: &[AnswerRow], now_day: u32| {
+            let r: Vec<&AnswerRow> = rows.iter().collect();
+            let now = Utc.with_ymd_and_hms(2026, 12, now_day, 12, 0, 0).unwrap();
+            gap_status_of(&r, |t| t.date_naive(), now, 14)
+        };
+        // Sai ngày 1, không học gì sau đó.
+        let wrong = [at(1, 9, "meaning", "choice", 1, 0, false)];
+        assert_eq!(status(&wrong, 5), Some(GapStatus::Active));
+        assert_eq!(status(&wrong, 20), Some(GapStatus::Unverified));
+        assert!(!GapStatus::Unverified.resolved());
+        // Tự nhớ lại sau khoảng nghỉ: đã củng cố, dù đã lâu.
+        let fixed = [
+            at(1, 9, "meaning", "choice", 1, 0, false),
+            at(2, 9, "meaning", "typing", 3, 0, false),
+        ];
+        assert_eq!(status(&fixed, 20), Some(GapStatus::Consolidated));
+        // Củng cố rồi sai lại: mở lại.
+        let again = [
+            at(1, 9, "meaning", "choice", 1, 0, false),
+            at(2, 9, "meaning", "typing", 3, 0, false),
+            at(5, 9, "meaning", "typing", 1, 0, false),
+        ];
+        assert_eq!(status(&again, 6), Some(GapStatus::Reopened));
+        // Dùng đúng trong câu sau khoảng nghỉ.
+        let used = [
+            at(1, 9, "usage", "choice", 1, 0, false),
+            at(2, 9, "usage", "cloze", 3, 0, false),
+        ];
+        assert_eq!(status(&used, 3), Some(GapStatus::Applied));
     }
 
     #[test]

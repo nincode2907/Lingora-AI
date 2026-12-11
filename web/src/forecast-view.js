@@ -15,7 +15,8 @@ const minutesOf = (reviews, msPerCard) => (reviews * msPerCard) / 60000;
 const round1 = (x) => Math.round(x * 10) / 10;
 
 /**
- * Các đường của biểu đồ tải ôn 30 ngày, theo phút mỗi ngày (lượt × thời gian một lượt):
+ * Các đường của biểu đồ tải ôn 30 ngày, theo phút cần mỗi ngày (nhu cầu: kể cả phần không kịp làm trong
+ * ngân sách); lịch đã biết tính bằng lượt × thời gian một lượt:
  * [{ key, label, short, color, dashed, values }] (`short`: nhãn ở cuối đường, vừa lề phải). Lịch đã biết đi trước (tham chiếu), rồi ba kịch bản.
  */
 export function loadSeries(fc) {
@@ -40,7 +41,8 @@ export function loadSeries(fc) {
       short: s.short,
       color: s.color,
       dashed: false,
-      values: (sc.reviews ?? []).map((n) => round1(minutesOf(n, ms))),
+      values: sc.required_minutes ?? (sc.reviews ?? []).map((n) => round1(minutesOf(n, ms))),
+      backlog: sc.backlog ?? [],
     });
   }
   return out;
@@ -93,7 +95,40 @@ export function checkpointRows(acc) {
     total: c.words + c.grammar + c.kanji,
     minutes: c.avg_minutes,
     peak: c.peak_minutes,
+    backlog: c.backlog ?? 0,
   }));
+}
+
+/**
+ * Bảng so sánh “hiện tại” với “thêm 1 từ mỗi ngày học” theo từng mốc: số từ tiếp cận, chênh lệch, và
+ * phút cần mỗi ngày học của mỗi bên (để thấy được gì và đổi lại gì).
+ */
+export function plusOneRows(sim) {
+  const a = sim?.base?.checkpoints ?? [];
+  const b = sim?.plus_one?.checkpoints ?? [];
+  return a.map((c, i) => {
+    const p = b[i] ?? c;
+    return {
+      days: c.days,
+      label: c.days === 365 ? '1 năm' : `${c.days} ngày`,
+      base: c.words,
+      plus: p.words,
+      diff: p.words - c.words,
+      baseMinutes: c.avg_minutes,
+      plusMinutes: p.avg_minutes,
+    };
+  });
+}
+
+/** Chênh lệch có dấu: «+312», «0». */
+export function signed(n) {
+  return n > 0 ? `+${num(n)}` : num(n);
+}
+
+/** Cơ cấu thời gian tháng đầu của một phương án: «12 phút ôn · 8 phút học mới». */
+export function splitText(o) {
+  if (!o) return '';
+  return `${num(o.review_minutes_month1)} phút ôn · ${num(o.new_minutes_month1)} phút học mới`;
 }
 
 /** Câu «thêm 1 từ mỗi ngày học». */
@@ -119,5 +154,17 @@ export function adviceFor(advice, key) {
 export const SIGNAL_LABELS = {
   increase: 'Có thể tăng',
   keep: 'Giữ nhịp',
-  decrease: 'Nên giảm tải',
+  ease_backlog: 'Giảm tải: thẻ tồn',
+  ease_recall: 'Giảm tải: nhớ kém',
 };
+
+/** Ba mức dữ liệu của dự báo (phân loại, không phải thang thống kê). Mức ba chưa có trong app. */
+export const CONFIDENCE_TIERS = [
+  { level: 'initial', label: 'Dữ liệu ban đầu', text: 'Dùng giả định và kết quả từ những buổi học đầu.' },
+  { level: 'personal', label: 'Dự báo cá nhân hoá', text: 'Đã có dữ liệu qua nhiều buổi và khoảng ôn.' },
+  {
+    level: 'calibrated',
+    label: 'Dự báo được hiệu chỉnh',
+    text: 'Đã đối chiếu nhiều lần dự báo cũ với kết quả học thật. App chưa có mức này.',
+  },
+];

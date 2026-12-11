@@ -832,6 +832,20 @@ pub fn first_answer_at(conn: &Connection) -> Result<Option<DateTime<Utc>>> {
         .optional()?)
 }
 
+/// Số lượt ôn diễn ra sau một khoảng nghỉ ít nhất `min_days` ngày kể từ lượt trước của cùng thẻ
+/// (bằng chứng lịch ôn đã chạy qua những khoảng dài, không chỉ trong ngày).
+pub fn spaced_review_count(conn: &Connection, min_days: i64) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM (
+             SELECT julianday(answered_at)
+                    - julianday(LAG(answered_at) OVER (PARTITION BY card_id ORDER BY answered_at, id)) AS gap
+             FROM review_log
+         ) WHERE gap >= ?1",
+        [min_days],
+        |r| r.get(0),
+    )?)
+}
+
 const ANSWER_ROW_SQL: &str = "SELECT l.id, l.card_id, c.item_id, c.skill, l.state_before,
             COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating),
             l.exercise_type, l.response_ms, l.answered_at, l.session_id,

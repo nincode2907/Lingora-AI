@@ -20,6 +20,11 @@
 //!
 //! Chặn cứng: mẫu có mẫu cần biết trước mà sếp chưa vững (và cũng không «đã biết», «đã thuộc») thì
 //! không được chọn, dù điểm cao.
+//!
+//! Unit (đợt 3b, `planner::units`): khi Lingora Coach đã nhóm cửa sổ vài ngày tới thành Unit, mục chưa
+//! học của các Unit đi trước theo thứ tự Unit và thứ tự trong Unit (lý do lưu kèm “thuộc Unit …”); mục
+//! khác theo điểm như trên. Cửa sổ là đúng các mục đứng đầu theo điểm, nên đây chỉ là đổi chỗ trong phần
+//! đầu hàng chờ.
 
 use std::collections::{HashMap, HashSet};
 
@@ -139,6 +144,9 @@ pub struct Context {
     kanji_parts: HashSet<String>,
     /// Chữ Hán có trong từ đang học → chữ viết của từ đầu tiên chứa chữ.
     learning_kanji: HashMap<i64, String>,
+    /// Unit đã nhóm của mục tiêu và vị trí (Unit, thứ tự trong Unit) của từng mục.
+    units: Vec<super::units::Unit>,
+    unit_pos: HashMap<i64, (usize, usize)>,
 }
 
 impl Context {
@@ -172,7 +180,11 @@ impl Context {
                 learning_kanji.entry(k).or_insert_with(|| text.clone());
             }
         }
+        let units = super::units::stored(conn, goal.id)?;
+        let unit_pos = super::units::positions(&units);
         Ok(Self {
+            units,
+            unit_pos,
             goal: goal.clone(),
             touched,
             gaps,
@@ -187,6 +199,16 @@ impl Context {
             kanji_parts,
             learning_kanji,
         })
+    }
+
+    /// Unit đã nhóm của mục tiêu, theo thứ tự học.
+    pub fn units(&self) -> &[super::units::Unit] {
+        &self.units
+    }
+
+    /// Unit (chỉ số trong [`Context::units`]) và thứ tự trong Unit của một mục.
+    pub fn unit_of(&self, id: i64) -> Option<(usize, usize)> {
+        self.unit_pos.get(&id).copied()
     }
 
     /// Cấp JLPT của mục (chữ Hán: cấp dễ nhất của các từ chứa chữ); `None` khi ngoài danh sách.
@@ -294,6 +316,14 @@ impl Context {
             );
         }
         let total = parts.iter().map(|p| p.points).sum();
+        if let Some((u, _)) = self.unit_of(it.id) {
+            // Thứ tự theo Unit, không cộng điểm: chỉ đổi chỗ trong phần đầu hàng chờ.
+            parts.push(ScorePart {
+                code: "unit".into(),
+                label: format!("thuộc Unit “{}”", self.units[u].title),
+                points: 0,
+            });
+        }
         ScoreDetail { total, parts }
     }
 
@@ -363,13 +393,22 @@ impl Context {
             });
         }
         out.sort_by(|a, b| {
-            b.detail
-                .total
-                .cmp(&a.detail.total)
-                .then(b.item.level.unwrap_or(0).cmp(&a.item.level.unwrap_or(0)))
-                .then(a.item.sort_rank.is_none().cmp(&b.item.sort_rank.is_none()))
-                .then(a.item.sort_rank.cmp(&b.item.sort_rank))
-                .then(a.item.id.cmp(&b.item.id))
+            let by_score = || {
+                b.detail
+                    .total
+                    .cmp(&a.detail.total)
+                    .then(b.item.level.unwrap_or(0).cmp(&a.item.level.unwrap_or(0)))
+                    .then(a.item.sort_rank.is_none().cmp(&b.item.sort_rank.is_none()))
+                    .then(a.item.sort_rank.cmp(&b.item.sort_rank))
+                    .then(a.item.id.cmp(&b.item.id))
+            };
+            // Mục của Unit đi trước, theo Unit rồi thứ tự trong Unit; còn lại theo điểm.
+            match (self.unit_of(a.item.id), self.unit_of(b.item.id)) {
+                (Some(x), Some(y)) => x.cmp(&y).then_with(by_score),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => by_score(),
+            }
         });
         blocked.sort_by_key(|b| (std::cmp::Reverse(b.level), b.item_id));
         (out, blocked)

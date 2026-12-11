@@ -6,11 +6,15 @@
 //! vi như lỗ hổng, tài liệu vào chương đầu); mục đã học xếp trước, theo ngày trả lời đầu tiên. Vì từ,
 //! mẫu và chữ Hán tiến theo suất riêng nên các chương có thể chồng ngày nhau: ngày của mỗi chương và
 //! nút là ngày của chính các mục trong đó. Nút không bị khoá.
+//!
+//! Khi Lingora Coach đã nhóm Unit (`planner::units`), mỗi Unit là một nút (tên, năng lực đầu ra, lý do
+//! và bốn trạng thái), nằm ở chương của phần lớn mục trong Unit; phần còn lại vẫn chia nút bằng code.
+//! Nút Unit “xong” khi đã học hết mục, nhưng hiện rõ còn đang củng cố hay đã vững.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::Result;
-use chrono::{Duration, NaiveDate};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
 
@@ -19,6 +23,7 @@ use crate::content::{self, KIND_WORD, LANG_JA};
 use crate::memory;
 use crate::planner::local_day;
 use crate::planner::score::Context;
+use crate::planner::units::{self, UnitStates};
 use crate::profile::goal::{self, Goal};
 use crate::profile::ItemState;
 
@@ -62,6 +67,21 @@ pub struct PathNode {
     pub end: Option<NaiveDate>,
     /// Vài mục để xem trước (chữ hiển thị); mục chưa học trước.
     pub samples: Vec<String>,
+    /// Nút là một Unit do Lingora Coach nhóm.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<UnitNode>,
+}
+
+/// Thông tin Unit của một nút.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UnitNode {
+    pub seq: usize,
+    pub title: String,
+    pub can_do: String,
+    pub why: String,
+    pub states: UnitStates,
+    /// `learning`, `consolidating` hoặc `solid` ([`UnitStates::phase`]).
+    pub phase: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -101,6 +121,8 @@ pub struct Path {
 }
 
 struct Entry {
+    /// Unit (chỉ số trong `Context::units`) và thứ tự trong Unit.
+    unit: Option<(usize, usize)>,
     kind: usize,
     text: String,
     gap: bool,
@@ -274,12 +296,32 @@ pub(super) fn build(
     plan: &Plan,
     per_day: f64,
     today: NaiveDate,
+    now: DateTime<Utc>,
 ) -> Result<Path> {
     let goal: &Goal = &ctx.goal;
     let scope = goal.scope_levels();
     let floor = goal.floor_level();
     let first = scope.first().copied().unwrap_or(5);
     let chapter_of = |level: Option<i64>| level.filter(|l| scope.contains(l)).unwrap_or(first);
+    // Unit nằm ở chương của phần lớn mục của nó (cấp dễ hơn khi hoà).
+    let unit_list = ctx.units();
+    let unit_chapter: Vec<i64> = unit_list
+        .iter()
+        .map(|u| {
+            let mut by: BTreeMap<std::cmp::Reverse<i64>, usize> = BTreeMap::new();
+            for id in &u.item_ids {
+                *by.entry(std::cmp::Reverse(chapter_of(ctx.level_of(*id))))
+                    .or_default() += 1;
+            }
+            by.iter()
+                .max_by_key(|(_, n)| **n)
+                .map_or(first, |(l, _)| l.0)
+        })
+        .collect();
+    let chapter_for = |id: i64, level: Option<i64>| match ctx.unit_of(id) {
+        Some((u, _)) => unit_chapter[u],
+        None => chapter_of(level),
+    };
 
     let mut chapters: HashMap<i64, Chapter> = HashMap::new();
     let mut in_pool: HashSet<i64> = HashSet::new();
@@ -287,10 +329,11 @@ pub(super) fn build(
         for (j, it) in list.iter().enumerate() {
             in_pool.insert(it.id);
             chapters
-                .entry(chapter_of(it.level))
+                .entry(chapter_for(it.id, it.level))
                 .or_default()
                 .entries
                 .push(Entry {
+                    unit: ctx.unit_of(it.id),
                     kind: k,
                     text: it.text.clone(),
                     gap: it.gap,
@@ -323,13 +366,14 @@ pub(super) fn build(
         if *state == ItemState::Dropped {
             continue;
         }
-        let ch = chapters.entry(chapter_of(it.level)).or_default();
+        let ch = chapters.entry(chapter_for(it.id, it.level)).or_default();
         let answered = answers.get(&it.id).map(|t| local_day(*t));
         if answered.is_none() && *state != ItemState::Learning {
             ch.known[k] += 1;
             continue;
         }
         ch.entries.push(Entry {
+            unit: ctx.unit_of(it.id),
             kind: k,
             text: if it.kind == KIND_WORD {
                 content::split_word_key(&it.key).0
@@ -347,6 +391,19 @@ pub(super) fn build(
     }
 
     let size = node_size(per_day);
+    let unit_states = units::states(conn, unit_list, now, crate::coach::GAP_LOOKBACK_DAYS)?;
+    let unit_nodes: Vec<UnitNode> = unit_list
+        .iter()
+        .zip(&unit_states)
+        .map(|(u, st)| UnitNode {
+            seq: u.seq,
+            title: u.title.clone(),
+            can_do: u.can_do.clone(),
+            why: u.why.clone(),
+            states: *st,
+            phase: st.phase(),
+        })
+        .collect();
     let mut out = Vec::new();
     for level in &scope {
         let Some(mut ch) = chapters.remove(level) else {
@@ -355,8 +412,10 @@ pub(super) fn build(
         if ch.entries.is_empty() && ch.known.iter().sum::<usize>() == 0 {
             continue;
         }
-        // Đã học trước (theo ngày), rồi bài hôm nay và mục chưa học theo lịch.
-        ch.entries.sort_by_key(|e| {
+        // Đã học trước (theo ngày), rồi bài hôm nay và mục chưa học theo lịch. Mục của một Unit đứng
+        // liền nhau ở chỗ của mục sớm nhất trong Unit, theo thứ tự trong Unit.
+        type Key = (bool, i64, Option<NaiveDate>, usize, usize);
+        let key = |e: &Entry| -> Key {
             (
                 !e.done,
                 if e.done { 0 } else { e.day.unwrap_or(i64::MAX) },
@@ -364,8 +423,30 @@ pub(super) fn build(
                 e.kind,
                 e.order,
             )
+        };
+        let mut anchor: HashMap<usize, Key> = HashMap::new();
+        for e in &ch.entries {
+            if let Some((u, _)) = e.unit {
+                let k = key(e);
+                anchor
+                    .entry(u)
+                    .and_modify(|a| *a = (*a).min(k))
+                    .or_insert(k);
+            }
+        }
+        ch.entries.sort_by_key(|e| match e.unit {
+            Some((u, j)) => (anchor[&u], u, j),
+            None => (key(e), usize::MAX, 0),
         });
-        out.push(chapter(*level, floor, ch, size, today, out.len() + 1));
+        out.push(chapter(
+            *level,
+            floor,
+            ch,
+            size,
+            today,
+            out.len() + 1,
+            &unit_nodes,
+        ));
     }
 
     // Trạng thái: chương đang ở là chương đầu tiên còn nút chưa xong; nút đang ở là nút học đầu tiên
@@ -404,6 +485,26 @@ pub(super) fn build(
     })
 }
 
+/// Cắt các mục thành nút: mỗi dãy liền nhau của cùng một Unit là một nút; phần không thuộc Unit chia
+/// như [`chunk_entries`].
+fn chunk_with_units(entries: &[Entry], size: usize, today: NaiveDate) -> Vec<&[Entry]> {
+    let mut out = Vec::new();
+    let mut from = 0usize;
+    while from < entries.len() {
+        let tag = entries[from].unit.map(|(u, _)| u);
+        let mut to = from + 1;
+        while to < entries.len() && entries[to].unit.map(|(u, _)| u) == tag {
+            to += 1;
+        }
+        match tag {
+            Some(_) => out.push(&entries[from..to]),
+            None => out.extend(chunk_entries(&entries[from..to], size, today)),
+        }
+        from = to;
+    }
+    out
+}
+
 fn chapter(
     level: i64,
     floor: i64,
@@ -411,13 +512,17 @@ fn chapter(
     size: usize,
     today: NaiveDate,
     index: usize,
+    unit_nodes: &[UnitNode],
 ) -> PathChapter {
-    let chunks = chunk_entries(&ch.entries, size, today);
-    // Tên nút; cùng tên trong một chương thì đánh số «phần k».
+    let chunks = chunk_with_units(&ch.entries, size, today);
+    let unit_of = |c: &[Entry]| c.first().and_then(|e| e.unit).map(|(u, _)| u);
+    // Tên nút; cùng tên trong một chương thì đánh số «phần k» (nút Unit mang tên riêng).
     let kinds: Vec<&'static str> = chunks.iter().map(|c| focus(c)).collect();
     let mut totals: HashMap<&str, usize> = HashMap::new();
-    for k in &kinds {
-        *totals.entry(k).or_default() += 1;
+    for (i, k) in kinds.iter().enumerate() {
+        if unit_of(chunks[i]).is_none() {
+            *totals.entry(k).or_default() += 1;
+        }
     }
     let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut nodes: Vec<PathNode> = Vec::new();
@@ -426,12 +531,19 @@ fn chapter(
     let mut cp = 0usize;
     for (i, chunk) in chunks.iter().enumerate() {
         let kind = kinds[i];
-        let part = seen.entry(kind).or_default();
-        *part += 1;
-        let mut label = base_label(kind, level);
-        if totals[kind] > 1 {
-            label = format!("{label} · phần {part}");
-        }
+        let unit = unit_of(chunk).and_then(|u| unit_nodes.get(u)).cloned();
+        let label = match &unit {
+            Some(u) => u.title.clone(),
+            None => {
+                let part = seen.entry(kind).or_default();
+                *part += 1;
+                let mut label = base_label(kind, level);
+                if totals[kind] > 1 {
+                    label = format!("{label} · phần {part}");
+                }
+                label
+            }
+        };
         let (by, done) = counts(chunk);
         let (start, end) = span(chunk, today);
         let samples = samples_of(chunk);
@@ -450,6 +562,7 @@ fn chapter(
             start,
             end,
             samples,
+            unit,
         });
         let last = i + 1 == chunks.len();
         if last || (i + 1) % CHECKPOINT_EVERY == 0 {
@@ -497,6 +610,7 @@ fn chapter(
                 start: dates.iter().min().copied(),
                 end: dates.iter().max().copied(),
                 samples: Vec::new(),
+                unit: None,
             });
             group_start = i + 1;
             group_nodes = nodes.len();

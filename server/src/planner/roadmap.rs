@@ -1822,7 +1822,7 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
             today,
         )?;
     }
-    let path = path::build(conn, &ctx, &plan, pace.per_day, today)?;
+    let path = path::build(conn, &ctx, &plan, pace.per_day, today, now)?;
     let ms = milestone(&path, today);
     let simulator = simulator(&g, &params, &quota, &pace, &plan, today);
     // Ngày dự kiến học từng bài: mục còn chỗ hôm nay của đúng loại đó, rồi theo suất mỗi ngày của loại.
