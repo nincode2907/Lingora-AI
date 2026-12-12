@@ -20,11 +20,14 @@
     labelSide,
     monthRange,
     nodeGlyph,
+    doneTone,
     nodeXs,
     pathD,
   } from '../path-view.js';
 
-  let { path, selected = null, onselect = () => {}, ghost = false } = $props();
+  // `examDate`: ngày thi; chương dự kiến bắt đầu sau ngày thi được ghi rõ (đường đi dài hơn kỳ thi).
+  let { path, selected = null, onselect = () => {}, ghost = false, examDate = null } = $props();
+  const afterExam = (ch) => Boolean(examDate && ch.start && ch.start > examDate);
 
   /** Chiều cao một hàng nút (px) và bề rộng tối đa của đường. */
   const ROW = 124;
@@ -138,6 +141,7 @@
           {:else}
             <!-- Cấp phía trước thu gọn, không khoá: một dòng trạng thái, mở ra mới thấy các chặng. -->
             <span class="sub muted small">{ch === path.chapters[path.chapters.length - 1] ? 'Mục tiêu' : 'Phía trước'} · {ch.node_count} chặng{ch.start ? ` · ${monthRange(ch.start, ch.core_end ?? ch.end)}` : ''}</span>
+            {#if afterExam(ch)}<span class="after-exam small">Dự kiến bắt đầu sau ngày thi</span>{/if}
           {/if}
         </span>
         {@render chev()}
@@ -176,6 +180,7 @@
                   <button
                     class="node {n.status}"
                     class:star={n.star}
+                    class:learned={n.status === 'done' && doneTone(n) === 'learned'}
                     class:sel={selected === n.id}
                     type="button"
                     disabled={ghost}
@@ -220,6 +225,11 @@
     --grey-depth: #cbd8d3;
     display: grid;
     gap: 12px;
+  }
+
+  .after-exam {
+    color: var(--warn);
+    font-weight: 600;
   }
 
   /* ---- Chương ---- */
@@ -444,6 +454,15 @@
   }
   .node.done:not(:disabled):active {
     box-shadow: 0 2px 0 var(--depth);
+  }
+  /* Đã học hết nhưng chưa vững: nền nhạt, dấu kiểm màu chủ đạo; đã vững thì nền đặc. */
+  .node.done.learned {
+    background: color-mix(in srgb, var(--theme) 16%, var(--card));
+    color: var(--theme-ink);
+    box-shadow: 0 6px 0 color-mix(in srgb, var(--theme) 38%, var(--card));
+  }
+  .node.done.learned:not(:disabled):active {
+    box-shadow: 0 2px 0 color-mix(in srgb, var(--theme) 38%, var(--card));
   }
   .node.current {
     width: 80px;

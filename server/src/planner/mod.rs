@@ -343,6 +343,8 @@ fn goal_top_up(
     out.extend(goal_pick_kanji(tx, &ctx, room_k, now, today)?);
     prefetch::best_effort(prefetch::enqueue_lookahead(tx, &upcoming_words, now));
     prefetch::best_effort(prefetch::enqueue_lookahead(tx, &upcoming_grammar, now));
+    // Bài giảng có cấu trúc của mẫu hôm nay và mẫu kế tiếp (mẫu nào đã có giải thích; C2).
+    prefetch::best_effort(prefetch::enqueue_lessons(tx, &upcoming_grammar, now));
     Ok(out)
 }
 

@@ -695,6 +695,91 @@ pub fn recent_response_ms(conn: &Connection, limit: i64) -> Result<Vec<i64>> {
     Ok(out)
 }
 
+/// Thời gian giới thiệu một mục mới (trang “Kiến thức mới” trước khi hỏi) khi chưa đo đủ, theo loại
+/// [từ, mẫu ngữ pháp, chữ Hán]: giả định ban đầu, thay bằng số đo được khi có `INTRO_MIN_SAMPLES` lần.
+pub const DEFAULT_INTRO_MS: [i64; 3] = [15_000, 60_000, 25_000];
+/// Số lần xem tối thiểu của một loại để dùng số đo thật thay giả định.
+pub const INTRO_MIN_SAMPLES: usize = 5;
+/// Trung vị lấy trên chừng này lần xem gần nhất mỗi loại.
+const INTRO_SAMPLE: i64 = 40;
+/// Một lần xem tính tối đa chừng này (để máy trên bàn cả buổi không làm lệch).
+pub const MAX_INTRO_MS: i64 = 5 * 60_000;
+const INTRO_KINDS: [&str; 3] = ["word", "grammar", "kanji"];
+
+/// Ghi một lần xem trang giới thiệu (thời gian đã chặn ở `MAX_INTRO_MS`). Không phải lượt trả lời.
+pub fn record_intro(
+    conn: &Connection,
+    item_id: i64,
+    kind: &str,
+    shown_ms: i64,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO intro_view (item_id, kind, shown_ms, viewed_at) VALUES (?1, ?2, ?3, ?4)",
+        params![item_id, kind, shown_ms.clamp(0, MAX_INTRO_MS), db::ts(now)],
+    )?;
+    Ok(())
+}
+
+/// Các lần xem trang giới thiệu có `start <= lúc xem < end`: (lúc xem, mili giây).
+pub fn intros_between(
+    conn: &Connection,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+) -> Result<Vec<(DateTime<Utc>, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT viewed_at, shown_ms FROM intro_view WHERE viewed_at >= ?1 AND viewed_at < ?2",
+    )?;
+    let rows = stmt.query_map(params![db::ts(start), db::ts(end)], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (at, ms) = row?;
+        out.push((db::parse_ts(&at)?, ms));
+    }
+    Ok(out)
+}
+
+/// Thời gian giới thiệu một mục theo loại [từ, mẫu, chữ Hán] và số lần đo của mỗi loại.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct IntroCost {
+    pub ms: [i64; 3],
+    /// Số lần xem đã ghi (loại nào dưới `INTRO_MIN_SAMPLES` thì `ms` là giả định ban đầu).
+    pub samples: [usize; 3],
+}
+
+impl IntroCost {
+    pub const DEFAULT: IntroCost = IntroCost {
+        ms: DEFAULT_INTRO_MS,
+        samples: [0; 3],
+    };
+
+    /// Loại đã đo đủ để dùng số thật.
+    pub fn measured(&self, k: usize) -> bool {
+        self.samples[k] >= INTRO_MIN_SAMPLES
+    }
+}
+
+/// Trung vị thời gian giới thiệu theo loại; loại chưa đủ lần đo thì giữ giả định `DEFAULT_INTRO_MS`.
+pub fn intro_cost(conn: &Connection) -> Result<IntroCost> {
+    let mut out = IntroCost::DEFAULT;
+    for (k, kind) in INTRO_KINDS.iter().enumerate() {
+        let mut stmt = conn.prepare(
+            "SELECT shown_ms FROM intro_view WHERE kind = ?1 ORDER BY viewed_at DESC, id DESC LIMIT ?2",
+        )?;
+        let mut v: Vec<i64> = stmt
+            .query_map(params![kind, INTRO_SAMPLE], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        out.samples[k] = v.len();
+        if v.len() >= INTRO_MIN_SAMPLES {
+            v.sort_unstable();
+            out.ms[k] = v[v.len() / 2].max(1_000);
+        }
+    }
+    Ok(out)
+}
+
 /// Mục có ít nhất một thẻ ôn (bất kỳ kỹ năng nào).
 pub fn items_with_cards(conn: &Connection) -> Result<HashSet<i64>> {
     let mut stmt = conn.prepare("SELECT DISTINCT item_id FROM review_card")?;
@@ -1058,6 +1143,27 @@ mod tests {
 
     fn t0() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2026, 12, 1, 2, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn intro_cost_uses_the_median_once_there_are_enough_views() {
+        let (conn, id) = setup();
+        assert_eq!(intro_cost(&conn).unwrap(), IntroCost::DEFAULT);
+        for (i, ms) in [20_000, 40_000, 30_000, 10_000].iter().enumerate() {
+            record_intro(&conn, id, "word", *ms, t0() + Duration::minutes(i as i64)).unwrap();
+        }
+        // Bốn lần: chưa đủ, vẫn là giả định ban đầu.
+        let c = intro_cost(&conn).unwrap();
+        assert_eq!(
+            (c.ms[0], c.samples[0], c.measured(0)),
+            (DEFAULT_INTRO_MS[0], 4, false)
+        );
+        // Lần thứ năm (bị chặn ở 5 phút): đủ, dùng trung vị.
+        record_intro(&conn, id, "word", 3_600_000, t0() + Duration::minutes(9)).unwrap();
+        let c = intro_cost(&conn).unwrap();
+        assert!(c.measured(0));
+        assert_eq!(c.ms[0], 30_000);
+        assert_eq!(c.ms[1], DEFAULT_INTRO_MS[1]);
     }
 
     fn setup() -> (Connection, i64) {

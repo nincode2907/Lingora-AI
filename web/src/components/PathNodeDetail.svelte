@@ -88,7 +88,8 @@
   </details>
 
   {#if node.status === 'current'}
-    <a class="btn primary lg block" href="#/">Vào bài học hôm nay</a>
+    <!-- Nút chính đã ở phần chặng đang học (nhanxet 12/12 mục 2); ở đây chỉ là lối phụ. -->
+    <a class="btn soft block" href="#/">Vào bài học hôm nay</a>
   {/if}
 </div>
 

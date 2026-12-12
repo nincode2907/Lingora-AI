@@ -1316,7 +1316,9 @@ fn grammar_counts_per_level_never_exceed_the_level_total() {
     }
 }
 
-/// 30 phút mỗi ngày với người mới: số mục mới mỗi ngày vừa sức (không phải ~22).
+/// 30 phút mỗi ngày với người mới: số mục mới mỗi ngày vừa sức (không phải ~22). Từ C1 (nhanxet
+/// 12/12) suất tính cả thời gian giới thiệu từng mục trước khi hỏi (giả định ban đầu khi chưa đo), nên
+/// ít hơn công thức chỉ nhìn thời gian trả lời thẻ (15 thẻ, ~10 mục).
 #[test]
 fn a_new_learner_at_30_minutes_has_about_ten_new_items_a_day() {
     let conn = multi_level_setup(30, None);
@@ -1324,8 +1326,8 @@ fn a_new_learner_at_30_minutes_has_about_ten_new_items_a_day() {
     let day = planner::local_day(now);
     let q = roadmap::daily_quota(&conn, now, day).unwrap();
     assert_eq!(q.due_reviews, 0);
-    assert_eq!(q.new_cards, 15, "{q:?}");
-    assert!((8..=12).contains(&q.planned_items()), "{q:?}");
+    assert_eq!(q.new_cards, 13, "{q:?}");
+    assert!((6..=10).contains(&q.planned_items()), "{q:?}");
 }
 
 #[test]

@@ -223,3 +223,74 @@ export function loadNumbers(s) {
   const avg = done.length ? done.reduce((a, b) => a + b, 0) / done.length : 0;
   return { done: round1(avg), need: round1(s.avg_minutes ?? 0), backlog: s.end_backlog ?? 0 };
 }
+
+// ---------------------------------------------------------------------------------------------
+// Tab Chiến lược và Mô phỏng (nhanxet 12/12): kết luận trước, chi tiết khi sếp muốn xem.
+
+/**
+ * Câu kết luận đầu thẻ chiến lược, từ phương án Coach khuyên (nếu có) và tín hiệu nhịp học của app.
+ * Không có phương án được khuyên thì nói theo tín hiệu; không bao giờ tự khuyên tăng khi tín hiệu không cho.
+ */
+export function strategyHeadline(advice, options, signal) {
+  const cur = (options ?? []).find((o) => o.current);
+  const rec = (options ?? []).find((o) => o.key === advice?.recommend);
+  if (rec && !rec.current) return `Sếp có thể thử nhịp ${rec.minutes} phút mỗi ngày.`;
+  const keep = cur ? `giữ nhịp ${cur.minutes} phút` : 'giữ nhịp hiện tại';
+  switch (signal) {
+    case 'increase':
+      return rec?.current ? `Trước mắt, sếp nên ${keep}.` : 'Sếp có thể thử tăng thời gian học.';
+    case 'ease_backlog':
+      return `Sếp nên ${keep} và để thẻ ôn đi trước.`;
+    case 'ease_recall':
+      return `Sếp nên ${keep} và bớt mục mới cho tới khi nhớ chắc hơn.`;
+    default:
+      return `Trước mắt, sếp nên ${keep}.`;
+  }
+}
+
+/** Câu đầu của một đoạn (để nhận định ngắn: tối đa một câu ở Hành trình). */
+export function firstSentence(text) {
+  const t = String(text ?? '').trim();
+  const m = t.match(/^.*?[.!?…](?=\s|$)/u);
+  return m ? m[0] : t;
+}
+
+/** Ba loại kiến thức tiếp cận sau một năm của một lần mô phỏng (mốc cuối), hoặc `null`. */
+export function yearKinds(acc) {
+  const c = acc?.checkpoints?.at?.(-1);
+  return c ? { words: c.words ?? 0, kanji: c.kanji ?? 0, grammar: c.grammar ?? 0 } : null;
+}
+
+const KIND_ROWS = [
+  { key: 'words', label: 'Từ vựng' },
+  { key: 'kanji', label: 'Kanji' },
+  { key: 'grammar', label: 'Ngữ pháp' },
+];
+
+/**
+ * Thanh so sánh từng loại: phần của nhịp hiện tại và phần tăng thêm (hoặc bớt đi) ở nhịp đang thử.
+ * Mỗi loại có thang riêng (số từ lớn hơn hẳn số mẫu); `cur`/`extra` là tỉ lệ 0..1 của thanh.
+ */
+export function kindBars(current, trial) {
+  if (!trial) return [];
+  return KIND_ROWS.map(({ key, label }) => {
+    const t = trial[key] ?? 0;
+    const c = current?.[key] ?? t;
+    const top = Math.max(t, c, 1);
+    return {
+      key,
+      label,
+      value: t,
+      diff: t - c,
+      cur: Math.min(t, c) / top,
+      extra: Math.max(0, t - c) / top,
+    };
+  });
+}
+
+/** Số từ thêm được sau một năm khi học thêm 1 từ mỗi ngày học (mốc cuối), hoặc `null`. */
+export function plusOneWords(sim) {
+  const a = sim?.base?.checkpoints?.at?.(-1);
+  const b = sim?.plus_one?.checkpoints?.at?.(-1);
+  return a && b ? (b.words ?? 0) - (a.words ?? 0) : null;
+}

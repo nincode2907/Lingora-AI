@@ -20,7 +20,10 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
 
-use super::{budget_cards, quota_params, split_cards, Context, Pool, ANSWERS_PER_NEW_CARD};
+use super::{
+    budget_cards, intro_per_card, quota_params, split_cards, Context, Pool, ANSWERS_PER_NEW_CARD,
+    CARDS_PER_ITEM,
+};
 use crate::memory::{self, SimCard};
 use crate::planner::{day_start_utc, excluded_items, local_day};
 use crate::profile::goal::{self, Goal};
@@ -133,6 +136,25 @@ pub fn is_study_day(d: i64, per_week: i64) -> bool {
     (d * k).rem_euclid(7) < k
 }
 
+/// Câu giả định về thời gian giới thiệu mục mới: số đo thật hay giả định ban đầu của từng loại.
+pub fn intro_assumption(c: &memory::IntroCost) -> String {
+    let sec = |k: usize| (c.ms[k] as f64 / 1000.0).round() as i64;
+    let names = ["một từ", "một mẫu ngữ pháp", "một chữ Hán"];
+    let parts: Vec<String> = (0..3)
+        .map(|k| format!("{} khoảng {} giây", names[k], sec(k)))
+        .collect();
+    let measured = (0..3).filter(|k| c.measured(*k)).count();
+    let source = match measured {
+        0 => "giả định ban đầu, sẽ thay bằng thời gian sếp xem thật".to_string(),
+        3 => "theo thời gian sếp xem thật".to_string(),
+        _ => "loại đã đủ lần xem theo thời gian thật, loại còn lại là giả định ban đầu".to_string(),
+    };
+    format!(
+        "Mỗi mục mới có thêm phần giới thiệu trước khi hỏi: {} ({source}).",
+        parts.join(", ")
+    )
+}
+
 /// Đầu vào của một lần mô phỏng.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SimInput {
@@ -147,12 +169,11 @@ pub struct SimInput {
     pub new_per_day: [i64; 3],
     /// Mục còn chưa học trong phạm vi [từ, mẫu, chữ Hán]: học hết thì thôi.
     pub remaining: [i64; 3],
+    /// Thời gian giới thiệu một mục mới theo loại (mili giây), trước các lượt trả lời của nó.
+    pub intro_ms: [i64; 3],
     pub days_per_week: i64,
     pub recall: f64,
 }
-
-/// Số thẻ của một mục mới: từ hai thẻ (nghĩa, cách đọc), mẫu và chữ Hán một thẻ.
-const CARDS_PER_ITEM: [i64; 3] = [2, 1, 1];
 
 /// Kết quả một lần mô phỏng. Tách nhu cầu (phút cần) khỏi khả năng xử lý (phút đã làm, không quá
 /// ngân sách): thẻ đến hạn không kịp ôn trong ngân sách là tồn đọng, chuyển sang ngày học sau.
@@ -249,22 +270,27 @@ pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) ->
                 run(i, &mut cards, &mut rng, &mut reviews);
             }
         }
-        // Mục mới: thời gian còn sau thẻ ôn và bài đọc, mỗi thẻ mới chừng ANSWERS_PER_NEW_CARD lượt.
+        // Mục mới: thời gian còn sau thẻ ôn và bài đọc; mỗi mục tốn phần giới thiệu cộng chừng
+        // ANSWERS_PER_NEW_CARD lượt cho mỗi thẻ của nó.
         let used = reviews as f64 * spc + input.reading_ms as f64;
-        let room_cards = ((budget_ms - used).max(0.0) / (spc * ANSWERS_PER_NEW_CARD as f64)) as i64;
+        let room_ms = (budget_ms - used).max(0.0);
+        let cost = |k: usize| {
+            (CARDS_PER_ITEM[k] * ANSWERS_PER_NEW_CARD) as f64 * spc + input.intro_ms[k] as f64
+        };
         let want: [i64; 3] = std::array::from_fn(|k| {
             input.new_per_day[k]
                 .min(input.remaining[k] - total[k])
                 .max(0)
         });
-        let want_cards: i64 = (0..3).map(|k| want[k] * CARDS_PER_ITEM[k]).sum();
-        let take: [i64; 3] = if want_cards <= room_cards || want_cards == 0 {
+        let want_ms: f64 = (0..3).map(|k| want[k] as f64 * cost(k)).sum();
+        let take: [i64; 3] = if want_ms <= room_ms || want_ms == 0.0 {
             want
         } else {
             out.squeezed_days += 1;
-            let scale = room_cards as f64 / want_cards as f64;
+            let scale = room_ms / want_ms;
             std::array::from_fn(|k| (want[k] as f64 * scale).floor() as i64)
         };
+        let intro_ms: f64 = (0..3).map(|k| (take[k] * input.intro_ms[k]) as f64).sum();
         let before_new = reviews;
         for k in 0..3 {
             for _ in 0..take[k] * CARDS_PER_ITEM[k] {
@@ -274,11 +300,11 @@ pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) ->
             }
             total[k] += take[k];
         }
-        let done_ms = reviews as f64 * spc + input.reading_ms as f64;
+        let done_ms = reviews as f64 * spc + input.reading_ms as f64 + intro_ms;
         let need_ms = done_ms + left.len() as f64 * spc;
         out.reviews[d] = reviews;
         out.minutes[d] = done_ms / 60_000.0;
-        out.new_minutes[d] = (reviews - before_new) as f64 * spc / 60_000.0;
+        out.new_minutes[d] = ((reviews - before_new) as f64 * spc + intro_ms) / 60_000.0;
         out.required[d] = need_ms / 60_000.0;
         out.backlog[d] = left.len() as i64;
         if need_ms > budget_ms * (1.0 + OVER_BUDGET_SLACK) {
@@ -422,6 +448,8 @@ pub struct Basis {
     pub remaining: [i64; 3],
     pub days_per_week: i64,
     pub start: DateTime<Utc>,
+    /// Thời gian giới thiệu một mục mới theo loại (đo thật hoặc giả định ban đầu).
+    pub intro: memory::IntroCost,
     existing: Vec<SimCard>,
     dues: Vec<DateTime<Utc>>,
 }
@@ -450,6 +478,7 @@ impl Basis {
             remaining: counts.map(|n| n as i64),
             days_per_week: observed_days_per_week(conn, now)?,
             start: day_start_utc(local_day(now)),
+            intro: memory::intro_cost(conn)?,
             existing: cards.iter().map(|c| SimCard::from_row(c, now)).collect(),
             dues: cards.iter().map(|c| c.due).collect(),
             goal: g,
@@ -459,7 +488,13 @@ impl Basis {
     /// Mục mới mỗi ngày theo cách tính suất của lộ trình cho `minutes` phút (ngân sách bền vững,
     /// không tính thẻ ôn hôm nay).
     pub fn plan_for(&self, minutes: i64) -> [i64; 3] {
-        let b = budget_cards(minutes, self.reading_on, self.ms_per_card, 0);
+        let b = budget_cards(
+            minutes,
+            self.reading_on,
+            self.ms_per_card,
+            0,
+            intro_per_card(self.intro.ms, self.on, self.mix),
+        );
         split_cards(b.cards, self.on, self.mix)
     }
 
@@ -486,6 +521,7 @@ impl Basis {
             reading_ms: self.reading_ms(minutes),
             new_per_day,
             remaining: self.remaining,
+            intro_ms: self.intro.ms,
             days_per_week,
             recall,
         }
@@ -724,6 +760,7 @@ pub fn simulation(b: &Basis, p: SimParams) -> Simulation {
             "Mỗi lượt trả lời khoảng {} giây, theo thời gian trả lời thật.",
             (b.ms_per_card as f64 / 1000.0).round() as i64
         ),
+        intro_assumption(&b.intro),
         "Mỗi ngày chỉ làm trong ngân sách phút: thẻ đến hạn ôn trước (hạn sớm nhất trước), phần không kịp thành thẻ tồn, dồn sang ngày học sau và dễ quên hơn vì ôn trễ; mục mới chỉ học trong thời gian còn lại.".to_string(),
         "“Phút cần” là thời gian để làm hết việc đến hạn, có thể cao hơn ngân sách; “thẻ tồn” là phần chưa kịp làm.".to_string(),
         "Con số là lượng tiếp cận, không phải lượng đã thuộc.".to_string(),
@@ -1011,6 +1048,7 @@ mod tests {
             reading_ms: 0,
             new_per_day: new,
             remaining: [4000, 300, 800],
+            intro_ms: [0; 3],
             days_per_week: 7,
             recall,
         }
@@ -1106,6 +1144,37 @@ mod tests {
         let hard = simulate(&[], &input([4, 1, 1], 60, 0.75, 90), start());
         let sum = |r: &SimRun| r.reviews.iter().sum::<i64>();
         assert!(sum(&hard) > sum(&good), "{} vs {}", sum(&hard), sum(&good));
+    }
+
+    #[test]
+    fn intro_time_counts_in_the_day_and_squeezes_new_items() {
+        // 10 phút, 10 từ mỗi ngày: không có phần giới thiệu thì vừa (10 × 2 thẻ × 4 lượt × 8 giây = 640 giây);
+        // mỗi từ thêm 30 giây giới thiệu thì quá ngân sách, số từ phải bớt và phút làm có cả phần giảng.
+        let plain = simulate(&[], &input([10, 0, 0], 11, 0.9, 1), start());
+        assert_eq!(plain.introduced[0], [10, 0, 0]);
+        let mut with = input([10, 0, 0], 11, 0.9, 1);
+        with.intro_ms = [30_000, 0, 0];
+        let run = simulate(&[], &with, start());
+        assert!(run.introduced[0][0] < 10, "{:?}", run.introduced[0]);
+        assert_eq!(run.squeezed_days, 1);
+        let intro_min = run.introduced[0][0] as f64 * 0.5;
+        assert!(
+            run.new_minutes[0] >= intro_min,
+            "{} ≥ {intro_min}",
+            run.new_minutes[0]
+        );
+    }
+
+    #[test]
+    fn intro_assumption_says_where_the_numbers_come_from() {
+        let text = intro_assumption(&memory::IntroCost::DEFAULT);
+        assert!(text.contains("một mẫu ngữ pháp khoảng 60 giây"), "{text}");
+        assert!(text.contains("giả định ban đầu"), "{text}");
+        let measured = memory::IntroCost {
+            ms: [12_000, 80_000, 20_000],
+            samples: [9, 9, 9],
+        };
+        assert!(intro_assumption(&measured).contains("thời gian sếp xem thật"));
     }
 
     #[test]

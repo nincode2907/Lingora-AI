@@ -107,6 +107,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "0019_practice_off_target",
         include_str!("../../migrations/0019_practice_off_target.sql"),
     ),
+    (
+        20,
+        "0020_intro_view",
+        include_str!("../../migrations/0020_intro_view.sql"),
+    ),
 ];
 
 /// Dòng đầu của migration cần tắt khoá ngoại (dựng lại bảng theo cách 12 bước của SQLite).

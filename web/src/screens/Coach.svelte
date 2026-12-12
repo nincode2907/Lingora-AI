@@ -121,8 +121,11 @@
   // Việc AI xong (bất kỳ việc nào, kể cả việc xếp từ màn khác): tải lại phần người đồng hành, nháy phần đổi.
   onMount(() =>
     onAiDone(async () => {
+      // Nội dung không đổi (việc nền chỉ soạn trước nghĩa, ví dụ) thì không nháy.
+      const snap = () => JSON.stringify([brief?.layers, brief?.title, weekly, insights?.items?.map((x) => x.id), proposals]);
+      const before = snap();
       await loadCoach();
-      flashFresh();
+      if (snap() !== before) flashFresh();
     }),
   );
 

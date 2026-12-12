@@ -80,7 +80,7 @@ test('planProgress: chỉ phần bắt buộc, bài đọc không kéo tiến đ
 test('planRows: chỉ các khối của máy chủ (Quick không phải một việc), đếm thật', () => {
   const rows = planRows(day());
   assert.equal(rows.length, 1);
-  assert.equal(rows[0].meta, '27 thẻ · khoảng 17 phút');
+  assert.equal(rows[0].meta, '27 thẻ · khoảng 17 phút, gồm phần giới thiệu');
   const done = planRows(day({ levels: { rhythm: true }, blocks: [block({ done: true, done_count: 27 })] }));
   assert.equal(done[0].meta, 'Xong 27 thẻ');
   assert.equal(planRows(null).length, 0);
@@ -88,7 +88,7 @@ test('planRows: chỉ các khối của máy chủ (Quick không phải một vi
 
 test('planRows: khối học mới nói số mục theo loại', () => {
   const rows = planRows(day({ blocks: [block({ total: 12, minutes: 5 })], new_items: { words: 4, kanji: 2, grammar: 2 } }));
-  assert.equal(rows[0].meta, '12 thẻ · 4 từ, 2 chữ Hán và 2 mẫu · khoảng 5 phút');
+  assert.equal(rows[0].meta, '12 thẻ · 4 từ, 2 chữ Hán và 2 mẫu · khoảng 5 phút, gồm phần giới thiệu');
 });
 
 test('newItemsLabel', () => {

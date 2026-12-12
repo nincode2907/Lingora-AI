@@ -24,11 +24,16 @@ test('việc vừa xong tính từ mốc; lần hỏi đầu chưa có mốc th�
   assert.equal(latestFinish({ recent: [] }, 'x'), 'x');
 });
 
-test('thông báo chỉ cho việc đáng báo; soạn trước nghĩa và chat thì cập nhật lặng lẽ', () => {
-  assert.equal(doneMessage([{ kind: 'path_units' }], 'Lingora Coach'), 'Lingora Coach vừa soạn xong các Unit của lộ trình. Màn hình đã cập nhật.');
-  assert.equal(doneMessage([{ kind: 'word_enrich' }, { kind: 'coach_chat_answer' }]), '');
+test('thông báo nói rõ cái gì đã sẵn sàng; soạn trước nghĩa và chat thì cập nhật lặng lẽ', () => {
+  assert.deepEqual(doneMessage([{ kind: 'grammar_lesson', subject: '〜に（người nhận）' }], 'Lingora Coach'), {
+    title: 'Lingora Coach đã chuẩn bị xong bài học',
+    text: 'Bài ngữ pháp 〜に（người nhận） đã sẵn sàng.',
+  });
+  assert.equal(doneMessage([{ kind: 'word_enrich' }, { kind: 'coach_chat_answer' }]), null);
+  // Nhiều việc xong cùng lúc: chỉ báo việc đứng đầu (không báo dồn dập).
   assert.equal(
-    doneMessage([{ kind: 'coach_daily' }, { kind: 'grammar_lesson' }, { kind: 'reading_passage' }]),
-    'Lingora Coach vừa soạn xong lời nhắn hôm nay, bài giảng ngữ pháp và việc khác. Màn hình đã cập nhật.',
+    doneMessage([{ kind: 'path_units' }, { kind: 'reading_passage' }, { kind: 'coach_daily' }]).title,
+    'Lingora Coach đã viết lời nhắn hôm nay',
   );
+  assert.doesNotMatch(JSON.stringify(doneMessage([{ kind: 'coach_pace' }])), /AI|việc/);
 });

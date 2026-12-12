@@ -191,7 +191,8 @@ export function planRows(today) {
       const kinds = newItemsLabel(today.new_items);
       if (kinds) parts.push(kinds);
     }
-    if (!b.done && b.minutes > 0) parts.push(`khoảng ${b.minutes} phút`);
+    // Khối học mới: thời gian gồm cả phần giới thiệu từng mục trước khi hỏi (C1), không chỉ trả lời thẻ.
+    if (!b.done && b.minutes > 0) parts.push(b.key === 'new' ? `khoảng ${b.minutes} phút, gồm phần giới thiệu` : `khoảng ${b.minutes} phút`);
     if (!b.required && !b.done) parts.push('không bắt buộc');
     rows.push({ key: b.key, title: b.title, meta: parts.join(' · '), done: Boolean(b.done), href: b.link, optional: !b.required });
   }

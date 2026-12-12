@@ -76,6 +76,7 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/cards/{id}/answer", post(answer))
         .route("/cards/{id}/hint", get(card_hint))
         .route("/items/{id}/known", post(mark_known))
+        .route("/items/{id}/intro", post(record_intro))
         .route("/items/{id}/drop", post(mark_dropped))
         .route("/items/{id}/fields/{field}", put(edit_field))
         .route("/items/{id}/regenerate", post(regenerate_item))
@@ -1123,6 +1124,34 @@ async fn answer(
         s.ai.wake();
     }
     Ok(Json(resp))
+}
+
+#[derive(Deserialize)]
+struct IntroBody {
+    /// Thời gian trang “Kiến thức mới” của mục ở trên màn hình (mili giây).
+    ms: i64,
+}
+
+/// Ghi thời gian xem trang giới thiệu một mục mới (nhật ký thời gian, không phải lượt trả lời, không
+/// đụng lịch ôn). Dùng để dự kiến thời gian học mới tính cả phần giảng.
+async fn record_intro(
+    State(s): State<AppState>,
+    Path(item_id): Path<i64>,
+    Json(body): Json<IntroBody>,
+) -> Result<Json<Value>, ApiError> {
+    if body.ms < 0 {
+        return Err(ApiError::BadRequest("ms phải ≥ 0".into()));
+    }
+    let now = Utc::now();
+    with_db(&s, move |c| {
+        let Some(kind) = content::item_kind(c, item_id)? else {
+            return Err(ApiError::NotFound(format!("Không có mục {item_id}")));
+        };
+        memory::record_intro(c, item_id, &kind, body.ms, now)?;
+        Ok(json!({ "item_id": item_id, "recorded": true }))
+    })
+    .await
+    .map(Json)
 }
 
 async fn mark_known(

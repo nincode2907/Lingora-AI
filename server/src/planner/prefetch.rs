@@ -68,6 +68,56 @@ fn enqueue_gloss(conn: &Connection, ids: &[i64], now: DateTime<Utc>) {
     }
 }
 
+/// Số mẫu sắp học được soạn trước bài giảng có cấu trúc mỗi lần gọi.
+pub const LESSON_LOOKAHEAD: usize = 3;
+/// Số việc soạn bài giảng đang chờ hoặc chạy tối đa (soạn từng ít một, để kiểm chất lượng thật trước khi
+/// soạn hàng loạt; nhanxet 12/12 C2).
+pub const MAX_OPEN_LESSONS: i64 = 3;
+
+/// C2 (nhanxet 12/12): soạn trước bài giảng có cấu trúc cho mẫu ngữ pháp sắp học (mẫu của bài hôm
+/// nay, mẫu kế tiếp của lộ trình), để tới lúc học trang “Kiến thức mới” đã có bài giảng. Chỉ xếp khi
+/// mẫu đã có giải thích tiếng Việt (đầu vào của bài giảng đủ, không phải soạn lại sau), chưa có bài
+/// giảng (AI hay sếp sửa tay) và chưa có việc nào cho mẫu đó; tối đa [`MAX_OPEN_LESSONS`] việc chờ.
+pub fn enqueue_lessons(conn: &Connection, ids: &[i64], now: DateTime<Utc>) -> Result<usize> {
+    let open: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM ai_job WHERE kind = ?1 AND status IN ('pending', 'running')",
+        [schema::KIND_GRAMMAR_LESSON],
+        |r| r.get(0),
+    )?;
+    let mut room = usize::try_from(MAX_OPEN_LESSONS - open).unwrap_or(0);
+    let mut n = 0;
+    let mut seen = HashSet::new();
+    for id in ids.iter().copied().take(MAX_IDS) {
+        if !seen.insert(id) {
+            continue;
+        }
+        if room == 0 {
+            break;
+        }
+        if content::item_kind(conn, id)?.as_deref() != Some(KIND_GRAMMAR) {
+            continue;
+        }
+        let fields = content::fields(conn, id)?;
+        let explained = fields
+            .get(content::FIELD_EXPLANATION_VI)
+            .is_some_and(|v| !v.trim().is_empty());
+        if !explained || fields.contains_key(content::FIELD_LESSON) {
+            continue;
+        }
+        if ai::job_by_key(conn, schema::KIND_GRAMMAR_LESSON, &ai::item_key(id))?.is_some() {
+            continue;
+        }
+        if ai::enqueue_grammar_lesson(conn, id, now, false)?.is_some() {
+            n += 1;
+            room -= 1;
+        }
+        if n >= LESSON_LOOKAHEAD {
+            break;
+        }
+    }
+    Ok(n)
+}
+
 /// Việc soạn trước chỉ là phần thêm: lỗi ở đây không được làm hỏng màn hình hay lượt chọn bài.
 pub fn best_effort(result: Result<usize>) -> usize {
     result.unwrap_or_else(|e| {

@@ -53,11 +53,29 @@ use schema::{
     KIND_WORD_ENRICH,
 };
 
-/// Số lần thử tối đa cho một việc trước khi dừng hẳn ở «lỗi» chờ sếp kiểm (giao diện hiện toast,
-/// sếp bấm «Thử lại» được). Codex-server tắt cả vài giờ thì việc vẫn tự chạy lại khi cổng ổn.
+/// Số lần thử tối đa cho một việc khi codex-server không trả lời được (tắt, quá giờ, 502) trước khi
+/// dừng hẳn ở «lỗi» chờ sếp kiểm (sếp bấm «Thử lại» được). Khoảng chờ tăng dần (`retry_delay`), nên
+/// codex-server tắt cả nửa ngày thì việc vẫn tự chạy lại khi cổng ổn.
 pub const MAX_ATTEMPTS: i64 = 20;
-/// Lỗi thì 15 phút sau thử lại (khoảng cách cố định).
+/// Lần thử lại đầu tiên luôn đến hạn trong khoảng này (dù lỗi loại nào).
 pub const RETRY_DELAY_SECS: i64 = 15 * 60;
+/// Lỗi kết nối: chờ 2 phút, gấp đôi mỗi lần, tối đa 1 giờ.
+const RETRY_BASE_SECS: i64 = 2 * 60;
+const RETRY_MAX_SECS: i64 = 60 * 60;
+/// Kết quả sai khuôn: cho AI sửa đúng chỗ sai sau chừng này.
+const SHAPE_RETRY_SECS: i64 = 60;
+
+/// Khoảng chờ trước lần thử kế tiếp khi codex-server không trả lời được (`attempts` là số lần đã chạy).
+pub fn retry_delay(attempts: i64) -> chrono::Duration {
+    let exp = (attempts - 1).clamp(0, 10) as u32;
+    chrono::Duration::seconds((RETRY_BASE_SECS * 2_i64.pow(exp)).min(RETRY_MAX_SECS))
+}
+
+/// Loại việc mà code có lời thay khi AI không soạn được (lời Coach, Unit lộ trình): dừng ở «lỗi» là
+/// chuyện kỹ thuật, không báo cho sếp; màn Quản trị AI vẫn thấy.
+pub fn has_code_fallback(kind: &str) -> bool {
+    kind.starts_with("coach_") || kind == KIND_PATH_UNITS
+}
 /// Số từ mỗi lần nhờ gắn chủ đề.
 pub const TOPIC_BATCH: usize = 40;
 /// Tác vụ nền tự thức dậy sau khoảng này dù không có việc mới (để chạy việc đến lượt thử lại).
@@ -134,6 +152,32 @@ pub struct JobBrief {
     pub duration_ms: Option<i64>,
     /// Câu tóm tắt tiếng Việt cho việc của Lingora Coach (`coach_*`); các loại việc khác là `None`.
     pub summary: Option<String>,
+    /// Tên mục của việc soạn theo từng mục (“～に”, “本”), để thông báo nói rõ cái gì vừa sẵn sàng.
+    /// Chỉ điền ở `/ai/jobs` (`with_subjects`).
+    pub subject: Option<String>,
+}
+
+/// Điền `subject` cho việc có khoá `item:{id}` (kể cả `item:{id}:alt`). Chỉ đọc nhãn đã lưu.
+pub fn with_subjects(conn: &Connection, jobs: &mut [JobBrief]) -> Result<()> {
+    for j in jobs.iter_mut() {
+        let Some(id) = j
+            .input_key
+            .strip_prefix("item:")
+            .and_then(|r| r.split(':').next())
+            .and_then(|n| n.parse::<i64>().ok())
+        else {
+            continue;
+        };
+        let Some(label) = content::item_label(conn, id)? else {
+            continue;
+        };
+        j.subject = Some(if label.kind == content::KIND_GRAMMAR {
+            content::grammar::display_pattern_of(conn, id, &label.text)?
+        } else {
+            label.text
+        });
+    }
+    Ok(())
 }
 
 const JOB_COLUMNS: &str = "id, kind, input_key, status, attempts, error, updated_at, finished_at, \
@@ -155,6 +199,7 @@ fn read_job(r: &rusqlite::Row<'_>) -> rusqlite::Result<JobBrief> {
         model: r.get(8)?,
         reasoning: r.get(9)?,
         duration_ms: r.get(10)?,
+        subject: None,
     })
 }
 
@@ -1176,6 +1221,8 @@ pub struct StatusCounts {
     pub running: i64,
     pub done: i64,
     pub failed: i64,
+    /// Việc lỗi cần sếp để ý: không tính loại việc có lời thay của code (`has_code_fallback`).
+    pub attention: i64,
 }
 
 pub fn status_counts(conn: &Connection) -> Result<StatusCounts> {
@@ -1192,6 +1239,12 @@ pub fn status_counts(conn: &Connection) -> Result<StatusCounts> {
             _ => {}
         }
     }
+    out.attention = conn.query_row(
+        "SELECT COUNT(*) FROM ai_job WHERE status = 'failed'
+             AND kind NOT LIKE 'coach\\_%' ESCAPE '\\' AND kind <> ?1",
+        [KIND_PATH_UNITS],
+        |r| r.get(0),
+    )?;
     Ok(out)
 }
 
@@ -2064,17 +2117,28 @@ fn record_failure(
 ) -> Result<RunOutcome> {
     // Chat: sếp đang chờ, nên chỉ thử lại ngay một lần khi kết quả sai khuôn; lỗi khác hoặc sai lần
     // nữa thì dừng và để code trả lời thay.
+    // Việc khác: kết quả sai khuôn thì cho AI sửa một lần (lời nhắc kèm đúng chỗ sai); sai tiếp thì
+    // dừng, code dùng lời thay. Lỗi kết nối thì thử lại thưa dần tới `MAX_ATTEMPTS`.
     let chat = is_chat_kind(&job.kind);
+    let shape = error.starts_with(SHAPE_ERROR_PREFIX);
+    let shape_again = shape
+        && job.attempts >= 2
+        && job
+            .prev_error
+            .as_deref()
+            .is_some_and(|e| e.starts_with(SHAPE_ERROR_PREFIX));
     let will_retry = if chat {
-        error.starts_with(SHAPE_ERROR_PREFIX) && job.attempts < CHAT_MAX_ATTEMPTS
+        shape && job.attempts < CHAT_MAX_ATTEMPTS
     } else {
-        job.attempts < MAX_ATTEMPTS
+        !shape_again && job.attempts < MAX_ATTEMPTS
     };
     let status = if will_retry { "pending" } else { "failed" };
     let next = if chat {
         now
+    } else if shape {
+        now + chrono::Duration::seconds(SHAPE_RETRY_SECS)
     } else {
-        now + chrono::Duration::seconds(RETRY_DELAY_SECS)
+        now + retry_delay(job.attempts)
     };
     let error: String = error.chars().take(2000).collect();
     conn.execute(

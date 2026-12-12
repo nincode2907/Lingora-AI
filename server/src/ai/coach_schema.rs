@@ -1156,6 +1156,87 @@ pub fn fill_facts(text: &str, facts: &[PaceFact]) -> Result<String, String> {
     Ok(out)
 }
 
+/// Số AI viết thẳng mà trùng đúng giá trị của một số liệu (“20 phút”, “1.084 từ”) được đổi về mã
+/// `{key}` của số liệu đó: con số vẫn là số của app, không phải số AI tự nghĩ ra. Chỉ đổi khi giá trị
+/// có chữ số, chỉ thuộc một mã (hai mã cùng giá trị thì không biết AI muốn nói mã nào), và đứng tách
+/// riêng (không đổi “20 phút” nằm trong “120 phút”).
+pub fn ground_numbers(text: &str, facts: &[PaceFact]) -> String {
+    let mut list: Vec<&PaceFact> = facts
+        .iter()
+        .filter(|f| has_digit(&f.value))
+        .filter(|f| facts.iter().filter(|g| g.value == f.value).count() == 1)
+        .collect();
+    list.sort_by_key(|f| std::cmp::Reverse(f.value.chars().count()));
+    let mut out = text.to_string();
+    for f in list {
+        let mut next = String::new();
+        let mut rest = out.as_str();
+        while let Some(at) = rest.find(&f.value) {
+            let before = rest[..at].chars().next_back();
+            let after = rest[at + f.value.len()..].chars().next();
+            let inside_code = rest[..at].rfind('{') > rest[..at].rfind('}');
+            let glued = before.is_some_and(|c| c.is_alphanumeric() || c == '.' || c == ',')
+                || after.is_some_and(|c| c.is_alphanumeric());
+            next.push_str(&rest[..at]);
+            if glued || inside_code {
+                next.push_str(&f.value);
+            } else {
+                next.push_str(&format!("{{{}}}", f.key));
+            }
+            rest = &rest[at + f.value.len()..];
+        }
+        next.push_str(rest);
+        out = next;
+    }
+    // “{key} phút” khi giá trị đã có đơn vị (“15 phút”) thành “15 phút phút”: bỏ chữ đơn vị lặp.
+    for f in facts {
+        let Some(unit) = f.value.rsplit(' ').next().filter(|u| !has_digit(u)) else {
+            continue;
+        };
+        let code = format!("{{{}}}", f.key);
+        let doubled = format!("{code} {unit}");
+        let mut next = String::new();
+        let mut rest = out.as_str();
+        while let Some(at) = rest.find(&doubled) {
+            let end = at + doubled.len();
+            let glued = rest[end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric());
+            next.push_str(&rest[..at]);
+            next.push_str(if glued { &doubled } else { &code });
+            rest = &rest[end..];
+        }
+        next.push_str(rest);
+        out = next;
+    }
+    out
+}
+
+/// Các cụm chữ số còn lại sau khi đã thay mã (bỏ qua cấp JLPT “N2”).
+fn bare_numbers(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut prev: Option<char> = None;
+    for c in text.chars() {
+        let digit = c.is_ascii_digit() || ('０'..='９').contains(&c);
+        let starts = digit && !matches!(prev, Some('N' | 'n'));
+        let goes_on = !cur.is_empty() && (digit || matches!(c, '.' | ','));
+        if starts || goes_on {
+            cur.push(c);
+        } else if !cur.is_empty() {
+            out.push(cur.trim_end_matches(['.', ',']).to_string());
+            cur.clear();
+        }
+        prev = Some(c);
+    }
+    if !cur.is_empty() {
+        out.push(cur.trim_end_matches(['.', ',']).to_string());
+    }
+    out.dedup();
+    out
+}
+
 /// Kiểm một đoạn lời của `coach_pace`: độ dài, mã số liệu hợp lệ, không có chữ số ngoài mã, câu chữ.
 fn check_pace_text(
     text: &str,
@@ -1164,7 +1245,7 @@ fn check_pace_text(
     max_sentences: usize,
     facts: &[PaceFact],
 ) -> Result<String, String> {
-    let t = text.trim().to_string();
+    let t = ground_numbers(text.trim(), facts);
     if !(lo..=hi).contains(&chars(&t)) {
         return Err(format!("{what} cần {lo}–{hi} ký tự, có {}", chars(&t)));
     }
@@ -1177,6 +1258,19 @@ fn check_pace_text(
         })
         .collect::<Vec<_>>();
     let bare = fill_facts(&t, &neutral).map_err(|e| format!("{what}: {e}"))?;
+    let loose = bare_numbers(&bare);
+    if !loose.is_empty() {
+        let example = facts.first().map_or("recall", |f| f.key.as_str());
+        return Err(format!(
+            "{what}: có số {} không phải số liệu của app; viết mã trong ngoặc nhọn (ví dụ {{{example}}}) \
+             thay cho số, hoặc bỏ số khỏi câu",
+            loose
+                .iter()
+                .map(|n| format!("“{n}”"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     let low = bare.to_lowercase();
     if let Some(p) = EXAM_PROMISES.iter().find(|p| low.contains(**p)) {
         return Err(format!(
@@ -1497,6 +1591,32 @@ mod pace_tests {
         assert!(validate_pace(&input("increase"), v)
             .unwrap_err()
             .contains("khong_co"));
+    }
+
+    #[test]
+    fn numbers_matching_a_fact_are_grounded_and_others_are_named() {
+        // Số trùng đúng giá trị một số liệu: đổi về mã, lời vẫn hợp lệ và hiện đúng số của app.
+        let mut v = good("opt1");
+        v["options"][1]["tradeoff"] =
+            json!("Lên 1.835 từ nhưng tháng cuối cần khoảng 18 phút mỗi ngày học.");
+        let r = validate_pace(&input("increase"), v).unwrap();
+        assert_eq!(
+            r.options[1].tradeoff,
+            "Lên {opt1_year} nhưng tháng cuối cần khoảng {opt1_month12} mỗi ngày học."
+        );
+        // Nằm trong số lớn hơn thì không đổi (“118 phút” không phải “18 phút”), và lỗi nêu đúng số.
+        let mut v = good("opt1");
+        v["reason"] = json!("Tháng cuối cần 118 phút nên em chưa khuyên tăng thời gian học.");
+        let err = validate_pace(&input("increase"), v).unwrap_err();
+        assert!(err.contains("reason") && err.contains("“118”"), "{err}");
+        // Đơn vị đã nằm trong giá trị: không lặp “phút phút”.
+        assert_eq!(
+            ground_numbers("cần {opt1_month12} phút mỗi ngày", &input("keep").facts),
+            "cần {opt1_month12} mỗi ngày"
+        );
+        // Cấp JLPT không phải con số.
+        assert_eq!(bare_numbers("Mục tiêu N2 và {x}."), Vec::<String>::new());
+        assert_eq!(bare_numbers("được 1.200 từ."), vec!["1.200".to_string()]);
     }
 
     #[test]

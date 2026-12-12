@@ -158,6 +158,22 @@ impl ItemsByKind {
     }
 }
 
+/// Thời gian giới thiệu còn lại của bài mới hôm nay: mục chưa có lượt trả lời nào (sẽ có trang “Kiến
+/// thức mới” trước khi hỏi), mỗi mục tính theo thời gian giới thiệu của loại đó.
+fn intro_left_ms(conn: &Connection, ids: &HashSet<i64>, cost: &memory::IntroCost) -> Result<i64> {
+    let answered = memory::first_answer_by_item(conn)?;
+    let mut ms = 0;
+    for id in ids.iter().filter(|id| !answered.contains_key(id)) {
+        ms += match content::item_kind(conn, *id)?.as_deref() {
+            Some(content::KIND_WORD) => cost.ms[0],
+            Some(content::KIND_GRAMMAR) => cost.ms[1],
+            Some(content::KIND_KANJI) => cost.ms[2],
+            _ => 0,
+        };
+    }
+    Ok(ms)
+}
+
 fn items_by_kind(conn: &Connection, ids: &HashSet<i64>) -> Result<ItemsByKind> {
     let mut out = ItemsByKind::default();
     for id in ids {
@@ -539,6 +555,7 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     let quota = roadmap::daily_quota(conn, now, today)?;
     let spc =
         quick::seconds_per_card_ms(&memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?);
+    let intro_left = intro_left_ms(conn, &w.new_item_ids, &memory::intro_cost(conn)?)?;
     let mut blocks = Vec::new();
     for (key, done) in required_blocks(&w) {
         let (title, done_count, left, mins) = match key {
@@ -558,7 +575,7 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
                 "Học mới",
                 w.new_done,
                 w.new_left,
-                minutes(w.new_left * spc * ANSWERS_PER_NEW_CARD_TODAY),
+                minutes(w.new_left * spc * ANSWERS_PER_NEW_CARD_TODAY + intro_left),
             ),
         };
         blocks.push(Block {
@@ -607,6 +624,8 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     // Mục đang hiện hôm nay mà chưa có nghĩa tiếng Việt: xếp việc soạn ở nền (rẻ, không trùng).
     let shown: Vec<i64> = scored.iter().map(|p| p.item_id).collect();
     prefetch::best_effort(prefetch::enqueue_shown(conn, &shown, now));
+    // Mẫu ngữ pháp của bài hôm nay: soạn trước bài giảng khi đã có giải thích (C2).
+    prefetch::best_effort(prefetch::enqueue_lessons(conn, &shown, now));
     let mut picks = Vec::new();
     for p in &scored {
         let (kind, text) = item_text(conn, p.item_id)?;

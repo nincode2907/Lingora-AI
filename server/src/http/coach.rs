@@ -62,12 +62,14 @@ async fn ai_jobs(
     let limit = q.limit.unwrap_or(JOBS_DEFAULT).clamp(1, JOBS_MAX);
     let enabled = s.ai.is_enabled();
     with_db(&s, move |c| {
+        let mut recent = ai::recent_jobs_with(c, status.as_deref(), limit)?;
+        ai::with_subjects(c, &mut recent)?;
         Ok(json!({
             "enabled": enabled,
             "counts": ai::status_counts(c)?,
             // Số mục đang soạn nghĩa tiếng Việt trước khi được đề xuất («đang chuẩn bị trước»).
             "prefetching": ai::open_enrich_jobs(c)?,
-            "recent": ai::recent_jobs_with(c, status.as_deref(), limit)?,
+            "recent": recent,
         }))
     })
     .await

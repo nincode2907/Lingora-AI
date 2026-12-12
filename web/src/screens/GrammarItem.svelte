@@ -297,6 +297,8 @@
   onMount(() =>
     onAiDone(async (d) => {
       if (!(d.kinds ?? []).some((k) => k.startsWith('grammar_'))) return;
+      // Sếp đang làm bài trên trang có sẵn bài giảng: không dựng lại giữa chừng; mở lại trang sẽ thấy bản mới.
+      if (data?.lesson && Object.keys(tried).length > 0) return;
       const before = JSON.stringify([data?.lesson, data?.explanation_vi, data?.exercises?.length]);
       await load();
       if (JSON.stringify([data?.lesson, data?.explanation_vi, data?.exercises?.length]) !== before) flashFresh();

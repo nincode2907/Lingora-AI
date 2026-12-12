@@ -28,11 +28,26 @@
     CONFIDENCE_TIERS,
     loadVerdict,
     loadNumbers,
+    strategyHeadline,
+    kindBars,
+    yearKinds,
+    plusOneWords,
   } from '../forecast-view.js';
+  import { fullDay } from '../dash-view.js';
+  import { simVerdict } from '../path-view.js';
+  import { shortDate } from '../growth-view.js';
 
   // `parts`: phần cần hiện (màn Lộ trình chia ba tab, màn Tiến bộ chỉ cần bốn chỉ số):
   // 'metrics' bốn chỉ số, 'load' tải ôn 30 ngày, 'options' ba phương án, 'sim' mô phỏng tích lũy.
-  let { onchanged = () => {}, parts = ['metrics', 'load', 'options', 'sim'] } = $props();
+  // `strategy`: thẻ chiến lược của màn Lộ trình (`strategyCard`), `etaOptions`: ngày dự kiến theo số phút
+  // (`roadmap.simulator.options`), `examDate`: ngày thi (để nói sớm hay chậm).
+  let {
+    onchanged = () => {},
+    parts = ['metrics', 'load', 'options', 'sim'],
+    strategy = null,
+    etaOptions = [],
+    examDate = null,
+  } = $props();
   const has = (k) => parts.includes(k);
 
   let data = $state(null);
@@ -67,6 +82,35 @@
   const goalMinutes = $derived(fc?.minutes_per_day ?? null);
   // Số phút đang thử khác mục tiêu: hành động tiếp theo là đổi số phút (sếp duyệt).
   const simOther = $derived(baseInput && goalMinutes != null && baseInput.minutes !== goalMinutes ? baseInput.minutes : null);
+
+  // Chiến lược: phương án đang xem (mặc định phương án Coach khuyên, không có thì nhịp hiện tại).
+  let pickKey = $state(null);
+  const picked = $derived(
+    options.find((o) => o.key === pickKey) ??
+      options.find((o) => o.key === advice?.recommend) ??
+      options.find((o) => o.current) ??
+      options[0] ??
+      null,
+  );
+  const curOpt = $derived(options.find((o) => o.current) ?? null);
+  function optionTag(o) {
+    if (o.current) return 'Đang áp dụng';
+    if (advice?.recommend === o.key) return 'Coach khuyên';
+    const d = curOpt ? o.words_year - curOpt.words_year : 0;
+    return d > 0 ? `+${num(d)} từ/năm` : o.label;
+  }
+
+  // Mô phỏng: một bộ chọn số phút, so với nhịp hiện tại (lần mô phỏng đầu là theo mục tiêu).
+  const baseYear = $derived(yearKinds(data?.simulation?.base));
+  const trialMinutes = $derived(baseInput?.minutes ?? goalMinutes);
+  const minuteChoices = $derived(
+    [...new Set([...(etaOptions ?? []).map((o) => o.minutes), ...options.map((o) => o.minutes), trialMinutes].filter((m) => m != null))]
+      .sort((a, b) => a - b)
+      .map((m) => ({ value: m, label: String(m), sub: 'phút' })),
+  );
+  const bars = $derived(kindBars(baseYear, yearKinds(sim?.base)));
+  const plusWords = $derived(plusOneWords(sim));
+  const trialEta = $derived((etaOptions ?? []).find((o) => o.minutes === trialMinutes) ?? null);
 
   let timer = null;
   function resimulate() {
@@ -185,136 +229,231 @@
   {/if}
 
   {#if has('options')}
-  <!-- Ba phương án và lời so sánh của Coach. -->
-  <section class="card" aria-labelledby="fp-options">
-    <h2 id="fp-options">Ba phương án nhịp học</h2>
-    {#if advice}
-      <div class="advice" class:ai={advice.source === 'ai'}>
-        <div class="adv-head">
-          <strong class="small">{brand.features.coach}</strong>
-          {#if advice.source === 'ai'}
-            <OriginBadge origin="ai" />
-          {:else}
-            <span class="muted small">App soạn từ số liệu bên dưới</span>
-          {/if}
+  <!-- Chiến lược (nhanxet 12/12 mục 3): kết luận trước, rồi chọn một phương án để xem; so sánh đủ ba
+       phương án nằm trong khối gập. Lời AI chỉ hiện khi số liệu nó dùng còn hợp với hôm nay. -->
+  <section class="card raised strat-card" aria-labelledby="fp-strat" data-ai-fresh>
+    <div class="adv-head">
+      <strong class="small coach-name">{brand.features.coach}</strong>
+      <span class="muted small">Chiến lược học hiện tại</span>
+      {#if advice?.source === 'ai'}<OriginBadge origin="ai" />{/if}
+    </div>
+    <h2 id="fp-strat" class="headline">{strategyHeadline(advice, options, data.signal?.key)}</h2>
+    {#if strategy}<p class="strat-remark">{strategy.remark}</p>{/if}
+    {#if advice?.source === 'ai' && advice.reason}<p class="small">{advice.reason}</p>{/if}
+    {#if strategy}
+      <div class="dates">
+        <div>
+          <span class="muted small">Ngày thi mục tiêu</span>
+          <strong class="num-lg">{fullDay(strategy.exam)}</strong>
         </div>
-        <p>{advice.summary}</p>
-        {#if advice.reason}<p class="small">{advice.reason}</p>{/if}
-        {#if advice.source === 'ai'}<p class="faint small">Số liệu tính ngày {advice.as_of}; mọi con số do app tính, Coach chỉ so sánh.</p>{/if}
-        {#if advice.stale}<p class="notice small">Số liệu hôm nay đã khác lúc Coach so sánh. Lời trên giữ đúng số của ngày {advice.as_of}; các thẻ phương án bên dưới là số hôm nay.</p>{/if}
+        <div>
+          <span class="muted small">Dự kiến hoàn thành</span>
+          <strong class="num-lg" class:late={strategy.late}>{strategy.eta ? fullDay(strategy.eta) : 'Chưa ước được'}</strong>
+        </div>
+      </div>
+      <p class="faint small">{[strategy.gap, strategy.confidence].filter(Boolean).join(' · ')}</p>
+    {/if}
+  </section>
+
+  <section class="card" aria-labelledby="fp-choose">
+    <h2 id="fp-choose">Chọn nhịp học phù hợp</h2>
+    <div class="opt-pick" role="radiogroup" aria-label="Phương án nhịp học">
+      {#each options as o (o.key)}
+        <button
+          type="button"
+          role="radio"
+          aria-checked={o.key === picked?.key}
+          class="opt-chip"
+          class:on={o.key === picked?.key}
+          onclick={() => (pickKey = o.key)}
+        >
+          <strong>{o.minutes} <small>phút/ngày</small></strong>
+          <span class="small">{optionTag(o)}</span>
+        </button>
+      {/each}
+    </div>
+    {#if picked}
+      <div class="opt-detail" aria-live="polite">
+        <p class="eyebrow">Kiến thức dự kiến tiếp cận sau một năm</p>
+        <dl class="big3">
+          <div><dt>Từ vựng</dt><dd>{num(picked.words_year)}</dd></div>
+          <div><dt>Kanji</dt><dd>{num(picked.kanji_year)}</dd></div>
+          <div><dt>Ngữ pháp</dt><dd>{num(picked.grammar_year)}</dd></div>
+        </dl>
+        <p class="small">
+          Tháng thứ 12 cần trung bình {minutesText(picked.minutes_month12)}/ngày học{picked.over_budget_days > 0
+            ? `; ${picked.over_budget_days} ngày trong năm cần hơn ${picked.minutes} phút`
+            : ''}.
+        </p>
+        {#if adviceFor(advice, picked.key)}<p class="small tradeoff">{adviceFor(advice, picked.key)}</p>{/if}
+        {#if picked.current}
+          <p class="using small">Đang sử dụng nhịp học này</p>
+        {:else}
+          <button class="btn primary" type="button" disabled={applying !== 0} onclick={() => choose(picked)}>
+            {applying === picked.minutes ? 'Đang đổi…' : `Chọn ${picked.minutes} phút mỗi ngày`}
+          </button>
+        {/if}
       </div>
     {/if}
-    <ul class="opts">
-      {#each options as o (o.key)}
-        <li class="opt" class:current={o.current} class:rec={advice?.recommend === o.key}>
-          <div class="opt-head">
-            <strong class="num-lg">{o.minutes} <small>phút/ngày</small></strong>
-            {#if o.current}<span class="badge">Hiện tại</span>{/if}
-            {#if advice?.recommend === o.key}<span class="badge theme">Coach khuyên</span>{/if}
-          </div>
-          <p class="small opt-label">{o.label}</p>
-          <dl>
-            <dt>Nhịp trung bình mỗi ngày học</dt><dd>{kindsLine(o.words_per_day, o.grammar_per_day, o.kanji_per_day)}</dd>
-            <dt>Tháng đầu</dt><dd>{splitText(o)}</dd>
-            <dt>Sau một năm</dt><dd>{kindsLine(o.words_year, o.grammar_year, o.kanji_year)}</dd>
-            <dt>Phút cần, tháng 3</dt><dd>{minutesText(o.minutes_month3)}</dd>
-            <dt>Phút cần, tháng 12</dt><dd>{minutesText(o.minutes_month12)} (ngày nhiều nhất {minutesText(o.peak_minutes)})</dd>
-            <dt>Ngày vượt ngân sách</dt><dd>{o.over_budget_days} ngày trong năm</dd>
-            <dt>Thẻ tồn nhiều nhất</dt><dd>{num(o.max_backlog)} thẻ</dd>
-          </dl>
-          {#if adviceFor(advice, o.key)}<p class="small tradeoff">{adviceFor(advice, o.key)}</p>{/if}
-          {#if !o.current}
-            <button class="btn sm" disabled={applying !== 0} onclick={() => choose(o)}>
-              {applying === o.minutes ? 'Đang đổi…' : `Chọn ${o.minutes} phút mỗi ngày`}
-            </button>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-    <p class="faint small">
-      Nhịp ở đây là trung bình dài hạn của bộ mô phỏng; “Kế hoạch ngày học tới” ở mục Bài kế tiếp tính theo lịch ôn thật hôm nay nên có thể khác vài mục.
-      Số mục là lượng tiếp cận (đã học lần đầu), không phải lượng đã thuộc. Ngày học hết phạm vi kiến thức không phải
-      ngày chắc chắn đạt trình độ thi.
-    </p>
+    <details class="how">
+      <summary class="small">So sánh chi tiết cả ba phương án</summary>
+      {#if advice?.summary}<p class="small adv-sum">{advice.summary}</p>{/if}
+      <ul class="opts">
+        {#each options as o (o.key)}
+          <li class="opt" class:rec={advice?.recommend === o.key}>
+            <div class="opt-head">
+              <strong class="num-md">{o.minutes} <small>phút/ngày</small></strong>
+              {#if o.current}<span class="badge">Hiện tại</span>{/if}
+              {#if advice?.recommend === o.key}<span class="badge theme">Coach khuyên</span>{/if}
+            </div>
+            <p class="small opt-label">{o.label}</p>
+            <dl>
+              <dt>Nhịp trung bình mỗi ngày học</dt><dd>{kindsLine(o.words_per_day, o.grammar_per_day, o.kanji_per_day)}</dd>
+              <dt>Tháng đầu</dt><dd>{splitText(o)}</dd>
+              <dt>Sau một năm</dt><dd>{kindsLine(o.words_year, o.grammar_year, o.kanji_year)}</dd>
+              <dt>Phút cần, tháng 3</dt><dd>{minutesText(o.minutes_month3)}</dd>
+              <dt>Phút cần, tháng 12</dt><dd>{minutesText(o.minutes_month12)} (ngày nhiều nhất {minutesText(o.peak_minutes)})</dd>
+              <dt>Ngày vượt ngân sách</dt><dd>{o.over_budget_days} ngày trong năm</dd>
+              <dt>Thẻ tồn nhiều nhất</dt><dd>{num(o.max_backlog)} thẻ</dd>
+            </dl>
+          </li>
+        {/each}
+      </ul>
+      <p class="faint small">
+        Nhịp ở đây là trung bình dài hạn của bộ mô phỏng; “Kế hoạch ngày học tới” ở Phân tích chuyên sâu tính theo lịch ôn thật hôm nay nên có thể khác vài mục.
+        Số mục là lượng tiếp cận (đã học lần đầu), không phải lượng đã thuộc. Ngày học hết phạm vi kiến thức không phải
+        ngày chắc chắn đạt trình độ thi.
+      </p>
+    </details>
+    {#if advice?.previous}
+      <details class="how">
+        <summary class="small">Lịch sử chiến lược: lời Coach ngày {shortDate(advice.previous.as_of)}</summary>
+        <p class="faint small">Số liệu hôm nay đã khác nhiều so với lúc Coach so sánh nên lời này không còn là lời hiện hành; con số trong lời là số của ngày đó.</p>
+        <p class="small">{advice.previous.summary}</p>
+        {#if advice.previous.reason}<p class="small">{advice.previous.reason}</p>{/if}
+      </details>
+    {/if}
   </section>
   {/if}
 
-  <!-- Mô phỏng tích lũy: sếp tự chỉnh, chỉ để xem, không đổi mục tiêu. -->
+  <!-- Mô phỏng (nhanxet 12/12 mục 5): một bộ chọn số phút, kết quả đổi theo; bảng tính chi tiết nằm
+       trong khối gập. Chỉ để xem, mục tiêu chỉ đổi khi sếp bấm. -->
   {#if sim && has('sim')}
-    <section class="card" aria-labelledby="fp-sim">
-      <h2 id="fp-sim">Mô phỏng tích lũy</h2>
-      <p class="muted small">Chỉnh thử để xem tích lũy và tải ôn đổi ra sao. Chỉ để xem, mục tiêu không đổi.</p>
-      <div class="sim-inputs">
-        <label class="field">
-          <span class="small">Phút mỗi ngày</span>
-          <input class="input" type="number" inputmode="numeric" min="5" max="240" step="5" value={baseInput?.minutes ?? ''} onchange={(e) => setNum('minutes', e.currentTarget.value, 5, 240)} />
-        </label>
-        <label class="field">
-          <span class="small">Từ mới mỗi ngày học</span>
-          <input class="input" type="number" inputmode="numeric" min="0" max="60" value={baseInput?.new_per_day?.[0] ?? ''} onchange={(e) => setNum('words', e.currentTarget.value, 0, 60)} />
-        </label>
-      </div>
+    <section class="card raised sim-card" aria-labelledby="fp-sim">
+      <h2 id="fp-sim">Thử thay đổi tương lai</h2>
+      <p class="muted small">Khám phá các nhịp học khác nhau mà không đổi kế hoạch thật.</p>
+      <p class="sim-now"><strong>{trialMinutes ?? '—'}</strong> phút/ngày</p>
       <Segmented
-        label="Số ngày học mỗi tuần"
-        options={DAY_OPTIONS}
-        value={baseInput?.days_per_week ?? 7}
+        label="Số phút học mỗi ngày"
+        options={minuteChoices}
+        value={trialMinutes}
         onchange={(v) => {
-          simDays = v;
+          simMinutes = v;
           resimulate();
         }}
-        minItem={48}
+        minItem={56}
       />
-      <div class="sim-table" aria-live="polite" aria-busy={simBusy}>
-        <table class="small">
-          <caption class="small">Kết quả với nhịp đang thử</caption>
-          <thead><tr><th>Sau</th><th>Tiếp cận</th><th>Phút cần/ngày học</th><th>Thẻ tồn</th></tr></thead>
-          <tbody>
-            {#each rows as r (r.days)}
-              <tr>
-                <td>{r.label}</td>
-                <td>{r.items}</td>
-                <td>{minutesText(r.minutes)} <span class="faint">(nhiều nhất {minutesText(r.peak)})</span></td>
-                <td>{num(r.backlog)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-        <table class="small">
-          <caption class="small">Thêm 1 từ mỗi ngày học: được gì, đổi lại gì</caption>
-          <thead><tr><th>Sau</th><th>Hiện tại</th><th>Thêm 1 từ</th><th>Chênh lệch</th><th>Phút cần</th></tr></thead>
-          <tbody>
-            {#each plusRows as r (r.days)}
-              <tr>
-                <td>{r.label}</td>
-                <td>{num(r.base)} từ</td>
-                <td>{num(r.plus)} từ</td>
-                <td><strong>{signed(r.diff)}</strong></td>
-                <td>{minutesText(r.baseMinutes)} → {minutesText(r.plusMinutes)}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+      <div class="sim-result" aria-live="polite" aria-busy={simBusy}>
+        <p class="eyebrow">Sau một năm, sếp có thể tiếp cận</p>
+        <ul class="bars">
+          {#each bars as b (b.key)}
+            <li>
+              <div class="bar-head">
+                <span class="small">{b.label}</span>
+                <strong class="bar-val">{num(b.value)}</strong>
+                {#if b.diff !== 0}<span class="small diff" class:down={b.diff < 0}>{signed(b.diff)}</span>{/if}
+              </div>
+              <div class="bar" aria-hidden="true">
+                <span class="seg cur" style="width: {b.cur * 100}%"></span>
+                {#if b.extra > 0}<span class="seg extra" style="width: {b.extra * 100}%"></span>{/if}
+              </div>
+            </li>
+          {/each}
+        </ul>
+        {#if bars.some((b) => b.diff > 0)}
+          <p class="legend small"><span class="key cur" aria-hidden="true"></span>Nhịp hiện tại <span class="key extra" aria-hidden="true"></span>Phần tăng thêm</p>
+        {/if}
+        <p class="faint small">Đây là lượng kiến thức tiếp cận, không phải lượng đã thuộc.</p>
+        {#if trialEta}
+          {@const v = simVerdict(trialEta)}
+          <div class="eta-line">
+            <span class="muted small">Dự kiến hoàn thành phạm vi học và củng cố</span>
+            <strong class:late={v.tone === 'late'}>{trialEta.date ? fullDay(trialEta.date) : 'Chưa ước được'}</strong>
+            {#if v.text && examDate}<span class="small verdict {v.tone}">{v.text}</span>{/if}
+          </div>
+        {/if}
       </div>
+      {#if plusWords !== null}
+        <div class="plus-one">
+          <p class="eyebrow">Sức mạnh của thêm một từ</p>
+          <p class="small muted">Ở nhịp {trialMinutes} phút, thử học thêm 1 từ mỗi ngày học</p>
+          <p class="plus-big"><strong>{signed(plusWords)} từ</strong> <span class="muted small">sau một năm</span></p>
+          <p class="small">{plusOneText(sim)}</p>
+        </div>
+      {/if}
       {#if sim.base.over_budget_days > 0}
         <p class="notice small">Có {sim.base.over_budget_days} ngày học cần nhiều thời gian hơn ngân sách; {sim.base.squeezed_days} ngày phải bớt mục mới vì thẻ ôn chiếm chỗ.</p>
-      {:else if sim.base.squeezed_days > 0}
-        <p class="muted small">{sim.base.squeezed_days} ngày học phải bớt mục mới vì thẻ ôn chiếm chỗ.</p>
       {/if}
-      <p class="small">{plusOneText(sim)}</p>
       <div class="next">
-        <p class="eyebrow">Bước tiếp theo</p>
         {#if simOther}
           <button class="btn sm" disabled={applying !== 0} onclick={() => choose({ minutes: simOther })}>
             {applying === simOther ? 'Đang đổi…' : `Đổi mục tiêu thành ${simOther} phút mỗi ngày`}
           </button>
-          <p class="faint small">Số từ mới mỗi ngày do app tính từ số phút; ô “Từ mới mỗi ngày học” chỉ để thử.</p>
         {:else}
-          <p class="small">Muốn đổi nhịp thì chọn một phương án ở tab Chiến lược; ở đây chỉ để thử. Mục tiêu chỉ đổi khi sếp bấm chọn.</p>
+          <p class="faint small">Đây là số phút trong mục tiêu hiện tại. Mục tiêu chỉ đổi khi sếp bấm chọn.</p>
         {/if}
       </div>
       <details class="how">
-        <summary class="small">Giả định của phép tính</summary>
-        <ul class="muted small">
+        <summary class="small">Xem bảng tính chi tiết</summary>
+        <div class="sim-inputs">
+          <label class="field">
+            <span class="small">Từ mới mỗi ngày học</span>
+            <input class="input" type="number" inputmode="numeric" min="0" max="60" value={baseInput?.new_per_day?.[0] ?? ''} onchange={(e) => setNum('words', e.currentTarget.value, 0, 60)} />
+          </label>
+        </div>
+        <Segmented
+          label="Số ngày học mỗi tuần"
+          options={DAY_OPTIONS}
+          value={baseInput?.days_per_week ?? 7}
+          onchange={(v) => {
+            simDays = v;
+            resimulate();
+          }}
+          minItem={48}
+        />
+        <div class="sim-table">
+          <table class="small">
+            <caption class="small">Kết quả với nhịp đang thử</caption>
+            <thead><tr><th>Sau</th><th>Tiếp cận</th><th>Phút cần/ngày học</th><th>Thẻ tồn</th></tr></thead>
+            <tbody>
+              {#each rows as r (r.days)}
+                <tr>
+                  <td>{r.label}</td>
+                  <td>{r.items}</td>
+                  <td>{minutesText(r.minutes)} <span class="faint">(nhiều nhất {minutesText(r.peak)})</span></td>
+                  <td>{num(r.backlog)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          <table class="small">
+            <caption class="small">Thêm 1 từ mỗi ngày học: được gì, đổi lại gì</caption>
+            <thead><tr><th>Sau</th><th>Hiện tại</th><th>Thêm 1 từ</th><th>Chênh lệch</th><th>Phút cần</th></tr></thead>
+            <tbody>
+              {#each plusRows as r (r.days)}
+                <tr>
+                  <td>{r.label}</td>
+                  <td>{num(r.base)} từ</td>
+                  <td>{num(r.plus)} từ</td>
+                  <td><strong>{signed(r.diff)}</strong></td>
+                  <td>{minutesText(r.baseMinutes)} → {minutesText(r.plusMinutes)}</td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+        <p class="faint small">Số từ mới mỗi ngày do app tính từ số phút; ô “Từ mới mỗi ngày học” chỉ để thử.</p>
+        <ul class="muted small assumptions">
           {#each sim.assumptions as a (a)}<li>{a}</li>{/each}
         </ul>
       </details>
@@ -382,21 +521,6 @@
   .verdict-line {
     margin: 0 0 10px;
   }
-  .advice {
-    display: grid;
-    gap: 6px;
-    padding: 12px 14px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
-  }
-  .advice.ai {
-    background: var(--theme-soft);
-    border-color: color-mix(in srgb, var(--theme) 22%, transparent);
-  }
-  .advice p {
-    margin: 0;
-  }
   .adv-head {
     display: flex;
     align-items: center;
@@ -429,14 +553,6 @@
     gap: 8px;
     flex-wrap: wrap;
   }
-  .num-lg {
-    font-size: var(--fs-xl);
-  }
-  .num-lg small {
-    font-size: var(--fs-sm);
-    font-weight: 500;
-    color: var(--muted);
-  }
   .opt-label {
     margin: 0;
     color: var(--muted);
@@ -458,9 +574,6 @@
     margin: 0;
     padding-top: 6px;
     border-top: 1px solid var(--line);
-  }
-  .opt .btn {
-    justify-self: start;
   }
   .sim-inputs {
     display: grid;
@@ -565,5 +678,251 @@
   .load3 dd {
     margin: 2px 0 0;
     font-weight: 650;
+  }
+  /* ---- Chiến lược: kết luận trước ---- */
+  .strat-card {
+    gap: 10px;
+  }
+  .coach-name {
+    color: var(--theme-ink);
+  }
+  .headline {
+    font-size: var(--fs-xl);
+    line-height: 1.3;
+  }
+  .strat-remark {
+    margin: 0;
+  }
+  .strat-card p {
+    margin: 0;
+  }
+  .dates {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 4px;
+  }
+  .dates > div {
+    display: grid;
+    gap: 2px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+  .late {
+    color: var(--warn);
+  }
+  .opt-pick {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    grid-auto-flow: column;
+    gap: 8px;
+  }
+  .opt-chip {
+    display: grid;
+    gap: 2px;
+    justify-items: start;
+    align-content: start;
+    min-height: 64px;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s, background-color 0.15s;
+  }
+  .opt-chip strong {
+    font-size: var(--fs-lg);
+    line-height: 1.15;
+  }
+  .opt-chip strong small {
+    display: block;
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .opt-chip > span {
+    color: var(--muted);
+    line-height: 1.3;
+  }
+  .opt-chip.on {
+    border-color: var(--theme);
+    background: var(--theme-soft);
+    box-shadow: 0 0 0 1px var(--theme);
+  }
+  .opt-chip:focus-visible {
+    outline: 2px solid var(--theme);
+    outline-offset: 2px;
+  }
+  .opt-detail {
+    display: grid;
+    gap: 8px;
+    justify-items: start;
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+  .opt-detail p {
+    margin: 0;
+  }
+  .big3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+  .big3 > div {
+    display: flex;
+    flex-direction: column-reverse;
+    gap: 0;
+  }
+  .big3 dd {
+    font-size: var(--fs-xl);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .big3 dt {
+    font-size: var(--fs-xs);
+  }
+  .using {
+    color: var(--theme-ink);
+    font-weight: 600;
+  }
+  .adv-sum {
+    margin: 8px 0;
+  }
+  .num-md {
+    font-size: var(--fs-lg);
+  }
+  .num-md small {
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .how .opts {
+    margin-top: 8px;
+  }
+  .how > p {
+    margin: 8px 0 0;
+  }
+
+  /* ---- Mô phỏng ---- */
+  .sim-card p {
+    margin: 0;
+  }
+  .sim-now {
+    font-size: var(--fs-lg);
+  }
+  .sim-now strong {
+    font-size: var(--fs-2xl);
+    font-variant-numeric: tabular-nums;
+  }
+  .sim-result {
+    display: grid;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+  .bars {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .bar-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .bar-head > span:first-child {
+    min-width: 72px;
+    color: var(--muted);
+  }
+  .bar-val {
+    font-size: var(--fs-lg);
+    font-variant-numeric: tabular-nums;
+  }
+  .diff {
+    color: var(--theme-ink);
+    font-weight: 600;
+  }
+  .diff.down {
+    color: var(--warn);
+  }
+  .bar {
+    display: flex;
+    gap: 2px;
+    height: 8px;
+    margin-top: 4px;
+  }
+  .seg {
+    height: 100%;
+    border-radius: 4px;
+    transition: width 0.35s ease;
+  }
+  .seg.cur,
+  .key.cur {
+    background: color-mix(in srgb, var(--theme) 45%, var(--card));
+  }
+  .seg.extra,
+  .key.extra {
+    background: var(--theme);
+  }
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    color: var(--muted);
+  }
+  .key {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+  }
+  .key.extra {
+    margin-left: 8px;
+  }
+  .eta-line {
+    display: grid;
+    gap: 2px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+  .eta-line strong {
+    font-size: var(--fs-lg);
+  }
+  .verdict.early {
+    color: var(--theme-ink);
+  }
+  .verdict.late {
+    color: var(--warn);
+  }
+  .plus-one {
+    display: grid;
+    gap: 4px;
+  }
+  .plus-big strong {
+    font-size: var(--fs-xl);
+  }
+  .assumptions {
+    margin: 8px 0 0;
+    padding-left: 18px;
+  }
+  .how .sim-inputs,
+  .how .sim-table {
+    margin-top: 10px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .seg,
+    .opt-chip {
+      transition: none;
+    }
   }
 </style>

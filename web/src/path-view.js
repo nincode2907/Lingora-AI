@@ -73,8 +73,24 @@ export function chapterEyebrow(ch) {
 
 /** Chữ hiện trong nút xám theo trọng tâm của nút. */
 const GLYPHS = { words: '語', grammar: '文', kanji: '漢', gap: '補', mixed: '学', docs: '書', ghost: '？' };
+const HAN = /\p{Script=Han}/u;
+/**
+ * Chữ trong nút: nút Unit lấy chữ Hán đầu tiên trong các mục xem trước của nó (本 cho “Đồ vật và hành
+ * động”, 行 cho “Đi lại…”), để mỗi Unit nhìn khác nhau theo nội dung; nút khác theo trọng tâm.
+ */
 export function nodeGlyph(node) {
+  if (node?.unit) {
+    for (const t of node.samples ?? []) {
+      const c = [...String(t)].find((ch) => HAN.test(ch));
+      if (c) return c;
+    }
+  }
   return GLYPHS[node?.kind] ?? '学';
+}
+
+/** Nút đã xong: `solid` (Unit đã vững) hay `learned` (đã học hết, còn đang củng cố). */
+export function doneTone(node) {
+  return node?.unit?.phase === 'solid' ? 'solid' : 'learned';
 }
 
 /** «19 từ · 9 mẫu · 11 chữ Hán» (chỉ nêu loại có mục). */
@@ -180,10 +196,10 @@ export function strategyCard(roadmap) {
   const gap = late ? `Muộn ${daysLabel(diff)}` : diff === 0 ? 'Vừa kịp ngày thi' : `Sớm ${daysLabel(-diff)}`;
   let remark;
   if (late) {
-    remark = `Với nhịp hiện tại, ${what} dự kiến chưa học và củng cố xong trước ngày thi.`;
+    remark = `Nhịp này dự kiến chưa đủ để học và củng cố xong ${what} trước ngày thi.`;
     remark += early
-      ? ' Sếp mới bắt đầu nên em chưa khuyến nghị thay đổi lớn chỉ dựa vào chừng này dữ liệu; sếp có thể xem thử số phút khác ở tab Mô phỏng.'
-      : ' Sếp có thể xem thử số phút khác ở tab Mô phỏng trước khi quyết định.';
+      ? ' Mình mới học được vài ngày nên em muốn có thêm dữ liệu trước khi khuyên đổi nhịp.'
+      : ' Sếp xem các phương án nhịp học bên dưới trước khi quyết định.';
   } else {
     remark = `Với nhịp hiện tại, ${what} dự kiến học và củng cố xong trước ngày thi. Sếp chỉ cần giữ nhịp.`;
     if (early) remark += ' Số liệu còn ít nên em sẽ xem lại khi sếp học thêm vài tuần.';

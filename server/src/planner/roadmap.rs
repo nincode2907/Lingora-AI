@@ -110,8 +110,9 @@ pub struct DailyQuota {
 }
 
 /// Phiên bản công thức suất mỗi ngày. Tăng khi đổi cách tính để suất đã lưu của hôm nay được tính lại
-/// (2: ngân sách bền vững và chia thẻ theo phần còn lại của từng loại).
-pub const QUOTA_FORMULA: i64 = 2;
+/// (2: ngân sách bền vững và chia thẻ theo phần còn lại của từng loại; 3: tính cả thời gian giới thiệu
+/// mục mới).
+pub const QUOTA_FORMULA: i64 = 3;
 
 impl DailyQuota {
     /// Mục mới (từ + mẫu + chữ Hán) của ngày, gồm «học thêm».
@@ -195,6 +196,8 @@ struct QuotaParams {
     reading_on: bool,
     /// Tỉ lệ chia thẻ giữa các loại do chỗ khác đặt (xem [`mix_override`]); `None` thì chia mặc định.
     mix: Option<[i64; 3]>,
+    /// Thời gian giới thiệu một mục mới theo loại [từ, mẫu, chữ Hán] (đo thật, chưa đủ thì giả định).
+    intro: [i64; 3],
 }
 
 /// Tỉ lệ từ : mẫu : chữ Hán do chiến lược của Coach đặt (đề xuất sếp đã duyệt, còn hạn). Không có thì
@@ -232,7 +235,22 @@ fn quota_params(conn: &Connection, g: &Goal) -> Result<QuotaParams> {
             Some(m) => Some(m),
             None => balanced_mix(conn, g)?,
         },
+        intro: memory::intro_cost(conn)?.ms,
     })
+}
+
+/// Số thẻ của một mục mới: từ hai thẻ (nghĩa, cách đọc), mẫu và chữ Hán một thẻ.
+pub const CARDS_PER_ITEM: [i64; 3] = [2, 1, 1];
+
+/// Thời gian giới thiệu tính bình quân cho một thẻ mới, theo cách chia thẻ giữa các loại: giới thiệu
+/// một lần cho mỗi mục, một từ có hai thẻ nên phần giới thiệu của từ chia đôi.
+fn intro_per_card(intro: [i64; 3], on: [bool; 3], mix: Option<[i64; 3]>) -> i64 {
+    let items = split_cards(100, on, mix);
+    let cards: i64 = (0..3).map(|k| items[k] * CARDS_PER_ITEM[k]).sum();
+    if cards <= 0 {
+        return 0;
+    }
+    (0..3).map(|k| items[k] * intro[k]).sum::<i64>() / cards
 }
 
 /// Ngân sách thẻ mới của một ngày.
@@ -248,7 +266,8 @@ struct CardBudget {
 
 /// Số thẻ mới mỗi ngày, lấy số nhỏ hơn của hai ngân sách:
 /// - hôm nay: thời gian còn sau thẻ ôn đang đến hạn và bài đọc, mỗi thẻ mới tốn
-///   [`ANSWERS_PER_NEW_CARD`] lượt (ngày đầu và vài lượt ôn sát);
+///   [`ANSWERS_PER_NEW_CARD`] lượt (ngày đầu và vài lượt ôn sát) cộng phần giới thiệu `intro` (mili
+///   giây bình quân mỗi thẻ, xem [`intro_per_card`]);
 /// - bền vững: mỗi thẻ mới còn kéo theo các lượt ôn những ngày sau, tổng cả đời thẻ chừng
 ///   [`STEADY_ANSWERS_PER_CARD`] lượt. Học đều `n` thẻ mới mỗi ngày thì sau vài tuần mỗi ngày có
 ///   chừng `n × STEADY_ANSWERS_PER_CARD` lượt trả lời, nên phải có
@@ -256,7 +275,7 @@ struct CardBudget {
 ///   «hôm nay» rộng giả tạo; ngân sách bền vững chặn lại để lượt ôn không dồn lên sau này.
 ///
 /// Thẻ ôn đang dồn (quá gấp đôi thời gian có): hôm nay không thêm bài mới.
-fn budget_cards(minutes: i64, reading_on: bool, spc: i64, due: i64) -> CardBudget {
+fn budget_cards(minutes: i64, reading_on: bool, spc: i64, due: i64, intro: i64) -> CardBudget {
     let budget = minutes * 60_000;
     let review_ms = due * spc;
     let reading_ms = if reading_on && minutes >= READING_MIN_MINUTES {
@@ -267,11 +286,11 @@ fn budget_cards(minutes: i64, reading_on: bool, spc: i64, due: i64) -> CardBudge
     let left_ms = budget - review_ms - reading_ms;
     let backlog = review_ms > 2 * budget;
     let today = if left_ms > 0 {
-        left_ms / (spc * ANSWERS_PER_NEW_CARD)
+        left_ms / (spc * ANSWERS_PER_NEW_CARD + intro)
     } else {
         0
     };
-    let steady = ((budget - reading_ms).max(0)) / (spc * STEADY_ANSWERS_PER_CARD);
+    let steady = ((budget - reading_ms).max(0)) / (spc * STEADY_ANSWERS_PER_CARD + intro);
     let mut cards = today.min(steady);
     if !backlog {
         cards = cards.max(MIN_NEW_CARDS);
@@ -353,7 +372,13 @@ fn compute_quota(
 ) -> Result<DailyQuota> {
     let p = quota_params(conn, g)?;
     let due = review_load(conn, now, today)?;
-    let b = budget_cards(g.minutes_per_day, p.reading_on, p.spc, due);
+    let b = budget_cards(
+        g.minutes_per_day,
+        p.reading_on,
+        p.spc,
+        due,
+        intro_per_card(p.intro, p.on, p.mix),
+    );
     let [words, grammar, kanji] = split_cards(b.cards, p.on, p.mix);
     let note = if b.backlog {
         Some(format!(
@@ -1084,7 +1109,13 @@ fn simulator(
             let (planned, per_day) = if current {
                 (quota.planned_by_kind(), pace.per_day)
             } else {
-                let b = budget_cards(m, params.reading_on, params.spc, quota.due_reviews);
+                let b = budget_cards(
+                    m,
+                    params.reading_on,
+                    params.spc,
+                    quota.due_reviews,
+                    intro_per_card(params.intro, params.on, params.mix),
+                );
                 let planned = split_cards(b.cards, params.on, params.mix);
                 let items: i64 = planned.iter().sum();
                 (planned, items.max(1) as f64 * adherence)
@@ -1911,7 +1942,7 @@ mod tests {
     /// sẽ dồn lên nên ngân sách bền vững chặn ở 15 thẻ, tức 10 mục mới mỗi ngày với 30 phút.
     #[test]
     fn a_new_learner_at_30_minutes_gets_a_sustainable_number_of_new_items() {
-        let b = budget_cards(30, true, SPC, 0);
+        let b = budget_cards(30, true, SPC, 0, 0);
         // Công thức cũ (chỉ nhìn thẻ ôn hôm nay): (30 phút − 3 phút đọc) / (12 giây × 4 lượt).
         assert_eq!(b.left_ms / (SPC * ANSWERS_PER_NEW_CARD), 33);
         assert_eq!(b.cards, 15);
@@ -1921,11 +1952,34 @@ mod tests {
         assert!(!b.backlog);
     }
 
+    /// Thời gian giới thiệu mục mới (C1) làm bớt số thẻ mới: cùng 30 phút, có phần giảng thì ít mục hơn,
+    /// và phần giới thiệu của từ chia cho hai thẻ của nó.
+    #[test]
+    fn intro_time_is_part_of_the_new_item_budget() {
+        let intro = intro_per_card(memory::DEFAULT_INTRO_MS, [true; 3], None);
+        // 4 từ (8 thẻ) · 15 s, 3 mẫu · 60 s, 3 chữ Hán · 25 s trên 14 thẻ.
+        let items = split_cards(100, [true; 3], None);
+        let cards: i64 = (0..3).map(|k| items[k] * CARDS_PER_ITEM[k]).sum();
+        let want: i64 = (0..3)
+            .map(|k| items[k] * memory::DEFAULT_INTRO_MS[k])
+            .sum::<i64>()
+            / cards;
+        assert_eq!(intro, want);
+        assert!(intro > 0);
+        let with = budget_cards(30, true, SPC, 0, intro).cards;
+        let without = budget_cards(30, true, SPC, 0, 0).cards;
+        assert!(with < without, "{with} < {without}");
+        assert_eq!(
+            intro_per_card(memory::DEFAULT_INTRO_MS, [false; 3], None),
+            0
+        );
+    }
+
     /// Học đều số thẻ đó mỗi ngày thì mỗi ngày có chừng `cards × 9` lượt trả lời: vẫn nằm trong ngân sách.
     #[test]
     fn steady_state_load_fits_the_daily_budget() {
         for minutes in [15, 20, 30, 45, 60, 90] {
-            let b = budget_cards(minutes, true, SPC, 0);
+            let b = budget_cards(minutes, true, SPC, 0, 0);
             let steady_ms = b.cards * STEADY_ANSWERS_PER_CARD * SPC;
             let room = minutes * 60_000 - b.reading_ms;
             assert!(
@@ -1939,7 +1993,7 @@ mod tests {
     fn more_minutes_never_means_fewer_new_cards() {
         let mut prev = 0;
         for minutes in [5, 10, 15, 30, 45, 60, 90, 120] {
-            let c = budget_cards(minutes, true, SPC, 0).cards;
+            let c = budget_cards(minutes, true, SPC, 0, 0).cards;
             assert!(c >= prev, "{minutes} phút: {c} < {prev}");
             prev = c;
         }
@@ -1950,24 +2004,24 @@ mod tests {
     #[test]
     fn todays_reviews_and_backlog_still_limit_new_cards() {
         // 100 thẻ ôn × 12 giây = 20 phút: còn 30 − 20 − 3 = 7 phút, 7 × 60 / (12 × 4) = 8 thẻ.
-        let b = budget_cards(30, true, SPC, 100);
+        let b = budget_cards(30, true, SPC, 100, 0);
         assert_eq!(b.cards, 8);
         assert!(!b.backlog);
-        let b = budget_cards(30, true, SPC, 400);
+        let b = budget_cards(30, true, SPC, 400, 0);
         assert!(b.backlog);
         assert_eq!(b.cards, 0);
         // Chỉ còn vài phút: tối thiểu vẫn có vài thẻ.
-        assert_eq!(budget_cards(30, true, SPC, 135).cards, MIN_NEW_CARDS);
+        assert_eq!(budget_cards(30, true, SPC, 135, 0).cards, MIN_NEW_CARDS);
     }
 
     #[test]
     fn reading_time_is_reserved_only_from_15_minutes_and_when_not_skipped() {
-        assert_eq!(budget_cards(10, true, SPC, 0).reading_ms, 0);
+        assert_eq!(budget_cards(10, true, SPC, 0, 0).reading_ms, 0);
         assert_eq!(
-            budget_cards(15, true, SPC, 0).reading_ms,
+            budget_cards(15, true, SPC, 0, 0).reading_ms,
             READING_RESERVE_MS
         );
-        assert_eq!(budget_cards(30, false, SPC, 0).reading_ms, 0);
+        assert_eq!(budget_cards(30, false, SPC, 0, 0).reading_ms, 0);
     }
 
     #[test]

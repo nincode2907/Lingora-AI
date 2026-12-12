@@ -27,6 +27,8 @@ export const EXERCISE_CONJUGATION = 'conjugation';
 export const EXERCISE_SITUATION = 'situation';
 /** Mỗi câu tính tối đa 60 giây khi đo thời gian học (như máy chủ). */
 export const MAX_COUNTED_MS = 60000;
+/** Một trang giới thiệu tính tối đa chừng này vào thời gian học (như `memory::MAX_INTRO_MS`). */
+export const MAX_INTRO_MS = 5 * 60000;
 /** Số câu dò tối đa trong một lượt ôn (như `probe::PROBES_PER_SESSION` của máy chủ). */
 export const MAX_PROBES_PER_SESSION = 2;
 
@@ -109,6 +111,8 @@ export class ReviewSession {
     this.introSeen = new Set();
     this.introList = [];
     this.introAt = 0;
+    // Lúc trang giới thiệu đang xem hiện lên (đồng hồ đơn điệu): đo thời gian giảng (C1).
+    this.introPerf = 0;
     // Sổ ghi của buổi cho bản tổng kết kiến thức: mục mới đã luyện, câu can thiệp tự làm đúng.
     this.log = { learned: [], fixed: [] };
   }
@@ -123,6 +127,21 @@ export class ReviewSession {
   prepareIntro() {
     this.introList = introBatch(this.cards, this.introSeen);
     this.introAt = 0;
+    this.introPerf = this.perf();
+  }
+
+  /**
+   * Ghi thời gian sếp xem trang giới thiệu vừa xong (máy chủ dùng để dự kiến thời gian học mới; không
+   * phải lượt trả lời, không đụng lịch ôn). Cũng tính vào thời gian học của lượt. Lỗi mạng thì bỏ qua.
+   */
+  recordIntro(card) {
+    const ms = Math.max(0, Math.round(this.perf() - this.introPerf));
+    this.countedMs += Math.min(ms, MAX_INTRO_MS);
+    if (typeof this.api.intro === 'function') {
+      Promise.resolve()
+        .then(() => this.api.intro(card.item_id, ms))
+        .catch(() => {});
+    }
   }
 
   /**
@@ -132,8 +151,10 @@ export class ReviewSession {
   introNext() {
     const cur = this.introList[this.introAt];
     if (!cur) return;
+    this.recordIntro(cur);
     this.introSeen.add(cur.item_id);
     this.introAt += 1;
+    this.introPerf = this.perf();
     if (this.introAt >= this.introList.length) {
       this.introList = [];
       this.introAt = 0;

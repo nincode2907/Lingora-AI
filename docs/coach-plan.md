@@ -435,26 +435,30 @@ Nội dung `nhanxet.md` đã chuyển vào mục này và tệp được làm tr
 | P2 | Vòng sáng quanh nút Lộ trình lệch | Vòng tính theo độ dày cạnh nổi (`--lift`) của nút. |
 | Đợt B | Lộ trình quá nhiều thông tin một lúc | Ba tab: **Hành trình** (chặng hiện tại, một câu của Coach, Radar chỉ khi có phát hiện, con đường phía trước), **Chiến lược** (thẻ chiến lược, phương án nhịp học, “Phân tích chuyên sâu” gập lại), **Mô phỏng** (thử số phút). `ForecastPanel` nhận `parts` để mỗi tab chỉ hiện phần của mình; Tiến bộ dùng phần chỉ số. Chi tiết chặng hai mức: mặc định gọn, “Khám phá chặng học” mở thêm. |
 
-### Đợt C · còn lại của Daily Classroom vòng 2 (chưa làm)
+## Daily Classroom vòng 2 · tinh chỉnh Lộ trình, C1 và C2 (`nhanxet.md` 12/12/2026, vòng sau)
 
-- Thời gian giới thiệu kiến thức mới trong Daily Planner và bộ mô phỏng (đo thời gian giảng, luyện, ôn thật rồi hiệu chỉnh; hiện chỉ dùng thời gian trả lời thẻ).
-- Soạn trước bài giảng ngữ pháp có cấu trúc cho các mẫu sắp học; thử chất lượng thật trước khi soạn hàng loạt.
-- Kết nối từ, chữ Hán và ngữ pháp trong cùng buổi (code tìm quan hệ kiểm được: từ chứa chữ Hán, mẫu dùng từ; không ép nối mục không liên quan); mục tiêu đầu ra của bài học trên Hôm nay lấy từ Unit khi có căn cứ.
-- Bài đọc tổng hợp: mở rộng `reading_passage` bằng id kiến thức mục tiêu, soạn theo Unit và dùng lại, có phương án dự phòng không chặn buổi học.
-- Luyện có hướng dẫn bằng các dạng bài sẵn có (cho xem công thức, ví dụ, gợi ý), sau đó kiểm bằng câu mới không trợ giúp; kết quả có hướng dẫn không tính là bằng chứng tự nhớ, không tạo lịch sử FSRS.
-- Radar: phương án nhiễu cùng loại từ, gần cấp độ, gần nhóm nghĩa; dùng kết quả Daily Classroom đúng loại bằng chứng.
-- Tiến bộ: bấm “N kiến thức đã bắt đầu học” để xem danh sách theo loại và trạng thái. Màn Bài học hướng tới thư viện khám phá kiến thức; tạo bộ bài thủ công để ở khu riêng.
-- Animation nhẹ ở điểm chuyển giai đoạn buổi học.
-- Science Layer: kiểm registry, tra nguồn cho Worked Examples, Scaffolding, Cognitive Load Management, Transfer of Learning trước khi thêm.
-- Nghiệm thu bằng giáo trình ngày 12/12/2026: học mới, ôn nhanh, giảng lại, Radar, tổng kết; xem bằng mắt bài giảng và bài đọc thật.
+| Mục nhận xét | Việc | Cách làm |
+| --- | --- | --- |
+| §2 Hành trình | Con số và nút dễ hiểu sai | Chặng hiện tại ghi “x% phạm vi chương đã tiếp cận” và “x/y mục đã học lần đầu”. Chỉ còn một nút chính “Vào bài học hôm nay”; nút trong chi tiết điểm hiện tại là nút phụ. Lời Coach chỉ lấy câu đầu (`firstSentence`). Icon của điểm Unit là chữ Hán đầu tiên trong mẫu. Có chú thích “Đã vững / Đã học hết, đang củng cố” (`doneTone`, điểm `learned` nhạt hơn). Tên mẫu ngữ pháp trong mẫu điểm dùng `display_pattern_of` (không còn ghi chú tiếng Anh). Đích đến tách “Ngày thi” với “Dự kiến học xong chương trình”. Chương bắt đầu sau ngày thi có ghi chú cảnh báo. |
+| §3 Chiến lược | Quá nhiều chữ một lúc | Thẻ chiến lược gồm một câu khuyên (`strategyHeadline`), lời Coach, hai ngày (thi và dự kiến xong), khoảng cách và độ tin cậy. Sếp chọn một trong ba nhịp để xem chi tiết (ba số lớn sau một năm, số phút tháng 12, nút chọn). “So sánh chi tiết cả ba phương án” gập lại. |
+| §4 Lời AI cũ | Lời Coach có số đã lệch với số hôm nay | `coach::pace::still_fits`: lời AI chỉ hiện khi cùng tín hiệu, cùng bộ số liệu và mọi số lệch không quá 10%. Nếu không thì hiện lời code soạn, còn lời AI vào “Lịch sử chiến lược” (`Advice.previous`). |
+| §5 Mô phỏng | Hai bộ mô phỏng tách nhau | Một bộ chọn số phút. Kết quả gồm ba thanh “nhịp hiện tại + phần tăng thêm” (`kindBars`), ngày dự kiến xong, khối “Sức mạnh của thêm một từ” (`plusOneWords`) và nút đổi mục tiêu. Bảng tính nằm trong “Xem bảng tính chi tiết”. |
+| §6 `coach_pace` kẹt | Lời AI có chữ số nên bị từ chối nhiều lần | Các số khớp đúng với số liệu được tự thay bằng `{khoá}` (`ground_numbers`), và chữ “phút phút” lặp được bỏ. Số lạ còn sót bị báo đích danh để AI sửa. Phân loại lỗi: mất kết nối thì chờ lâu dần (2 phút, nhân đôi mỗi lần, tối đa 1 giờ); lỗi khuôn thì thử sửa một lần sau 1 phút, sai lần hai thì dừng và dùng lời code. Huy hiệu lỗi chỉ đếm việc không có phương án dự phòng (`counts.attention`). |
+| §7 Cập nhật khi AI xong | Thông báo kỹ thuật, tải lại cả màn | Thông báo có nghĩa, ví dụ “Lingora Coach đã chuẩn bị xong bài học · Bài ngữ pháp 〜に đã sẵn sàng.” (`JobBrief.subject`), tự tắt sau 6 giây và chỉ hiện ở tab đang mở. Các tab dùng chung kết quả qua `BroadcastChannel`. Coach chỉ loé khi dữ liệu thật sự đổi. Màn Ngữ pháp không tải lại khi sếp đang làm bài. Liên kết nằm trong đoạn văn có gạch chân mảnh để không chỉ nhận biết bằng màu. |
+| C1 (P0) | Thời gian học chưa tính phần giới thiệu | Bảng `intro_view` (migration 0020) ghi thời gian xem phần giới thiệu, gửi qua `POST /api/items/{id}/intro`; bấm bỏ qua thì không ghi. `memory::intro_cost` lấy trung vị 40 lần gần nhất khi đã có từ 5 lần; chưa đủ thì dùng giả định 15 giây (từ), 60 giây (ngữ pháp), 25 giây (kanji). Ngân sách mục mới mỗi ngày (`QUOTA_FORMULA = 3`), bộ mô phỏng (ghi rõ giả định), số phút khối “Học mới” trên Hôm nay và thời gian học trong ngày (Tiến bộ) đều tính phần này. Với cùng số phút, số mục mới mỗi ngày giảm một chút; đây là chủ ý. |
+| C2 (P0) | Bài giảng ngữ pháp chưa có sẵn khi tới lượt | `prefetch::enqueue_lessons`: chọn các mẫu ngữ pháp sắp học (Hôm nay và 3 mục kế tiếp của bộ xếp) chưa có bài giảng, và xếp việc soạn nền, mỗi lúc tối đa 3 việc đang mở. |
 
-### Phần 2 · Unit Teaching Plan và AI Lesson Composer (cần bàn trước khi làm)
+### Đợt C · phần còn lại (chưa làm)
 
-Đề xuất của sếp: code chọn phạm vi, tính ngân sách thời gian, tìm quan hệ cấu trúc, chấm bài, cập nhật FSRS và xác nhận bằng chứng; AI đề xuất quan hệ ngữ nghĩa, nhóm kiến thức thành bài, đặt mục tiêu, chọn cách giảng, tạo ví dụ, bài tập, bài đọc liên kết, và code kiểm lại. Mở rộng `path_units` thành bản kế hoạch dạy của Unit (mục tiêu, kiến thức nền đã biết, quan hệ có ý nghĩa sư phạm, câu ví dụ xuyên suốt, thứ tự giới thiệu, kế hoạch luyện và vận dụng, id bài giảng, bài tập, bài đọc liên quan; dùng id trong cơ sở dữ liệu, không dùng chuỗi tiếng Nhật). Các việc AI hiện có (bài giảng, bài đọc) nhận bản này làm ngữ cảnh; Radar xác nhận sếp đã biết mục nào thì bỏ phần giới thiệu mục đó mà không soạn lại Unit. Nội dung chung (nghĩa, bài giảng chuẩn, ví dụ cơ bản) soạn một lần; phần cá nhân hoá chỉ là trọng tâm và hoạt động. Cần chốt: khuôn của bản kế hoạch, sự kiện kích hoạt, cách kiểm quan hệ AI đề xuất.
-
-### Ghi chú vận hành
-
-- Việc `coach_pace` có thể kẹt ở trạng thái chờ khi lời AI chứa chữ số trong `summary` (bị phần kiểm từ chối, thử lại nhiều lần). Cần xem lại lời nhắc hoặc giới hạn số lần thử của loại việc này.
+- **Unit Teaching Plan**: đề xuất khuôn và cơ chế ở `docs/unit-teaching-plan.md`, chờ sếp chốt. C3–C5 làm sau khi chốt:
+  - C3: kết nối từ, chữ Hán và ngữ pháp trong cùng buổi.
+  - C4: luyện có hướng dẫn, không ghi FSRS.
+  - C5: bài đọc tổng hợp theo Unit.
+- C6: Radar dùng phương án nhiễu cùng loại từ, gần cấp độ, gần nhóm nghĩa, và dùng kết quả Daily Classroom đúng loại bằng chứng.
+- C7: ở Tiến bộ, bấm “N kiến thức đã bắt đầu học” để xem danh sách. Màn Bài học hướng tới thư viện khám phá kiến thức; bộ bài thủ công để ở khu riêng.
+- C8: animation nhẹ ở điểm chuyển giai đoạn của buổi học. Science Layer kiểm registry, tra nguồn cho Worked Examples, Scaffolding, Cognitive Load Management, Transfer of Learning trước khi thêm.
+- Nghiệm thu bằng giáo trình ngày 12/12/2026, xem bằng mắt bài giảng và bài đọc thật.
+- Số thời gian giới thiệu là giả định cho tới khi có đủ 5 lần xem mỗi loại; sau đó app tự dùng số đo thật.
 
 ## Thứ tự và phụ thuộc
 
@@ -471,3 +475,4 @@ Mỗi đợt xong theo «Kiểm tra và xong» của `AGENTS.md`: test phần lu
 - Dạng bài mới nào được thêm ở 5d.
 - Danh sách nhóm chức năng ngữ pháp ở 5c.
 - Giới hạn cho mức «điều chỉnh trong giới hạn» của nhịp học (ví dụ ±1 từ mỗi ngày không cần duyệt). Giai đoạn đầu: luôn chờ duyệt (sếp chốt 11/12/2026); xét lại khi đã có dữ liệu đánh giá đề xuất.
+- Khuôn, nơi lưu và sự kiện kích hoạt của Unit Teaching Plan (`docs/unit-teaching-plan.md`, mục “Câu hỏi cần sếp chốt”).

@@ -14,6 +14,11 @@ import {
   kindsLine,
   loadVerdict,
   loadNumbers,
+  strategyHeadline,
+  firstSentence,
+  kindBars,
+  yearKinds,
+  plusOneWords,
 } from './forecast-view.js';
 
 const fc = {
@@ -129,4 +134,44 @@ test('ba con số của một kịch bản: phút học thật, phút cần, th�
   const n = loadNumbers({ completed_minutes: [20, 0, 18], avg_minutes: 23.44, end_backlog: 49 });
   assert.deepEqual(n, { done: 19, need: 23.4, backlog: 49 });
   assert.equal(loadNumbers(null), null);
+});
+
+test('strategyHeadline: nói theo phương án được khuyên, không thì theo tín hiệu', () => {
+  const options = [
+    { key: 'opt0', minutes: 20, current: true },
+    { key: 'opt1', minutes: 30, current: false },
+  ];
+  assert.equal(strategyHeadline({ recommend: 'none' }, options, 'keep'), 'Trước mắt, sếp nên giữ nhịp 20 phút.');
+  assert.equal(strategyHeadline({ recommend: 'opt1' }, options, 'increase'), 'Sếp có thể thử nhịp 30 phút mỗi ngày.');
+  assert.equal(strategyHeadline({ recommend: 'opt0' }, options, 'ease_backlog'), 'Sếp nên giữ nhịp 20 phút và để thẻ ôn đi trước.');
+  assert.equal(strategyHeadline(null, options, 'increase'), 'Sếp có thể thử tăng thời gian học.');
+  assert.equal(strategyHeadline(null, [], 'keep'), 'Trước mắt, sếp nên giữ nhịp hiện tại.');
+});
+
+test('firstSentence lấy câu đầu', () => {
+  assert.equal(firstSentence('Câu một. Câu hai.'), 'Câu một.');
+  assert.equal(firstSentence('Không dấu'), 'Không dấu');
+  assert.equal(firstSentence('Giá 1.084 từ. Tiếp'), 'Giá 1.084 từ.');
+});
+
+test('kindBars: phần hiện tại và phần tăng thêm, thang riêng từng loại', () => {
+  const bars = kindBars({ words: 1000, kanji: 500, grammar: 100 }, { words: 1500, kanji: 400, grammar: 100 });
+  assert.deepEqual(bars.map((b) => b.key), ['words', 'kanji', 'grammar']);
+  assert.equal(bars[0].diff, 500);
+  assert.equal(bars[0].extra.toFixed(3), (500 / 1500).toFixed(3));
+  assert.equal(bars[1].diff, -100);
+  assert.equal(bars[1].extra, 0);
+  assert.equal(bars[1].cur, 0.8);
+  assert.equal(bars[2].cur, 1);
+  assert.deepEqual(kindBars(null, null), []);
+});
+
+test('yearKinds và plusOneWords đọc mốc cuối', () => {
+  const sim = {
+    base: { checkpoints: [{ words: 1, kanji: 1, grammar: 1 }, { words: 1084, kanji: 527, grammar: 158 }] },
+    plus_one: { checkpoints: [{ words: 2 }, { words: 1290 }] },
+  };
+  assert.deepEqual(yearKinds(sim.base), { words: 1084, kanji: 527, grammar: 158 });
+  assert.equal(plusOneWords(sim), 206);
+  assert.equal(plusOneWords({}), null);
 });

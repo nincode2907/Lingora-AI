@@ -226,3 +226,44 @@ fn opening_today_queues_picks_that_have_no_job_yet() {
         .unwrap()
         .is_some());
 }
+
+/// C2 (nhanxet 12/12): mẫu sắp học có giải thích tiếng Việt thì được soạn trước bài giảng có cấu trúc;
+/// chưa có giải thích thì chờ (đầu vào chưa đủ), đã có bài giảng hay đã có việc thì thôi, và mỗi lần chỉ
+/// soạn một ít để kiểm chất lượng thật trước khi soạn hàng loạt.
+#[test]
+fn upcoming_patterns_get_their_lesson_prepared_a_few_at_a_time() {
+    use lingora::ai::schema::KIND_GRAMMAR_LESSON;
+    let conn = mem();
+    let now = noon(0);
+    let ts = db::ts(now);
+    let ids: Vec<i64> = (0..6)
+        .map(|i| pattern(&conn, &format!("〜パターン{i}"), 5, i))
+        .collect();
+    // Chưa có giải thích: chưa soạn bài giảng.
+    assert_eq!(prefetch::enqueue_lessons(&conn, &ids, now).unwrap(), 0);
+    for id in &ids {
+        content::set_ai_field(
+            &conn,
+            *id,
+            content::FIELD_EXPLANATION_VI,
+            "Giải thích.",
+            &ts,
+        )
+        .unwrap();
+    }
+    // Mẫu đầu đã có bài giảng (bản sửa tay cũng tính): bỏ qua.
+    content::set_ai_field(&conn, ids[0], content::FIELD_LESSON, "{}", &ts).unwrap();
+    let n = prefetch::enqueue_lessons(&conn, &ids, now).unwrap();
+    assert_eq!(n as i64, prefetch::MAX_OPEN_LESSONS);
+    assert_eq!(
+        jobs_of(&conn, KIND_GRAMMAR_LESSON),
+        prefetch::MAX_OPEN_LESSONS
+    );
+    assert!(
+        ai::job_by_key(&conn, KIND_GRAMMAR_LESSON, &ai::item_key(ids[0]))
+            .unwrap()
+            .is_none()
+    );
+    // Hàng chờ đã đủ: gọi lại không thêm.
+    assert_eq!(prefetch::enqueue_lessons(&conn, &ids, now).unwrap(), 0);
+}

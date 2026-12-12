@@ -325,8 +325,41 @@ pub struct Advice {
     /// lời đang dùng), không điền số mới vào lời cũ.
     pub as_of: String,
     pub signal: String,
-    /// Số liệu hôm nay đã khác lúc Coach so sánh (lời vẫn đúng với số của ngày `as_of`).
-    pub stale: bool,
+    /// Lời AI của lần so sánh trước khi số liệu hôm nay đã khác nhiều (`still_fits`): không hiện như
+    /// lời hiện hành, chỉ để xem lại trong lịch sử chiến lược (số là số của ngày `as_of` của nó).
+    pub previous: Option<Box<Advice>>,
+}
+
+/// Sai lệch tương đối tối đa của mỗi con số để lời AI cũ vẫn coi là hợp với số liệu hôm nay.
+pub const FIT_TOLERANCE: f64 = 0.10;
+
+/// Các số trong một giá trị đã định dạng (“1.084 từ, 158 mẫu” → [1084, 158]; “86%” → [86]).
+fn numbers_in(v: &str) -> Vec<f64> {
+    v.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
+        .filter_map(|t| t.replace('.', "").parse::<f64>().ok())
+        .collect()
+}
+
+/// Lời AI cũ còn hợp với số liệu hôm nay: cùng tín hiệu, cùng mã số liệu, và mỗi con số lệch không quá
+/// `FIT_TOLERANCE` (tối thiểu lệch 1 vẫn được, cho các số nhỏ như số ngày). Chữ không có số phải giống hệt.
+pub fn still_fits(old: &PaceInput, now: &PaceInput) -> bool {
+    if old.signal != now.signal || old.facts.len() != now.facts.len() {
+        return false;
+    }
+    now.facts.iter().all(|f| {
+        let Some(o) = old.facts.iter().find(|o| o.key == f.key) else {
+            return false;
+        };
+        let (a, b) = (numbers_in(&o.value), numbers_in(&f.value));
+        if a.is_empty() || b.is_empty() {
+            return o.value == f.value;
+        }
+        a.len() == b.len()
+            && a.iter()
+                .zip(&b)
+                .all(|(x, y)| (x - y).abs() <= (y.abs() * FIT_TOLERANCE).max(1.0))
+    })
 }
 
 fn render(input: &PaceInput, r: &PaceResult, source: &'static str) -> Option<Advice> {
@@ -348,7 +381,7 @@ fn render(input: &PaceInput, r: &PaceResult, source: &'static str) -> Option<Adv
         reason: fill(&r.reason)?,
         as_of: input.as_of.clone(),
         signal: input.signal.clone(),
-        stale: false,
+        previous: None,
     })
 }
 
@@ -403,7 +436,7 @@ pub fn rule_advice(input: &PaceInput) -> Advice {
         reason: String::new(),
         as_of: input.as_of.clone(),
         signal: input.signal.clone(),
-        stale: false,
+        previous: None,
     })
 }
 
@@ -428,9 +461,14 @@ pub fn advice(conn: &Connection, current: &PaceInput) -> Result<Advice> {
             if !same_options(&i, current) {
                 return Ok(rule_advice(current));
             }
-            if let Some(mut a) = render(&i, &r, "ai") {
-                a.stale = i.facts != current.facts || i.signal != current.signal;
-                return Ok(a);
+            if let Some(a) = render(&i, &r, "ai") {
+                if still_fits(&i, current) {
+                    return Ok(a);
+                }
+                // Số liệu đã khác nhiều: lời hiện hành do code soạn từ số hôm nay, lời AI cũ vào lịch sử.
+                let mut now = rule_advice(current);
+                now.previous = Some(Box::new(a));
+                return Ok(now);
             }
         }
     }
@@ -494,6 +532,46 @@ mod tests {
         assert_eq!(signal(&fc(Some(0.75), 10.0, 6, 6)).key, SIGNAL_EASE_RECALL);
         // Chưa đủ lượt ôn: không tăng.
         assert_eq!(signal(&fc(None, 5.0, 0, 7)).key, "keep");
+    }
+
+    #[test]
+    fn old_ai_advice_fits_only_while_numbers_stay_close() {
+        let input = |signal: &str, year: &str, recall: &str| PaceInput {
+            goal_id: 1,
+            goal: "Thi JLPT N2".into(),
+            signal: signal.into(),
+            signal_reason: String::new(),
+            facts: vec![
+                PaceFact {
+                    key: "opt0_year".into(),
+                    label: String::new(),
+                    value: year.into(),
+                },
+                PaceFact {
+                    key: "recall".into(),
+                    label: String::new(),
+                    value: recall.into(),
+                },
+            ],
+            options: Vec::new(),
+            as_of: "2026-12-11".into(),
+        };
+        let old = input("keep", "1.532 từ, 120 mẫu", "86%");
+        assert!(still_fits(&old, &input("keep", "1.500 từ, 118 mẫu", "88%")));
+        // Số liệu ở ảnh của sếp: 1.532 → 1.084 từ là khác hẳn.
+        assert!(!still_fits(
+            &old,
+            &input("keep", "1.084 từ, 120 mẫu", "86%")
+        ));
+        assert!(!still_fits(
+            &old,
+            &input("increase", "1.532 từ, 120 mẫu", "86%")
+        ));
+        assert!(!still_fits(
+            &old,
+            &input("keep", "1.532 từ, 120 mẫu", "chưa đủ dữ liệu")
+        ));
+        assert_eq!(numbers_in("1.084 từ, 158 mẫu"), vec![1084.0, 158.0]);
     }
 
     #[test]

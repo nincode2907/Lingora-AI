@@ -108,7 +108,7 @@
   // Theo dõi việc AI ở nền (ai-watch.js): đếm việc lỗi, và khi Coach soạn xong thì các màn tự tải lại
   // kèm một dòng báo ngắn (không báo khi đang ôn, không báo dồn dập).
   let watch = null;
-  let aiNote = $state('');
+  let aiNote = $state(null);
   let aiNoteTimer = 0;
 
   function checkFailedJobs() {
@@ -116,15 +116,16 @@
   }
 
   function onJobs(jobs) {
-    failedJobs = jobs?.counts?.failed ?? 0;
+    // Chỉ việc lỗi cần sếp để ý; việc của Coach có lời thay của code thì không báo.
+    failedJobs = jobs?.counts?.attention ?? jobs?.counts?.failed ?? 0;
     if (failedJobs < dismissedAt) dismissedAt = failedJobs;
   }
 
-  function onAiToast(text) {
+  function onAiToast(note) {
     if (isFocus(route.name)) return;
-    aiNote = text;
+    aiNote = note;
     clearTimeout(aiNoteTimer);
-    aiNoteTimer = setTimeout(() => (aiNote = ''), 5000);
+    aiNoteTimer = setTimeout(() => (aiNote = null), 6000);
   }
 
   // Lần đầu mở app: chưa có mục tiêu thì vào thẳng khảo sát. Chỉ kiểm một lần khi tải; `/goal` lỗi thì ở lại.
@@ -230,8 +231,8 @@
 
 {#if aiNote && !(failedJobs > dismissedAt)}
   <div class="toast ok" role="status">
-    <span>{aiNote}</span>
-    <button type="button" aria-label="Đóng" onclick={() => (aiNote = '')}>×</button>
+    <span><strong>{aiNote.title}</strong> {aiNote.text}</span>
+    <button type="button" aria-label="Đóng" onclick={() => (aiNote = null)}>×</button>
   </div>
 {/if}
 

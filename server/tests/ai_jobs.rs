@@ -49,19 +49,18 @@ async fn malformed_result_is_dropped_and_error_recorded() {
         assert_eq!(job.status, "pending");
         assert!(job.error.unwrap().contains("sai khuôn"));
     }
-    // Chưa đủ 15 phút thì không gọi lại.
-    let mut later = t0() + Duration::minutes(14);
-    assert!(ai::run_once(&db, &fake, later).await.unwrap().is_none());
-    // Cứ 15 phút thử lại một lần, tới lần thứ MAX_ATTEMPTS (20) thì dừng ở «lỗi», vẫn không lưu gì.
-    for attempt in 2..=ai::MAX_ATTEMPTS {
-        later = t0() + Duration::minutes(15 * (attempt - 1));
-        let out = ai::run_once(&db, &fake, later).await.unwrap().unwrap();
-        let RunOutcome::Failed { will_retry, .. } = out else {
-            panic!("phải lỗi: {out:?}");
-        };
-        assert_eq!(will_retry, attempt < ai::MAX_ATTEMPTS, "lần {attempt}");
-    }
-    assert_eq!(fake.calls(), 20);
+    // Sai khuôn: một phút sau cho AI sửa một lần; sai lần nữa thì dừng ở «lỗi», vẫn không lưu gì.
+    assert!(ai::run_once(&db, &fake, t0() + Duration::seconds(30))
+        .await
+        .unwrap()
+        .is_none());
+    let later = t0() + Duration::minutes(1);
+    let out = ai::run_once(&db, &fake, later).await.unwrap().unwrap();
+    let RunOutcome::Failed { will_retry, .. } = out else {
+        panic!("phải lỗi: {out:?}");
+    };
+    assert!(!will_retry);
+    assert_eq!(fake.calls(), 2);
     // Đã dừng: không tự thử nữa.
     let next_day = later + Duration::days(1);
     assert!(ai::run_once(&db, &fake, next_day).await.unwrap().is_none());
@@ -71,6 +70,7 @@ async fn malformed_result_is_dropped_and_error_recorded() {
         .unwrap()
         .unwrap();
     assert_eq!(job.status, "failed");
+    assert_eq!(ai::status_counts(&c).unwrap().attention, 1);
     assert!(content::field_with_origin(&c, s.gakusei, "meanings_vi")
         .unwrap()
         .is_none());
@@ -861,4 +861,14 @@ async fn retry_after_a_connection_error_repeats_the_same_request() {
         reqs[0].prompt, reqs[1].prompt,
         "lỗi kết nối không đính lý do"
     );
+}
+
+#[test]
+fn connection_errors_back_off_up_to_an_hour() {
+    assert_eq!(ai::retry_delay(1), Duration::minutes(2));
+    assert_eq!(ai::retry_delay(2), Duration::minutes(4));
+    assert_eq!(ai::retry_delay(5), Duration::minutes(32));
+    assert_eq!(ai::retry_delay(6), Duration::hours(1));
+    assert_eq!(ai::retry_delay(ai::MAX_ATTEMPTS), Duration::hours(1));
+    assert!(ai::retry_delay(1).num_seconds() <= ai::RETRY_DELAY_SECS);
 }

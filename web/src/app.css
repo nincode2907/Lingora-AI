@@ -133,6 +133,15 @@ a:not([class]) {
   transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 
+/* Liên kết nằm giữa câu: màu thôi chưa đủ (người khó phân biệt màu, điện thoại không có hover), nên có
+   gạch chân mảnh, nhạt. Liên kết đứng riêng (nút, thẻ, dòng “Xem…”) vẫn không gạch chân. */
+:is(p, li, dd, td) > a:not([class]) {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--theme) 45%, transparent);
+}
+
 @media (hover: hover) {
   a:not([class]):hover {
     color: var(--theme-ink);

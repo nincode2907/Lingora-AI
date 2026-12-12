@@ -204,6 +204,16 @@ fn chunk_entries(entries: &[Entry], size: usize, today: NaiveDate) -> Vec<&[Entr
     out
 }
 
+/// Chữ hiện của một mục trên đường đi: mẫu ngữ pháp bỏ ghi chú tiếng Anh của khoá, thay bằng nhãn
+/// tiếng Việt nếu có (“〜に（người nhận）”), từ và chữ Hán giữ nguyên.
+fn shown_text(conn: &Connection, kind: usize, id: i64, text: &str) -> Result<String> {
+    if KINDS.get(kind) == Some(&content::KIND_GRAMMAR) {
+        content::grammar::display_pattern_of(conn, id, text)
+    } else {
+        Ok(text.to_string())
+    }
+}
+
 /// Vài mục xem trước: xen kẽ các loại, mục chưa học trước, không trùng chữ.
 fn samples_of(chunk: &[Entry]) -> Vec<String> {
     let mut lanes: [Vec<&Entry>; 3] = Default::default();
@@ -337,7 +347,7 @@ pub(super) fn build(
                 .push(Entry {
                     unit: ctx.unit_of(it.id),
                     kind: k,
-                    text: it.text.clone(),
+                    text: shown_text(conn, k, it.id, &it.text)?,
                     gap: it.gap,
                     doc: it.doc,
                     day: plan.sched.days[k][j],
@@ -380,7 +390,7 @@ pub(super) fn build(
             text: if it.kind == KIND_WORD {
                 content::split_word_key(&it.key).0
             } else {
-                it.key.clone()
+                shown_text(conn, k, it.id, &it.key)?
             },
             gap: false,
             doc: false,

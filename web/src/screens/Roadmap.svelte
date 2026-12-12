@@ -24,7 +24,6 @@
     findNode,
     ghostPath,
     scopeCoverage,
-    simVerdict,
     strategyCard,
     unitsStatus,
   } from '../path-view.js';
@@ -33,6 +32,7 @@
   import Segmented from '../components/Segmented.svelte';
   import ScienceIndicator from '../components/ScienceIndicator.svelte';
   import ForecastPanel from '../components/ForecastPanel.svelte';
+  import { firstSentence } from '../forecast-view.js';
   import RadarPanel from '../components/RadarPanel.svelte';
 
   // Có số cũ trong bộ nhớ thì hiện ngay, không phát lại hiệu ứng vào màn.
@@ -79,8 +79,6 @@
   // Nút đang xem (mặc định nút hiện tại) và tấm trượt chi tiết trên điện thoại.
   let selectedId = $state(null);
   let sheetOpen = $state(false);
-  // Số phút mỗi ngày đang xem thử trong bảng mô phỏng (null: số phút mục tiêu).
-  let simMinutes = $state(null);
 
   async function load() {
     try {
@@ -131,10 +129,6 @@
   const missesExam = $derived(Boolean(data?.eta.date) && data.eta.fits_exam === false);
   const today = localToday();
   const sim = $derived(data?.simulator ?? null);
-  const simOptions = $derived((sim?.options ?? []).map((o) => ({ value: o.minutes, label: String(o.minutes), sub: 'phút' })));
-  const simNow = $derived(sim?.options.find((o) => o.current) ?? null);
-  const simPick = $derived(sim?.options.find((o) => o.minutes === (simMinutes ?? simNow?.minutes)) ?? simNow);
-  const verdict = $derived(simVerdict(simPick));
   const strategy = $derived(strategyCard(data));
   const unitsNote = $derived(unitsStatus(path));
 
@@ -216,14 +210,20 @@
 {/snippet}
 
 <!-- Đích đến ở cuối đường. -->
-{#snippet goalEnd(g)}
+{#snippet goalEnd(g, eta = null)}
   <div class="goal-end">
     <span class="flag-ico" aria-hidden="true">{@render flag()}</span>
     <div>
       <span class="eyebrow">Đích đến</span>
       <strong>{destination(g)}</strong>
       {#if g.exam_date}
-        <span class="muted small">{fullDay(g.exam_date)}{examDays !== null ? ` · ${examCountdown(examDays).toLowerCase()}` : ''}</span>
+        <span class="muted small">Ngày thi {fullDay(g.exam_date)}{examDays !== null ? ` · ${examCountdown(examDays).toLowerCase()}` : ''}</span>
+      {/if}
+      <!-- Ngày thi khác ngày dự kiến học xong (nhanxet 12/12 mục 2): đường đi kéo dài quá ngày thi thì nói rõ. -->
+      {#if eta?.date}
+        <span class="small eta-end" class:late={eta.fits_exam === false}>
+          Dự kiến học xong chương trình {fullDay(eta.date)}{eta.fits_exam === false ? ', sau ngày thi' : ''}
+        </span>
       {/if}
     </div>
   </div>
@@ -333,7 +333,7 @@
             {@render heading(data.goal, true)}
             {#if data.skipped_labels.length}<p class="muted small skipped">Tạm bỏ: {data.skipped_labels.join(', ')}</p>{/if}
             {#if strategy}
-              <p class="small coach-line"><strong>{brand.features.coach}:</strong> {strategy.remark}</p>
+              <p class="small coach-line"><strong>{brand.features.coach}:</strong> {firstSentence(strategy.remark)}</p>
             {:else if missesExam}
               <p class="small coach-line">Theo nhịp hiện tại, ngày dự kiến <strong>{fullDay(data.eta.date)}</strong> đang sau ngày thi.</p>
             {/if}
@@ -346,8 +346,9 @@
               <h2>{curCh.title}</h2>
               <div class="pct-row">
                 <span class="num-xl">{Math.round(doneRatio(curTotals.done, curTotals.total) * 100)}%</span>
-                <span class="muted small">{curTotals.done}/{curTotals.total} mục của chương</span>
+                <span class="small">phạm vi chương đã tiếp cận</span>
               </div>
+              <p class="muted small pct-sub">{curTotals.done.toLocaleString('vi-VN')}/{curTotals.total.toLocaleString('vi-VN')} mục đã học lần đầu</p>
               <div class="progress" style="--p: {doneRatio(curTotals.done, curTotals.total)}"></div>
             {:else if chapters.length}
               <p class="eyebrow">Hành trình</p>
@@ -403,8 +404,12 @@
             </p>
           {/if}
           {#if chapters.length}
-            <PathMap {path} selected={viewing?.node.id ?? null} onselect={pick} />
-            {@render goalEnd(data.goal)}
+            <PathMap {path} selected={viewing?.node.id ?? null} onselect={pick} examDate={data.goal.exam_date} />
+            <p class="tone-legend small muted" aria-label="Chú thích nút đã xong">
+              <span class="dot solid" aria-hidden="true"></span>Đã vững
+              <span class="dot learned" aria-hidden="true"></span>Đã học hết, đang củng cố
+            </p>
+            {@render goalEnd(data.goal, data.eta)}
           {:else}
             <p class="muted">Chưa có chương: không còn mục mới trong phạm vi mục tiêu.</p>
           {/if}
@@ -421,47 +426,11 @@
         </aside>
       </div>
     {:else if tab === 'strategy'}
-      <!-- Kết luận trước: ngày thi, ngày dự kiến, lời Coach, độ tin cậy; rồi các phương án nhịp học. -->
-      <section class="card raised {rv}" data-ai-fresh>
-        <h2 class="tab-title">Chiến lược đến mục tiêu</h2>
-        {#if strategy}
-        <!-- Chiến lược đến ngày thi: hai ngày, một câu nhận định do app soạn từ số liệu, độ tin cậy. -->
-        <div class="strategy" aria-label={strategy.title}>
-          <p class="eyebrow">{strategy.title}</p>
-          <div class="strat-nums">
-            <div>
-              <span class="muted small">Ngày thi mục tiêu</span>
-              <strong class="num-lg">{fullDay(strategy.exam)}</strong>
-            </div>
-            <div>
-              <span class="muted small">Dự kiến hoàn thành</span>
-              <strong class="num-lg" class:late={strategy.tone === 'late'}>{strategy.eta ? fullDay(strategy.eta) : 'Chưa ước được'}</strong>
-            </div>
-            {#if strategy.gap}<span class="badge" class:warn={strategy.late}>{strategy.gap}</span>{/if}
-          </div>
-          <p class="small strat-remark"><strong>{brand.features.coach}:</strong> {strategy.remark}</p>
-          <p class="faint small">
-            Độ tin cậy: {strategy.confidence}
-            {#if strategy.late && sim && simPick}
-              <span aria-hidden="true"> · </span>
-              <button class="btn link sm" type="button" onclick={() => setTab('simulate')}>Thử số phút khác ›</button>
-            {/if}
-          </p>
-        </div>
-        {/if}
-        <p class="small fc-plain">
-          {#if data.eta.date}
-            Theo nhịp hiện tại: học hết <strong>{fullDay(data.eta.intro_done)}</strong>, hoàn thành cả củng cố khoảng <strong>{fullDay(data.eta.date)}</strong>{data.eta.fits_exam === true ? ', trước ngày thi.' : data.eta.fits_exam === false ? ', sau ngày thi.' : '.'}
-          {:else}
-            Cần thêm dữ liệu học để ước ngày hoàn thành. {data.eta.note}
-          {/if}
-        </p>
-        {#each data.warnings as w (w)}
-          <p class="notice small warn-line"><strong>Lưu ý nếu sếp thi:</strong> {w}</p>
-        {/each}
-      </section>
-
-      <ForecastPanel parts={['options']} onchanged={load} />
+      <!-- Kết luận trước (nhanxet 12/12 mục 3): lời Coach, hai ngày, rồi chọn một phương án để xem. -->
+      <ForecastPanel parts={['options']} {strategy} onchanged={load} />
+      {#each data.warnings as w (w)}
+        <p class="notice small warn-line"><strong>Lưu ý nếu sếp thi:</strong> {w}</p>
+      {/each}
 
       <!-- Phân tích chuyên sâu: mặc định gập. -->
       <details class="card more {rv}" bind:open={moreOpen}>
@@ -635,44 +604,8 @@
         {/if}
       </details>
     {:else}
-      <!-- Mô phỏng: chỉ xem thử, không tự đổi mục tiêu. -->
-      {#if sim && simPick}
-        <section id="minutes-sim" class="card sim {rv}" aria-label="Thử số phút học mỗi ngày">
-          <h2>{data.goal.exam_date ? 'Sếp có kịp đến ngày thi không?' : 'Sếp học xong khi nào?'}</h2>
-          <p class="muted small lead-s">Chọn số phút học mỗi ngày để xem ngày dự kiến đổi ra sao. Chỉ để xem thử, mục tiêu của sếp không đổi.</p>
-          <Segmented
-            label="Số phút học mỗi ngày"
-            options={simOptions}
-            value={simPick.minutes}
-            onchange={(v) => (simMinutes = v)}
-            minItem={64}
-          />
-          <div class="sim-out" aria-live="polite">
-            {#if simPick.date}
-              <div>
-                <p class="eyebrow">Dự kiến hoàn thành phạm vi học và củng cố</p>
-                <p class="num-xl sim-date" class:late={verdict.tone === 'late'}>{fullDay(simPick.date)}</p>
-              </div>
-              {#if verdict.text}<p class="verdict {verdict.tone}">{verdict.text}</p>{/if}
-              <p class="muted small">
-                Học hết {fullDay(simPick.intro_done)}, cộng khoảng {data.eta.solid_lag_days} ngày đệm để củng cố.
-                Mỗi ngày chừng {simPick.per_day} mục mới ({simPick.words} từ · {simPick.grammar} mẫu · {simPick.kanji} chữ Hán).
-              </p>
-              <p class="faint small">Đây là ước tính từ nhịp học mới, lịch ôn mô phỏng và khoảng đệm, không khẳng định sếp sẽ vững hết vào ngày đó, cũng không phải ngày chắc chắn đỗ (app chưa đo kỹ năng làm đề thi, chưa có phần nghe).</p>
-            {:else}
-              <p class="eta-none">Chưa ước được</p>
-              <p class="muted small">Với {simPick.minutes} phút mỗi ngày, có loại mục chưa có chỗ nào trong ngày nên chưa tính được ngày học hết.</p>
-            {/if}
-            {#if simPick.current}
-              <p class="faint small">Đây là số phút trong mục tiêu hiện tại.</p>
-            {:else}
-              <a class="btn link sm change" href="#/onboarding">Đổi số phút mỗi ngày</a>
-            {/if}
-          </div>
-        </section>
-      {/if}
-
-      <ForecastPanel parts={['sim']} onchanged={load} />
+      <!-- Mô phỏng: một bộ chọn số phút (nhanxet 12/12 mục 5), chỉ xem thử, không tự đổi mục tiêu. -->
+      <ForecastPanel parts={['sim']} etaOptions={sim?.options ?? []} examDate={data.goal.exam_date} onchanged={load} />
     {/if}
   </div>
 
@@ -695,9 +628,6 @@
     top: calc(var(--topbar-h) + 8px);
     z-index: 5;
   }
-  .tab-title {
-    margin: 0 0 12px;
-  }
   .coach-line {
     margin: 12px 0 0;
     padding: 10px 12px;
@@ -709,9 +639,6 @@
     padding: 0;
     color: var(--theme);
     font-weight: 600;
-  }
-  .fc-plain {
-    margin: 12px 0 0;
   }
   .deep {
     margin-top: 14px;
@@ -732,31 +659,6 @@
     margin: 12px 0 0;
   }
 
-  /* ---- Chiến lược đến ngày thi ---- */
-  .strategy {
-    margin-top: 16px;
-    padding-top: 14px;
-    border-top: 1px solid var(--line);
-  }
-  .strategy .eyebrow {
-    margin: 0 0 8px;
-  }
-  .strat-nums {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 10px 24px;
-  }
-  .strat-nums > div {
-    display: grid;
-    gap: 2px;
-  }
-  .strat-nums .late {
-    color: var(--warn);
-  }
-  .strat-remark {
-    margin: 10px 0 4px;
-  }
   .units-note {
     margin: -4px 0 12px;
   }
@@ -1144,16 +1046,6 @@
   .sub-head h3 {
     margin: 0;
   }
-  .eta-date {
-    margin: 0 0 4px;
-    color: var(--theme);
-  }
-  .eta-none {
-    margin: 0 0 4px;
-    font-size: var(--fs-xl);
-    font-weight: 700;
-    color: var(--muted);
-  }
   .warn-line {
     margin: 12px 0 0;
   }
@@ -1263,6 +1155,33 @@
     margin: 0;
     color: var(--theme);
   }
+  .eta-end.late {
+    color: var(--warn);
+  }
+  .pct-sub {
+    margin: 0;
+  }
+  .tone-legend {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 10px 0 0;
+  }
+  .tone-legend .dot {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+  }
+  .tone-legend .dot.solid {
+    background: var(--theme);
+  }
+  .tone-legend .dot.learned {
+    margin-left: 10px;
+    background: color-mix(in srgb, var(--theme) 16%, var(--card));
+    border: 1.5px solid var(--theme);
+  }
   .flag-ico {
     display: grid;
     place-items: center;
@@ -1292,59 +1211,6 @@
     color: var(--theme-ink);
   }
 
-  /* ---- Bảng «nếu học N phút» ---- */
-  .sim {
-    display: grid;
-    gap: 14px;
-    align-content: start;
-  }
-  .sim > * {
-    margin: 0;
-  }
-  .lead-s {
-    line-height: 1.5;
-  }
-  .sim-out {
-    display: grid;
-    gap: 10px;
-    padding: 14px;
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-  }
-  .sim-out > * {
-    margin: 0;
-  }
-  .sim-date {
-    color: var(--theme);
-  }
-  .sim-date.late {
-    color: var(--warn);
-  }
-  .verdict {
-    justify-self: start;
-    padding: 4px 12px;
-    border-radius: 999px;
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    background: var(--surface-2);
-    color: var(--muted);
-  }
-  .verdict.early {
-    background: var(--theme-soft);
-    color: var(--theme-ink);
-  }
-  .verdict.late {
-    background: var(--warn-soft);
-    color: var(--warn);
-  }
-  .sim .change {
-    justify-self: start;
-    margin: 0 0 0 -8px;
-  }
-  .sim-out > .eta-none {
-    margin: 0;
-  }
 
   /* ---- Tấm trượt chi tiết nút (điện thoại) ---- */
   .sheet-wrap {

@@ -132,3 +132,22 @@ test('giáo trình hôm nay: đầu nhóm có số lượng, mẫu bỏ ghi chú
   assert.equal(shortMeaning(''), '');
   assert.equal(shortMeaning('đến; cho (người nhận)'), 'Đến, cho (người nhận)');
 });
+
+test('trang giới thiệu: đo thời gian xem, gửi máy chủ và tính vào thời gian học; bỏ qua thì không gửi', async () => {
+  let t = 0;
+  const sent = [];
+  const api = {
+    queue: async () => ({ cards: [word(1), word(2)], next_due: null }),
+    intro: async (id, ms) => sent.push([id, ms]),
+  };
+  const s = new ReviewSession({ api, perf: () => t });
+  await s.load();
+  assert.equal(s.intro.card.item_id, 1);
+  t = 12000;
+  s.introNext();
+  t = 20000;
+  s.introSkipAll();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(sent, [[1, 12000]]);
+  assert.equal(s.countedMs, 12000);
+});
