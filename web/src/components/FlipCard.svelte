@@ -5,6 +5,7 @@
   import { aiFieldsOfWord, aiFieldsOfKanji, aiFieldsOfGrammar } from '../ai-origin.js';
   import { rubySegments, readingLine } from '../sentence-ruby.js';
   import { studyHanViet, highlightLiteral, inWordReading } from '../study-extras.js';
+  import { patternName } from '../grammar-view.js';
 
   /**
    * Thẻ lật. card: một phần tử của hàng đợi ôn (`word` cho thẻ từ, `kanji` cho thẻ kanji);
@@ -46,7 +47,8 @@
   );
   const aiMnemonic = $derived(!!kanji && aiFields.includes('mẹo nhớ'));
   // Chữ dài (cụm từ, mẫu ngữ pháp) thì hạ cỡ để không tràn thẻ trên điện thoại.
-  const frontText = $derived(grammar?.pattern ?? kanji?.literal ?? word?.written ?? '');
+  const grammarName = $derived(grammar ? patternName(grammar.pattern, grammar.label_vi) : '');
+  const frontText = $derived(grammarName || (kanji?.literal ?? word?.written ?? ''));
   const long = $derived([...frontText].length > 4);
   // Cách đọc nhỏ phía trên chữ (cùng vị trí ở hai mặt để chữ không nhảy khi lật): thẻ «đọc được» thì
   // cách đọc là đáp án nên chỉ hiện ở mặt sau, dưới chữ.
@@ -98,7 +100,7 @@
       <!-- Vùng chữ: cùng chỗ, cùng cỡ ở mặt sau. -->
       <div class="zone">
         {#if grammar}
-          <div class="written pattern ja" class:long>{grammar.pattern}</div>
+          <div class="written pattern ja" class:long>{grammarName}</div>
         {:else if kanji}
           <div class="written ja">{kanji.literal}</div>
         {:else if card.skill === 'recall'}
@@ -131,7 +133,7 @@
       <!-- 1. Chữ tiếng Nhật: đúng chỗ của mặt trước. -->
       <div class="zone">
         {#if grammar}
-          <div class="written pattern ja" class:long>{grammar.pattern}</div>
+          <div class="written pattern ja" class:long>{grammarName}</div>
         {:else if kanji}
           <div class="written ja">{kanji.literal}</div>
         {:else}

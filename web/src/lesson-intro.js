@@ -3,11 +3,27 @@
 // dụ, từ chứa chữ, bài giảng đã lưu). Kiểm bằng `node --test`.
 
 import { exampleOf, studyHanViet } from './study-extras.js';
+import { patternName, patternParts } from './grammar-view.js';
 
 /** Số mục giới thiệu liền một lượt trước khi luyện (chia nhỏ để không quá tải). */
 export const INTRO_BATCH = 4;
 
 export const KIND_LABELS = { word: 'Từ vựng', kanji: 'Chữ Hán', grammar: 'Ngữ pháp' };
+
+// Đầu nhóm của thẻ «Giáo trình hôm nay»: «Ngữ pháp · 1 mẫu», «Kanji · 3 chữ», «Từ vựng · 6 từ».
+const CURRICULUM_HEADS = { grammar: 'Ngữ pháp', kanji: 'Kanji', word: 'Từ vựng' };
+const CURRICULUM_UNITS = { grammar: 'mẫu', kanji: 'chữ', word: 'từ' };
+
+/** Nghĩa gọn cho danh sách: tối đa hai nghĩa đầu, nối bằng dấu phẩy, viết hoa chữ đầu. */
+export function shortMeaning(meaning, max = 2) {
+  const parts = String(meaning ?? '')
+    .split(/[;；]/)
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .slice(0, max);
+  const t = parts.join(', ');
+  return t ? t[0].toLocaleUpperCase('vi') + t.slice(1) : '';
+}
 
 /** Loại kiến thức của một thẻ. */
 export function kindOf(card) {
@@ -34,7 +50,7 @@ export function labelOf(card) {
   if (kind === 'grammar') {
     const g = card.grammar;
     const m = meaningText(g) ?? (g.gloss_vi?.value ? { text: g.gloss_vi.value, provisional: false } : null);
-    return { kind, item_id: card.item_id, text: g.pattern, reading: '', meaning: m?.text ?? '' };
+    return { kind, item_id: card.item_id, text: patternName(g.pattern, g.label_vi), reading: '', meaning: m?.text ?? '' };
   }
   if (kind === 'kanji') {
     const k = card.kanji;
@@ -115,7 +131,7 @@ export function introOf(card) {
     const m = meaningText(g) ?? (g.gloss_vi?.value ? { text: g.gloss_vi.value, provisional: false } : null);
     return {
       kind,
-      head: g.pattern,
+      head: patternName(g.pattern, g.label_vi),
       meaning: m,
       lesson: card.lesson?.blocks?.length ? card.lesson : null,
       explanation: g.explanation_vi?.value ?? '',
@@ -163,8 +179,12 @@ export function curriculumOf(today) {
   if (!picks.length) return null;
   const groups = [];
   for (const kind of ['grammar', 'kanji', 'word']) {
-    const items = picks.filter((p) => p.kind === kind);
-    if (items.length) groups.push({ kind, label: KIND_LABELS[kind], items });
+    const items = picks
+      .filter((p) => p.kind === kind)
+      .map((p) => ({ ...p, main: kind === 'grammar' ? patternParts(p.text).main : p.text, short: shortMeaning(p.meaning) }));
+    if (items.length) {
+      groups.push({ kind, label: KIND_LABELS[kind], heading: `${CURRICULUM_HEADS[kind]} · ${items.length} ${CURRICULUM_UNITS[kind]}`, items });
+    }
   }
   if (!groups.length) return null;
   const g = groups.find((x) => x.kind === 'grammar');
@@ -172,7 +192,7 @@ export function curriculumOf(today) {
     .map((x) => `${x.items.length} ${x.kind === 'word' ? 'từ' : x.kind === 'kanji' ? 'chữ Hán' : 'mẫu ngữ pháp'}`)
     .join(', ');
   const title = g
-    ? `Hôm nay mình học ${g.items.length === 1 ? `mẫu ${g.items[0].text}` : `${g.items.length} mẫu ngữ pháp`}`
+    ? `Hôm nay mình học ${g.items.length === 1 ? `mẫu ${g.items[0].main}` : `${g.items.length} mẫu ngữ pháp`}`
     : `Hôm nay mình học ${counts}`;
   return { groups, total: picks.length, title, counts };
 }

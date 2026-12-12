@@ -19,6 +19,7 @@
   import ScienceIndicator from './ScienceIndicator.svelte';
   import { scienceDisplay } from '../science-display.svelte.js';
   import { href } from '../router.js';
+  import { patternName } from '../grammar-view.js';
   import { modeOf, wrongExample, reteachOf, highlightLiteral } from '../study-extras.js';
   import { rubySegments, readingLine } from '../sentence-ruby.js';
 
@@ -117,7 +118,7 @@
 
   function setItem(kind) {
     if (!card || view.busy) return;
-    const name = card.word?.written ?? card.kanji?.literal ?? card.grammar?.pattern ?? '';
+    const name = card.word?.written ?? card.kanji?.literal ?? (card.grammar ? patternName(card.grammar.pattern, card.grammar.label_vi) : '');
     const what = isKanji ? 'chữ' : isGrammar ? 'mẫu' : 'từ';
     if (kind === 'drop' && !confirm(`Bỏ ${what} “${name}”? Mục này sẽ không hiện lại.`)) return;
     session.setItem(kind);

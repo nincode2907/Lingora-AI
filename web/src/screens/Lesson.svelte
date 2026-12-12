@@ -3,6 +3,7 @@
    * Xem một bài: nghĩa tiếng Việt, âm Hán Việt, cảnh báo, câu ví dụ và kanji của các từ; sửa tay ngay
    * tại chỗ (bản sửa tay luôn thắng khi soạn lại); «Thêm vào lịch ôn»; «Soạn lại».
    */
+  import { patternName } from '../grammar-view.js';
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
@@ -197,7 +198,7 @@
         <section class="card word" class:reveal={!fromCache} style="--i: {Math.min(i, 8)}">
           <div class="word-head">
             <div class="title-row">
-              <a class="ja written pattern" href={href('grammar', String(g.id))}>{g.pattern}</a>
+              <a class="ja written pattern" href={href('grammar', String(g.id))}>{patternName(g.pattern, g.label_vi)}</a>
               {#if g.level}<span class="badge ok">N{g.level}</span>{/if}
             </div>
             {@render jobBadge(j)}

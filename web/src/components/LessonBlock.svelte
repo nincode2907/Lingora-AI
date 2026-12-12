@@ -8,6 +8,7 @@
    * Phương pháp khoa học (ScienceIndicator) lấy từ `lesson.methods`: máy chủ suy từ khối thật có
    * trong bài, nên chỉ hiện khi phương pháp thật sự được áp dụng.
    */
+  import { patternName } from '../grammar-view.js';
   import { href } from '../router.js';
   import ScienceIndicator from './ScienceIndicator.svelte';
   import {
@@ -78,7 +79,7 @@
               {#each comparisonRows(b, selfId) as r (r.id)}
                 <tr class:self={r.self}>
                   <th scope="row" class="ja">
-                    {#if r.self}{r.pattern}{:else}<a href={href('grammar', String(r.id))}>{r.pattern}</a>{/if}
+                    {#if r.self}{patternName(r.pattern)}{:else}<a href={href('grammar', String(r.id))}>{patternName(r.pattern)}</a>{/if}
                   </th>
                   <td>
                     {r.use}

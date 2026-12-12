@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { curriculumOf, introBatch, introOf, knowledgeSummary, labelOf, stageLabel } from './lesson-intro.js';
+import { curriculumOf, introBatch, introOf, knowledgeSummary, labelOf, shortMeaning, stageLabel } from './lesson-intro.js';
 import { ReviewSession } from './review-session.js';
 
 const word = (id, extra = {}) => ({
@@ -115,4 +115,20 @@ test('giáo trình hôm nay: gom theo loại, tiêu đề theo mẫu ngữ pháp
   assert.equal(c.counts, '1 mẫu ngữ pháp, 1 chữ Hán, 1 từ');
   assert.equal(curriculumOf({ picks: [today.picks[0]] }).title, 'Hôm nay mình học 1 từ');
   assert.equal(curriculumOf({ picks: [] }), null);
+});
+
+test('giáo trình hôm nay: đầu nhóm có số lượng, mẫu bỏ ghi chú, nghĩa gọn', () => {
+  const c = curriculumOf({
+    picks: [
+      { item_id: 3, kind: 'grammar', text: '〜に（đối tượng gián tiếp）', meaning: 'đến; cho (người nhận)' },
+      { item_id: 4, kind: 'word', text: '出す', reading: 'だす', meaning: 'lấy ra; mang ra; nộp' },
+      { item_id: 5, kind: 'word', text: '本', reading: 'ほん', meaning: 'sách' },
+    ],
+  });
+  assert.deepEqual(c.groups.map((g) => g.heading), ['Ngữ pháp · 1 mẫu', 'Từ vựng · 2 từ']);
+  assert.equal(c.groups[0].items[0].main, '〜に');
+  assert.equal(c.title, 'Hôm nay mình học mẫu 〜に');
+  assert.equal(c.groups[1].items[0].short, 'Lấy ra, mang ra');
+  assert.equal(shortMeaning(''), '');
+  assert.equal(shortMeaning('đến; cho (người nhận)'), 'Đến, cho (người nhận)');
 });

@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
 use super::{
@@ -92,6 +92,32 @@ pub fn core_of(pattern: &str) -> String {
         .trim_start_matches(['〜', '～', '~'])
         .trim()
         .to_string()
+}
+
+/// Tên mẫu để hiện cho sếp: khoá có ghi chú tiếng Anh (`〜に（indirect object）`) thì thay ghi chú bằng
+/// bản tiếng Việt (`label_vi`), chưa dịch thì bỏ ghi chú; khoá không có ghi chú giữ nguyên.
+pub fn display_pattern(pattern: &str, label_vi: Option<&str>) -> String {
+    if label_of(pattern).is_none() {
+        return pattern.to_string();
+    }
+    let body = pattern.trim_end();
+    let main = body[..body.rfind(['（', '(']).unwrap_or(body.len())].trim();
+    match label_vi.map(str::trim).filter(|l| !l.is_empty()) {
+        Some(vi) => format!("{main}（{vi}）"),
+        None => main.to_string(),
+    }
+}
+
+/// `display_pattern` của một mẫu đã lưu (đọc `label_vi` của mục).
+pub fn display_pattern_of(conn: &Connection, id: i64, pattern: &str) -> Result<String> {
+    let vi: Option<String> = conn
+        .query_row(
+            "SELECT value FROM item_field WHERE item_id = ?1 AND field = ?2",
+            params![id, FIELD_LABEL_VI],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(display_pattern(pattern, vi.as_deref()))
 }
 
 /// Ghi chú tiếng Anh trong ngoặc ở cuối khoá mẫu, ví dụ `〜が（subject）` → `subject`. Ngoặc chỉ có
@@ -905,6 +931,19 @@ mod tests {
     use crate::db;
 
     const NOW: &str = "2026-12-01T02:00:00.000Z";
+
+    #[test]
+    fn display_pattern_drops_the_english_note() {
+        assert_eq!(
+            display_pattern("〜に（indirect object）", Some("đối tượng gián tiếp")),
+            "〜に（đối tượng gián tiếp）"
+        );
+        assert_eq!(display_pattern("〜に（indirect object）", None), "〜に");
+        assert_eq!(display_pattern("〜に（time）", Some("  ")), "〜に");
+        // Ngoặc chỉ có chữ Nhật không phải ghi chú: giữ nguyên.
+        assert_eq!(display_pattern("〜場合（は）", Some("x")), "〜場合（は）");
+        assert_eq!(display_pattern("〜は", None), "〜は");
+    }
 
     fn g(conn: &Connection, key: &str, level: i64, rank: i64) -> i64 {
         upsert_item(

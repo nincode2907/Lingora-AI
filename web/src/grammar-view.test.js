@@ -7,7 +7,7 @@ import { splitPattern,
   countsFor,
   translateLabel,
   translateButton,
-  progressLine, offTargetNote } from './grammar-view.js';
+  progressLine, offTargetNote, patternName, patternParts } from './grammar-view.js';
 
 const subject = { pattern: '〜が（subject）', label_en: 'subject', meaning_en: 'subject marker' };
 
@@ -136,4 +136,13 @@ test('offTargetNote: câu đúng mà lệch mẫu thì nói rõ, không coi là 
   assert.equal(offTargetNote({ correct: true, offTarget: false }), null);
   assert.equal(offTargetNote({ correct: false, offTarget: true }), null);
   assert.equal(offTargetNote(null), null);
+});
+
+test('tên mẫu: thay ghi chú tiếng Anh bằng tiếng Việt, chưa dịch thì bỏ', () => {
+  assert.equal(patternName('〜に（indirect object）', { value: 'đối tượng gián tiếp' }), '〜に（đối tượng gián tiếp）');
+  assert.equal(patternName('〜に（indirect object）', 'người nhận'), '〜に（người nhận）');
+  assert.equal(patternName('〜に（indirect object）'), '〜に');
+  assert.equal(patternName('〜場合（は）', 'x'), '〜場合（は）');
+  assert.equal(patternName('〜は'), '〜は');
+  assert.deepEqual(patternParts('〜に（đối tượng gián tiếp）'), { main: '〜に', note: 'đối tượng gián tiếp' });
 });

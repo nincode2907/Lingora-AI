@@ -12,6 +12,7 @@
    * Bài soạn theo khuôn cũ (không có tách câu) chỉ hiện đoạn văn liền; furigana, tra từ, dịch từng
    * câu và câu dẫn chứng được ẩn.
    */
+  import { patternName } from '../grammar-view.js';
   import { plainQuotes } from '../text-decode.js';
   import { onMount, tick } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
@@ -334,7 +335,7 @@
           <div class="gram-list">
             <span class="small muted">Mẫu ngữ pháp trong bài:</span>
             {#each passage.grammar as g (g.id)}
-              <a class="chip" href={href('grammar', g.id)}><span class="ja">{g.pattern}</span>{#if markLabel(g.mark)}<span class="faint"> · {markLabel(g.mark)}</span>{/if}</a>
+              <a class="chip" href={href('grammar', g.id)}><span class="ja">{patternName(g.pattern, g.label_vi)}</span>{#if markLabel(g.mark)}<span class="faint"> · {markLabel(g.mark)}</span>{/if}</a>
             {/each}
           </div>
         {/if}

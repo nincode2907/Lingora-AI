@@ -7,6 +7,7 @@
    * «Bắt đầu học» chỉ xếp việc soạn bài (không tạo thẻ); «Thêm vào lịch ôn» là việc riêng.
    * «Cần biết trước» (sếp thêm hoặc xác nhận) chặn lộ trình; «Nên học trước» (AI đề xuất) chỉ nhắc.
    */
+  import { patternName } from '../grammar-view.js';
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
@@ -336,7 +337,7 @@
     {#each list as p (p.id)}
       <li>
         <a class="plink" href={href('grammar', String(p.id))}>
-          <span class="ja pat">{p.pattern}</span>
+          <span class="ja pat">{patternName(p.pattern, p.label_vi)}</span>
           {#if p.level}<span class="badge">N{p.level}</span>{/if}
           {#if withStatus && p.status}
             <span class="badge" class:ok={p.status === 'solid'} class:warn={p.status === 'learning'}>{STATUS_LABEL[p.status]}</span>
@@ -635,7 +636,7 @@
               <div class="confusable">
                 <div class="conf-head">
                   <a class="plink" href={href('grammar', String(c.id))}>
-                    <span class="ja pat">{c.pattern}</span>
+                    <span class="ja pat">{patternName(c.pattern, c.label_vi)}</span>
                     {#if c.level}<span class="badge">N{c.level}</span>{/if}
                   </a>
                   {#if c.personal}<span class="badge warn">Sếp từng nhầm</span>{/if}
@@ -696,7 +697,7 @@
               <select class="input" bind:value={linkTarget} aria-label="Mẫu cần nối">
                 <option value="">Chọn mẫu…</option>
                 {#each otherPatterns as g (g.id)}
-                  <option value={g.id}>{g.pattern}{g.level ? ` (N${g.level})` : ''}</option>
+                  <option value={g.id}>{patternName(g.pattern, g.label_vi)}{g.level ? ` (N${g.level})` : ''}</option>
                 {/each}
               </select>
               <button class="btn" type="submit" disabled={busy || !linkTarget}>Thêm</button>

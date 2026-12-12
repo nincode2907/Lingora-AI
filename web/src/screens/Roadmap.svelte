@@ -10,6 +10,7 @@
    * Mọi số do máy chủ tính bằng luật (kể cả bảng mô phỏng, nên màn hình không có công thức riêng);
    * màn hình chỉ hiển thị và không tự đưa ra kết luận khi máy chủ chưa ước được ngày.
    */
+  import { patternName } from '../grammar-view.js';
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
@@ -614,7 +615,7 @@
               <ul class="list">
                 {#each data.blocked.slice(0, 8) as b (b.item_id)}
                   <li>
-                    <span class="ja">{b.pattern}</span>
+                    <span class="ja">{patternName(b.pattern, b.label_vi)}</span>
                     <span class="muted small">cần trước: {b.missing.join(', ')}</span>
                   </li>
                 {/each}

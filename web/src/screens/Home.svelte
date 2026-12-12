@@ -95,6 +95,12 @@
   const prev = $derived(previousOf(brief));
   const reasons = $derived(reasonsOf(today));
   const curriculum = $derived(curriculumOf(today));
+  // Icon đầu nhóm của «Giáo trình hôm nay» (nét 24×24, vẽ tay như thanh tab).
+  const CUR_ICONS = {
+    grammar: 'M4 4h6v6H4zM14 3h5v5h-5zM4 14h6v6H4zM14 14h6v6h-6z',
+    kanji: 'M3 5h8M7 3v2M4.5 9c1.4 2.6 3.6 4.2 6 5M9.5 5c-.6 4-2.6 7.3-6 9.5M13 21l4-9 4 9M14.4 18h5.2',
+    word: 'M12 6.5C10 5 7 4.5 3.5 5v13.5C7 18 10 18.5 12 20c2-1.5 5-2 8.5-1.5V5C17 4.5 14 5 12 6.5zM12 6.5V20',
+  };
   const lessonBlock = $derived(newBlock(today));
   const orb = $derived(orbState(brief, coachJobs, coachInsights, proposals));
   const pendingProposal = $derived((proposals?.pending ?? [])[0] ?? null);
@@ -206,17 +212,43 @@
         </div>
         {#each curriculum.groups as g (g.kind)}
           <div class="cur-group">
-            <p class="eyebrow">{g.label} · {g.items.length}</p>
-            <ul class="cur-list" class:kanji={g.kind === 'kanji'}>
-              {#each g.items as it (it.item_id)}
-                {@const link = it.kind === 'kanji' ? href('kanji', it.text) : it.kind === 'grammar' ? href('grammar', String(it.item_id)) : null}
-                <li>
-                  {#if link}<a class="ja cur-text" href={link}>{it.text}</a>{:else}<span class="ja cur-text">{it.text}</span>{/if}
-                  {#if it.reading && it.reading !== it.text}<span class="ja muted small">{it.reading}</span>{/if}
-                  {#if it.meaning}<span class="small cur-meaning">{it.meaning}</span>{/if}
-                </li>
-              {/each}
-            </ul>
+            <h3 class="cur-head">
+              <svg class="cur-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={CUR_ICONS[g.kind]} /></svg>
+              {g.heading}
+            </h3>
+            {#if g.kind === 'grammar'}
+              <ul class="cur-grammar">
+                {#each g.items as it (it.item_id)}
+                  <li>
+                    <a href={href('grammar', String(it.item_id))}>
+                      <span class="ja cur-pattern">{it.main}</span>
+                      {#if it.short}<span class="cur-gloss">{it.short}</span>{/if}
+                    </a>
+                  </li>
+                {/each}
+              </ul>
+            {:else if g.kind === 'kanji'}
+              <ul class="cur-tiles">
+                {#each g.items as it (it.item_id)}
+                  <li>
+                    <a class="cur-tile" href={href('kanji', it.text)}>
+                      <span class="ja cur-glyph">{it.text}</span>
+                      {#if it.reading}<span class="cur-hv">{it.reading}</span>{/if}
+                      {#if it.short}<span class="cur-gloss">{it.short}</span>{/if}
+                    </a>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <ul class="cur-words">
+                {#each g.items as it (it.item_id)}
+                  <li>
+                    <span class="cur-word"><span class="ja cur-written">{it.text}</span>{#if it.reading}<span class="ja muted">{it.reading}</span>{/if}</span>
+                    {#if it.short}<span class="cur-gloss">{it.short}</span>{/if}
+                  </li>
+                {/each}
+              </ul>
+            {/if}
           </div>
         {/each}
         <p class="muted small cur-foot">Trong buổi học em giới thiệu từng mục trước khi hỏi. Chạm chữ Hán hoặc mẫu ngữ pháp để xem trước.</p>
@@ -904,44 +936,102 @@
   }
   .cur-group {
     display: grid;
-    gap: 6px;
-    margin-top: 12px;
+    gap: 10px;
+    margin-top: 18px;
   }
-  .cur-group .eyebrow {
+  .cur-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin: 0;
+    font-size: var(--fs-md);
+    font-weight: 650;
   }
-  .cur-list {
+  .cur-icon {
+    flex: none;
+    color: var(--theme);
+  }
+  .cur-grammar,
+  .cur-tiles,
+  .cur-words {
     list-style: none;
     margin: 0;
     padding: 0;
-    display: grid;
-    gap: 8px;
   }
-  .cur-list li {
+  /* Trong thẻ này liên kết là cả khối chạm được: không gạch chân, giữ màu chữ. */
+  .curriculum a:not(.btn) {
+    color: inherit;
+    text-decoration: none;
+  }
+  .cur-grammar {
+    display: grid;
+    gap: 10px;
+  }
+  .cur-grammar a {
+    display: grid;
+    gap: 4px;
+    padding: 4px 2px;
+  }
+  .cur-pattern {
+    font-size: var(--fs-xl);
+    font-weight: 650;
+  }
+  .cur-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 10px;
+  }
+  .cur-tile {
+    display: grid;
+    justify-items: center;
+    gap: 2px;
+    padding: 14px 8px;
+    text-align: center;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    transition: border-color var(--dur-fast) var(--ease);
+  }
+  .cur-tile:hover {
+    border-color: var(--line-strong);
+  }
+  .cur-glyph {
+    font-size: var(--fs-3xl);
+    line-height: 1.2;
+    color: var(--theme);
+    font-weight: 600;
+  }
+  .cur-hv {
+    font-size: var(--fs-sm);
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .cur-words li {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px 16px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .cur-words li:first-child {
+    padding-top: 4px;
+  }
+  .cur-word {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 2px 10px;
+    gap: 2px 8px;
+    min-width: 0;
   }
-  .cur-text {
+  .cur-written {
     font-size: var(--fs-lg);
     font-weight: 650;
   }
-  .cur-list.kanji {
-    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-  }
-  .cur-list.kanji li {
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    padding: 10px 6px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
-  }
-  .cur-list.kanji .cur-text {
-    font-size: 2rem;
-    line-height: 1.2;
+  .cur-words .cur-gloss {
+    text-align: right;
+    max-width: 55%;
   }
   .cur-foot {
     margin: 12px 0 0;

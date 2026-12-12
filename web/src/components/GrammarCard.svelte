@@ -8,10 +8,12 @@
   import ExerciseBody from './ExerciseBody.svelte';
   import AiNote from './AiNote.svelte';
   import { aiFieldsOfGrammar } from '../ai-origin.js';
+  import { patternName } from '../grammar-view.js';
 
   let { card, feedback = null, busy = false, onanswer, ladder = null, hotkeys = false } = $props();
 
   const grammar = $derived(card.grammar);
+  const name = $derived(grammar ? patternName(grammar.pattern, grammar.label_vi) : '');
   const vi = $derived(grammar?.meanings_vi?.value?.length ? grammar.meanings_vi.value : null);
   // Bước đối chiếu cặp dễ nhầm (do code xếp sau khi sai): «Phân biệt với 〜で».
   const contrast = $derived(card.contrast_with ?? null);
@@ -39,7 +41,7 @@
   {#if feedback && grammar}
     <div class="after reveal">
       <div class="line">
-        <span class="pattern ja">{grammar.pattern}</span>
+        <span class="pattern ja">{name}</span>
         {#if vi}
           <span class="vi">{vi.join('; ')}</span>
         {:else if grammar.meaning_en}
@@ -65,7 +67,7 @@
       {/if}
       {#if feedback.contrastNote}
         <div class="panel explain contrast-note" data-testid="contrast-note">
-          <span class="muted small">Ghi chú phân biệt {grammar.pattern} và {contrast?.text ?? 'mẫu kia'}</span>
+          <span class="muted small">Ghi chú phân biệt {name} và {contrast?.text ?? 'mẫu kia'}</span>
           <p>{feedback.contrastNote}</p>
         </div>
       {/if}

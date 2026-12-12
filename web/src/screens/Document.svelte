@@ -7,6 +7,7 @@
    *   - Đã có trong kho (kể cả từ chưa học): chọn thì chỉ nối với tài liệu, không đổi lịch ôn.
    * Mẫu ngữ pháp chỉ thêm được khi có trong danh sách mẫu của kho.
    */
+  import { patternName } from '../grammar-view.js';
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
@@ -260,7 +261,7 @@
               <span class="main">
                 <span class="line1">
                   {#if c.kind === 'grammar'}
-                    <strong class="ja term">{c.pattern ?? c.surface}</strong>
+                    <strong class="ja term">{c.pattern ? patternName(c.pattern, c.label_vi) : c.surface}</strong>
                   {:else}
                     <strong class="ja term">{c.dict_written ?? c.ai_written ?? c.surface}</strong>
                     <span class="ja muted">{c.dict_reading ?? c.ai_reading ?? ''}</span>

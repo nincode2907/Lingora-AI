@@ -77,7 +77,8 @@ pub struct TodayPick {
     pub text: String,
     pub pick_kind: String,
     pub reason: String,
-    /// Cách đọc (từ): để phân biệt hai từ cùng chữ viết, ví dụ 一日 いちにち và 一日 ついたち.
+    /// Cách đọc (từ): để phân biệt hai từ cùng chữ viết, ví dụ 一日 いちにち và 一日 ついたち. Với chữ
+    /// Hán là âm Hán Việt (nguồn gốc hoặc sếp sửa).
     pub reading: Option<String>,
     /// Nghĩa ngắn: nghĩa tiếng Việt đầu tiên nếu có, không thì nghĩa tiếng Anh đầu tiên.
     pub meaning: Option<String>,
@@ -114,6 +115,7 @@ fn gloss(
     };
     let meaning = first("meanings_vi")
         .or_else(|| first("meaning_vi"))
+        .or_else(|| first(content::FIELD_GLOSS_VI))
         .or_else(|| first("meanings_en"))
         .or_else(|| first("meaning_en"));
     let reading = if kind == content::KIND_WORD {
@@ -122,6 +124,11 @@ fn gloss(
             .cloned()
             .or(Some(reading))
             .filter(|r| *r != text)
+    } else if kind == content::KIND_KANJI {
+        // Âm Hán Việt từ dữ liệu gốc hoặc bản sếp sửa; bản AI điền chưa có nhãn ở chỗ này nên không hiện.
+        content::kanji_brief(conn, id)?
+            .filter(|k| k.han_viet_verified)
+            .and_then(|k| k.han_viet.into_iter().next())
     } else {
         None
     };
@@ -603,6 +610,11 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     let mut picks = Vec::new();
     for p in &scored {
         let (kind, text) = item_text(conn, p.item_id)?;
+        let text = if kind == content::KIND_GRAMMAR {
+            content::grammar::display_pattern_of(conn, p.item_id, &text)?
+        } else {
+            text
+        };
         let key = content::item_key(conn, p.item_id)?.unwrap_or_default();
         let (reading, meaning) = gloss(conn, p.item_id, &key, &kind)?;
         picks.push(TodayPick {

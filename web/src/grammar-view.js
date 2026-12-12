@@ -15,6 +15,28 @@ export function splitPattern(g) {
   return m && m[1] ? { main: m[1], note: m[2] } : { main: pattern, note: '' };
 }
 
+// Ghi chú cuối khoá mẫu có chữ La-tinh (tiếng Anh của OpenJLPT, hay bản tiếng Việt máy chủ đã thay vào).
+// Ngoặc chỉ có chữ Nhật như «〜場合（は）» là một phần của mẫu, không tách.
+const LATIN_NOTE = /^(.*?)\s*[（(]([^（()）]*[A-Za-z][^（()）]*)[）)]\s*$/;
+
+/** Tách «〜に（đối tượng gián tiếp）» thành mẫu chính và ghi chú; không có ghi chú thì `note` rỗng. */
+export function patternParts(text) {
+  const t = String(text ?? '');
+  const m = t.match(LATIN_NOTE);
+  return m && m[1] ? { main: m[1], note: m[2] } : { main: t, note: '' };
+}
+
+/**
+ * Tên mẫu để hiện: ghi chú tiếng Anh trong khoá («〜に（indirect object）») thay bằng `label_vi` (chuỗi hoặc
+ * `{ value }`), chưa dịch thì bỏ ghi chú. Giống `display_pattern` ở máy chủ.
+ */
+export function patternName(pattern, labelVi) {
+  const { main, note } = patternParts(pattern);
+  if (!note) return main;
+  const vi = String((typeof labelVi === 'string' ? labelVi : labelVi?.value) ?? '').trim();
+  return vi ? `${main}（${vi}）` : main;
+}
+
 /**
  * Chữ hiện trên một thẻ: tiếng Việt khi đã có, không thì tiếng Anh của OpenJLPT kèm cờ `*En` để
  * giao diện gắn dấu «EN» nhỏ.
