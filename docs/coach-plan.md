@@ -12,13 +12,12 @@ Luật giữ nguyên: không viết lại phần lõi học (FSRS, chấm bài, 
 
 ## Unit Teaching Plan (sếp chốt 12/12/2026)
 
-Thiết kế đã chốt, tiến độ và việc còn lại ở `docs/unit-teaching-plan.md`. Đã làm: bước 1 (bảng, khuôn, phần kiểm, sự kiện), bước 2 (thử hai Unit thật), C3 (kết nối kiến thức, mục tiêu hôm nay, chốt bản theo ngày, điểm yếu → hoạt động, sửa tay). Tiếp theo: C4, C5, nghiệm thu một luồng học đủ rồi merge (sếp chọn hướng này, nhanxet 12/12/2026 vòng sau mục 10). Không thêm kiến trúc mới trước khi xong vòng học.
+Thiết kế đã chốt, tiến độ và việc còn lại ở `docs/unit-teaching-plan.md`. Đã làm: bước 1 (bảng, khuôn, phần kiểm, sự kiện), bước 2 (thử hai Unit thật), C3 (kết nối kiến thức, mục tiêu hôm nay, chốt bản theo ngày, điểm yếu → hoạt động, sửa tay), C4 (luyện có hướng dẫn rồi tự làm). Tiếp theo: C5, nghiệm thu một luồng học đủ rồi merge (sếp chọn hướng này, nhanxet 12/12/2026 vòng sau mục 10). Không thêm kiến trúc mới trước khi xong vòng học.
 
 ## Daily Classroom vòng 2 · đợt C (phần còn lại)
 
 | Mã | Việc | Ghi chú |
 | --- | --- | --- |
-| C4 | Luyện có hướng dẫn bằng các dạng bài sẵn có (cho xem công thức, ví dụ, gợi ý), sau đó kiểm bằng một câu mới không có trợ giúp. | Kết quả có hướng dẫn không tính là bằng chứng tự nhớ và không ghi lịch sử FSRS. Cần Unit Teaching Plan. |
 | C5 | Bài đọc tổng hợp theo Unit: mở rộng `reading_passage` bằng id các mục mục tiêu, soạn một lần và dùng lại. | Có phương án dự phòng để không chặn buổi học. Cần Unit Teaching Plan. |
 | C6 | Radar: phương án nhiễu cùng loại từ, gần cấp độ, gần nhóm nghĩa; dùng kết quả Daily Classroom đúng loại bằng chứng. | |
 | C7 | Tiến bộ: bấm “N kiến thức đã bắt đầu học” để xem danh sách theo loại và trạng thái. Màn Bài học hướng tới thư viện khám phá kiến thức; bộ bài tạo thủ công để ở khu riêng. | |
@@ -26,7 +25,7 @@ Thiết kế đã chốt, tiến độ và việc còn lại ở `docs/unit-teac
 
 Nghiệm thu bằng giáo trình ngày 12/12/2026 (học mới, ôn nhanh, giảng lại, Radar, tổng kết), và xem bằng mắt bài giảng cùng bài đọc thật.
 
-C1 đóng lại (nhanxet 12/12/2026 vòng sau, mục 3): thời gian chỉ dùng cho ngân sách; mức hiểu lấy từ bằng chứng (Evidence Engine), không từ thời gian xem. Thời gian giới thiệu bắt đầu từ giả định (từ 15 giây, ngữ pháp 60 giây, N3 75 giây, N2/N1 90 giây, kanji 25 giây), chỉ tính lúc tab đang mở, từ 5 lần xem thì trộn dần số đo thật (tối đa 80%). Khi làm C4 và C5, cộng thời gian luyện có hướng dẫn và thời gian đọc vào cùng ngân sách.
+C1 đóng lại (nhanxet 12/12/2026 vòng sau, mục 3): thời gian chỉ dùng cho ngân sách; mức hiểu lấy từ bằng chứng (Evidence Engine), không từ thời gian xem. Thời gian giới thiệu bắt đầu từ giả định (từ 15 giây, ngữ pháp 60 giây, N3 75 giây, N2/N1 90 giây, kanji 25 giây), chỉ tính lúc tab đang mở, từ 5 lần xem thì trộn dần số đo thật (tối đa 80%). Thời gian luyện có hướng dẫn (C4) đã cộng vào cùng ngân sách; khi làm C5, cộng cả thời gian đọc.
 
 C2 (kiểm kiến thức): bảng chia theo checklist riêng của từng thể, kèm ngoại lệ của thể đó; luật câu hỏi một đáp án: “có đúng một đáp án hợp lệ theo yêu cầu của đề”, không cấm へ và に cùng xuất hiện.
 

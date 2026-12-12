@@ -391,6 +391,40 @@ pub fn appears(kind: &str, text: &str, reading: Option<&str>, ja: &str) -> bool 
         .any(|f| !f.is_empty() && ja.contains(f.as_str()))
 }
 
+/// Dạng của mục thật sự có trong câu (dạng dài nhất khớp): để code dựng câu điền chỗ trống từ câu ví
+/// dụ (luyện có hướng dẫn, C4). `None` khi câu không có mục.
+pub fn matched_form(kind: &str, text: &str, reading: Option<&str>, ja: &str) -> Option<String> {
+    let mut forms = match kind {
+        "grammar" => grammar_forms(text),
+        "kanji" => vec![text.to_string()],
+        _ => word_forms(text),
+    };
+    if kind == "word" {
+        if let Some(r) = reading {
+            forms.extend(word_forms(r));
+        }
+    }
+    forms
+        .into_iter()
+        .filter(|f| !f.is_empty() && ja.contains(f.as_str()))
+        .max_by_key(|f| f.chars().count())
+}
+
+/// Dạng gốc để làm phương án nhiễu cùng kiểu với dạng đã khớp: mục khác cũng bỏ đuôi khi dạng khớp
+/// là gốc động từ (見せ ↔ 見), giữ nguyên khi dạng khớp là cả chữ.
+pub fn parallel_form(kind: &str, text: &str, stem_like: bool) -> Option<String> {
+    let forms = match kind {
+        "grammar" => grammar_forms(text),
+        "kanji" => vec![text.to_string()],
+        _ => word_forms(text),
+    };
+    if stem_like && forms.len() > 1 {
+        forms.last().cloned()
+    } else {
+        forms.first().cloned()
+    }
+}
+
 /// Mức 2, chỉ cho trợ từ に / へ: chức năng ghi trong mẫu có khớp câu không. `None` khi khớp hoặc khi
 /// không có luật cho mẫu này.
 pub fn function_mismatch(pattern: &str, ja: &str) -> Option<String> {

@@ -10,6 +10,7 @@
   import SessionWrap from '../components/SessionWrap.svelte';
   import { ProbeSession } from '../probe-session.js';
   import LessonIntro from '../components/LessonIntro.svelte';
+  import GuidedPractice from '../components/GuidedPractice.svelte';
   import LearnedSummary from '../components/LearnedSummary.svelte';
   import { stageLabel } from '../lesson-intro.js';
 
@@ -31,6 +32,7 @@
       probes: s.probes,
       hints: s.hints,
       intro: s.intro,
+      guided: s.guidedView,
       log: { learned: [...s.log.learned], fixed: [...s.log.fixed] },
     };
   }
@@ -115,6 +117,20 @@
   {#key probe.id}
     <ProbeBox {probeSession} ondone={() => (probesDone = [...probesDone, probe.id])} />
   {/key}
+{:else if view.guided}
+  <StudyHead
+    label="Kiến thức mới · luyện"
+    count="{Math.min(total, view.reviewed + 1)}/{total}"
+    done={view.reviewed}
+    {total}
+  />
+  <GuidedPractice
+    guided={view.guided}
+    busy={view.busy}
+    onanswer={(r) => session.guidedAnswer(r)}
+    onnext={() => session.guidedNext()}
+    onskip={() => session.guidedSkip()}
+  />
 {:else if view.intro}
   <StudyHead
     label={stageLabel(view.intro.card, true)}

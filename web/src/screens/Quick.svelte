@@ -15,6 +15,7 @@
   import SessionWrap from '../components/SessionWrap.svelte';
   import { quickDone } from '../home-finish.js';
   import LessonIntro from '../components/LessonIntro.svelte';
+  import GuidedPractice from '../components/GuidedPractice.svelte';
   import LearnedSummary from '../components/LearnedSummary.svelte';
 
   function snapshot(s) {
@@ -39,6 +40,7 @@
       probeSession: s.probeSession,
       hints: s.hints,
       intro: s.intro,
+      guided: s.guidedView,
       log: { learned: [...s.log.learned], fixed: [...s.log.fixed] },
     };
   }
@@ -106,6 +108,20 @@
 {:else if askProbe}
   <div class="qbar">{@render exit()}</div>
   <ProbeBox probeSession={view.probeSession} ondone={() => (probeClosed = true)} />
+{:else if view.guided}
+  <StudyHead
+    label="{brand.features.quick} · luyện"
+    count="{Math.min(view.total, answered + 1)}/{view.total}"
+    done={answered}
+    total={view.total}
+  />
+  <GuidedPractice
+    guided={view.guided}
+    busy={view.busy}
+    onanswer={(r) => session.guidedAnswer(r)}
+    onnext={() => session.guidedNext()}
+    onskip={() => session.guidedSkip()}
+  />
 {:else if view.intro}
   <StudyHead
     label="{brand.features.quick} · kiến thức mới"

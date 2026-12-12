@@ -237,3 +237,8 @@ export function bridgeOf(card) {
     anchor: a ? { ja: a.ja, kana: hasKanji(a.ja) ? a.kana : '', vi: a.vi, aiFilled: Boolean(a.ai_filled) } : null,
   };
 }
+
+/** Nhãn của bài luyện có hướng dẫn (C4): bài chữa một điểm yếu đã đo thì nói rõ. */
+export function guidedLabel(ex) {
+  return ex?.targets_weakness ? 'Luyện có hướng dẫn · chữa điểm yếu' : 'Luyện có hướng dẫn';
+}

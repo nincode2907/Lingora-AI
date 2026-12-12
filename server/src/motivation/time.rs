@@ -2,7 +2,8 @@
 //! dò đầu vào, câu bài đọc), mỗi câu tính tối đa 60 giây như tổng kết buổi 5 phút; câu bài đọc tính
 //! thời gian riêng của câu ([`reading::question_times`]). Ngày theo giờ địa phương. Thời gian từng
 //! ngày và tổng tích luỹ dùng chung một nguồn ([`ms_by_day`]). Thời gian xem trang “Kiến thức mới”
-//! (giới thiệu mục trước khi hỏi) cũng là thời gian học, nhưng không phải lượt trả lời.
+//! (giới thiệu mục trước khi hỏi) và luyện có hướng dẫn (C4) cũng là thời gian học, nhưng không phải
+//! lượt trả lời.
 
 use std::collections::BTreeMap;
 
@@ -60,6 +61,10 @@ fn activity_map(
     }
     for (at, v) in placement::answer_times(conn, start)? {
         add(at, v);
+    }
+    // C4: luyện có hướng dẫn là thời gian học, không phải lượt trả lời của thẻ.
+    for (at, v) in planner::guided::times_between(conn, start, end)? {
+        out.entry(planner::local_day(at)).or_default().ms += v.clamp(0, MAX_COUNTED_MS);
     }
     for (at, v) in memory::intros_between(conn, start, end)? {
         if at >= start && at < end {

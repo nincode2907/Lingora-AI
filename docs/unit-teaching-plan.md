@@ -63,11 +63,19 @@ Chạy trên bản sao dữ liệu (không đụng `data/`), Sol medium, mỗi U
 - Kế hoạch soạn trước ngày 12/12/2026 chưa có tên điểm giảng và chưa có `addresses`; không tự soạn lại. Bản mới sẽ có khi Unit kế tiếp được soạn.
 - Chưa làm ở C3: Radar bỏ riêng phần giới thiệu của kỹ năng đã xác nhận (để cùng C4, nơi tách bước giới thiệu và bước luyện).
 
+## C4 · Luyện có hướng dẫn và kiểm chứng độc lập (12/12/2026)
+
+- Luồng: giới thiệu mục mới → luyện có hướng dẫn (các bước `guided: true` của kế hoạch đã chốt trong ngày) → câu hỏi thường của thẻ, là bước tự làm. Bước `guided: false` không thành bài riêng: câu hỏi thường của thẻ đã là bước kiểm độc lập.
+- Code dựng bài từ dữ liệu của kế hoạch, không gọi AI, chỉ dùng dạng bài sẵn có: khoét mục trong câu ví dụ (chọn đáp án khi đủ ba phương án nhiễu là mục cùng loại trong kế hoạch, không đủ thì gõ đáp án; bỏ へ ↔ に khi câu có động từ di chuyển), gõ cách đọc (`kana_input`), ghép mục với nghĩa, chọn nghĩa khi không có câu. Bước không dựng được (chia thể hay sắp xếp mà không có câu ví dụ) thì bỏ qua, buổi học không bị chặn.
+- Trong lúc luyện, điểm giảng và câu ví dụ hiện sẵn. Bài chữa điểm yếu ghi “chữa điểm yếu”. Sếp có thể bỏ luyện để kiểm tra luôn; chọn “kiểm tra luôn” ở trang giới thiệu thì bỏ cả phần luyện của các mục đó.
+- Kết quả ghi ở `guided_practice` (migration `0024`) kèm phiên bản kế hoạch: không vào `review_log`, không đổi lịch FSRS, không ghi câu sai, không tính là bằng chứng tự nhớ. Mỗi bước chỉ làm một lần.
+- Thời gian luyện là thời gian học trong ngày, và cộng vào phút dự kiến của khối “Học mới” trên Hôm nay (giả định 20 giây một bài, từ 5 lần làm thì dùng trung vị thật).
+- Radar bỏ riêng phần giới thiệu của kỹ năng đã xác nhận: chưa làm, chờ sếp quyết. Radar hiện xác nhận từ chỉ bằng bằng chứng nghĩa rồi đánh dấu cả mục là đã biết (`profile::mark_known`), nên mục bị bỏ khỏi mọi hoạt động. Đổi sang từng kỹ năng làm đổi cách Radar và Lộ trình tính mục đã biết, nên cần sếp chọn trước.
+
 ## Còn lại
 
-1. C4 · Luyện có hướng dẫn và kiểm chứng độc lập (dùng `practice` và `addresses` của kế hoạch). Thời gian luyện có hướng dẫn cộng vào cùng ngân sách của C1.
-2. C5 · Bài đọc tổng hợp (thời gian đọc cũng vào ngân sách).
-3. Nghiệm thu một luồng học đủ, kiểm thời gian và bằng chứng theo phiên bản.
-4. Commit, merge, build Docker sau khi đạt.
+1. C5 · Bài đọc tổng hợp (thời gian đọc cũng vào ngân sách).
+2. Nghiệm thu một luồng học đủ, kiểm thời gian và bằng chứng theo phiên bản.
+3. Commit, merge, build Docker sau khi đạt.
 
 C6–C8 vẫn để sau.

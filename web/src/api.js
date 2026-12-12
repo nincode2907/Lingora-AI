@@ -67,6 +67,7 @@ export const api = {
   known: (itemId) => request('POST', `/items/${itemId}/known`),
   // Thời gian xem trang “Kiến thức mới” của một mục (đo thời gian giảng, C1).
   intro: (itemId, ms, skipped = false) => request('POST', `/items/${itemId}/intro`, { ms, skipped }),
+  guidedAnswer: (body) => request('POST', '/guided/answer', body),
   drop: (itemId) => request('POST', `/items/${itemId}/drop`),
   kanji: (ch) => request('GET', `/kanji/${enc(ch)}`),
   practiceKanji: (ch) => request('POST', `/kanji/${enc(ch)}/practice`),

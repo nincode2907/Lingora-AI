@@ -556,6 +556,13 @@ Thiết kế đã chốt và tiến độ: `docs/unit-teaching-plan.md`.
 - Mục tiêu hôm nay (`Today.focus`): điểm giảng có nhiều mục mới của hôm nay nhất, tối đa `FOCUS_MAX`, không lấy mục tiêu của cả Unit. Hiện ở đầu thẻ “Giáo trình hôm nay”.
 - Bằng chứng theo phiên bản: lượt trả lời về mục của Unit đã chốt kế hoạch trong ngày ghi `unit_plan_evidence (log_id, plan_id, item_id)` cùng giao dịch với lượt trả lời (bảng riêng, không thêm cột vào `review_log`).
 
+### Luyện có hướng dẫn (C4, migration `0024`)
+
+- `planner::guided`, không gọi AI. Các bước `guided` của bản kế hoạch đã chốt trong ngày được code dựng thành bài thuộc bộ dạng cố định (`build`): khoét mục trong câu ví dụ (chọn đáp án khi đủ `CHOICE_DISTRACTORS` phương án nhiễu cùng loại trong kế hoạch, lọc bằng `knowledge_check::ambiguous_choice`; không đủ thì điền chỗ trống), gõ cách đọc, ghép cặp, chọn nghĩa. Bài qua `exercise::validate_payload`; không dựng được thì bỏ bước.
+- Gửi kèm hàng đợi ôn và gói Lingora Quick (`guided`, tối đa `MAX_GUIDED`): bước có mục của Unit đều đang là thẻ mới trong lô hoặc đã học, ít nhất một mục mới trong lô, chưa làm lần nào. `after_intro_of` là các mục mới phải giới thiệu xong trước; giao diện (`review-session.js`, `GuidedPractice.svelte`) chạy bài ngay sau lô giới thiệu, rồi mới vào câu hỏi thường của thẻ (bước tự làm).
+- `POST /api/guided/answer {plan_id, step, response_ms, …}`: máy chủ dựng lại đúng bài từ bản kế hoạch rồi chấm (`assessment::grade_exercise`), ghi `guided_practice` (phiên bản, bước, mục, đúng sai, thời gian). Không ghi `review_log`, không đổi lịch FSRS, không ghi câu sai.
+- Thời gian: `motivation::time` cộng `guided_practice.response_ms` (chặn `MAX_COUNTED_MS`) vào thời gian học, không tính là lượt trả lời; Hôm nay cộng số bước còn lại × `guided::cost_ms` (giả định `DEFAULT_GUIDED_MS`, từ `GUIDED_MIN_SAMPLES` lần thì trung vị) vào khối “Học mới”.
+
 ### Lộ trình có con số (đợt 3)
 
 - Lịch ôn mô phỏng: `memory::SimCard` bọc thẻ FSRS (chỉ `memory/scheduler.rs` chạm rs-fsrs); `memory::scheduled_cards` đọc thẻ đã có lịch. Bộ mô phỏng ở `planner::roadmap::forecast` (module con, dùng được hàm riêng của `roadmap`).

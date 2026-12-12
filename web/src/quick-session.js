@@ -60,6 +60,7 @@ export class QuickSession extends ReviewSession {
       api: this.api,
       sessionId: () => this.sessionId,
     });
+    this.takeGuided(s.guided);
     return markEarly(s.cards, s.early);
   }
 

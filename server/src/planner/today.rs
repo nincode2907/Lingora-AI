@@ -560,6 +560,11 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     let spc =
         quick::seconds_per_card_ms(&memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?);
     let intro_left = intro_left_ms(conn, &w.new_item_ids, &memory::intro_cost(conn)?)?;
+    let new_ids: Vec<i64> = w.new_item_ids.iter().copied().collect();
+    let day_plans = super::classroom::DayPlans::load(conn, &new_ids, today, now)?;
+    // C4: bài luyện có hướng dẫn còn lại của kế hoạch dạy, cùng ngân sách với bài mới.
+    let guided_left = super::guided::left_for(&day_plans, conn, &w.new_item_ids)? as i64
+        * super::guided::cost_ms(conn)?;
     let mut blocks = Vec::new();
     for (key, done) in required_blocks(&w) {
         let (title, done_count, left, mins) = match key {
@@ -579,7 +584,7 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
                 "Học mới",
                 w.new_done,
                 w.new_left,
-                minutes(w.new_left * spc * ANSWERS_PER_NEW_CARD_TODAY + intro_left),
+                minutes(w.new_left * spc * ANSWERS_PER_NEW_CARD_TODAY + intro_left + guided_left),
             ),
         };
         blocks.push(Block {
@@ -622,9 +627,7 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
         levels.goal
     };
     let new_items = items_by_kind(conn, &w.new_item_ids)?;
-    let new_ids: Vec<i64> = w.new_item_ids.iter().copied().collect();
-    let focus =
-        super::classroom::DayPlans::load(conn, &new_ids, today, now)?.focus(&w.new_item_ids);
+    let focus = day_plans.focus(&w.new_item_ids);
     let studied_minutes =
         crate::motivation::time::minutes_of(crate::motivation::time::seconds_on(conn, today)?);
     let scored = picks_on(conn, today)?;

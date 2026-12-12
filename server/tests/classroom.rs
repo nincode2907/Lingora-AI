@@ -239,3 +239,142 @@ fn weaknesses_come_from_learning_data_not_guesses() {
         "{text}"
     );
 }
+
+/// C4 · Luyện có hướng dẫn: bước `guided` của kế hoạch đã chốt thành bài do code dựng, chỉ hiện khi
+/// mục của Unit trong bước đã được giới thiệu, chấm ở máy chủ, ghi riêng (không vào `review_log`, không
+/// đổi lịch ôn), không lặp lại, và tính vào thời gian học.
+#[tokio::test]
+async fn guided_steps_run_after_the_intro_and_count_as_study_time_only() {
+    use lingora::assessment::Response;
+    use lingora::planner::guided;
+
+    let conn = db::open_in_memory().unwrap();
+    kana_words(&conn, 5, 80, 100);
+    let now = noon(0);
+    let day = planner::local_day(now);
+    set_goal(&conn, now);
+    let g = goal::current_goal(&conn).unwrap().unwrap();
+    assert!(units::maybe_enqueue(&conn, now, day).unwrap());
+    let input: String = conn
+        .query_row(
+            "SELECT input FROM ai_job WHERE kind = ?1",
+            [schema::KIND_PATH_UNITS],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let input: lingora::ai::coach_schema::UnitsInput = serde_json::from_str(&input).unwrap();
+    let ids: Vec<i64> = input.items.iter().map(|i| i.id).collect();
+    let half = ids.len() / 2;
+    let (first, second) = (ids[..half].to_vec(), ids[half..].to_vec());
+    let units_reply = json!({"units": [
+        {"title": "Một ngày của sếp",
+         "can_do": "Sếp có thể đọc những câu đơn giản về sinh hoạt hằng ngày",
+         "why": "Các từ này dùng cùng nhau khi kể một ngày bình thường, sếp sẽ gặp lại chúng trong ngữ cảnh.",
+         "item_ids": first},
+        {"title": "Đồ vật quanh nhà",
+         "can_do": "Sếp có thể gọi tên các đồ vật quen thuộc trong nhà",
+         "why": "Các từ này cùng chỉ đồ vật trong nhà nên dễ gặp lại trong một bài đọc ngắn.",
+         "item_ids": second},
+    ]})
+    .to_string();
+    let w1 = words_of(&conn, &first);
+    let mut plan = plan_reply(&w1, "Hai việc trong ngày");
+    plan["practice"] = json!([
+        {"item_ids": [w1[0].0, w1[1].0], "form": "cloze", "guided": true, "anchor": "a1"},
+        {"item_ids": [w1[0].0, w1[1].0, w1[2].0], "form": "matching", "guided": true},
+        {"item_ids": [w1[0].0, w1[1].0], "form": "choice", "guided": false}
+    ]);
+    let reply1 = plan.to_string();
+    let replies = move |req: &AiRequest| -> anyhow::Result<String> {
+        Ok(match req.kind.as_str() {
+            schema::KIND_PATH_UNITS => units_reply.clone(),
+            _ => reply1.clone(),
+        })
+    };
+    let db = Arc::new(Mutex::new(conn));
+    let fake = ScriptedAi::new(replies);
+    for _ in 0..2 {
+        let out = ai::run_once(&db, &fake, now).await.unwrap().unwrap();
+        assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
+    }
+    let conn = Arc::try_unwrap(db).unwrap().into_inner().unwrap();
+    let key = unit_plan::unit_key(g.id, &first);
+    let v1 = unit_plan::active(&conn, &key).unwrap().unwrap();
+    assert_eq!(v1.plan.practice.len(), 3, "{:?}", v1.plan.dropped);
+
+    let none = HashSet::new();
+    let plans = DayPlans::load(&conn, &first, day, now).unwrap();
+    // Chỉ có mục đầu trong lô: mục kia của bước chưa được giới thiệu, chưa luyện được.
+    assert!(guided::for_queue(&conn, &plans, &first[..1], &none)
+        .unwrap()
+        .is_empty());
+    // Đủ ba mục mới: hai bước có hướng dẫn, bước kiểm độc lập thì không (là câu hỏi thường của thẻ).
+    let list = guided::for_queue(&conn, &plans, &first[..3], &none).unwrap();
+    assert_eq!(list.len(), 2, "{list:?}");
+    let g0 = &list[0];
+    assert_eq!((g0.plan_id, g0.version, g0.step), (v1.id, 1, 0));
+    assert_eq!(g0.after_intro_of, vec![first[0], first[1]]);
+    assert_eq!(g0.help.title.as_deref(), Some("Hai việc trong ngày"));
+    assert_eq!(g0.help.anchor_vi.as_deref(), Some("Là hai thứ đó."));
+    assert_eq!(
+        g0.help.anchor_ja, None,
+        "câu ví dụ bị khoét thì không hiện sẵn"
+    );
+    let shown = serde_json::to_value(&g0.data).unwrap();
+    assert_eq!(shown["type"], "cloze", "{shown}");
+    assert!(
+        !shown.to_string().contains(&format!("\"{}\"", w1[0].1)),
+        "đáp án không gửi xuống giao diện: {shown}"
+    );
+    assert_eq!(list[1].form, "matching");
+    let today: HashSet<i64> = first[..3].iter().copied().collect();
+    assert_eq!(guided::left_for(&plans, &conn, &today).unwrap(), 2);
+
+    // Chấm ở máy chủ; không vào lịch ôn.
+    let wrong = guided::answer(
+        &conn,
+        v1.id,
+        0,
+        &Response::Typed("x".into()),
+        4_000,
+        now,
+        day,
+    )
+    .unwrap()
+    .unwrap()
+    .unwrap();
+    assert!(!wrong.correct);
+    assert_eq!(wrong.expected, w1[0].1);
+    let logs: i64 = conn
+        .query_row("SELECT COUNT(*) FROM review_log", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        logs, 0,
+        "luyện có hướng dẫn không phải lượt trả lời của thẻ"
+    );
+    let cards: i64 = conn
+        .query_row("SELECT COUNT(*) FROM review_card", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(cards, 0);
+    assert_eq!(guided::tally(&conn, v1.id).unwrap(), (1, 0));
+    // Bước đã làm không lặp lại; bước còn lại vẫn có.
+    let again = guided::for_queue(&conn, &plans, &first[..3], &none).unwrap();
+    assert_eq!(
+        again.iter().map(|x| x.step).collect::<Vec<_>>(),
+        vec![1usize]
+    );
+    assert_eq!(guided::left_for(&plans, &conn, &today).unwrap(), 1);
+    // Bước không phải `guided` hay không có thì không chấm.
+    assert!(
+        guided::answer(&conn, v1.id, 2, &Response::Choice("x".into()), 1, now, day)
+            .unwrap()
+            .is_none()
+    );
+    assert!(guided::kind_of(&conn, v1.id, 9).unwrap().is_none());
+    // Là thời gian học trong ngày, và ước thời gian dùng giả định khi chưa đủ số đo.
+    assert_eq!(
+        lingora::motivation::time::seconds_on(&conn, day).unwrap(),
+        4
+    );
+    assert_eq!(guided::cost_ms(&conn).unwrap(), guided::DEFAULT_GUIDED_MS);
+}

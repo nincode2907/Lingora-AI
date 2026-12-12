@@ -73,6 +73,7 @@ pub fn router(state: AppState, web_dir: Option<PathBuf>) -> Router {
         .route("/health", get(health))
         .route("/summary", get(summary))
         .route("/review/queue", get(review_queue))
+        .route("/guided/answer", post(guided_answer))
         .route("/cards/{id}/answer", post(answer))
         .route("/cards/{id}/hint", get(card_hint))
         .route("/items/{id}/known", post(mark_known))
@@ -520,6 +521,26 @@ struct QueueResponse {
     new_limit: i64,
     /// Câu dò cho mục «đã biết» (Mốc 5): giao diện xen vào lượt ôn, trả lời qua `/probes/{id}/answer`.
     probes: Vec<planner::probe::ProbeCard>,
+    /// C4: bài luyện có hướng dẫn của kế hoạch dạy, chạy sau trang giới thiệu các mục mới.
+    guided: Vec<planner::guided::GuidedExercise>,
+}
+
+/// Bài luyện có hướng dẫn cho các thẻ mới của lô.
+fn guided_for(
+    c: &Connection,
+    plans: &planner::classroom::DayPlans,
+    cards: &[QueueCard],
+) -> anyhow::Result<Vec<planner::guided::GuidedExercise>> {
+    let new_ids: Vec<i64> = cards
+        .iter()
+        .filter(|q| q.state == "new")
+        .map(|q| q.item_id)
+        .collect();
+    if new_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let learned = planner::guided::learned_items(c)?;
+    planner::guided::for_queue(c, plans, &new_ids, &learned)
 }
 
 async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, ApiError> {
@@ -536,6 +557,7 @@ async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, 
                 cards.push(qc);
             }
         }
+        let guided = guided_for(c, &plans, &cards)?;
         let queued = queue_weekly_ai(c, now, day);
         Ok((
             QueueResponse {
@@ -544,6 +566,7 @@ async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, 
                 new_today: q.new_today,
                 new_limit: q.new_limit,
                 probes: q.probes,
+                guided,
             },
             queued,
         ))
@@ -1595,6 +1618,54 @@ async fn kanji_suggestions(State(s): State<AppState>) -> Result<Json<Value>, Api
 }
 
 // ---------------------------------------------------------------------------------------------
+// C4 · Luyện có hướng dẫn
+
+#[derive(Deserialize)]
+struct GuidedAnswerBody {
+    plan_id: i64,
+    step: usize,
+    response_ms: i64,
+    #[serde(flatten)]
+    fields: ResponseFields,
+}
+
+/// Chấm một bài luyện có hướng dẫn: không đổi lịch ôn, không ghi lượt trả lời của thẻ, không ghi câu
+/// sai; chỉ ghi kết quả kèm phiên bản kế hoạch và thời gian học.
+async fn guided_answer(
+    State(s): State<AppState>,
+    Json(body): Json<GuidedAnswerBody>,
+) -> Result<Json<planner::guided::GuidedResult>, ApiError> {
+    if !(0..=MAX_RESPONSE_MS).contains(&body.response_ms) {
+        return Err(ApiError::BadRequest(
+            "response_ms phải từ 0 tới 86400000".to_string(),
+        ));
+    }
+    let now = Utc::now();
+    let day = today();
+    with_db(&s, move |c| {
+        let kind = planner::guided::kind_of(c, body.plan_id, body.step)?.ok_or_else(|| {
+            ApiError::NotFound(format!(
+                "Không có bài luyện bước {} của kế hoạch {}",
+                body.step, body.plan_id
+            ))
+        })?;
+        let response = exercise_response(&body.fields, &kind)?;
+        let out = planner::guided::answer(
+            c,
+            body.plan_id,
+            body.step,
+            &response,
+            body.response_ms,
+            now,
+            day,
+        )?
+        .ok_or_else(|| ApiError::NotFound("Bài luyện không còn".to_string()))?;
+        out.map(Json).map_err(ApiError::BadRequest)
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------------------------
 // Buổi 5 phút (Lingora Quick)
 
 #[derive(Serialize)]
@@ -1616,6 +1687,8 @@ struct QuickStart {
     /// Một câu dò cho mục «đã biết» (Mốc 5), nếu có.
     #[serde(skip_serializing_if = "Option::is_none")]
     probe: Option<planner::probe::ProbeCard>,
+    /// C4: bài luyện có hướng dẫn (như hàng đợi ôn).
+    guided: Vec<planner::guided::GuidedExercise>,
 }
 
 /// «Bắt đầu 5 phút»: dựng gói từ nội dung đã lưu (không gọi AI) và mở buổi.
@@ -1633,6 +1706,7 @@ async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiE
                 cards.push(qc);
             }
         }
+        let guided = guided_for(c, &plans, &cards)?;
         let plan: Vec<i64> = cards.iter().map(|q| q.card_id).collect();
         let session_id = motivation::start_session(c, pack.target, &plan, now, day)?;
         let queued = queue_weekly_ai(c, now, day);
@@ -1647,6 +1721,7 @@ async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiE
                 short_reason: pack.short_reason,
                 cards,
                 probe: pack.probe,
+                guided,
             },
             queued,
         ))

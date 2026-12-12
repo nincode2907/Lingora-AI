@@ -40,6 +40,7 @@
 pub mod classroom;
 pub mod contrast;
 pub mod document;
+pub mod guided;
 pub mod hint;
 pub mod prefetch;
 pub mod probe;

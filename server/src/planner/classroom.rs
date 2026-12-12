@@ -103,6 +103,17 @@ impl DayPlans {
         Ok(Self { plans })
     }
 
+    /// Các Unit (kèm bản kế hoạch của ngày) chứa ít nhất một mục trong `ids`.
+    pub fn units_with<'a>(
+        &'a self,
+        ids: &'a HashSet<i64>,
+    ) -> impl Iterator<Item = (&'a Unit, &'a StoredPlan)> + 'a {
+        self.plans
+            .iter()
+            .filter(move |(u, _)| u.item_ids.iter().any(|id| ids.contains(id)))
+            .map(|(u, p)| (u, p))
+    }
+
     /// Bản kế hoạch của Unit chứa mục `item_id` (nếu có).
     pub fn plan_of(&self, item_id: i64) -> Option<&StoredPlan> {
         self.plans

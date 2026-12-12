@@ -68,6 +68,21 @@ export function hintParams(card, step) {
   return out;
 }
 
+/** Khoá của một bài có hướng dẫn: bản kế hoạch và bước. */
+export function guidedKey(g) {
+  return `${g.plan_id}:${g.step}`;
+}
+
+/**
+ * Các bài có hướng dẫn sẵn sàng: chưa đưa ra lần nào trong lượt, và mọi mục cần giới thiệu trước
+ * (`after_intro_of`) đều đã giới thiệu (hay sếp đã bảo kiểm tra luôn).
+ */
+export function guidedReady(all, seen, taken) {
+  return (all ?? []).filter(
+    (g) => !taken.has(guidedKey(g)) && (g.after_intro_of ?? []).every((id) => seen.has(id)),
+  );
+}
+
 export class ReviewSession {
   /**
    * @param {object} opts
@@ -118,6 +133,104 @@ export class ReviewSession {
     this.introAway = 0;
     // Sổ ghi của buổi cho bản tổng kết kiến thức: mục mới đã luyện, câu can thiệp tự làm đúng.
     this.log = { learned: [], fixed: [] };
+    // C4 · Luyện có hướng dẫn: bài do máy chủ dựng từ kế hoạch dạy (`guided`), chạy ngay sau lô giới
+    // thiệu có các mục của bài. `guidedTaken` là các bài đã đưa ra (làm hay bỏ qua đều không đưa lại
+    // trong lượt); `guidedList` là các bài đang luyện, `guidedAt` là bài đang hiện.
+    this.guided = [];
+    this.guidedTaken = new Set();
+    this.guidedList = [];
+    this.guidedAt = 0;
+    this.guidedFeedback = null;
+    this.guidedError = '';
+    this.guidedPerf = 0;
+  }
+
+  /** Bài luyện có hướng dẫn đang hiện: { ex, index, total, feedback, error } hoặc null. */
+  get guidedView() {
+    const ex = this.guidedList[this.guidedAt];
+    if (!ex) return null;
+    return {
+      ex,
+      index: this.guidedAt,
+      total: this.guidedList.length,
+      feedback: this.guidedFeedback,
+      error: this.guidedError,
+    };
+  }
+
+  /** Nhận thêm bài có hướng dẫn từ một lần tải (bỏ bài đã có). */
+  takeGuided(list) {
+    for (const g of list ?? []) {
+      if (!this.guided.some((o) => guidedKey(o) === guidedKey(g))) this.guided.push(g);
+    }
+  }
+
+  /**
+   * Hết một lô giới thiệu: các bài có hướng dẫn mà mục cần giới thiệu đều đã giới thiệu thì chạy ngay.
+   * Trả `true` khi có bài để luyện.
+   */
+  prepareGuided() {
+    this.guidedList = guidedReady(this.guided, this.introSeen, this.guidedTaken);
+    for (const g of this.guidedList) this.guidedTaken.add(guidedKey(g));
+    this.guidedAt = 0;
+    this.startGuided();
+    return this.guidedList.length > 0;
+  }
+
+  startGuided() {
+    this.guidedFeedback = null;
+    this.guidedError = '';
+    this.guidedPerf = this.perf();
+  }
+
+  /**
+   * Trả lời bài có hướng dẫn đang hiện. Máy chủ chấm và ghi riêng: không phải lượt trả lời của thẻ,
+   * không đổi lịch ôn. Thời gian làm tính vào thời gian học của lượt.
+   */
+  async guidedAnswer(response) {
+    const ex = this.guidedList[this.guidedAt];
+    if (!ex || this.guidedFeedback || this.busy) return;
+    const responseMs = Math.max(0, Math.round(this.perf() - this.guidedPerf));
+    this.busy = true;
+    this.guidedError = '';
+    this.changed();
+    try {
+      this.guidedFeedback = await this.api.guidedAnswer({
+        plan_id: ex.plan_id,
+        step: ex.step,
+        response_ms: responseMs,
+        ...response,
+      });
+      this.countedMs += Math.min(responseMs, MAX_COUNTED_MS);
+    } catch (e) {
+      this.guidedError = e.message;
+    } finally {
+      this.busy = false;
+      this.changed();
+    }
+  }
+
+  /** Sang bài có hướng dẫn kế; hết thì vào câu hỏi của thẻ (bước kiểm độc lập). */
+  guidedNext() {
+    if (!this.guidedList.length) return;
+    this.guidedAt += 1;
+    if (this.guidedAt >= this.guidedList.length) {
+      this.guidedList = [];
+      this.guidedAt = 0;
+      this.startCard();
+    } else {
+      this.startGuided();
+    }
+    this.changed();
+  }
+
+  /** Bỏ phần luyện có hướng dẫn còn lại: vào câu hỏi ngay. */
+  guidedSkip() {
+    this.guidedList = [];
+    this.guidedAt = 0;
+    this.guidedFeedback = null;
+    this.startCard();
+    this.changed();
   }
 
   /** Trang giới thiệu đang hiện: { card, index, total } hoặc null. */
@@ -182,7 +295,8 @@ export class ReviewSession {
     if (this.introAt >= this.introList.length) {
       this.introList = [];
       this.introAt = 0;
-      this.startCard();
+      // Có bài luyện có hướng dẫn thì làm trước; giờ trả lời của thẻ tính khi vào câu hỏi.
+      if (!this.prepareGuided()) this.startCard();
     }
     this.changed();
   }
@@ -195,6 +309,8 @@ export class ReviewSession {
     for (const c of this.introList.slice(this.introAt)) this.introSeen.add(c.item_id);
     this.introList = [];
     this.introAt = 0;
+    // Sếp chọn kiểm tra luôn: bỏ cả phần luyện có hướng dẫn của các mục này (không đưa lại trong lượt).
+    for (const g of guidedReady(this.guided, this.introSeen, this.guidedTaken)) this.guidedTaken.add(guidedKey(g));
     this.startCard();
     this.changed();
   }
@@ -326,6 +442,7 @@ export class ReviewSession {
     // Mỗi lần tải máy chủ cấp lại tới 2 câu chưa trả lời; cả lượt chỉ nhận tối đa 2 câu khác nhau.
     const fresh = (q.probes ?? []).filter((p) => !this.probes.some((o) => o.id === p.id));
     this.probes = [...this.probes, ...fresh].slice(0, MAX_PROBES_PER_SESSION);
+    this.takeGuided(q.guided);
     return q.cards;
   }
 
