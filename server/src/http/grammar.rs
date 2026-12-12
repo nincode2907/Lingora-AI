@@ -393,9 +393,19 @@ async fn get_grammar(
     Path(id): Path<i64>,
 ) -> Result<Json<GrammarPage>, ApiError> {
     let ai_enabled = s.ai.is_enabled();
-    with_db(&s, move |c| grammar_page(c, id, ai_enabled))
-        .await
-        .map(Json)
+    let now = Utc::now();
+    // Mẫu chưa có bài giảng thì soạn nền ngay khi mở (một lần, dùng chung); trang tự cập nhật khi xong.
+    let (page, queued) = with_db(&s, move |c| {
+        let queued = ai_enabled
+            && content::item_kind(c, id)?.as_deref() == Some(content::KIND_GRAMMAR)
+            && ai::ensure_grammar_content(c, id, now)?;
+        Ok((grammar_page(c, id, ai_enabled)?, queued))
+    })
+    .await?;
+    if queued {
+        s.ai.wake();
+    }
+    Ok(Json(page))
 }
 
 // ---------------------------------------------------------------------------------------------

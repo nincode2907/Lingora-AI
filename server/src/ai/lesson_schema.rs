@@ -9,6 +9,7 @@
 //! có… đều bị từ chối và cả bài bị bỏ. Phương pháp khoa học hiện bên bài giảng do code suy từ khối
 //! ([`crate::coach::methods::lesson_methods`]), không theo lời AI khai.
 
+use super::knowledge_check;
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
@@ -561,7 +562,7 @@ fn check_block(
         }
         Block::Conjugation { form_vi, rows } => {
             text(form_vi, "conjugation.form_vi", MAX_SHORT)?;
-            count(rows.len(), 2, 6, "conjugation.rows")?;
+            count(rows.len(), 2, MAX_CONJ_ROWS, "conjugation.rows")?;
             for r in rows.iter_mut() {
                 text(&mut r.group_vi, "conjugation.group_vi", MAX_ROLE)?;
                 text(&mut r.base, "conjugation.base", 12)?;
@@ -604,6 +605,28 @@ fn check_ids(
 }
 
 /// Kiểm kết quả `grammar_lesson` v1 (xem đầu tệp). Sai một khối thì bỏ cả bài.
+/// Số dòng tối đa của một bảng chia (thể chia nền tảng cần khoảng chín nhóm).
+pub const MAX_CONJ_ROWS: usize = 12;
+
+/// Mọi dòng (động từ, dạng đã chia) trong các khối bảng chia của bài.
+pub fn conjugation_rows(blocks: &[Block]) -> Vec<(&str, &str)> {
+    blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Conjugation { rows, .. } => Some(rows),
+            _ => None,
+        })
+        .flatten()
+        .map(|r| (r.base.as_str(), r.form.as_str()))
+        .collect()
+}
+
+/// Bài giảng đã lưu còn thiếu kiến thức bắt buộc (bảng chia của thể nền tảng): lý do, hoặc `None`.
+pub fn knowledge_gap(pattern: &str, lesson: &Lesson) -> Option<String> {
+    let form = knowledge_check::fundamental_form(pattern)?;
+    knowledge_check::check_table(form, &conjugation_rows(&lesson.blocks)).err()
+}
+
 pub fn validate(input: &LessonInput, value: Value) -> Result<Lesson, String> {
     let mut raw: RawLesson =
         serde_json::from_value(value).map_err(|e| format!("sai khuôn grammar_lesson v1: {e}"))?;
@@ -680,6 +703,10 @@ pub fn validate(input: &LessonInput, value: Value) -> Result<Lesson, String> {
         MAX_EXTENSION_IDS,
         "extension_ids",
     )?;
+    // Tầng kiểm kiến thức: thể chia nền tảng cần bảng chia đủ nhóm, chia đúng quy tắc.
+    if let Some(form) = knowledge_check::fundamental_form(&input.pattern) {
+        knowledge_check::check_table(form, &conjugation_rows(&blocks))?;
+    }
     // Mẫu nằm ở cả hai danh sách thì giữ ở «mở rộng» (cụ thể hơn), không bỏ cả bài vì lỗi nhỏ này.
     let extension = raw.extension_ids.clone();
     raw.related_ids.retain(|i| !extension.contains(i));
@@ -788,7 +815,7 @@ pub fn prompt(input: &LessonInput) -> String {
          {{\"type\": \"direction\", \"nodes\": [{{\"id\": \"a\", \"label_vi\": \"tôi\"}}, {{\"id\": \"b\", \"label_vi\": \"bạn\"}}], \"arrows\": [{{\"from\": \"a\", \"to\": \"b\", \"label_ja\": \"あげる\", \"note_vi\": \"không bắt buộc\"}}], \"viewpoint_vi\": \"góc nhìn của ai\"}} — 2–3 nút, 1–3 mũi tên\n\
          {{\"type\": \"timeline\", \"events\": [{{\"label_vi\": \"ăn cơm\", \"ja\": \"食べる\"}}], \"now_index\": số thứ tự sự kiện là lúc nói (không bắt buộc, đếm từ 0), \"note_vi\": \"điều cần thấy\"}} — 2–4 sự kiện theo thứ tự thời gian\n\
          {{\"type\": \"logic\", \"steps\": [{{\"role\": \"condition|cause|result|contrast\", \"text_vi\": \"vế\", \"ja\": \"không bắt buộc\"}}], \"note_vi\": \"không bắt buộc\"}} — 2–4 bước, ít nhất hai vai khác nhau\n\
-         {{\"type\": \"conjugation\", \"form_vi\": \"thể đang dạy\", \"rows\": [{{\"group_vi\": \"nhóm 1\", \"base\": \"書く\", \"form\": \"書いて\", \"rule_vi\": \"く → いて\"}}]}} — 2–6 dòng\n\n\
+         {{\"type\": \"conjugation\", \"form_vi\": \"thể đang dạy\", \"rows\": [{{\"group_vi\": \"nhóm 1\", \"base\": \"書く\", \"form\": \"書いて\", \"rule_vi\": \"く → いて\"}}]}} — 2–6 dòng (thể chia nền tảng: đủ nhóm, tối đa {MAX_CONJ_ROWS} dòng)\n\n\
          Yêu cầu:\n\
          - {example_rule}\n\
          - Câu tiếng Nhật tối đa {MAX_JA} ký tự, nghĩa tiếng Việt tối đa {MAX_VI} ký tự; chú thích ngắn.\n\
@@ -798,6 +825,9 @@ pub fn prompt(input: &LessonInput) -> String {
         id = input.item_id,
         example_rule = example_rule(&input.pattern),
     ));
+    if let Some(form) = knowledge_check::fundamental_form(&input.pattern) {
+        out.push_str(&format!("- {}\n", knowledge_check::table_instruction(form)));
+    }
     out
 }
 

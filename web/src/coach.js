@@ -27,6 +27,7 @@ export const KIND_LABELS = {
   coach_chat_answer: 'Chat: viết lời đáp',
   grammar_lesson: 'Bài giảng ngữ pháp',
   grammar_group: 'Gắn nhóm mẫu ngữ pháp',
+  unit_plan: 'Kế hoạch dạy của Unit',
 };
 
 export const STATUS_LABELS = {
@@ -169,6 +170,7 @@ const PLAIN_TITLES = {
   coach_chat_answer: 'Viết lời đáp cho câu hỏi của sếp',
   grammar_lesson: 'Soạn bài giảng có cấu trúc cho một mẫu ngữ pháp',
   grammar_group: 'Gắn nhóm chức năng cho một lô mẫu ngữ pháp',
+  unit_plan: 'Soạn kế hoạch dạy cho Unit sắp học',
 };
 
 /**

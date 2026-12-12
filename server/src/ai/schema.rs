@@ -61,6 +61,8 @@ pub const KIND_COACH_CHAT_ANSWER: &str = "coach_chat_answer";
 pub const KIND_GRAMMAR_LESSON: &str = "grammar_lesson";
 /// Grammar Studio: gắn nhóm chức năng cho mẫu theo lô (sếp bấm ở màn quản lý AI).
 pub const KIND_GRAMMAR_GROUP: &str = "grammar_group";
+/// Unit Teaching Plan: kế hoạch dạy của một Unit (khuôn ở `unit_plan_schema`, lưu ở bảng `unit_plan`).
+pub const KIND_UNIT_PLAN: &str = "unit_plan";
 
 pub const WORD_ENRICH_VERSION: i64 = 1;
 pub const KANJI_ENRICH_VERSION: i64 = 1;
@@ -88,9 +90,10 @@ pub const COACH_CHAT_PLAN_VERSION: i64 = super::chat_schema::CHAT_PLAN_VERSION;
 pub const COACH_CHAT_ANSWER_VERSION: i64 = super::chat_schema::CHAT_ANSWER_VERSION;
 pub const GRAMMAR_LESSON_VERSION: i64 = 1;
 pub const GRAMMAR_GROUP_VERSION: i64 = 1;
+pub const UNIT_PLAN_VERSION: i64 = super::unit_plan_schema::UNIT_PLAN_VERSION;
 
 /// Mọi loại việc AI (theo thứ tự các mốc). Thêm loại mới thì thêm cả ở [`version_of`].
-pub const ALL_KINDS: [&str; 24] = [
+pub const ALL_KINDS: [&str; 25] = [
     KIND_WORD_ENRICH,
     KIND_KANJI_ENRICH,
     KIND_TOPIC_TAG,
@@ -115,6 +118,7 @@ pub const ALL_KINDS: [&str; 24] = [
     KIND_COACH_CHAT_ANSWER,
     KIND_GRAMMAR_LESSON,
     KIND_GRAMMAR_GROUP,
+    KIND_UNIT_PLAN,
 ];
 
 /// Phiên bản khuôn hiện hành của một loại việc.
@@ -144,6 +148,7 @@ pub fn version_of(kind: &str) -> Option<i64> {
         KIND_COACH_CHAT_ANSWER => Some(COACH_CHAT_ANSWER_VERSION),
         KIND_GRAMMAR_LESSON => Some(GRAMMAR_LESSON_VERSION),
         KIND_GRAMMAR_GROUP => Some(GRAMMAR_GROUP_VERSION),
+        KIND_UNIT_PLAN => Some(UNIT_PLAN_VERSION),
         _ => None,
     }
 }
@@ -761,6 +766,14 @@ pub fn validate_grammar_exercises(value: Value) -> Result<Vec<Payload>, String> 
     let mut kinds = HashSet::new();
     for (i, p) in raw.exercises.iter().enumerate() {
         exercise::validate_payload(p).map_err(|e| format!("bài {}: {e}", i + 1))?;
+        // Tầng kiểm kiến thức: câu chọn đáp án không được có hai đáp án cùng đúng ngữ pháp.
+        if let Payload::Choice(c) = p {
+            if let Some(why) =
+                super::knowledge_check::ambiguous_choice(&c.stem, &c.correct, &c.distractors)
+            {
+                return Err(format!("bài {}: {why}", i + 1));
+            }
+        }
         kinds.insert(p.kind());
     }
     if kinds.len() < MIN_EXERCISE_KINDS {

@@ -7,6 +7,7 @@
    * «Bắt đầu học» chỉ xếp việc soạn bài (không tạo thẻ); «Thêm vào lịch ôn» là việc riêng.
    * «Cần biết trước» (sếp thêm hoặc xác nhận) chặn lộ trình; «Nên học trước» (AI đề xuất) chỉ nhắc.
    */
+  import { backTo } from '../back-nav.js';
   import { patternName } from '../grammar-view.js';
   import { onMount } from 'svelte';
   import { flashFresh, onAiDone } from '../ai-watch.js';
@@ -89,6 +90,19 @@
   }
 
   const pat = $derived(splitPattern(data?.pattern));
+
+  // Đầu mẫu đã cuộn khuất (dưới thanh trên của app): thanh dính hiện tên mẫu.
+  let heroEl = $state(null);
+  let heroHidden = $state(false);
+  $effect(() => {
+    if (!heroEl || typeof IntersectionObserver !== 'function') return;
+    const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 0;
+    const io = new IntersectionObserver(([e]) => (heroHidden = !e.isIntersecting), {
+      rootMargin: `-${top + 56}px 0px 0px 0px`,
+    });
+    io.observe(heroEl);
+    return () => io.disconnect();
+  });
   const tab = $derived(lessonTab ?? defaultLessonTab(data));
   const shownLesson = $derived(tab === 'alt' ? data?.lesson_alt : data?.lesson);
   const editing = $derived(mode === 'edit');
@@ -138,12 +152,22 @@
     if (waiting() && !closed) timer = setTimeout(load, POLL_MS);
   }
 
-  async function load() {
+  async function load(retried = false) {
+    const wasBusy = waiting();
+    const hadLesson = !!data?.lesson;
     try {
       data = await api.grammarPage(id);
       ensureTimers();
     } catch (e) {
       error = e.message;
+    }
+    // Việc soạn vừa xong: nháy phần bài giảng; báo xong mà chưa thấy bài (đọc trước lúc ghi) thì đọc lại một lần.
+    if (wasBusy && !waiting() && data) {
+      if (!data.lesson && data.lesson_job?.status === 'done' && !retried) {
+        setTimeout(() => !closed && load(true), 1500);
+        return;
+      }
+      if (data.lesson && !hadLesson) flashFresh();
     }
     poll();
   }
@@ -366,10 +390,20 @@
 {/snippet}
 
 <div class="gi">
-  <a class="back" href="#/grammar">
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
-    Ngữ pháp
-  </a>
+  <!-- Thanh trên dính khi cuộn: nút quay về luôn trong tầm tay; cuộn qua đầu mẫu thì hiện tên mẫu. -->
+  <div class="bar" class:stuck={heroHidden}>
+    <a class="back" href="#/grammar" onclick={(e) => backTo('#/grammar', e)}>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
+      Ngữ pháp
+    </a>
+    {#if data}
+      <span class="bar-title" aria-hidden={!heroHidden}>
+        <span class="ja">{pat.main}</span>
+        {#if data.label_vi?.value ?? pat.note}<span class="bar-note">{data.label_vi?.value ?? pat.note}</span>{/if}
+        {#if data.level}<span class="badge ok">N{data.level}</span>{/if}
+      </span>
+    {/if}
+  </div>
 
   {#if error}<p class="error">{error}</p>{/if}
 
@@ -381,7 +415,7 @@
       <div class="skeleton sk-block" style="margin-top: 16px"></div>
     </div>
   {:else if data}
-    <header class="hero card raised" class:reveal={!fromCache}>
+    <header class="hero card raised" class:reveal={!fromCache} bind:this={heroEl}>
       <div class="badges">
         <span class="eyebrow">Mẫu ngữ pháp</span>
         {#if data.level}<span class="badge ok">N{data.level}</span>{/if}
@@ -391,14 +425,16 @@
       {#if pat.note}
         <p class="qual">
           {data.label_vi?.value ?? pat.note}
-          {#if data.label_vi}<OriginBadge origin={data.label_vi.origin} />{:else}<span class="en" title="Tiếng Anh, chưa dịch">EN</span>{/if}
+          {#if !data.label_vi}<span class="en" title="Tiếng Anh, chưa dịch">EN</span>{:else if editing}<OriginBadge origin={data.label_vi.origin} />{/if}
         </p>
       {/if}
       <p class="gloss">
         {#if data.meanings_vi?.value?.length}
-          {data.meanings_vi.value.join('; ')} <OriginBadge origin={data.meanings_vi.origin} />
+          {data.meanings_vi.value.join('; ')}
+          {#if editing}<OriginBadge origin={data.meanings_vi.origin} />{/if}
         {:else if data.gloss_vi?.value}
-          {data.gloss_vi.value} <OriginBadge origin={data.gloss_vi.origin} />
+          {data.gloss_vi.value}
+          {#if editing}<OriginBadge origin={data.gloss_vi.origin} />{/if}
         {:else if data.meaning_en}
           {data.meaning_en} <span class="muted small">(tiếng Anh, tạm)</span>
         {/if}
@@ -726,12 +762,71 @@
   .gi {
     container-type: inline-size;
   }
+  .bar {
+    position: sticky;
+    top: var(--topbar-h);
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin: -8px -16px 4px;
+    padding: 0 16px;
+    transition:
+      background-color var(--dur) var(--ease),
+      box-shadow var(--dur) var(--ease);
+  }
+  .bar.stuck {
+    background: color-mix(in srgb, var(--bg) 95%, transparent);
+    backdrop-filter: saturate(1.4) blur(10px);
+    -webkit-backdrop-filter: saturate(1.4) blur(10px);
+    box-shadow: 0 1px 0 var(--line);
+  }
+  .bar-title {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    opacity: 0;
+    transform: translateY(6px);
+    pointer-events: none;
+    transition:
+      opacity var(--dur) var(--ease),
+      transform var(--dur) var(--ease-out);
+  }
+  .bar.stuck .bar-title {
+    opacity: 1;
+    transform: none;
+  }
+  .bar-title .ja {
+    font-size: var(--fs-lg);
+    font-weight: 700;
+  }
+  .bar-note {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--theme-ink);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+  }
+  .bar-title .badge {
+    flex: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bar,
+    .bar-title {
+      transition: none;
+    }
+  }
   .back {
+    flex: none;
     display: inline-flex;
     align-items: center;
     gap: 2px;
     min-height: 44px;
-    margin: -8px 0 4px -6px;
+    margin: 0 0 0 -6px;
     padding: 0 10px 0 4px;
     border-radius: 10px;
     color: var(--muted);

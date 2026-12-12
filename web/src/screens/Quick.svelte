@@ -66,6 +66,12 @@
   const fin = $derived(quickDone(view.summary, view.reviewed));
 
   onMount(() => session.load());
+  // Đồng hồ trang giới thiệu chỉ chạy khi app đang hiện (C1).
+  onMount(() => {
+    const vis = () => session.setHidden(document.visibilityState === 'hidden');
+    document.addEventListener('visibilitychange', vis);
+    return () => document.removeEventListener('visibilitychange', vis);
+  });
 </script>
 
 <!-- Chế độ tập trung: điện thoại không có thanh tab, nên luôn có lối thoát rõ ràng. Mỗi câu trả lời

@@ -593,3 +593,108 @@ async fn learning_now_and_practice_never_touch_the_review_schedule() {
     .await;
     assert_eq!(status, 400);
 }
+
+/// Mở trang mẫu (sếp yêu cầu 12/12/2026): chưa có bài giảng thì xếp việc soạn một lần; đã có bài hay
+/// đã có việc (kể cả việc hỏng) thì không xếp gì thêm.
+#[tokio::test]
+async fn opening_a_pattern_prepares_its_shared_lesson_only_once() {
+    let conn = db::open_in_memory().unwrap();
+    let item = pattern(&conn, "〜へ", 5, 1);
+    let t = t0();
+    let lessons = |c: &Connection| {
+        count(
+            c,
+            &format!("SELECT COUNT(*) FROM ai_job WHERE kind = '{KIND_GRAMMAR_LESSON}'"),
+        )
+    };
+
+    assert!(ai::ensure_grammar_content(&conn, item, t).unwrap());
+    assert_eq!(lessons(&conn), 1);
+    assert!(
+        !ai::ensure_grammar_content(&conn, item, t).unwrap(),
+        "đã có việc thì không xếp lại"
+    );
+    conn.execute(
+        "UPDATE ai_job SET status = 'failed' WHERE kind = ?1",
+        [KIND_GRAMMAR_LESSON],
+    )
+    .unwrap();
+    assert!(!ai::ensure_grammar_content(&conn, item, t).unwrap());
+    assert_eq!(lessons(&conn), 1, "việc hỏng chờ sếp bấm Thử lại");
+
+    // Mẫu đã có bài giảng (việc cũ đã bị dọn): không gọi AI nữa.
+    conn.execute("DELETE FROM ai_job", []).unwrap();
+    let done = pattern(&conn, "〜わけにはいかない", 3, 10);
+    let other = pattern(&conn, "〜てはいけない", 3, 11);
+    ai::enqueue_grammar_lesson(&conn, done, t, false).unwrap();
+    let db = Arc::new(Mutex::new(conn));
+    let fake = ScriptedAi::new(move |_req: &AiRequest| Ok(lesson_reply(done, other)));
+    let out = ai::run_once(&db, &fake, t).await.unwrap().unwrap();
+    assert!(matches!(out, RunOutcome::Done { .. }), "{out:?}");
+    let c = db.lock().unwrap();
+    c.execute("DELETE FROM ai_job", []).unwrap();
+    assert!(ai::stored_lesson(&c, done, content::FIELD_LESSON)
+        .unwrap()
+        .is_some());
+    assert!(!ai::ensure_grammar_content(&c, done, t).unwrap());
+    assert_eq!(lessons(&c), 0, "đã có bài giảng thì không gọi AI");
+}
+
+/// Bài 〜た do AI soạn trước khi có tầng kiểm kiến thức, bảng chia thiếu nhóm: mở trang thì soạn lại
+/// một lần; bài sếp sửa tay thì giữ nguyên.
+#[test]
+fn an_old_ai_lesson_missing_conjugation_groups_is_redone_once() {
+    let conn = db::open_in_memory().unwrap();
+    let item = pattern(&conn, "〜た", 5, 1);
+    let t = t0();
+    let row =
+        |b: &str, f: &str| json!({"group_vi": "nhóm", "base": b, "form": f, "rule_vi": "quy tắc"});
+    let lesson = json!({
+        "skill": "conjugation-rule",
+        "objective_vi": "Chia thể た",
+        "groups": [],
+        "blocks": [
+            {"type": "core", "text_vi": "Thể た nói việc đã xảy ra."},
+            {"type": "conjugation", "form_vi": "thể た", "rows": [
+                row("書く", "書いた"), row("飲む", "飲んだ"), row("見る", "見た"),
+                row("する", "した"), row("来る", "来た")
+            ]}
+        ],
+        "related_ids": [],
+        "extension_ids": []
+    })
+    .to_string();
+    content::set_ai_field(&conn, item, content::FIELD_LESSON, &lesson, &now_s()).unwrap();
+    ai::enqueue_grammar_lesson(&conn, item, t, false).unwrap();
+    conn.execute(
+        "UPDATE ai_job SET status = 'done' WHERE kind = ?1",
+        [KIND_GRAMMAR_LESSON],
+    )
+    .unwrap();
+    assert!(
+        ai::stored_lesson(&conn, item, content::FIELD_LESSON)
+            .unwrap()
+            .is_some(),
+        "bài cũ vẫn đọc được"
+    );
+    assert!(ai::ensure_grammar_content(&conn, item, t).unwrap());
+    let status: String = conn
+        .query_row(
+            "SELECT status FROM ai_job WHERE kind = ?1",
+            [KIND_GRAMMAR_LESSON],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(status, "pending");
+    // Đang soạn lại: mở lại trang không xếp thêm.
+    assert!(!ai::ensure_grammar_content(&conn, item, t).unwrap());
+
+    // Bản sếp sửa tay: không soạn lại dù thiếu nhóm.
+    conn.execute(
+        "UPDATE ai_job SET status = 'done' WHERE kind = ?1",
+        [KIND_GRAMMAR_LESSON],
+    )
+    .unwrap();
+    content::set_manual_field(&conn, item, content::FIELD_LESSON, &lesson, &now_s()).unwrap();
+    assert!(!ai::ensure_grammar_content(&conn, item, t).unwrap());
+}

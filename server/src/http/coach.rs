@@ -26,6 +26,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/ai/jobs", get(ai_jobs))
         .route("/ai/jobs/{id}/retry", post(retry_job))
         .route("/ai/stats", get(ai_stats))
+        .route("/ai/unit-plans", get(unit_plans))
         .route("/ai/settings", get(get_settings).put(put_settings))
         .route("/ai/health", get(health))
         .route("/coach/brief", get(coach_brief))
@@ -81,6 +82,15 @@ async fn ai_stats(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
     with_db(&s, move |c| Ok(json!({ "kinds": ai::stats::by_kind(c)? })))
         .await
         .map(Json)
+}
+
+/// Kế hoạch dạy của các Unit thuộc mục tiêu hiện tại (chỉ đọc; để xem bằng mắt ở màn quản trị AI).
+async fn unit_plans(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    with_db(&s, move |c| {
+        Ok(json!({ "units": crate::planner::unit_plan::overview(c)? }))
+    })
+    .await
+    .map(Json)
 }
 
 async fn retry_job(

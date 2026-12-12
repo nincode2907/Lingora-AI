@@ -52,6 +52,12 @@
   }
 
   onMount(() => session.load());
+  // Đồng hồ trang giới thiệu chỉ chạy khi app đang hiện (C1).
+  onMount(() => {
+    const vis = () => session.setHidden(document.visibilityState === 'hidden');
+    document.addEventListener('visibilitychange', vis);
+    return () => document.removeEventListener('visibilitychange', vis);
+  });
 
   // Lúc mở màn Ôn tập: màn kết thúc liệt kê mục cần củng cố từ các lượt trả lời sau lúc này.
   const startedAt = new Date().toISOString();

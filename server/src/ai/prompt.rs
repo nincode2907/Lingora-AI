@@ -315,6 +315,10 @@ pub fn grammar_exercises(input: &GrammarExercisesInput) -> String {
          rồi coi là ba dạng.\n\
          - Mọi bài đều có hint_vi và feedback_vi bằng tiếng Việt.\n\
          - Câu điền chỗ trống: liệt kê trong answers mọi đáp án đúng, không chỉ đáp án mẫu.\n\
+         - Câu chọn đáp án chỉ có đúng một phương án đúng ngữ pháp trong câu đó. Phân biệt mục đích: luyện \
+         dùng mẫu (phương án nhiễu phải sai trong câu này; ví dụ đích đến của 行く nhận cả へ lẫn に nên không \
+         để に làm phương án nhiễu cho へ); phân biệt hai mẫu gần nhau (hỏi sắc thái hay tình huống, không \
+         bắt chọn một khi cả hai đều đúng); kiểm tra tổng hợp (dùng cloze và liệt kê mọi đáp án đúng).\n\
          - Không dùng chỗ trống {BLANK} ở dạng bài khác ngoài choice và cloze.\n"
     ));
     out

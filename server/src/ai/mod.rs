@@ -17,11 +17,13 @@ pub mod client;
 pub mod coach_schema;
 pub mod gloss;
 pub mod group_tag;
+pub mod knowledge_check;
 pub mod lesson_schema;
 pub mod prompt;
 pub mod schema;
 pub mod settings;
 pub mod stats;
+pub mod unit_plan_schema;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -49,7 +51,7 @@ use schema::{
     KIND_DOC_EXTRACT, KIND_DOC_ITEM_ENRICH, KIND_GRAMMAR_CONTRAST, KIND_GRAMMAR_ENRICH,
     KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS, KIND_GRAMMAR_GROUP, KIND_GRAMMAR_LESSON,
     KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PATH_UNITS,
-    KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE, KIND_READING_PASSAGE, KIND_TOPIC_TAG,
+    KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE, KIND_READING_PASSAGE, KIND_TOPIC_TAG, KIND_UNIT_PLAN,
     KIND_WORD_ENRICH,
 };
 
@@ -74,7 +76,7 @@ pub fn retry_delay(attempts: i64) -> chrono::Duration {
 /// Loại việc mà code có lời thay khi AI không soạn được (lời Coach, Unit lộ trình): dừng ở «lỗi» là
 /// chuyện kỹ thuật, không báo cho sếp; màn Quản trị AI vẫn thấy.
 pub fn has_code_fallback(kind: &str) -> bool {
-    kind.starts_with("coach_") || kind == KIND_PATH_UNITS
+    kind.starts_with("coach_") || kind == KIND_PATH_UNITS || kind == KIND_UNIT_PLAN
 }
 /// Số từ mỗi lần nhờ gắn chủ đề.
 pub const TOPIC_BATCH: usize = 40;
@@ -463,6 +465,31 @@ pub fn enqueue_grammar_learning(conn: &Connection, id: i64, now: DateTime<Utc>) 
         ],
         |r| r.get(0),
     )?)
+}
+
+/// Mở trang một mẫu ngữ pháp: nội dung dùng chung cho mọi lần học, nên chỉ soạn một lần. Mẫu đã có
+/// bài giảng (trừ bài AI cũ thiếu kiến thức bắt buộc, xem dưới), hoặc đã có việc soạn bài giảng (đang
+/// chờ, đang chạy, đã xong hay đã hỏng: hỏng thì sếp bấm «Thử lại»), thì không làm gì. Chưa có thì xếp việc như «Bắt đầu học» (giải thích, bài tập, bài
+/// giảng) nhưng không ghi là sếp đã mở bài. Trả `true` khi có việc đang chờ chạy.
+pub fn ensure_grammar_content(conn: &Connection, id: i64, now: DateTime<Utc>) -> Result<bool> {
+    let job = job_by_key(conn, KIND_GRAMMAR_LESSON, &item_key(id))?;
+    if let Some((lesson, origin)) = stored_lesson(conn, id, content::FIELD_LESSON)? {
+        // Bài AI soạn trước khi có tầng kiểm kiến thức mà còn thiếu (bảng chia thể nền tảng chưa đủ
+        // nhóm): soạn lại một lần. Bài sếp sửa tay không đụng; việc soạn lại hỏng thì dừng ở đó.
+        let stale = origin == "ai"
+            && job.as_ref().is_some_and(|j| j.status == "done")
+            && lesson_input(conn, id, None)?
+                .is_some_and(|i| lesson_schema::knowledge_gap(&i.pattern, &lesson).is_some());
+        if stale {
+            enqueue_grammar_lesson(conn, id, now, true)?;
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    if job.is_some() {
+        return Ok(false);
+    }
+    enqueue_grammar_learning(conn, id, now)
 }
 
 /// Đầu vào soạn bài giảng có cấu trúc cho một mẫu. `avoid` là cách dạy cũ và lý do đổi (cách giảng
@@ -1241,8 +1268,8 @@ pub fn status_counts(conn: &Connection) -> Result<StatusCounts> {
     }
     out.attention = conn.query_row(
         "SELECT COUNT(*) FROM ai_job WHERE status = 'failed'
-             AND kind NOT LIKE 'coach\\_%' ESCAPE '\\' AND kind <> ?1",
-        [KIND_PATH_UNITS],
+             AND kind NOT LIKE 'coach\\_%' ESCAPE '\\' AND kind NOT IN (?1, ?2)",
+        [KIND_PATH_UNITS, KIND_UNIT_PLAN],
         |r| r.get(0),
     )?;
     Ok(out)
@@ -1386,6 +1413,7 @@ pub fn prompt_for(kind: &str, input: &str) -> Result<String, String> {
         KIND_COACH_DAILY => prompt::coach_daily(&parse_input(input)?),
         KIND_COACH_PACE => prompt::coach_pace(&parse_input(input)?),
         KIND_PATH_UNITS => prompt::path_units(&parse_input(input)?),
+        KIND_UNIT_PLAN => unit_plan_schema::prompt(&parse_input(input)?),
         KIND_COACH_CHAT_PLAN => chat_prompt::chat_plan(&parse_input(input)?),
         KIND_COACH_CHAT_ANSWER => chat_prompt::chat_answer(&parse_input(input)?),
         other => return Err(format!("loại việc AI lạ: {other}")),
@@ -1426,6 +1454,7 @@ pub fn check_shape(kind: &str, input: &str, text: &str) -> Result<Value, String>
         KIND_COACH_DAILY => out(coach_schema::validate_daily(&parse_input(input)?, value)?),
         KIND_COACH_PACE => out(coach_schema::validate_pace(&parse_input(input)?, value)?),
         KIND_PATH_UNITS => out(coach_schema::validate_units(&parse_input(input)?, value)?),
+        KIND_UNIT_PLAN => out(unit_plan_schema::validate(&parse_input(input)?, value)?),
         KIND_COACH_CHAT_PLAN => out(chat_schema::validate_plan(&parse_input(input)?, value)?),
         KIND_COACH_CHAT_ANSWER => out(chat_schema::validate_answer(&parse_input(input)?, value)?),
         other => Err(format!("loại việc AI lạ: {other}")),
@@ -1936,6 +1965,26 @@ fn apply_result(
                 Err(e) => Ok(Err(e)),
             }
         }
+        // Kế hoạch dạy của Unit: lưu phiên bản mới ở bảng `unit_plan` (giữ phần sếp sửa tay).
+        KIND_UNIT_PLAN => {
+            let input: unit_plan_schema::UnitPlanInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let plan = match unit_plan_schema::validate(&input, value) {
+                Ok(p) => p,
+                Err(e) => return Ok(Err(e)),
+            };
+            let stored = crate::planner::unit_plan::on_job_done(
+                conn,
+                job.id,
+                &input,
+                &plan,
+                Some(&job.choice.model),
+                db::parse_ts(now)?,
+            )?;
+            Ok(Ok(serde_json::to_value(&stored.plan)?))
+        }
         // Chat với Coach, bước một: công cụ AI chọn đã kiểm; code chạy công cụ (chỉ đọc) rồi xếp việc
         // viết lời đáp.
         KIND_COACH_CHAT_PLAN => {
@@ -2211,6 +2260,13 @@ fn finish(
                 params![job.id, result.to_string(), now_s, duration_ms],
             )?;
             tx.commit()?;
+            // Unit vừa được nhóm, hoặc kế hoạch của một Unit vừa xong: chuẩn bị kế hoạch dạy cho Unit
+            // đang học rồi Unit kế tiếp (mỗi lần một việc).
+            if job.kind == KIND_PATH_UNITS || job.kind == KIND_UNIT_PLAN {
+                if let Err(e) = crate::planner::unit_plan::maybe_enqueue(conn, now) {
+                    tracing::warn!("không xếp được việc soạn kế hoạch dạy Unit: {e:#}");
+                }
+            }
             Ok(RunOutcome::Done { job_id: job.id })
         }
         Err(e) => {

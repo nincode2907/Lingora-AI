@@ -8,6 +8,7 @@
    * «Tiếp nối từ buổi trước» khi buổi gần nhất có mục cần củng cố, mục tiêu + lời nhắc làm bài dò nếu
    * lộ trình chưa chốt. Chữ Hán gợi ý và tra chữ nằm ở «Bài học».
    */
+  import { patternParts } from '../grammar-view.js';
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
@@ -351,9 +352,10 @@
             {#if reasons.picks.length}
               <ul class="list picks">
                 {#each reasons.picks as p (p.item_id)}
+                  {@const pp = patternParts(p.text)}
                   <li>
                     <span class="pick-head">
-                      <span class="ja pick-text">{p.text}</span>
+                      <span class="ja pick-text">{pp.main}</span>{#if pp.note}<span class="pick-note">{pp.note}</span>{/if}
                       {#if p.reading}<span class="ja pick-reading">{p.reading}</span>{/if}
                       {#if p.meaning}<span class="pick-meaning">{p.meaning}</span>{/if}
                     </span>
@@ -1092,12 +1094,14 @@
     max-height: 300px;
     overflow-y: auto;
   }
+  /* Một cột: tên mục, rồi lý do bên dưới (tên mẫu ngữ pháp dài đẩy lý do thành cột chữ hẹp). */
   .picks > li {
     display: grid;
-    grid-template-columns: minmax(3.5em, auto) 1fr;
-    gap: 4px 12px;
-    align-items: baseline;
+    gap: 4px;
     padding: 10px 0;
+  }
+  .picks > li > .muted {
+    line-height: 1.5;
   }
   .pick-text {
     font-size: var(--fs-lg);
@@ -1122,6 +1126,11 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 4px 10px;
+  }
+  .pick-note {
+    color: var(--theme-ink);
+    font-size: var(--fs-sm);
+    font-weight: 600;
   }
   .pick-reading {
     color: var(--muted);

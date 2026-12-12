@@ -265,6 +265,11 @@ async fn get_roadmap(State(s): State<AppState>) -> Result<Json<Value>, ApiError>
             tracing::warn!("không xếp được việc nhóm Unit của Coach: {e:#}");
             false
         });
+        // Kế hoạch dạy cho Unit đang học rồi Unit kế tiếp (mỗi lần một việc).
+        queued |= planner::unit_plan::maybe_enqueue(c, now).unwrap_or_else(|e| {
+            tracing::warn!("không xếp được việc soạn kế hoạch dạy Unit: {e:#}");
+            false
+        });
         Ok((
             json!({ "roadmap": r, "reviews": reviews, "survey_pending": survey_pending }),
             queued,

@@ -1104,6 +1104,10 @@ pub struct PaceInput {
     pub options: Vec<PaceOptionIn>,
     /// Ngày tính số liệu (YYYY-MM-DD).
     pub as_of: String,
+    /// Nhịp hiện tại dự kiến học xong phạm vi trước ngày thi (`None`: mục tiêu không có ngày thi). Kết
+    /// luận này đổi thì lời khuyên cũ hết hiệu lực dù các số chỉ lệch ít.
+    #[serde(default)]
+    pub exam_fit: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1157,13 +1161,15 @@ pub fn fill_facts(text: &str, facts: &[PaceFact]) -> Result<String, String> {
 }
 
 /// Số AI viết thẳng mà trùng đúng giá trị của một số liệu (“20 phút”, “1.084 từ”) được đổi về mã
-/// `{key}` của số liệu đó: con số vẫn là số của app, không phải số AI tự nghĩ ra. Chỉ đổi khi giá trị
-/// có chữ số, chỉ thuộc một mã (hai mã cùng giá trị thì không biết AI muốn nói mã nào), và đứng tách
-/// riêng (không đổi “20 phút” nằm trong “120 phút”).
+/// `{key}` của số liệu đó: con số vẫn là số của app, không phải số AI tự nghĩ ra. Chỉ đổi khi chắc
+/// chắn đúng dữ kiện và đơn vị (nhanxet 12/12/2026 mục 6): giá trị có cả chữ số lẫn đơn vị (“20” trơn có
+/// thể là phút, thẻ hay ngày nên không bao giờ tự đổi), câu AI viết khớp nguyên cả số và đơn vị, giá trị
+/// chỉ thuộc một mã (hai mã cùng giá trị thì không biết AI muốn nói mã nào), và đứng tách riêng (không đổi
+/// “20 phút” nằm trong “120 phút”). Số không đổi được thì phần kiểm báo đích danh để AI tự sửa.
 pub fn ground_numbers(text: &str, facts: &[PaceFact]) -> String {
     let mut list: Vec<&PaceFact> = facts
         .iter()
-        .filter(|f| has_digit(&f.value))
+        .filter(|f| has_digit(&f.value) && has_unit(&f.value))
         .filter(|f| facts.iter().filter(|g| g.value == f.value).count() == 1)
         .collect();
     list.sort_by_key(|f| std::cmp::Reverse(f.value.chars().count()));
@@ -1211,6 +1217,11 @@ pub fn ground_numbers(text: &str, facts: &[PaceFact]) -> String {
         out = next;
     }
     out
+}
+
+/// Giá trị có đơn vị đi kèm (chữ cái hay dấu %), không chỉ là số trơn.
+fn has_unit(v: &str) -> bool {
+    v.chars().any(|c| c.is_alphabetic() || c == '%')
 }
 
 /// Các cụm chữ số còn lại sau khi đã thay mã (bỏ qua cấp JLPT “N2”).
@@ -1408,7 +1419,7 @@ fn has_digit(t: &str) -> bool {
         .any(|c| c.is_ascii_digit() || ('０'..='９').contains(&c))
 }
 
-fn check_unit_text(
+pub(crate) fn check_unit_text(
     text: &str,
     what: &str,
     (lo, hi): (usize, usize),
@@ -1556,6 +1567,7 @@ mod pace_tests {
                 opt("opt2", 45, false, false),
             ],
             as_of: "2026-12-11".into(),
+            exam_fit: None,
         }
     }
 
@@ -1613,6 +1625,18 @@ mod pace_tests {
         assert_eq!(
             ground_numbers("cần {opt1_month12} phút mỗi ngày", &input("keep").facts),
             "cần {opt1_month12} mỗi ngày"
+        );
+        // Số trơn không đơn vị không bao giờ tự đổi (20 có thể là phút, thẻ hay ngày); thiếu đơn vị
+        // trong câu cũng không đổi.
+        let bare = vec![PaceFact {
+            key: "n".into(),
+            label: String::new(),
+            value: "20".into(),
+        }];
+        assert_eq!(ground_numbers("còn 20 thẻ", &bare), "còn 20 thẻ");
+        assert_eq!(
+            ground_numbers("tháng cuối cần 18 mỗi ngày", &input("keep").facts),
+            "tháng cuối cần 18 mỗi ngày"
         );
         // Cấp JLPT không phải con số.
         assert_eq!(bare_numbers("Mục tiêu N2 và {x}."), Vec::<String>::new());

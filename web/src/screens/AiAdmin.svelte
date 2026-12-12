@@ -6,6 +6,7 @@
    *   trung vị; máy chủ tính từ bảng ai_job), mô hình AI và mức suy luận, cấu hình máy chủ.
    * Không lệnh nào ở đây gọi AI: “Kiểm tra lại kết nối” chỉ hỏi /health, “Thử lại” chỉ đặt việc về chờ.
    */
+  import { backTo } from '../back-nav.js';
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
@@ -196,7 +197,7 @@
   const badgeOf = (st) => (st === 'done' ? 'ok' : st === 'failed' ? 'bad' : st === 'running' ? 'run' : '');
 </script>
 
-<a class="back" href="#/ai">
+<a class="back" href="#/ai" onclick={(e) => backTo('#/ai', e)}>
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
   {brand.features.coach}
 </a>

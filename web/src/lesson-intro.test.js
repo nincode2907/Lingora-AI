@@ -133,21 +133,28 @@ test('giáo trình hôm nay: đầu nhóm có số lượng, mẫu bỏ ghi chú
   assert.equal(shortMeaning('đến; cho (người nhận)'), 'Đến, cho (người nhận)');
 });
 
-test('trang giới thiệu: đo thời gian xem, gửi máy chủ và tính vào thời gian học; bỏ qua thì không gửi', async () => {
+test('trang giới thiệu: chỉ đo lúc app đang hiện, gửi máy chủ, ghi riêng lần bỏ qua', async () => {
   let t = 0;
   const sent = [];
   const api = {
-    queue: async () => ({ cards: [word(1), word(2)], next_due: null }),
-    intro: async (id, ms) => sent.push([id, ms]),
+    queue: async () => ({ cards: [word(1), word(2), word(3)], next_due: null }),
+    intro: async (id, ms, skipped) => sent.push([id, ms, skipped]),
   };
   const s = new ReviewSession({ api, perf: () => t });
   await s.load();
   assert.equal(s.intro.card.item_id, 1);
-  t = 12000;
+  t = 5000;
+  s.setHidden(true); // chuyển tab 60 giây: không tính
+  t = 65000;
+  s.setHidden(false);
+  t = 72000;
   s.introNext();
-  t = 20000;
+  t = 80000;
   s.introSkipAll();
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(sent, [[1, 12000]]);
-  assert.equal(s.countedMs, 12000);
+  assert.deepEqual(sent, [
+    [1, 12000, false],
+    [2, 8000, true],
+  ]);
+  assert.equal(s.countedMs, 20000);
 });

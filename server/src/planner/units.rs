@@ -147,7 +147,7 @@ pub fn positions(units: &[Unit]) -> HashMap<i64, (usize, usize)> {
 }
 
 /// Mã cửa sổ (FNV-1a trên các mã mục): cùng cửa sổ thì cùng việc, không xếp lại.
-fn fingerprint(ids: &[i64]) -> String {
+pub(crate) fn fingerprint(ids: &[i64]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for id in ids {
         for b in id.to_le_bytes() {

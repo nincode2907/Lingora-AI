@@ -111,8 +111,8 @@ pub struct DailyQuota {
 
 /// Phiên bản công thức suất mỗi ngày. Tăng khi đổi cách tính để suất đã lưu của hôm nay được tính lại
 /// (2: ngân sách bền vững và chia thẻ theo phần còn lại của từng loại; 3: tính cả thời gian giới thiệu
-/// mục mới).
-pub const QUOTA_FORMULA: i64 = 3;
+/// mục mới; 4: thời gian giới thiệu hiệu chỉnh dần, chỉ từ lần xem đầy đủ).
+pub const QUOTA_FORMULA: i64 = 4;
 
 impl DailyQuota {
     /// Mục mới (từ + mẫu + chữ Hán) của ngày, gồm «học thêm».

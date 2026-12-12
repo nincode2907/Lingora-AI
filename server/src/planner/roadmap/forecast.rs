@@ -136,21 +136,28 @@ pub fn is_study_day(d: i64, per_week: i64) -> bool {
     (d * k).rem_euclid(7) < k
 }
 
-/// Câu giả định về thời gian giới thiệu mục mới: số đo thật hay giả định ban đầu của từng loại.
+/// Câu giả định về thời gian giới thiệu mục mới: giả định ban đầu hay đã trộn bao nhiêu phần số đo
+/// của sếp, theo từng loại.
 pub fn intro_assumption(c: &memory::IntroCost) -> String {
-    let sec = |k: usize| (c.ms[k] as f64 / 1000.0).round() as i64;
     let names = ["một từ", "một mẫu ngữ pháp", "một chữ Hán"];
     let parts: Vec<String> = (0..3)
-        .map(|k| format!("{} khoảng {} giây", names[k], sec(k)))
+        .map(|k| {
+            let sec = (c.ms[k] as f64 / 1000.0).round() as i64;
+            let src = if c.measured(k) {
+                format!(
+                    "trộn {}% thời gian sếp xem thật qua {} lần",
+                    (c.weight[k] * 100.0).round() as i64,
+                    c.samples[k]
+                )
+            } else {
+                "giả định ban đầu".to_string()
+            };
+            format!("{} khoảng {sec} giây ({src})", names[k])
+        })
         .collect();
-    let measured = (0..3).filter(|k| c.measured(*k)).count();
-    let source = match measured {
-        0 => "giả định ban đầu, sẽ thay bằng thời gian sếp xem thật".to_string(),
-        3 => "theo thời gian sếp xem thật".to_string(),
-        _ => "loại đã đủ lần xem theo thời gian thật, loại còn lại là giả định ban đầu".to_string(),
-    };
     format!(
-        "Mỗi mục mới có thêm phần giới thiệu trước khi hỏi: {} ({source}).",
+        "Mỗi mục mới có thêm phần giới thiệu trước khi hỏi: {}. Mẫu ngữ pháp N3 trở lên tính dài hơn; \
+         lần đọc lướt, bỏ qua hay để trang mở quá lâu không dùng để hiệu chỉnh.",
         parts.join(", ")
     )
 }
@@ -1172,9 +1179,15 @@ mod tests {
         assert!(text.contains("giả định ban đầu"), "{text}");
         let measured = memory::IntroCost {
             ms: [12_000, 80_000, 20_000],
+            factor: [0.8, 1.33, 0.8],
             samples: [9, 9, 9],
+            weight: [0.31, 0.31, 0.31],
         };
-        assert!(intro_assumption(&measured).contains("thời gian sếp xem thật"));
+        let text = intro_assumption(&measured);
+        assert!(
+            text.contains("trộn 31% thời gian sếp xem thật qua 9 lần"),
+            "{text}"
+        );
     }
 
     #[test]

@@ -696,32 +696,92 @@ pub fn recent_response_ms(conn: &Connection, limit: i64) -> Result<Vec<i64>> {
 }
 
 /// Thời gian giới thiệu một mục mới (trang “Kiến thức mới” trước khi hỏi) khi chưa đo đủ, theo loại
-/// [từ, mẫu ngữ pháp, chữ Hán]: giả định ban đầu, thay bằng số đo được khi có `INTRO_MIN_SAMPLES` lần.
+/// [từ, mẫu ngữ pháp, chữ Hán], ở độ khó thường gặp: giả định ban đầu. Mẫu ngữ pháp còn đổi theo cấp
+/// ([`default_intro_ms`]).
 pub const DEFAULT_INTRO_MS: [i64; 3] = [15_000, 60_000, 25_000];
-/// Số lần xem tối thiểu của một loại để dùng số đo thật thay giả định.
+/// Dưới chừng này lần xem đầy đủ của một loại thì chỉ dùng giả định.
 pub const INTRO_MIN_SAMPLES: usize = 5;
-/// Trung vị lấy trên chừng này lần xem gần nhất mỗi loại.
+/// Từ chừng này lần trở lên, số đo cá nhân được tin nhiều hơn giả định (xem [`intro_weight`]).
+pub const INTRO_TRUSTED_SAMPLES: usize = 20;
+/// Số đo cá nhân không bao giờ thay hẳn giả định: trọng số tối đa.
+pub const INTRO_MAX_WEIGHT: f64 = 0.8;
+/// Trung vị lấy trên chừng này lần xem đầy đủ gần nhất mỗi loại.
 const INTRO_SAMPLE: i64 = 40;
 /// Một lần xem tính tối đa chừng này (để máy trên bàn cả buổi không làm lệch).
 pub const MAX_INTRO_MS: i64 = 5 * 60_000;
+/// Ngắn hơn chừng này phần thời lượng dự kiến là đọc lướt.
+const SKIM_SHARE: f64 = 0.25;
+/// Dài hơn chừng này lần thời lượng dự kiến là để trang mở (rời máy): chặn ở mức này.
+const LONG_TIMES: i64 = 4;
+/// Tỉ lệ cá nhân / dự kiến được chặn trong khoảng này (một vài lần đo lạ không kéo cả loại).
+const RATIO_RANGE: (f64, f64) = (0.3, 3.0);
 const INTRO_KINDS: [&str; 3] = ["word", "grammar", "kanji"];
 
-/// Ghi một lần xem trang giới thiệu (thời gian đã chặn ở `MAX_INTRO_MS`). Không phải lượt trả lời.
+/// Chỉ số loại trong [`DEFAULT_INTRO_MS`]: 0 từ, 1 mẫu ngữ pháp, 2 chữ Hán.
+pub fn intro_kind_index(kind: &str) -> Option<usize> {
+    INTRO_KINDS.iter().position(|k| *k == kind)
+}
+
+/// Thời lượng giới thiệu dự kiến của một mục theo loại và cấp JLPT (độ khó). Từ và chữ Hán dùng một
+/// mức; mẫu ngữ pháp N3 trở lên nhiều sắc thái hơn nên dài hơn. Đây là giả định ban đầu.
+pub fn default_intro_ms(k: usize, level: Option<i64>) -> i64 {
+    match (k, level) {
+        (1, Some(3)) => 75_000,
+        (1, Some(1 | 2)) => 90_000,
+        _ => DEFAULT_INTRO_MS[k],
+    }
+}
+
+/// Trọng số của số đo cá nhân khi có `n` lần xem đầy đủ: 0 dưới [`INTRO_MIN_SAMPLES`], rồi tăng dần
+/// (5 lần 0,2; 20 lần 0,5; 40 lần 0,67), không vượt [`INTRO_MAX_WEIGHT`].
+pub fn intro_weight(n: usize) -> f64 {
+    if n < INTRO_MIN_SAMPLES {
+        return 0.0;
+    }
+    (n as f64 / (n as f64 + INTRO_TRUSTED_SAMPLES as f64)).min(INTRO_MAX_WEIGHT)
+}
+
+/// Loại một lần xem theo thời lượng dự kiến của mục: `skip` khi sếp bấm bỏ qua, `skim` khi quá ngắn,
+/// `long` khi quá dài (trả thời lượng đã chặn), còn lại `full`.
+pub fn classify_intro(ms: i64, expected: i64, skipped: bool) -> (&'static str, i64) {
+    let ms = ms.clamp(0, MAX_INTRO_MS);
+    if skipped {
+        return ("skip", ms);
+    }
+    if (ms as f64) < expected as f64 * SKIM_SHARE {
+        return ("skim", ms);
+    }
+    let cap = (expected * LONG_TIMES).min(MAX_INTRO_MS);
+    if ms > cap {
+        return ("long", cap);
+    }
+    ("full", ms)
+}
+
+/// Ghi một lần xem trang giới thiệu (nhật ký thời gian, không phải lượt trả lời). Trả loại đã ghi.
 pub fn record_intro(
     conn: &Connection,
     item_id: i64,
     kind: &str,
+    level: Option<i64>,
     shown_ms: i64,
+    skipped: bool,
     now: DateTime<Utc>,
-) -> Result<()> {
+) -> Result<&'static str> {
+    let expected = intro_kind_index(kind)
+        .map(|k| default_intro_ms(k, level))
+        .unwrap_or(DEFAULT_INTRO_MS[0]);
+    let (quality, ms) = classify_intro(shown_ms, expected, skipped);
     conn.execute(
-        "INSERT INTO intro_view (item_id, kind, shown_ms, viewed_at) VALUES (?1, ?2, ?3, ?4)",
-        params![item_id, kind, shown_ms.clamp(0, MAX_INTRO_MS), db::ts(now)],
+        "INSERT INTO intro_view (item_id, kind, shown_ms, viewed_at, quality, level)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![item_id, kind, ms, db::ts(now), quality, level],
     )?;
-    Ok(())
+    Ok(quality)
 }
 
-/// Các lần xem trang giới thiệu có `start <= lúc xem < end`: (lúc xem, mili giây).
+/// Các lần xem trang giới thiệu có `start <= lúc xem < end`: (lúc xem, mili giây đã chặn trần). Mọi loại
+/// lần xem đều là thời gian học thật.
 pub fn intros_between(
     conn: &Connection,
     start: DateTime<Utc>,
@@ -741,40 +801,61 @@ pub fn intros_between(
     Ok(out)
 }
 
-/// Thời gian giới thiệu một mục theo loại [từ, mẫu, chữ Hán] và số lần đo của mỗi loại.
+/// Thời gian giới thiệu theo loại [từ, mẫu, chữ Hán]: `ms` là thời lượng ở độ khó thường gặp đã hiệu
+/// chỉnh, `factor` là hệ số cá nhân đã trộn với giả định (1 = đúng giả định), `samples` là số lần xem
+/// đầy đủ, `weight` là phần tin vào số đo cá nhân.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct IntroCost {
     pub ms: [i64; 3],
-    /// Số lần xem đã ghi (loại nào dưới `INTRO_MIN_SAMPLES` thì `ms` là giả định ban đầu).
+    pub factor: [f64; 3],
     pub samples: [usize; 3],
+    pub weight: [f64; 3],
 }
 
 impl IntroCost {
     pub const DEFAULT: IntroCost = IntroCost {
         ms: DEFAULT_INTRO_MS,
+        factor: [1.0; 3],
         samples: [0; 3],
+        weight: [0.0; 3],
     };
 
-    /// Loại đã đo đủ để dùng số thật.
+    /// Loại đã có số đo cá nhân góp vào (dù chỉ một phần).
     pub fn measured(&self, k: usize) -> bool {
-        self.samples[k] >= INTRO_MIN_SAMPLES
+        self.weight[k] > 0.0
+    }
+
+    /// Thời lượng dự kiến của một mục cụ thể: giả định theo cấp nhân hệ số cá nhân.
+    pub fn item_ms(&self, k: usize, level: Option<i64>) -> i64 {
+        (default_intro_ms(k, level) as f64 * self.factor[k]).round() as i64
     }
 }
 
-/// Trung vị thời gian giới thiệu theo loại; loại chưa đủ lần đo thì giữ giả định `DEFAULT_INTRO_MS`.
+/// Hiệu chỉnh dần thời gian giới thiệu: mỗi lần xem đầy đủ đổi thành tỉ lệ so với thời lượng dự kiến của
+/// chính mục đó (mẫu N2 không so với mẫu N5); trung vị các tỉ lệ (bền với số lạ) được trộn với giả định
+/// theo [`intro_weight`]. Lần lướt, bỏ qua, để trang mở quá lâu không dùng để hiệu chỉnh.
 pub fn intro_cost(conn: &Connection) -> Result<IntroCost> {
     let mut out = IntroCost::DEFAULT;
     for (k, kind) in INTRO_KINDS.iter().enumerate() {
         let mut stmt = conn.prepare(
-            "SELECT shown_ms FROM intro_view WHERE kind = ?1 ORDER BY viewed_at DESC, id DESC LIMIT ?2",
+            "SELECT shown_ms, level FROM intro_view WHERE kind = ?1 AND quality = 'full'
+             ORDER BY viewed_at DESC, id DESC LIMIT ?2",
         )?;
-        let mut v: Vec<i64> = stmt
-            .query_map(params![kind, INTRO_SAMPLE], |r| r.get::<_, i64>(0))?
+        let mut ratios: Vec<f64> = stmt
+            .query_map(params![kind, INTRO_SAMPLE], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
+            })?
+            .map(|row| row.map(|(ms, level)| ms as f64 / default_intro_ms(k, level) as f64))
             .collect::<rusqlite::Result<_>>()?;
-        out.samples[k] = v.len();
-        if v.len() >= INTRO_MIN_SAMPLES {
-            v.sort_unstable();
-            out.ms[k] = v[v.len() / 2].max(1_000);
+        let n = ratios.len();
+        let w = intro_weight(n);
+        out.samples[k] = n;
+        out.weight[k] = w;
+        if w > 0.0 {
+            ratios.sort_by(|a, b| a.total_cmp(b));
+            let r = ratios[n / 2].clamp(RATIO_RANGE.0, RATIO_RANGE.1);
+            out.factor[k] = 1.0 - w + w * r;
+            out.ms[k] = (DEFAULT_INTRO_MS[k] as f64 * out.factor[k]).round() as i64;
         }
     }
     Ok(out)
@@ -1146,24 +1227,65 @@ mod tests {
     }
 
     #[test]
-    fn intro_cost_uses_the_median_once_there_are_enough_views() {
+    fn intro_cost_blends_in_the_measured_ratio_step_by_step() {
         let (conn, id) = setup();
         assert_eq!(intro_cost(&conn).unwrap(), IntroCost::DEFAULT);
-        for (i, ms) in [20_000, 40_000, 30_000, 10_000].iter().enumerate() {
-            record_intro(&conn, id, "word", *ms, t0() + Duration::minutes(i as i64)).unwrap();
-        }
-        // Bốn lần: chưa đủ, vẫn là giả định ban đầu.
-        let c = intro_cost(&conn).unwrap();
+        let at = |i: i64| t0() + Duration::minutes(i);
+        // Lần lướt, bỏ qua, để trang mở quá lâu: ghi lại nhưng không dùng để hiệu chỉnh.
+        let q = |ms, skip, i| record_intro(&conn, id, "word", Some(5), ms, skip, at(i)).unwrap();
+        assert_eq!(q(2_000, false, 0), "skim");
+        assert_eq!(q(9_000, true, 1), "skip");
+        assert_eq!(q(3_600_000, false, 2), "long");
         assert_eq!(
-            (c.ms[0], c.samples[0], c.measured(0)),
-            (DEFAULT_INTRO_MS[0], 4, false)
+            intros_between(&conn, at(0), at(3)).unwrap()[2].1,
+            60_000,
+            "trần là bốn lần dự kiến"
         );
-        // Lần thứ năm (bị chặn ở 5 phút): đủ, dùng trung vị.
-        record_intro(&conn, id, "word", 3_600_000, t0() + Duration::minutes(9)).unwrap();
+        for i in 0..4 {
+            assert_eq!(q(30_000, false, 10 + i), "full");
+        }
+        // Bốn lần đầy đủ: chưa đủ, vẫn là giả định ban đầu.
         let c = intro_cost(&conn).unwrap();
-        assert!(c.measured(0));
-        assert_eq!(c.ms[0], 30_000);
+        assert_eq!((c.ms[0], c.samples[0], c.measured(0)), (15_000, 4, false));
+        // Lần thứ năm: trộn 20% số đo (gấp đôi dự kiến) vào giả định.
+        q(30_000, false, 20);
+        let c = intro_cost(&conn).unwrap();
+        assert!((c.weight[0] - 0.2).abs() < 1e-9);
+        assert_eq!(c.ms[0], 18_000);
         assert_eq!(c.ms[1], DEFAULT_INTRO_MS[1]);
+        // Hai mươi lần: một nửa.
+        for i in 0..15 {
+            q(30_000, false, 30 + i);
+        }
+        let c = intro_cost(&conn).unwrap();
+        assert!((c.weight[0] - 0.5).abs() < 1e-9);
+        assert_eq!(c.ms[0], 22_500);
+        assert!(intro_weight(10_000) <= INTRO_MAX_WEIGHT);
+    }
+
+    #[test]
+    fn grammar_intro_time_follows_the_pattern_level() {
+        assert_eq!(default_intro_ms(1, Some(5)), 60_000);
+        assert_eq!(default_intro_ms(1, Some(3)), 75_000);
+        assert_eq!(default_intro_ms(1, Some(2)), 90_000);
+        assert_eq!(default_intro_ms(0, Some(1)), 15_000);
+        // Một mẫu N2 đọc 90 giây là đúng dự kiến, không làm mẫu N5 thành 90 giây.
+        let (conn, id) = setup();
+        for i in 0..5 {
+            record_intro(
+                &conn,
+                id,
+                "grammar",
+                Some(2),
+                90_000,
+                false,
+                t0() + Duration::minutes(i),
+            )
+            .unwrap();
+        }
+        let c = intro_cost(&conn).unwrap();
+        assert_eq!(c.item_ms(1, Some(5)), 60_000);
+        assert_eq!(c.item_ms(1, Some(2)), 90_000);
     }
 
     fn setup() -> (Connection, i64) {

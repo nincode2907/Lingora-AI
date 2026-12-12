@@ -111,8 +111,11 @@ export class ReviewSession {
     this.introSeen = new Set();
     this.introList = [];
     this.introAt = 0;
-    // Lúc trang giới thiệu đang xem hiện lên (đồng hồ đơn điệu): đo thời gian giảng (C1).
+    // Lúc trang giới thiệu đang xem hiện lên (đồng hồ đơn điệu): đo thời gian giảng (C1). Chỉ tính lúc app
+    // đang hiện: chuyển tab hay tắt màn hình thì tạm dừng (`introPausedAt`), phần dừng cộng vào `introAway`.
     this.introPerf = 0;
+    this.introPausedAt = 0;
+    this.introAway = 0;
     // Sổ ghi của buổi cho bản tổng kết kiến thức: mục mới đã luyện, câu can thiệp tự làm đúng.
     this.log = { learned: [], fixed: [] };
   }
@@ -127,19 +130,40 @@ export class ReviewSession {
   prepareIntro() {
     this.introList = introBatch(this.cards, this.introSeen);
     this.introAt = 0;
+    this.restartIntroClock();
+  }
+
+  restartIntroClock() {
     this.introPerf = this.perf();
+    this.introPausedAt = 0;
+    this.introAway = 0;
+  }
+
+  /** App bị ẩn (`true`) hay hiện lại (`false`): dừng hoặc chạy tiếp đồng hồ của trang giới thiệu. */
+  setHidden(hidden) {
+    if (hidden && !this.introPausedAt) this.introPausedAt = this.perf();
+    else if (!hidden && this.introPausedAt) {
+      this.introAway += this.perf() - this.introPausedAt;
+      this.introPausedAt = 0;
+    }
+  }
+
+  /** Thời gian trang giới thiệu hiện tại đã ở trên màn hình khi app đang hiện (mili giây). */
+  introActiveMs() {
+    const end = this.introPausedAt || this.perf();
+    return Math.max(0, Math.round(end - this.introPerf - this.introAway));
   }
 
   /**
    * Ghi thời gian sếp xem trang giới thiệu vừa xong (máy chủ dùng để dự kiến thời gian học mới; không
    * phải lượt trả lời, không đụng lịch ôn). Cũng tính vào thời gian học của lượt. Lỗi mạng thì bỏ qua.
    */
-  recordIntro(card) {
-    const ms = Math.max(0, Math.round(this.perf() - this.introPerf));
+  recordIntro(card, skipped = false) {
+    const ms = this.introActiveMs();
     this.countedMs += Math.min(ms, MAX_INTRO_MS);
     if (typeof this.api.intro === 'function') {
       Promise.resolve()
-        .then(() => this.api.intro(card.item_id, ms))
+        .then(() => this.api.intro(card.item_id, ms, skipped))
         .catch(() => {});
     }
   }
@@ -154,7 +178,7 @@ export class ReviewSession {
     this.recordIntro(cur);
     this.introSeen.add(cur.item_id);
     this.introAt += 1;
-    this.introPerf = this.perf();
+    this.restartIntroClock();
     if (this.introAt >= this.introList.length) {
       this.introList = [];
       this.introAt = 0;
@@ -165,6 +189,9 @@ export class ReviewSession {
 
   /** Bỏ cả lô giới thiệu còn lại: vào luyện ngay. */
   introSkipAll() {
+    // Trang đang xem được ghi là “bỏ qua” (thời gian vẫn là thời gian học); các trang chưa mở thì không ghi.
+    const cur = this.introList[this.introAt];
+    if (cur) this.recordIntro(cur, true);
     for (const c of this.introList.slice(this.introAt)) this.introSeen.add(c.item_id);
     this.introList = [];
     this.introAt = 0;

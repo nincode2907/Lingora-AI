@@ -18,8 +18,8 @@ import {
   preparingSummary,
 } from './coach.js';
 
-test('đủ tên tiếng Việt cho 24 loại việc; mã lạ giữ nguyên', () => {
-  assert.equal(Object.keys(KIND_LABELS).length, 24);
+test('đủ tên tiếng Việt cho 25 loại việc; mã lạ giữ nguyên', () => {
+  assert.equal(Object.keys(KIND_LABELS).length, 25);
   assert.equal(kindLabel('coach_weekly'), 'Tổng kết tuần');
   assert.equal(kindLabel('word_enrich'), 'Soạn từ');
   assert.equal(kindLabel('la_lam'), 'la_lam');

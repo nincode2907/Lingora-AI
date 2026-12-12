@@ -7,6 +7,7 @@
    *   - Đã có trong kho (kể cả từ chưa học): chọn thì chỉ nối với tài liệu, không đổi lịch ôn.
    * Mẫu ngữ pháp chỉ thêm được khi có trong danh sách mẫu của kho.
    */
+  import { backTo } from '../back-nav.js';
   import { patternName } from '../grammar-view.js';
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
@@ -159,7 +160,7 @@
 
 
 
-<a class="back" href="#/documents">
+<a class="back" href="#/documents" onclick={(e) => backTo('#/documents', e)}>
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
   Tài liệu
 </a>

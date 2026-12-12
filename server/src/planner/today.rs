@@ -159,17 +159,18 @@ impl ItemsByKind {
 }
 
 /// Thời gian giới thiệu còn lại của bài mới hôm nay: mục chưa có lượt trả lời nào (sẽ có trang “Kiến
-/// thức mới” trước khi hỏi), mỗi mục tính theo thời gian giới thiệu của loại đó.
+/// thức mới” trước khi hỏi), mỗi mục tính theo loại và cấp của chính mục đó (mẫu N2 lâu hơn mẫu N5).
 fn intro_left_ms(conn: &Connection, ids: &HashSet<i64>, cost: &memory::IntroCost) -> Result<i64> {
     let answered = memory::first_answer_by_item(conn)?;
     let mut ms = 0;
     for id in ids.iter().filter(|id| !answered.contains_key(id)) {
-        ms += match content::item_kind(conn, *id)?.as_deref() {
-            Some(content::KIND_WORD) => cost.ms[0],
-            Some(content::KIND_GRAMMAR) => cost.ms[1],
-            Some(content::KIND_KANJI) => cost.ms[2],
-            _ => 0,
+        let Some(k) = content::item_kind(conn, *id)?
+            .as_deref()
+            .and_then(memory::intro_kind_index)
+        else {
+            continue;
         };
+        ms += cost.item_ms(k, content::jlpt_level_of(conn, *id)?);
     }
     Ok(ms)
 }

@@ -1128,8 +1128,12 @@ async fn answer(
 
 #[derive(Deserialize)]
 struct IntroBody {
-    /// Thời gian trang “Kiến thức mới” của mục ở trên màn hình (mili giây).
+    /// Thời gian trang “Kiến thức mới” của mục ở trên màn hình khi app đang mở (mili giây; giao diện
+    /// không tính lúc chuyển tab hay tắt màn hình).
     ms: i64,
+    /// Sếp bấm “Sếp biết rồi? Kiểm tra luôn” ở trang này.
+    #[serde(default)]
+    skipped: bool,
 }
 
 /// Ghi thời gian xem trang giới thiệu một mục mới (nhật ký thời gian, không phải lượt trả lời, không
@@ -1147,8 +1151,9 @@ async fn record_intro(
         let Some(kind) = content::item_kind(c, item_id)? else {
             return Err(ApiError::NotFound(format!("Không có mục {item_id}")));
         };
-        memory::record_intro(c, item_id, &kind, body.ms, now)?;
-        Ok(json!({ "item_id": item_id, "recorded": true }))
+        let level = content::jlpt_level_of(c, item_id)?;
+        let quality = memory::record_intro(c, item_id, &kind, level, body.ms, body.skipped, now)?;
+        Ok(json!({ "item_id": item_id, "recorded": true, "quality": quality }))
     })
     .await
     .map(Json)
@@ -1730,6 +1735,11 @@ async fn quick_finish(
         match planner::units::maybe_enqueue(c, now, day) {
             Ok(q) => units_flag.store(q, std::sync::atomic::Ordering::Relaxed),
             Err(e) => tracing::warn!("không xếp được việc nhóm Unit của Coach: {e:#}"),
+        }
+        match planner::unit_plan::maybe_enqueue(c, now) {
+            Ok(true) => units_flag.store(true, std::sync::atomic::Ordering::Relaxed),
+            Ok(false) => {}
+            Err(e) => tracing::warn!("không xếp được việc soạn kế hoạch dạy Unit: {e:#}"),
         }
         let achievements = motivation::after_activity(c, now, day).unwrap_or_else(|e| {
             tracing::warn!("không ghi được mức của ngày: {e:#}");

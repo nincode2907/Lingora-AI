@@ -251,7 +251,7 @@ pub fn job_summary(kind: &str, key: &str) -> Option<String> {
     use crate::ai::schema::{
         KIND_COACH_CHAT_ANSWER, KIND_COACH_CHAT_PLAN, KIND_COACH_DAILY, KIND_COACH_GOAL,
         KIND_COACH_PACE, KIND_COACH_SESSION, KIND_COACH_WEEKLY, KIND_GRAMMAR_LESSON,
-        KIND_PATH_UNITS,
+        KIND_PATH_UNITS, KIND_UNIT_PLAN,
     };
     match kind {
         KIND_GRAMMAR_LESSON if key.ends_with(":alt") => {
@@ -272,6 +272,7 @@ pub fn job_summary(kind: &str, key: &str) -> Option<String> {
         KIND_COACH_GOAL => Some("Coach cập nhật chiến lược theo mục tiêu mới".to_string()),
         KIND_COACH_PACE => Some("Coach so sánh các phương án nhịp học".to_string()),
         KIND_PATH_UNITS => Some("Coach nhóm các bài sắp học thành Unit".to_string()),
+        KIND_UNIT_PLAN => Some("Coach soạn kế hoạch dạy cho Unit sắp học".to_string()),
         KIND_COACH_CHAT_PLAN => {
             Some("Coach đọc câu hỏi của sếp và chọn số liệu cần xem".to_string())
         }

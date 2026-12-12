@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { describeTarget, pickTarget, restoreStep } from './back-nav.js';
+import { describeTarget, pickTarget, restoreStep, sameScreen } from './back-nav.js';
 
 // Phần tử giả: đủ `tagName`, `getAttribute('href')` và `textContent`.
 const el = (tag, href, text) => ({
@@ -47,4 +47,14 @@ test('khôi phục: màn chưa đủ dài thì chờ, hết giờ thì cuộn xa
 test('khôi phục: không bấm nút nào (về bằng Back sau khi cuộn) thì về vị trí cuộn cũ', () => {
   assert.deepEqual(restoreStep({ entry: { y: 640 }, found: null, scrollY: 0, maxY: 2000, timedOut: false }), { y: 640, done: true, spot: false });
   assert.deepEqual(restoreStep({ entry: { y: 640 }, found: null, scrollY: 0, maxY: 100, timedOut: false }), { y: null, done: false, spot: false });
+});
+
+test('sameScreen: nút quay về chỉ dùng history.back khi mục trước đúng là màn đó', () => {
+  assert.equal(sameScreen('#/grammar', '#/grammar'), true);
+  assert.equal(sameScreen('#/grammar?level=5&q=に', '#/grammar'), true);
+  assert.equal(sameScreen('#/grammar/', '#/grammar'), true);
+  assert.equal(sameScreen('#/grammar/21656', '#/grammar'), false);
+  assert.equal(sameScreen('#/today', '#/grammar'), false);
+  assert.equal(sameScreen('', '#/grammar'), false);
+  assert.equal(sameScreen(null, '#/grammar'), false);
 });

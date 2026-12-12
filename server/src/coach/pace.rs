@@ -283,7 +283,19 @@ pub fn input(b: &Basis, fc: &Forecast, opts: &[PaceOption], today: NaiveDate) ->
             })
             .collect(),
         as_of: today.to_string(),
+        exam_fit: exam_fit(b.goal.exam_date, opts, today),
     }
+}
+
+/// Nhịp hiện tại dự kiến học xong trước ngày thi không (`None` khi không có ngày thi hoặc không có
+/// phương án hiện tại). Chưa xong trong một năm là không kịp.
+pub fn exam_fit(exam: Option<NaiveDate>, opts: &[PaceOption], today: NaiveDate) -> Option<bool> {
+    let exam = exam?;
+    let cur = opts.iter().find(|o| o.current)?;
+    Some(
+        cur.done_day
+            .is_some_and(|d| today + Duration::days(d) <= exam),
+    )
 }
 
 /// Mã việc: một việc mỗi mục tiêu mỗi tuần (tuần bắt đầu Thứ Hai).
@@ -341,10 +353,17 @@ fn numbers_in(v: &str) -> Vec<f64> {
         .collect()
 }
 
-/// Lời AI cũ còn hợp với số liệu hôm nay: cùng tín hiệu, cùng mã số liệu, và mỗi con số lệch không quá
-/// `FIT_TOLERANCE` (tối thiểu lệch 1 vẫn được, cho các số nhỏ như số ngày). Chữ không có số phải giống hệt.
+/// Lời AI cũ còn hợp với số liệu hôm nay. Điều kiện chính (nhanxet 12/12/2026 mục 6): cùng mục tiêu,
+/// cùng tín hiệu tăng / giữ / giảm tải, cùng kết luận kịp hay không kịp ngày thi. Điều kiện phụ: cùng
+/// mã số liệu và mỗi con số lệch không quá `FIT_TOLERANCE` (tối thiểu lệch 1 vẫn được, cho các số nhỏ
+/// như số ngày); chữ không có số phải giống hệt.
 pub fn still_fits(old: &PaceInput, now: &PaceInput) -> bool {
-    if old.signal != now.signal || old.facts.len() != now.facts.len() {
+    if old.goal_id != now.goal_id
+        || old.goal != now.goal
+        || old.signal != now.signal
+        || old.exam_fit != now.exam_fit
+        || old.facts.len() != now.facts.len()
+    {
         return false;
     }
     now.facts.iter().all(|f| {
@@ -555,8 +574,16 @@ mod tests {
             ],
             options: Vec::new(),
             as_of: "2026-12-11".into(),
+            exam_fit: Some(true),
         };
         let old = input("keep", "1.532 từ, 120 mẫu", "86%");
+        // Số chỉ lệch ít nhưng kết luận đổi từ kịp sang không kịp ngày thi: hết hiệu lực.
+        let mut late = input("keep", "1.532 từ, 120 mẫu", "86%");
+        late.exam_fit = Some(false);
+        assert!(!still_fits(&old, &late));
+        let mut other_goal = input("keep", "1.532 từ, 120 mẫu", "86%");
+        other_goal.goal_id = 2;
+        assert!(!still_fits(&old, &other_goal));
         assert!(still_fits(&old, &input("keep", "1.500 từ, 118 mẫu", "88%")));
         // Số liệu ở ảnh của sếp: 1.532 → 1.084 từ là khác hẳn.
         assert!(!still_fits(

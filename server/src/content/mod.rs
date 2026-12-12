@@ -487,6 +487,59 @@ pub fn links_to(conn: &Connection, to_id: i64, kind: &str) -> Result<Vec<i64>> {
     Ok(out)
 }
 
+/// Liên kết thuộc các loại `kinds` có ít nhất một đầu trong `ids`: (từ, tới, loại), theo thứ tự.
+pub fn links_touching(
+    conn: &Connection,
+    ids: &[i64],
+    kinds: &[&str],
+) -> Result<Vec<(i64, i64, String)>> {
+    links_touching_in(conn, "link", ids, kinds)
+}
+
+/// Cặp sếp đã gạt (`link_dismissed`) có ít nhất một đầu trong `ids`.
+pub fn dismissed_touching(conn: &Connection, ids: &[i64]) -> Result<Vec<(i64, i64, String)>> {
+    links_touching_in(conn, "link_dismissed", ids, &[])
+}
+
+fn links_touching_in(
+    conn: &Connection,
+    table: &str,
+    ids: &[i64],
+    kinds: &[&str],
+) -> Result<Vec<(i64, i64, String)>> {
+    let mut out = Vec::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let marks = vec!["?"; ids.len()].join(",");
+    let kind_filter = if kinds.is_empty() {
+        String::new()
+    } else {
+        format!(" AND kind IN ({})", vec!["?"; kinds.len()].join(","))
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT from_id, to_id, kind FROM {table}
+         WHERE (from_id IN ({marks}) OR to_id IN ({marks})){kind_filter}
+         ORDER BY from_id, to_id, kind"
+    ))?;
+    let mut args: Vec<rusqlite::types::Value> = Vec::new();
+    for _ in 0..2 {
+        args.extend(ids.iter().map(|i| rusqlite::types::Value::Integer(*i)));
+    }
+    args.extend(
+        kinds
+            .iter()
+            .map(|k| rusqlite::types::Value::Text(k.to_string())),
+    );
+    let rows = stmt.query_map(rusqlite::params_from_iter(args), |r| {
+        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    })?;
+    for row in rows {
+        out.push(row?);
+    }
+    Ok(out)
+}
+
 pub fn has_link(conn: &Connection, from_id: i64, to_id: i64, kind: &str) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM link WHERE from_id = ?1 AND to_id = ?2 AND kind = ?3)",

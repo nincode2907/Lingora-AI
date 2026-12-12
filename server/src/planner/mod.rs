@@ -50,6 +50,7 @@ pub mod roadmap;
 pub mod score;
 pub mod strategy;
 pub mod today;
+pub mod unit_plan;
 pub mod units;
 
 pub use document::PICK_DOCUMENT;

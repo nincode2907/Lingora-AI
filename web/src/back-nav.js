@@ -115,7 +115,7 @@ export function initBackNav(rootOf) {
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   load();
   current = stamp();
-  if (!entries.has(current)) entries.set(current, { y: 0 });
+  if (!entries.has(current)) entries.set(current, { y: 0, hash: location.hash });
 
   let frame = 0;
   const onScroll = () => {
@@ -183,9 +183,31 @@ export function onRouteChanged(rootOf) {
     attempt();
     return true;
   }
+  const from = entries.get(current)?.hash ?? null;
   current = known ?? stamp();
-  entries.set(current, { y: 0 });
+  entries.set(current, { y: 0, hash: location.hash, from });
   save();
   window.scrollTo(0, 0);
   return false;
+}
+
+/**
+ * Nút “‹ Danh sách” trong màn: mục lịch sử ngay trước là màn `target` (ví dụ '#/grammar', kể cả có bộ lọc
+ * sau dấu ?) thì quay lại bằng `history.back()` để về đúng chỗ cuộn và nháy nút vừa bấm, giống nút Back;
+ * không thì mở `target` như một trang mới. Dùng trong `onclick` của thẻ `a`: trả `true` khi đã xử lý.
+ */
+export function backTo(target, ev) {
+  const from = entries.get(current)?.from ?? '';
+  if (sameScreen(from, target)) {
+    ev?.preventDefault();
+    history.back();
+    return true;
+  }
+  return false;
+}
+
+/** `from` là cùng màn với `target`: đúng đường dẫn, bỏ qua phần truy vấn (`?...`). */
+export function sameScreen(from, target) {
+  const path = (h) => String(h ?? '').split('?')[0].replace(/\/$/, '');
+  return !!from && path(from) === path(target);
 }

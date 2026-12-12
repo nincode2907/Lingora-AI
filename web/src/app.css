@@ -511,8 +511,20 @@ p {
   font-variant-numeric: tabular-nums;
 }
 
+/* Chữ Nhật dùng phông Nhật (nét chữ Hán kiểu Nhật). Chữ La-tinh và tiếng Việt trong cùng khối (nghĩa dưới từ,
+   ghi chú trong ngoặc) lấy từ phông La-tinh đứng trước: phông Nhật thiếu dấu tiếng Việt dựng sẵn nên dấu bị
+   lệch (“dâú”). Phông La-tinh không có kana, chữ Hán nên trình duyệt tự chuyển sang phông Nhật cho các chữ đó. */
 .ja {
-  font-family: 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic', 'Noto Sans CJK JP', sans-serif;
+  font-family:
+    'Helvetica Neue',
+    'Segoe UI',
+    Roboto,
+    Arial,
+    'Noto Sans JP',
+    'Hiragino Sans',
+    'Yu Gothic',
+    'Noto Sans CJK JP',
+    sans-serif;
 }
 
 /* ---- Bề mặt ---- */

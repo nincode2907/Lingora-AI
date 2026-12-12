@@ -11,6 +11,8 @@
    * Mỗi lúc một câu đang chờ. Không có AI thì các câu gợi ý vẫn được app trả lời bằng số thật, có ghi rõ.
    */
   import { tick } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import { cubicIn, quintOut } from 'svelte/easing';
   import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
   import CoachOrb from './CoachOrb.svelte';
@@ -29,6 +31,20 @@
   } from '../coach-chat.js';
 
   let { route, onclose } = $props();
+
+  // Mở: tấm trượt lên từ cạnh dưới (điện thoại) hay từ cạnh phải (màn rộng); đóng: trượt ra nhanh hơn.
+  // Tôn trọng giảm chuyển động. `|global` để vẫn chạy khi App gỡ cả component.
+  const media = (q) => typeof matchMedia === 'function' && matchMedia(q).matches;
+  const still = () => media('(prefers-reduced-motion: reduce)');
+  function sheet(_node, { leaving = false } = {}) {
+    const side = media('(min-width: 768px)');
+    return {
+      duration: still() ? 0 : leaving ? 200 : 360,
+      easing: leaving ? cubicIn : quintOut,
+      css: (_t, u) => (side ? `transform: translateX(${u * 100}%)` : `transform: translateY(${u * 100}%)`),
+    };
+  }
+  const scrimFade = (node, opts) => fade(node, { ...opts, duration: still() ? 0 : opts?.duration ?? 240 });
 
   const name = brand.features.coach;
   const ctx = $derived(chatContext(route));
@@ -181,9 +197,9 @@
   const DONE = { applied: 'Đã áp dụng nhịp mới.', accepted: 'Đã nhận, bắt đầu từ hôm nay.', rejected: 'Đã bỏ qua đề xuất.', later: 'Để sau. Sếp áp dụng được ở Lộ trình bất cứ lúc nào.', closed: 'Đề xuất này đã khép lại.' };
 </script>
 
-<button class="scrim" type="button" tabindex="-1" aria-label="Đóng trò chuyện" onclick={() => onclose?.()}></button>
+<button class="scrim" type="button" tabindex="-1" aria-label="Đóng trò chuyện" onclick={() => onclose?.()} in:scrimFade|global out:scrimFade|global={{ duration: 180 }}></button>
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<section class="chat" id="coach-chat" role="dialog" aria-modal="true" aria-label="Trò chuyện với {name}" tabindex="-1" bind:this={panel} onkeydown={onKey}>
+<section class="chat" id="coach-chat" in:sheet|global out:sheet|global={{ leaving: true }} role="dialog" aria-modal="true" aria-label="Trò chuyện với {name}" tabindex="-1" bind:this={panel} onkeydown={onKey}>
   <header>
     <CoachOrb state={busy ? 'analyzing' : aiEnabled ? 'ready' : 'offline'} size={32} decorative />
     <div class="who">
@@ -316,7 +332,6 @@
     z-index: 40;
     border: 0;
     background: rgba(20, 43, 37, 0.32);
-    animation: lg-fade var(--dur) var(--ease) backwards;
   }
   .chat {
     position: fixed;
@@ -331,7 +346,6 @@
     background: var(--card);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     box-shadow: var(--shadow-lg);
-    animation: chat-up var(--dur) var(--ease-out) backwards;
     outline: none;
   }
   @media (min-width: 768px) {
@@ -342,19 +356,6 @@
       /* 400–480px trên máy tính: đủ chỗ cho thẻ số liệu mà không che hết màn. */
       width: min(clamp(400px, 34vw, 480px), 100vw);
       border-radius: var(--radius-lg) 0 0 var(--radius-lg);
-      animation-name: chat-side;
-    }
-  }
-  @keyframes chat-up {
-    from {
-      transform: translateY(24px);
-      opacity: 0;
-    }
-  }
-  @keyframes chat-side {
-    from {
-      transform: translateX(24px);
-      opacity: 0;
     }
   }
   header {
@@ -639,11 +640,5 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .scrim,
-    .chat {
-      animation: none;
-    }
   }
 </style>

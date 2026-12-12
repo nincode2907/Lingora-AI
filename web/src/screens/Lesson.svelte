@@ -3,6 +3,7 @@
    * Xem một bài: nghĩa tiếng Việt, âm Hán Việt, cảnh báo, câu ví dụ và kanji của các từ; sửa tay ngay
    * tại chỗ (bản sửa tay luôn thắng khi soạn lại); «Thêm vào lịch ôn»; «Soạn lại».
    */
+  import { backTo } from '../back-nav.js';
   import { patternName } from '../grammar-view.js';
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
@@ -146,7 +147,7 @@
   {/if}
 {/snippet}
 
-<a class="back" href="#/lessons">
+<a class="back" href="#/lessons" onclick={(e) => backTo('#/lessons', e)}>
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
   Bài học
 </a>
