@@ -476,8 +476,14 @@ pub fn ensure_grammar_content(conn: &Connection, id: i64, now: DateTime<Utc>) ->
     if let Some((lesson, origin)) = stored_lesson(conn, id, content::FIELD_LESSON)? {
         // Bài AI soạn trước khi có tầng kiểm kiến thức mà còn thiếu (bảng chia thể nền tảng chưa đủ
         // nhóm): soạn lại một lần. Bài sếp sửa tay không đụng; việc soạn lại hỏng thì dừng ở đó.
+        // Mỗi việc chỉ được tự soạn lại một lần (`regenerations`): luật kiểm sau này chặt hơn cũng
+        // không làm một bài bị soạn đi soạn lại.
         let stale = origin == "ai"
             && job.as_ref().is_some_and(|j| j.status == "done")
+            && match &job {
+                Some(j) => regenerations(conn, j.id)? == 0,
+                None => false,
+            }
             && lesson_input(conn, id, None)?
                 .is_some_and(|i| lesson_schema::knowledge_gap(&i.pattern, &lesson).is_some());
         if stale {
@@ -490,6 +496,15 @@ pub fn ensure_grammar_content(conn: &Connection, id: i64, now: DateTime<Utc>) ->
         return Ok(false);
     }
     enqueue_grammar_learning(conn, id, now)
+}
+
+/// Số lần một việc đã xong được xếp chạy lại (sếp bấm «Soạn lại» hoặc app tự soạn lại).
+fn regenerations(conn: &Connection, job_id: i64) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT regenerations FROM ai_job WHERE id = ?1",
+        [job_id],
+        |r| r.get(0),
+    )?)
 }
 
 /// Đầu vào soạn bài giảng có cấu trúc cho một mẫu. `avoid` là cách dạy cũ và lý do đổi (cách giảng
@@ -1760,6 +1775,15 @@ fn apply_result(
                 Err(e) => return Ok(Err(e)),
             };
             apply_lesson(conn, &input, &checked, now)?;
+            // Nhật ký vòng đời bài giảng (bước 2: máy chủ ghi bài; phiên bản là `updated_at` của trường).
+            tracing::info!(
+                target: "lesson_trace",
+                job_id = job.id,
+                item_id = input.item_id,
+                field = if input.avoid_skill.is_some() { "lesson_alt" } else { "lesson" },
+                revision = now,
+                "đã ghi bài giảng (chưa commit)"
+            );
             Ok(Ok(serde_json::to_value(&checked)?))
         }
         KIND_GRAMMAR_GROUP => {
@@ -2260,6 +2284,17 @@ fn finish(
                 params![job.id, result.to_string(), now_s, duration_ms],
             )?;
             tx.commit()?;
+            if job.kind.starts_with("grammar_") {
+                // Nhật ký vòng đời bài giảng (bước 1: việc xong và đã commit; sau dòng này GET mới thấy).
+                tracing::info!(
+                    target: "lesson_trace",
+                    job_id = job.id,
+                    kind = %job.kind,
+                    key = %job.input_key,
+                    completed_at = %now_s,
+                    "việc AI xong, đã commit"
+                );
+            }
             // Unit vừa được nhóm, hoặc kế hoạch của một Unit vừa xong: chuẩn bị kế hoạch dạy cho Unit
             // đang học rồi Unit kế tiếp (mỗi lần một việc).
             if job.kind == KIND_PATH_UNITS || job.kind == KIND_UNIT_PLAN {

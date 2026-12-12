@@ -194,5 +194,46 @@ export function curriculumOf(today) {
   const title = g
     ? `Hôm nay mình học ${g.items.length === 1 ? `mẫu ${g.items[0].main}` : `${g.items.length} mẫu ngữ pháp`}`
     : `Hôm nay mình học ${counts}`;
-  return { groups, total: picks.length, title, counts };
+  return { groups, total: picks.length, title, counts, focus: focusOf(today) };
+}
+
+/**
+ * Mục tiêu hôm nay (C3): điểm giảng của kế hoạch dạy có các mục mới hôm nay, máy chủ đã chọn (tối đa
+ * hai). Không phải mục tiêu của cả Unit. Trả { unit, lines: [{ title, text }] } hoặc null.
+ */
+export function focusOf(today) {
+  const list = today?.focus ?? [];
+  if (!list.length) return null;
+  const units = [...new Set(list.map((f) => f.unit_title).filter(Boolean))];
+  return {
+    unit: units.length === 1 ? units[0] : '',
+    lines: list.map((f) => ({ title: f.title ?? '', text: f.text })),
+  };
+}
+
+/** Đầu đề chung khi bản kế hoạch cũ chưa có tên ngắn cho điểm giảng. */
+export const BRIDGE_TITLE = 'Nối với điều sếp đã học';
+
+/**
+ * Thẻ kết nối của trang giới thiệu mục mới (C3): mục khác trước, mục đang học cuối, câu ví dụ và điểm
+ * giảng. Lấy từ `card.bridge` (bản kế hoạch đã chốt của ngày, máy chủ dựng); không đủ hai mục thì null.
+ */
+export function bridgeOf(card) {
+  const b = card?.bridge;
+  if (!b || (b.items ?? []).length < 2) return null;
+  const items = b.items.map((it) => ({
+    id: it.id,
+    text: it.kind === 'grammar' ? patternParts(it.text).main : it.text,
+    reading: it.kind === 'word' && it.reading && it.reading !== it.text ? it.reading : '',
+    meaning: shortMeaning(it.meaning),
+    current: Boolean(it.current),
+  }));
+  const a = b.anchor;
+  const hasKanji = (t) => /[\u4e00-\u9fff]/.test(t ?? '');
+  return {
+    title: b.title || BRIDGE_TITLE,
+    text: b.text,
+    items,
+    anchor: a ? { ja: a.ja, kana: hasKanji(a.ja) ? a.kana : '', vi: a.vi, aiFilled: Boolean(a.ai_filled) } : null,
+  };
 }

@@ -7,6 +7,7 @@
   import brand from '../../../assets/brand/brand.json';
   import OriginBadge from './OriginBadge.svelte';
   import ScienceIndicator from './ScienceIndicator.svelte';
+  import UnitPlanEdit from './UnitPlanEdit.svelte';
   import {
     chapterEyebrow,
     coachLine,
@@ -84,6 +85,7 @@
         <p class="muted small">Dự kiến học: {when}</p>
       {/if}
       <p class="coach small"><span class="who">{brand.features.coach}</span> {coachLine(node, perDay)}</p>
+      {#if node.unit}<UnitPlanEdit seq={node.unit.seq} />{/if}
     </div>
   </details>
 

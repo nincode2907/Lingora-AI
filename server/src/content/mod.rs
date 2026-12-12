@@ -715,6 +715,17 @@ pub fn fields(conn: &Connection, item_id: i64) -> Result<HashMap<String, String>
     Ok(out)
 }
 
+/// Lần ghi gần nhất của một trường (`updated_at`), dùng làm “phiên bản” của nội dung trường đó.
+pub fn field_updated_at(conn: &Connection, item_id: i64, field: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT updated_at FROM item_field WHERE item_id = ?1 AND field = ?2",
+            params![item_id, field],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 /// Mọi trường của một mục kèm nguồn: `field → (value, origin)`.
 pub fn fields_with_origin(
     conn: &Connection,

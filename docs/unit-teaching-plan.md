@@ -53,12 +53,21 @@ Chạy trên bản sao dữ liệu (không đụng `data/`), Sol medium, mỗi U
 - Lỗi gặp ở cả hai bản: AI gắn `grammatical_usage` cho hai từ thường (上→上げる, 同じ→本, いす→新しい). Đã thêm luật: quan hệ này phải có đúng một đầu là mẫu ngữ pháp. Lời nhắc cũng nói rõ hơn.
 - Còn để ý: mục tiêu của Unit 1 khá dài vì gom mọi hoạt động. Chưa thêm luật; xem tiếp ở C3 khi mục tiêu hiện trên Hôm nay.
 
+## C3 · Kết nối kiến thức (12/12/2026, theo nhanxet vòng sau mục 6–9)
+
+- Thẻ “Kết nối kiến thức” trên trang giới thiệu mục mới: đầu đề (tên ngắn của điểm giảng, bản cũ chưa có thì “Nối với điều sếp đã học”), các mục nối nhau (mục đang học cuối), câu ví dụ kèm cách đọc và nghĩa, rồi điểm giảng. Xem trên bản sao dữ liệu thật: 見せる hiện 見る → 〜に → 見せる, câu ともだちにえを見せる。, điểm giảng “に đánh dấu người nhận”.
+- Mục tiêu hôm nay lấy từ điểm giảng có mục mới của hôm nay (code chọn, không thêm việc AI hằng ngày), không lấy mục tiêu của cả Unit.
+- Kế hoạch chốt theo ngày học (`unit_plan_use`); bằng chứng ghi theo bản đã chốt (`unit_plan_evidence`). “Buổi” ở đây là ngày học, vì luồng học chính không có mã buổi; Lingora Quick cũng theo ngày.
+- Điểm yếu → hoạt động: code tính điểm yếu và gửi kèm bảng hoạt động; kế hoạch ghi `addresses`, code kiểm đúng hoạt động. Thêm dạng `kana_input` và `conjugation` cho bước luyện chữa điểm yếu.
+- Nút sửa tay nhỏ trong chi tiết Unit: đổi mục tiêu, gỡ câu ví dụ, gỡ quan hệ.
+- Kế hoạch soạn trước ngày 12/12/2026 chưa có tên điểm giảng và chưa có `addresses`; không tự soạn lại. Bản mới sẽ có khi Unit kế tiếp được soạn.
+- Chưa làm ở C3: Radar bỏ riêng phần giới thiệu của kỹ năng đã xác nhận (để cùng C4, nơi tách bước giới thiệu và bước luyện).
+
 ## Còn lại
 
-1. C3 · Kết nối kiến thức. Nút sửa tay nhỏ trong chi tiết Unit cũng làm ở bước này (đã có hàm `planner::unit_plan::edit`).
-2. C4 · Luyện có hướng dẫn và kiểm chứng độc lập.
-3. C5 · Bài đọc tổng hợp.
-4. Nghiệm thu một luồng học đủ, kiểm thời gian và bằng chứng.
-5. Commit, merge, build Docker sau khi đạt.
+1. C4 · Luyện có hướng dẫn và kiểm chứng độc lập (dùng `practice` và `addresses` của kế hoạch). Thời gian luyện có hướng dẫn cộng vào cùng ngân sách của C1.
+2. C5 · Bài đọc tổng hợp (thời gian đọc cũng vào ngân sách).
+3. Nghiệm thu một luồng học đủ, kiểm thời gian và bằng chứng theo phiên bản.
+4. Commit, merge, build Docker sau khi đạt.
 
 C6–C8 vẫn để sau.

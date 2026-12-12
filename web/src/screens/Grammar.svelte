@@ -13,20 +13,32 @@
   import OriginBadge from '../components/OriginBadge.svelte';
   import { tileText, fold, matchesQuery, clusterByCore, groupSections } from '../grammar-view.js';
 
-  // Mở lại màn hình thì hiện ngay danh sách lần trước (chỉ bản «Tất cả»), rồi tải bản mới.
-  const cached = peek('/grammar');
+  // Quay lại màn hình (Back hay nút «Ngữ pháp») thì giữ cấp, cách xem, từ khoá đang chọn: lưu trong
+  // sessionStorage của tab, không đưa lên máy chủ.
+  const VIEW_KEY = 'lingora:grammar-list';
+  const saved = (() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(VIEW_KEY) ?? 'null') ?? {};
+    } catch {
+      return {};
+    }
+  })();
+
+  // Mở lại màn hình thì hiện ngay danh sách lần trước của đúng cấp đó, rồi tải bản mới.
+  const savedLevel = Number.isInteger(saved.level) ? saved.level : 0;
+  const cached = peek(savedLevel ? `/grammar?level=${savedLevel}` : '/grammar');
   const fromCache = !!cached;
 
   let data = $state(cached ?? null);
-  let level = $state(0);
+  let level = $state(savedLevel);
   let error = $state('');
   let busy = $state(false);
   // Tìm nhanh trong danh sách (lọc tại trình duyệt theo mẫu hoặc nghĩa, tiếng Việt lẫn tiếng Anh) và chỉ vẽ một phần đầu
   // để 526 mẫu không kéo dài trang: «Tất cả» chỉ hiện vài mẫu mỗi cấp, chọn cấp thì hiện từng đợt.
-  let query = $state('');
+  let query = $state(typeof saved.query === 'string' ? saved.query : '');
   const GROUP_PREVIEW = 12;
   const PAGE = 36;
-  let shown = $state(PAGE);
+  let shown = $state(Number.isInteger(saved.shown) && saved.shown > 0 ? saved.shown : PAGE);
 
   async function load(silent = false) {
     if (!silent) busy = true;
@@ -50,7 +62,16 @@
   onMount(() => load());
 
   // Xem theo cấp JLPT hoặc theo nhóm chức năng.
-  let view = $state('level');
+  let view = $state(saved.view === 'group' ? 'group' : 'level');
+
+  $effect(() => {
+    const state = { level, view, query, shown };
+    try {
+      sessionStorage.setItem(VIEW_KEY, JSON.stringify(state));
+    } catch {
+      // Không lưu được (chế độ riêng tư): chỉ mất phần nhớ khi quay lại.
+    }
+  });
   const VIEW_OPTIONS = [
     { value: 'level', label: 'Theo cấp' },
     { value: 'group', label: 'Theo nhóm' },

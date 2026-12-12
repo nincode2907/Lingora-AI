@@ -37,6 +37,7 @@
 //! còn học (tạm bỏ kỹ năng đó, hoặc ngoài phạm vi) không được giao ([`held_new_items`]); thẻ đã trả
 //! lời giữ nguyên lịch ôn. Thẻ không bị xoá: đổi lại mục tiêu thì thẻ được giao lại.
 
+pub mod classroom;
 pub mod contrast;
 pub mod document;
 pub mod hint;

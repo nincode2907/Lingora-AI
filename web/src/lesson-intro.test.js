@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { curriculumOf, introBatch, introOf, knowledgeSummary, labelOf, shortMeaning, stageLabel } from './lesson-intro.js';
+import { BRIDGE_TITLE, bridgeOf, curriculumOf, focusOf, introBatch, introOf, knowledgeSummary, labelOf, shortMeaning, stageLabel } from './lesson-intro.js';
 import { ReviewSession } from './review-session.js';
 
 const word = (id, extra = {}) => ({
@@ -157,4 +157,51 @@ test('trang giới thiệu: chỉ đo lúc app đang hiện, gửi máy chủ, g
     [2, 8000, true],
   ]);
   assert.equal(s.countedMs, 20000);
+});
+
+test('thẻ kết nối: mục đã biết trước, mục đang học cuối, câu ví dụ có cách đọc khi có chữ Hán', () => {
+  const card = word(11, {
+    bridge: {
+      plan_id: 3,
+      version: 1,
+      title: 'Từ xem đến cho xem',
+      text: 'に đánh dấu người được cho xem.',
+      items: [
+        { id: 20, kind: 'word', text: '見る', reading: 'みる', meaning: 'nhìn; xem; ngắm', current: false },
+        { id: 11, kind: 'word', text: '見せる', reading: 'みせる', meaning: 'cho xem', current: true },
+      ],
+      anchor: { ja: '友達に本を見せます。', kana: 'ともだちにほんをみせます。', vi: 'Tôi cho bạn xem sách.', ai_filled: true },
+    },
+  });
+  const b = bridgeOf(card);
+  assert.equal(b.title, 'Từ xem đến cho xem');
+  assert.deepEqual(b.items.map((i) => [i.text, i.reading, i.meaning, i.current]), [
+    ['見る', 'みる', 'Nhìn, xem', false],
+    ['見せる', 'みせる', 'Cho xem', true],
+  ]);
+  assert.equal(b.anchor.kana, 'ともだちにほんをみせます。');
+  assert.equal(b.anchor.aiFilled, true);
+  // Câu toàn kana thì không lặp dòng cách đọc; bản cũ không có tên thì dùng đầu đề chung.
+  card.bridge.anchor.ja = 'ともだちにほんをみせます。';
+  card.bridge.title = null;
+  assert.equal(bridgeOf(card).anchor.kana, '');
+  assert.equal(bridgeOf(card).title, BRIDGE_TITLE);
+  // Không đủ hai mục, hoặc không có kế hoạch: không có thẻ kết nối.
+  assert.equal(bridgeOf(word(1)), null);
+  assert.equal(bridgeOf(word(1, { bridge: { items: [{ id: 1, kind: 'word', text: 'x' }] } })), null);
+});
+
+test('mục tiêu hôm nay lấy từ điểm giảng máy chủ chọn, không phải mục tiêu cả Unit', () => {
+  assert.equal(focusOf({ focus: [] }), null);
+  assert.equal(focusOf(null), null);
+  const f = focusOf({
+    focus: [
+      { plan_id: 1, unit_title: 'Đồ vật và hành động', title: 'Từ xem đến cho xem', text: 'に đánh dấu người được cho xem.' },
+      { plan_id: 1, unit_title: 'Đồ vật và hành động', title: null, text: 'に sau nơi chốn chỉ nơi đến.' },
+    ],
+  });
+  assert.equal(f.unit, 'Đồ vật và hành động');
+  assert.deepEqual(f.lines.map((l) => l.title), ['Từ xem đến cho xem', '']);
+  const c = curriculumOf({ picks: [{ item_id: 1, kind: 'word', text: '見せる', meaning: 'cho xem' }], focus: [] });
+  assert.equal(c.focus, null);
 });

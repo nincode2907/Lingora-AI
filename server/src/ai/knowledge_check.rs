@@ -3,11 +3,14 @@
 //! Tầng 1 (khuôn, độ dài, mã) nằm ở từng khuôn. Tầng này chỉ kiểm những lỗi có tính hệ thống mà code
 //! tự kiểm được bằng quy tắc, không gọi thêm AI:
 //!
-//! - Bài giảng thể chia nền tảng (て, た, ない, khả năng, bị động) phải có bảng chia **đủ** các nhóm
-//!   động từ, và từng dòng phải chia đúng quy tắc. Bảng đúng mà thiếu nhóm (bài 〜た chỉ có 書く, 飲む,
+//! - Bài giảng thể chia nền tảng (て, た, ない, khả năng, bị động) phải có bảng chia **đủ** theo
+//!   checklist của chính thể đó (nhanxet 12/12/2026 vòng sau, mục 4): mỗi thể có quy tắc và ngoại lệ
+//!   riêng (thể ない có ある → ない, thể bị động có う → われる, thể khả năng nhóm 2 thêm られる), nên
+//!   không đếm số nhóm chung mà đối chiếu từng mục; từng dòng phải chia đúng quy tắc. Bảng đúng mà thiếu nhóm (bài 〜た chỉ có 書く, 飲む,
 //!   行く, 見る, する, 来る) thì người mới học không tự chia được 買う, 泳ぐ, 話す.
-//! - Câu hỏi chọn đáp án không được có hai đáp án cùng đúng ngữ pháp: chỗ trống chỉ đích đến với động
-//!   từ di chuyển nhận cả へ lẫn に (あした、京都＿＿行きます).
+//! - Câu hỏi chỉ cho chọn một đáp án thì phải có đúng một đáp án hợp lệ theo yêu cầu của đề. Ca code
+//!   tự nhận ra: chỗ trống chỉ đích đến với động từ di chuyển nhận cả へ lẫn に (あした、京都＿＿行きます),
+//!   nên không để trợ từ còn lại làm phương án nhiễu. へ và に cùng xuất hiện ở câu khác vẫn được.
 //!
 //! Tầng 3 (dễ hiểu, ví dụ tự nhiên) kiểm bằng mắt trên tập mẫu, không nằm ở đây.
 
@@ -32,13 +35,29 @@ impl Form {
         }
     }
 
-    /// Các nhóm bảng chia phải có, theo thứ tự hiện trong lời nhắc.
+    /// Checklist bảng chia của thể này: các mục phải có, theo thứ tự hiện trong lời nhắc. Mỗi thể một
+    /// danh sách riêng, gồm cả ngoại lệ của thể đó.
     pub fn required(self) -> &'static [Family] {
         use Family::*;
         match self {
             Form::Te | Form::Ta => &[UTsuRu, MuBuNu, Ku, Gu, Su, Iku, Ichidan, Suru, Kuru],
-            Form::Nai => &[Godan, GodanU, Ichidan, Suru, Kuru],
-            Form::Potential | Form::Passive => &[Godan, Ichidan, Suru, Kuru],
+            Form::Nai => &[Godan, GodanU, Aru, Ichidan, Suru, Kuru],
+            Form::Potential => &[Godan, Ichidan, Suru, Kuru],
+            Form::Passive => &[Godan, GodanU, Ichidan, Suru, Kuru],
+        }
+    }
+
+    /// Điều bài giảng thể này phải nói ngoài bảng chia (lời nhắc nêu, code không kiểm được bằng quy tắc).
+    pub fn teaching_notes(self) -> &'static str {
+        match self {
+            Form::Te | Form::Ta => "",
+            Form::Nai => "Nói rõ ある là ngoại lệ (ある → ない, không có あらない).",
+            Form::Potential => {
+                "Nói rõ tân ngữ thường đổi を thành が (日本語が話せる); 食べれる (bỏ ら) chỉ là văn nói,                  bảng ghi dạng chuẩn 食べられる; ある và わかる không có thể khả năng."
+            }
+            Form::Passive => {
+                "Nói rõ người làm hành động đánh dấu bằng に (先生に叱られる); nhóm 2 và 来る ở thể bị động                  trùng hình với thể khả năng, phân biệt bằng ngữ cảnh."
+            }
         }
     }
 }
@@ -57,27 +76,55 @@ pub enum Family {
     Iku,
     /// Nhóm 1 bất kỳ (thể ない, khả năng, bị động).
     Godan,
-    /// Nhóm 1 đuôi う ở thể ない (う → わない).
+    /// Nhóm 1 đuôi う ở thể ない và bị động (う → わ, không phải あ).
     GodanU,
+    /// ある ở thể ない: ngoại lệ (ある → ない).
+    Aru,
     Ichidan,
     Suru,
     Kuru,
 }
 
 impl Family {
-    pub fn label(self) -> &'static str {
-        match self {
-            Family::UTsuRu => "nhóm 1 đuôi う・つ・る (ví dụ 買う)",
-            Family::MuBuNu => "nhóm 1 đuôi む・ぶ・ぬ (ví dụ 飲む)",
-            Family::Ku => "nhóm 1 đuôi く (ví dụ 書く)",
-            Family::Gu => "nhóm 1 đuôi ぐ (ví dụ 泳ぐ)",
-            Family::Su => "nhóm 1 đuôi す (ví dụ 話す)",
-            Family::Iku => "ngoại lệ 行く",
-            Family::Godan => "nhóm 1 (ví dụ 書く)",
-            Family::GodanU => "nhóm 1 đuôi う (ví dụ 買う → 買わない)",
-            Family::Ichidan => "nhóm 2 (ví dụ 食べる)",
-            Family::Suru => "する",
-            Family::Kuru => "来る",
+    /// Mục checklist của nhóm này ở thể `form`: quy tắc kèm ví dụ, vì cùng một nhóm mà mỗi thể chia
+    /// khác (nhóm 2: た thì bỏ る thêm た, khả năng thì bỏ る thêm られる).
+    pub fn label(self, form: Form) -> &'static str {
+        use Family::*;
+        match (self, form) {
+            (UTsuRu, Form::Te) => "nhóm 1 đuôi う・つ・る → って (買う → 買って)",
+            (UTsuRu, _) => "nhóm 1 đuôi う・つ・る → った (買う → 買った)",
+            (MuBuNu, Form::Te) => "nhóm 1 đuôi む・ぶ・ぬ → んで (飲む → 飲んで)",
+            (MuBuNu, _) => "nhóm 1 đuôi む・ぶ・ぬ → んだ (飲む → 飲んだ)",
+            (Ku, Form::Te) => "nhóm 1 đuôi く → いて (書く → 書いて)",
+            (Ku, _) => "nhóm 1 đuôi く → いた (書く → 書いた)",
+            (Gu, Form::Te) => "nhóm 1 đuôi ぐ → いで (泳ぐ → 泳いで)",
+            (Gu, _) => "nhóm 1 đuôi ぐ → いだ (泳ぐ → 泳いだ)",
+            (Su, Form::Te) => "nhóm 1 đuôi す → して (話す → 話して)",
+            (Su, _) => "nhóm 1 đuôi す → した (話す → 話した)",
+            (Iku, Form::Te) => "ngoại lệ 行く → 行って",
+            (Iku, _) => "ngoại lệ 行く → 行った",
+            (Godan, Form::Nai) => "nhóm 1: đuôi u → a + ない (書く → 書かない)",
+            (Godan, Form::Potential) => "nhóm 1: đuôi u → e + る (書く → 書ける)",
+            (Godan, Form::Passive) => "nhóm 1: đuôi u → a + れる (書く → 書かれる)",
+            (Godan, _) => "nhóm 1 (書く)",
+            (GodanU, Form::Passive) => {
+                "nhóm 1 đuôi う → われる, không phải あれる (買う → 買われる)"
+            }
+            (GodanU, _) => "nhóm 1 đuôi う → わない, không phải あない (買う → 買わない)",
+            (Aru, _) => "ngoại lệ ある → ない",
+            (Ichidan, Form::Te) => "nhóm 2: bỏ る + て (食べる → 食べて)",
+            (Ichidan, Form::Ta) => "nhóm 2: bỏ る + た (食べる → 食べた)",
+            (Ichidan, Form::Nai) => "nhóm 2: bỏ る + ない (食べる → 食べない)",
+            (Ichidan, _) => "nhóm 2: bỏ る + られる (食べる → 食べられる)",
+            (Suru, Form::Te) => "する → して",
+            (Suru, Form::Ta) => "する → した",
+            (Suru, Form::Nai) => "する → しない",
+            (Suru, Form::Potential) => "する → できる (勉強する → 勉強できる)",
+            (Suru, Form::Passive) => "する → される",
+            (Kuru, Form::Te) => "来る → 来て (きて)",
+            (Kuru, Form::Ta) => "来る → 来た (きた)",
+            (Kuru, Form::Nai) => "来る → 来ない (こない)",
+            (Kuru, _) => "来る → 来られる (こられる)",
         }
     }
 }
@@ -199,7 +246,7 @@ pub fn conjugations(base: &str, form: Form) -> Vec<(String, Family)> {
         }
         Form::Nai => {
             if base == "ある" {
-                out.push(("ない".to_string(), Family::Godan));
+                out.push(("ない".to_string(), Family::Aru));
             } else if let Some(a) = a_row(last) {
                 let fam = if last == 'う' {
                     Family::GodanU
@@ -216,7 +263,12 @@ pub fn conjugations(base: &str, form: Form) -> Vec<(String, Family)> {
         }
         Form::Passive => {
             if let Some(a) = a_row(last) {
-                out.push((format!("{stem}{a}れる"), Family::Godan));
+                let fam = if last == 'う' {
+                    Family::GodanU
+                } else {
+                    Family::Godan
+                };
+                out.push((format!("{stem}{a}れる"), fam));
             }
         }
     }
@@ -250,7 +302,7 @@ pub fn check_table(form: Form, rows: &[(&str, &str)]) -> Result<(), String> {
         return Err(format!(
             "bài {} cần khối conjugation có đủ: {}",
             form.name_vi(),
-            labels(form.required())
+            labels(form, form.required())
         ));
     }
     let mut seen = Vec::new();
@@ -277,26 +329,32 @@ pub fn check_table(form: Form, rows: &[(&str, &str)]) -> Result<(), String> {
         Err(format!(
             "bảng chia {} còn thiếu: {} (người mới học cần đủ quy tắc để tự chia)",
             form.name_vi(),
-            labels(&missing)
+            labels(form, &missing)
         ))
     }
 }
 
-fn labels(list: &[Family]) -> String {
+fn labels(form: Form, list: &[Family]) -> String {
     list.iter()
-        .map(|f| f.label())
+        .map(|f| f.label(form))
         .collect::<Vec<_>>()
         .join("; ")
 }
 
 /// Dòng nhắc thêm vào lời nhắc soạn bài giảng của thể chia nền tảng.
 pub fn table_instruction(form: Form) -> String {
-    format!(
-        "Mẫu này là {}: bắt buộc có khối conjugation, mỗi nhóm sau ít nhất một dòng, chia đúng quy tắc: {}. \
+    let mut out = format!(
+        "Mẫu này là {}: bắt buộc có khối conjugation, mỗi mục sau ít nhất một dòng, chia đúng quy tắc: {}. \
          Mỗi dòng ghi động từ thể từ điển ở base và dạng đã chia ở form.",
         form.name_vi(),
-        labels(form.required())
-    )
+        labels(form, form.required())
+    );
+    let notes = form.teaching_notes();
+    if !notes.is_empty() {
+        out.push(' ');
+        out.push_str(notes);
+    }
+    out
 }
 
 /// Động từ di chuyển (gốc chữ Hán hay kana) mà chỗ chỉ đích đến nhận cả へ lẫn に.
@@ -342,8 +400,9 @@ pub fn has_motion_verb(text: &str) -> bool {
     MOTION.iter().any(|m| text.contains(m))
 }
 
-/// Câu chọn đáp án có hai đáp án cùng đúng ngữ pháp không: đáp án là へ hay に, phương án nhiễu có
-/// trợ từ còn lại, và câu có động từ di chuyển. Trả lời giải thích khi mơ hồ.
+/// Câu chỉ cho chọn một đáp án mà có hai đáp án hợp lệ không: đáp án là へ hay に, phương án nhiễu có
+/// trợ từ còn lại, và chỗ trống chỉ đích đến của động từ di chuyển. Không cấm へ và に cùng xuất hiện:
+/// に chỉ người nhận, chỉ thời điểm… thì へ là phương án nhiễu sai thật. Trả lời giải thích khi mơ hồ.
 pub fn ambiguous_choice(stem: &str, correct: &str, distractors: &[String]) -> Option<String> {
     let c = correct.trim();
     let other = match c {
@@ -358,8 +417,8 @@ pub fn ambiguous_choice(stem: &str, correct: &str, distractors: &[String]) -> Op
         return None;
     }
     Some(format!(
-        "câu “{stem}” nhận cả {c} lẫn {other} (đích đến của động từ di chuyển): bỏ {other} khỏi phương án nhiễu, \
-         hoặc hỏi sắc thái thay vì điền trợ từ"
+        "câu “{stem}” chỉ cho chọn một đáp án nhưng nhận cả {c} lẫn {other} (đích đến của động từ di chuyển): \
+         đổi phương án nhiễu {other} sang trợ từ sai thật, hoặc viết lại đề cho chỉ một đáp án hợp lệ"
     ))
 }
 
@@ -464,7 +523,49 @@ mod tests {
             ("する", "しない"),
             ("来る", "来ない"),
         ];
-        assert!(check_table(Form::Nai, &nai).is_ok());
+        // Đủ số nhóm nhưng thiếu ngoại lệ riêng của thể ない.
+        let err = check_table(Form::Nai, &nai).unwrap_err();
+        assert!(err.contains("ある → ない"), "{err}");
+        let mut nai_full = nai.to_vec();
+        nai_full.push(("ある", "ない"));
+        assert!(check_table(Form::Nai, &nai_full).is_ok());
+    }
+
+    #[test]
+    fn each_form_has_its_own_checklist() {
+        // Thể khả năng: bảng có nhóm 1, nhóm 2, する, 来る nhưng chia theo quy tắc của thể này.
+        let potential = [
+            ("書く", "書ける"),
+            ("食べる", "食べられる"),
+            ("勉強する", "勉強できる"),
+            ("来る", "来られる"),
+        ];
+        assert!(check_table(Form::Potential, &potential).is_ok());
+        // する ở thể khả năng là できる, không phải される.
+        assert!(check_table(Form::Potential, &[("する", "される")])
+            .unwrap_err()
+            .contains("できる"));
+        // Thể bị động cần riêng mục う → われる; cùng bảng đó với thể khả năng không cần.
+        let passive = [
+            ("書く", "書かれる"),
+            ("食べる", "食べられる"),
+            ("する", "される"),
+            ("来る", "来られる"),
+        ];
+        let err = check_table(Form::Passive, &passive).unwrap_err();
+        assert!(err.contains("買われる"), "{err}");
+        let mut passive_full = passive.to_vec();
+        passive_full.push(("買う", "買われる"));
+        assert!(check_table(Form::Passive, &passive_full).is_ok());
+        assert!(row_family("買う", "買あれる", Form::Passive).is_err());
+        // Lời nhắc nêu quy tắc của đúng thể đó, kèm điều phải nói ngoài bảng.
+        let p = table_instruction(Form::Potential);
+        assert!(
+            p.contains("u → e + る") && p.contains("できる") && p.contains("が"),
+            "{p}"
+        );
+        let t = table_instruction(Form::Ta);
+        assert!(t.contains("bỏ る + た") && !t.contains("られる"), "{t}");
     }
 
     #[test]

@@ -43,8 +43,53 @@ pub const AI_RELATION_KINDS: [&str; 6] = [
     "confusable",
 ];
 
-/// Dạng bước luyện: đúng bộ dạng bài cố định của app.
-pub const PRACTICE_FORMS: [&str; 4] = ["choice", "cloze", "matching", "ordering"];
+/// Dạng bước luyện: đúng bộ dạng bài cố định của app. `kana_input` (tự gõ cách đọc, chỉ cho từ) và
+/// `conjugation` (chia thể) dành cho bước chữa điểm yếu cách đọc và chia thể.
+pub const PRACTICE_FORMS: [&str; 6] = [
+    "choice",
+    "cloze",
+    "matching",
+    "ordering",
+    "kana_input",
+    "conjugation",
+];
+
+/// Bảng điểm yếu → hoạt động (nhanxet 12/12/2026 vòng sau, mục 6): code tính điểm yếu, AI chọn cách
+/// dạy theo đúng hoạt động tương ứng. (mã, điểm yếu, hoạt động).
+pub const WEAKNESS_KINDS: [(&str, &str, &str); 6] = [
+    (
+        "meaning",
+        "Quên nghĩa",
+        "đặt mục vào một câu ví dụ có ngữ cảnh rõ",
+    ),
+    (
+        "reading",
+        "Quên cách đọc",
+        "cho xem cách đọc trong câu, rồi một bước kana_input tự gõ kana",
+    ),
+    (
+        "confusion",
+        "Nhầm hai mục",
+        "điểm giảng đối chiếu nêu cả hai mục, hoặc bước choice hay matching có cả hai",
+    ),
+    (
+        "particle",
+        "Nhầm trợ từ",
+        "so sánh cấu trúc câu: điểm giảng có câu ví dụ, hoặc bước ordering hay choice",
+    ),
+    (
+        "conjugation",
+        "Sai quy tắc chia thể",
+        "luyện đúng nhóm động từ: bước conjugation hoặc cloze",
+    ),
+    (
+        "usage",
+        "Biết nghĩa nhưng chưa dùng được",
+        "bước kiểm độc lập (guided=false) trong tình huống mới",
+    ),
+];
+
+pub const MAX_WEAKNESSES: usize = 8;
 
 /// Trạng thái kiến thức nền theo kỹ năng, do code tính (AI không tự đoán).
 pub const PRIOR_STATES: [&str; 5] = ["accessed", "recognised", "recalled", "consolidated", "weak"];
@@ -100,6 +145,21 @@ pub struct KnownRelation {
     pub kind: String,
 }
 
+/// Một điểm yếu do code tính trên mục của Unit hay kiến thức nền (không phải AI đoán).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WeaknessIn {
+    /// Khoá để kế hoạch trỏ tới (`w1`, `w2`…).
+    pub key: String,
+    pub item_id: i64,
+    /// Mã trong [`WEAKNESS_KINDS`].
+    pub kind: String,
+    /// Mục bị nhầm cùng (với `confusion`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_id: Option<i64>,
+    /// Căn cứ, để lời nhắc nói rõ (ví dụ “sai cách đọc ở 2 ngày học”).
+    pub basis: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UnitPlanInput {
     pub goal_id: i64,
@@ -119,6 +179,9 @@ pub struct UnitPlanInput {
     /// Cặp sếp đã gạt (từ, tới, loại).
     #[serde(default)]
     pub dismissed: Vec<KnownRelation>,
+    /// Điểm yếu đang có (code tính), để kế hoạch đổi cách dạy theo bảng [`WEAKNESS_KINDS`].
+    #[serde(default)]
+    pub weaknesses: Vec<WeaknessIn>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -127,10 +190,14 @@ pub struct UnitPlanInput {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawPoint {
+    #[serde(default)]
+    title: Option<String>,
     text: String,
     item_ids: Vec<i64>,
     #[serde(default)]
     anchor: Option<String>,
+    #[serde(default)]
+    addresses: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -162,6 +229,8 @@ struct RawStep {
     guided: bool,
     #[serde(default)]
     anchor: Option<String>,
+    #[serde(default)]
+    addresses: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -183,10 +252,16 @@ struct RawPlan {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Point {
+    /// Tên ngắn của điểm giảng, hiện làm đầu đề thẻ kết nối (“Từ xem đến cho xem”). Bản cũ không có.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub text: String,
     pub item_ids: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<String>,
+    /// Khoá điểm yếu mà điểm giảng này chữa (xem [`WEAKNESS_KINDS`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addresses: Option<String>,
 }
 
 /// Quan hệ phục vụ Unit (không vào kho dùng chung).
@@ -223,6 +298,9 @@ pub struct Step {
     /// `guided` (có gợi ý: tính thời gian học, không tính là bằng chứng tự nhớ, không cập nhật FSRS
     /// như lượt ôn) hoặc `independent` (không gợi ý, ngữ cảnh mới).
     pub evidence: String,
+    /// Khoá điểm yếu mà bước này chữa.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addresses: Option<String>,
 }
 
 /// Phần bị bỏ khi kiểm, kèm lý do (để xem bằng mắt và để biết nơi dùng phải lấy phần dự phòng).
@@ -538,6 +616,91 @@ pub fn drop_dependents(plan: &mut UnitPlan) {
     plan.dropped.extend(dropped);
 }
 
+/// Tên ngắn của điểm giảng: 4–40 ký tự, một dòng. Sai thì bỏ tên (điểm giảng vẫn dùng được).
+fn check_title(raw: Option<&str>) -> Option<String> {
+    let t = raw?.trim();
+    ((4..=40).contains(&chars(t)) && !t.contains('\n')).then(|| t.to_string())
+}
+
+fn weakness_of<'a>(input: &'a UnitPlanInput, key: &str) -> Option<&'a WeaknessIn> {
+    input.weaknesses.iter().find(|w| w.key == key.trim())
+}
+
+fn weakness_label(kind: &str) -> &'static str {
+    WEAKNESS_KINDS
+        .iter()
+        .find(|(k, _, _)| *k == kind)
+        .map(|(_, l, _)| *l)
+        .unwrap_or("điểm yếu")
+}
+
+/// Điểm giảng có chữa đúng điểm yếu `w` theo hoạt động tương ứng không. Chỉ nghĩa, trợ từ (cần câu ví
+/// dụ chứa mục) và nhầm hai mục (nêu cả hai) chữa được bằng điểm giảng; còn lại cần bước luyện.
+fn point_fits(w: &WeaknessIn, item_ids: &[i64], anchor: Option<&Anchor>) -> Result<(), String> {
+    if !item_ids.contains(&w.item_id) {
+        return Err(format!("chữa “{}” mà không nêu mục yếu", w.key));
+    }
+    let in_anchor = anchor.is_some_and(|a| a.uses.contains(&w.item_id));
+    let ok = match w.kind.as_str() {
+        "meaning" | "particle" => in_anchor,
+        "confusion" => w.other_id.is_some_and(|o| item_ids.contains(&o)),
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "“{}” ({}) cần: {}",
+            w.key,
+            weakness_label(&w.kind),
+            activity_of(&w.kind)
+        ))
+    }
+}
+
+fn activity_of(kind: &str) -> &'static str {
+    WEAKNESS_KINDS
+        .iter()
+        .find(|(k, _, _)| *k == kind)
+        .map(|(_, _, a)| *a)
+        .unwrap_or("")
+}
+
+/// Bước luyện có chữa đúng điểm yếu `w` theo hoạt động tương ứng không.
+fn step_fits(
+    w: &WeaknessIn,
+    item_ids: &[i64],
+    form: &str,
+    guided: bool,
+    anchor: Option<&Anchor>,
+) -> Result<(), String> {
+    if !item_ids.contains(&w.item_id) {
+        return Err(format!("chữa “{}” mà không luyện mục yếu", w.key));
+    }
+    let ok = match w.kind.as_str() {
+        "meaning" => anchor.is_some_and(|a| a.uses.contains(&w.item_id)),
+        "reading" => form == "kana_input",
+        "confusion" => {
+            matches!(form, "choice" | "matching")
+                && w.other_id.is_some_and(|o| item_ids.contains(&o))
+        }
+        "particle" => matches!(form, "ordering" | "choice"),
+        "conjugation" => matches!(form, "conjugation" | "cloze"),
+        "usage" => !guided,
+        _ => false,
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "“{}” ({}) cần: {}",
+            w.key,
+            weakness_label(&w.kind),
+            activity_of(&w.kind)
+        ))
+    }
+}
+
 /// Kiểm kết quả `unit_plan` v1 (xem đầu tệp).
 pub fn validate(input: &UnitPlanInput, value: Value) -> Result<UnitPlan, String> {
     let raw: RawPlan = parse(value, "unit_plan v1")?;
@@ -594,14 +757,38 @@ pub fn validate(input: &UnitPlanInput, value: Value) -> Result<UnitPlan, String>
                     return Err(format!("{what} dựa trên anchor “{k}” không còn"));
                 }
             }
-            Ok::<_, String>(Point {
-                text,
-                item_ids: p.item_ids.clone(),
-                anchor: anchor.map(str::to_string),
-            })
+            // Chữa điểm yếu sai cách thì bỏ riêng phần “chữa”, điểm giảng vẫn dùng.
+            let (addresses, address_err) = match p.addresses.as_deref().map(str::trim) {
+                None | Some("") => (None, None),
+                Some(k) => {
+                    let a = anchor.and_then(|k| anchors.iter().find(|a| a.key == k));
+                    match weakness_of(input, k)
+                        .ok_or_else(|| format!("không có điểm yếu “{k}”"))
+                        .and_then(|w| point_fits(w, &p.item_ids, a))
+                    {
+                        Ok(()) => (Some(k.to_string()), None),
+                        Err(e) => (None, Some(format!("{what}: {e}"))),
+                    }
+                }
+            };
+            Ok::<_, String>((
+                Point {
+                    title: check_title(p.title.as_deref()),
+                    text,
+                    item_ids: p.item_ids.clone(),
+                    anchor: anchor.map(str::to_string),
+                    addresses,
+                },
+                address_err,
+            ))
         })();
         match checked {
-            Ok(x) => points.push(x),
+            Ok((x, address_err)) => {
+                points.push(x);
+                if let Some(e) = address_err {
+                    drop("addresses", e);
+                }
+            }
             Err(e) => drop("teaching_points", e),
         }
     }
@@ -691,13 +878,6 @@ pub fn validate(input: &UnitPlanInput, value: Value) -> Result<UnitPlan, String>
                     s.form
                 ));
             }
-            if s.item_ids.iter().any(|id| !u.unit.contains(id)) {
-                return Err(format!("{what}: chỉ luyện mục của Unit"));
-            }
-            u.check_ids(&s.item_ids, (1, 6), &what)?;
-            if s.form == "matching" && s.item_ids.len() < 2 {
-                return Err(format!("{what}: ghép cặp cần ít nhất 2 mục"));
-            }
             let anchor = s.anchor.as_deref().map(str::trim).filter(|k| !k.is_empty());
             if let Some(k) = anchor {
                 if !s.guided {
@@ -709,16 +889,69 @@ pub fn validate(input: &UnitPlanInput, value: Value) -> Result<UnitPlan, String>
                     return Err(format!("{what}: dùng anchor “{k}” không còn"));
                 }
             }
-            Ok(Step {
-                item_ids: s.item_ids.clone(),
-                form: s.form.clone(),
-                guided: s.guided,
-                anchor: anchor.map(str::to_string),
-                evidence: if s.guided { "guided" } else { "independent" }.into(),
-            })
+            let (addresses, address_err) = match s.addresses.as_deref().map(str::trim) {
+                None | Some("") => (None, None),
+                Some(k) => {
+                    let a = anchor.and_then(|k| anchors.iter().find(|a| a.key == k));
+                    match weakness_of(input, k)
+                        .ok_or_else(|| format!("không có điểm yếu “{k}”"))
+                        .and_then(|w| step_fits(w, &s.item_ids, &s.form, s.guided, a))
+                    {
+                        Ok(()) => (Some(k.to_string()), None),
+                        Err(e) => (None, Some(format!("{what}: {e}"))),
+                    }
+                }
+            };
+            // Mục nền chỉ được luyện khi bước này chữa đúng điểm yếu của chính mục đó.
+            let weak_item = addresses
+                .as_deref()
+                .and_then(|k| weakness_of(input, k))
+                .map(|w| w.item_id);
+            if s.item_ids
+                .iter()
+                .any(|id| !u.unit.contains(id) && Some(*id) != weak_item)
+            {
+                return Err(format!(
+                    "{what}: chỉ luyện mục của Unit (mục nền chỉ khi chữa điểm yếu của nó)"
+                ));
+            }
+            if s.item_ids.iter().any(|id| !u.all.contains_key(id)) {
+                return Err(format!(
+                    "{what}: trỏ tới mục không thuộc Unit hay kiến thức nền"
+                ));
+            }
+            let n = s.item_ids.len();
+            if !(1..=6).contains(&n) || s.item_ids.iter().collect::<HashSet<_>>().len() != n {
+                return Err(format!("{what} cần 1–6 mục, không lặp"));
+            }
+            if s.form == "matching" && n < 2 {
+                return Err(format!("{what}: ghép cặp cần ít nhất 2 mục"));
+            }
+            if s.form == "kana_input" && s.item_ids.iter().any(|id| u.all[id].0 != "word") {
+                return Err(format!("{what}: kana_input chỉ dành cho từ"));
+            }
+            if s.form == "conjugation" && s.item_ids.iter().any(|id| u.all[id].0 == "kanji") {
+                return Err(format!("{what}: conjugation không dành cho chữ Hán"));
+            }
+            Ok((
+                Step {
+                    item_ids: s.item_ids.clone(),
+                    form: s.form.clone(),
+                    guided: s.guided,
+                    anchor: anchor.map(str::to_string),
+                    evidence: if s.guided { "guided" } else { "independent" }.into(),
+                    addresses,
+                },
+                address_err,
+            ))
         })();
         match checked {
-            Ok(x) => practice.push(x),
+            Ok((x, address_err)) => {
+                practice.push(x);
+                if let Some(e) = address_err {
+                    drop("addresses", e);
+                }
+            }
             Err(e) => drop("practice", e),
         }
     }
@@ -813,7 +1046,8 @@ LUẬT BẮT BUỘC:\n\
 - objective: một câu bắt đầu bằng “Sếp có thể”, 20–160 ký tự, năng lực kiểm được sau Unit; không chữ số, không hứa đỗ thi.\n\
 - teaching_points: 1–4 điểm sếp cần hiểu nhờ nối các mục (20–220 ký tự, tối đa 2 câu, không chữ số). \
 item_ids là các mục điểm đó nối với nhau (1–6 mã, có ít nhất một mục của Unit; được dùng mục kiến thức nền). \
-anchor (tuỳ chọn) là khoá câu ví dụ minh hoạ điểm đó.\n\
+anchor (tuỳ chọn) là khoá câu ví dụ minh hoạ điểm đó. title là tên ngắn 4–40 ký tự nói điều sếp \
+học được, hiện làm đầu đề thẻ kết nối khi giới thiệu mục mới (ví dụ “Từ xem đến cho xem”).\n\
 - anchors: 0–3 câu ví dụ xuyên suốt. ja 4–40 ký tự, kết thúc bằng 。; kana là cả câu viết bằng kana; vi là nghĩa \
 tiếng Việt. uses là MỌI mục có mặt trong câu (chữ của mục phải xuất hiện, động từ chia được); focus (tối đa 2) là \
 mục mà câu dạy đúng chức năng. Không ép mọi mục vào một câu: tối đa 5 mục mỗi câu, mục không hợp ngữ cảnh thì \
@@ -826,9 +1060,13 @@ contrastive_usage (hai mục dùng đối lập, như 見る và 見せる), sim
 confusable. Mỗi quan hệ phải được dùng: hai đầu cùng nằm trong một anchor hoặc một điểm giảng. note 8–140 ký tự \
 nói quan hệ được dùng để dạy thế nào. Không lặp lại quan hệ đã có trong kho.\n\
 - intro_order: mọi mã của Unit, mỗi mã một lần, theo thứ tự trình bày dễ hiểu nhất; mục cần biết trước phải đứng trước.\n\
-- practice: 0–8 bước. form thuộc choice, cloze, matching, ordering. item_ids chỉ gồm mục của Unit. \
-guided=true là luyện có gợi ý (được dùng anchor); guided=false là kiểm độc lập: KHÔNG dùng lại câu anchor, \
-cần ngữ cảnh mới. Nên có cả hai loại.\n\
+- practice: 0–8 bước. form thuộc choice, cloze, matching, ordering, kana_input (tự gõ cách đọc, chỉ cho từ), \
+conjugation (chia thể). item_ids chỉ gồm mục của Unit, trừ bước chữa điểm yếu của một mục nền (khi đó \
+được luyện chính mục nền đó). guided=true là luyện có gợi ý (được dùng anchor); guided=false là kiểm độc \
+lập: KHÔNG dùng lại câu anchor, cần ngữ cảnh mới. Nên có cả hai loại.\n\
+- Điểm yếu (nếu có danh sách bên dưới): đừng chỉ nhắc “ôn lại”, mà đổi HOẠT ĐỘNG theo bảng điểm yếu → hoạt \
+động. Điểm giảng hay bước luyện chữa một điểm yếu thì ghi addresses là khoá của nó (w1…) và phải đúng \
+hoạt động tương ứng; điểm yếu không liên quan tới Unit thì bỏ qua, đừng ép.\n\
 - Mọi chữ tiếng Việt viết có dấu, giọng ngắn gọn, không biểu tượng cảm xúc. Trong objective và \
 teaching_points, nói về bạn bè (友達) thì viết “bạn bè”: chữ “bạn” đứng riêng bị coi là gọi người học.\n",
     );
@@ -888,6 +1126,26 @@ teaching_points, nói về bạn bè (友達) thì viết “bạn bè”: chữ
             out.push_str(&format!("- {a} → {b}\n"));
         }
     }
+    if !input.weaknesses.is_empty() {
+        out.push_str("\nBảng điểm yếu → hoạt động:\n");
+        for (_, label, activity) in WEAKNESS_KINDS {
+            out.push_str(&format!("- {label} → {activity}\n"));
+        }
+        out.push_str("\nĐiểm yếu đang có (app đo, không phải đoán):\n");
+        for w in &input.weaknesses {
+            let other = w
+                .other_id
+                .map(|o| format!(" với mục {o}"))
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "- {} · mục {} · {}{other} · {}\n",
+                w.key,
+                w.item_id,
+                weakness_label(&w.kind),
+                w.basis
+            ));
+        }
+    }
     if !input.dismissed.is_empty() {
         out.push_str("\nQuan hệ sếp đã gạt (không dùng):\n");
         for r in &input.dismissed {
@@ -898,13 +1156,13 @@ teaching_points, nói về bạn bè (友達) thì viết “bạn bè”: chữ
         "\nKhuôn JSON (đúng các trường này, không thêm):\n\
 {\n\
   \"objective\": \"Sếp có thể …\",\n\
-  \"teaching_points\": [{\"text\": \"…\", \"item_ids\": [mã, …], \"anchor\": \"a1\"}],\n\
+  \"teaching_points\": [{\"title\": \"…\", \"text\": \"…\", \"item_ids\": [mã, …], \"anchor\": \"a1\", \"addresses\": \"w1\"}],\n\
   \"relations\": [{\"from\": mã, \"to\": mã, \"kind\": \"grammatical_usage\", \"note\": \"…\"}],\n\
   \"anchors\": [{\"key\": \"a1\", \"ja\": \"…。\", \"kana\": \"…。\", \"vi\": \"…\", \"uses\": [mã, …], \"focus\": [mã]}],\n\
   \"intro_order\": [mã, …],\n\
-  \"practice\": [{\"item_ids\": [mã, …], \"form\": \"cloze\", \"guided\": true, \"anchor\": \"a1\"}]\n\
+  \"practice\": [{\"item_ids\": [mã, …], \"form\": \"cloze\", \"guided\": true, \"anchor\": \"a1\", \"addresses\": \"w2\"}]\n\
 }\n\
-Chỉ trả JSON.\n",
+title, anchor và addresses là tuỳ chọn. Chỉ trả JSON.\n",
     );
     out
 }
@@ -968,6 +1226,22 @@ mod tests {
                 to: 14,
                 kind: "same_context".into(),
             }],
+            weaknesses: vec![
+                WeaknessIn {
+                    key: "w1".into(),
+                    item_id: 21,
+                    kind: "reading".into(),
+                    other_id: None,
+                    basis: "đang có lỗ hổng chưa khắc phục".into(),
+                },
+                WeaknessIn {
+                    key: "w2".into(),
+                    item_id: 12,
+                    kind: "confusion".into(),
+                    other_id: Some(13),
+                    basis: "sếp từng nhầm hai mục này".into(),
+                },
+            ],
         }
     }
 
@@ -994,6 +1268,84 @@ mod tests {
                 {"item_ids": [11, 12], "form": "ordering", "guided": false}
             ]
         })
+    }
+
+    #[test]
+    fn weaknesses_must_be_addressed_with_the_matching_activity() {
+        let mut v = good();
+        v["teaching_points"][0]["title"] = json!("Từ xem đến cho xem");
+        // Nhầm に người nhận với に đích đến: điểm giảng đối chiếu nêu cả hai thì đúng hoạt động.
+        v["teaching_points"].as_array_mut().unwrap().push(json!({
+            "text": "に sau người là người nhận; に sau nơi chốn với động từ di chuyển là nơi đến.",
+            "item_ids": [12, 13], "addresses": "w2"
+        }));
+        // Quên cách đọc 友達 (mục nền): bước tự gõ kana luyện chính mục đó.
+        v["practice"].as_array_mut().unwrap().push(json!(
+            {"item_ids": [21], "form": "kana_input", "guided": true, "addresses": "w1"}
+        ));
+        let p = validate(&input(), v.clone()).unwrap();
+        assert!(p.dropped.is_empty(), "{:#?}", p.dropped);
+        assert_eq!(
+            p.teaching_points[0].title.as_deref(),
+            Some("Từ xem đến cho xem")
+        );
+        assert_eq!(p.teaching_points[2].addresses.as_deref(), Some("w2"));
+        assert_eq!(p.practice[2].addresses.as_deref(), Some("w1"));
+
+        // Chữa quên cách đọc bằng bước chọn đáp án là sai hoạt động: bước bị bỏ (mục nền không còn
+        // được luyện vì phần “chữa” không hợp lệ).
+        let mut wrong = v.clone();
+        wrong["practice"][2]["form"] = json!("choice");
+        let p = validate(&input(), wrong).unwrap();
+        assert_eq!(p.practice.len(), 2);
+        assert!(
+            p.dropped.iter().any(|d| d.field == "practice"),
+            "{:#?}",
+            p.dropped
+        );
+        // Điểm giảng chữa nhầm hai mục mà chỉ nêu một mục: giữ điểm giảng, bỏ phần “chữa”.
+        let mut half = v.clone();
+        half["teaching_points"][2]["item_ids"] = json!([12]);
+        let p = validate(&input(), half).unwrap();
+        assert_eq!(p.teaching_points.len(), 3);
+        assert!(p.teaching_points[2].addresses.is_none());
+        assert!(
+            p.dropped
+                .iter()
+                .any(|d| d.field == "addresses" && d.reason.contains("Nhầm hai mục")),
+            "{:#?}",
+            p.dropped
+        );
+        // Khoá không có thì bỏ phần “chữa”; tên quá dài thì bỏ tên.
+        let mut bad = v;
+        bad["teaching_points"][1]["addresses"] = json!("w9");
+        bad["teaching_points"][0]["title"] = json!("x".repeat(60));
+        let p = validate(&input(), bad).unwrap();
+        assert!(p.teaching_points[0].title.is_none());
+        assert!(p.teaching_points[1].addresses.is_none());
+        // kana_input chỉ dành cho từ.
+        let mut g = good();
+        g["practice"].as_array_mut().unwrap().push(json!(
+            {"item_ids": [12], "form": "kana_input", "guided": true}
+        ));
+        let p = validate(&input(), g).unwrap();
+        assert!(p.dropped.iter().any(|d| d.reason.contains("kana_input")));
+    }
+
+    #[test]
+    fn the_prompt_maps_weaknesses_to_activities() {
+        let text = prompt(&input());
+        assert!(
+            text.contains("Quên cách đọc → cho xem cách đọc trong câu"),
+            "{text}"
+        );
+        assert!(
+            text.contains("w2 · mục 12 · Nhầm hai mục với mục 13"),
+            "{text}"
+        );
+        let mut none = input();
+        none.weaknesses.clear();
+        assert!(!prompt(&none).contains("Bảng điểm yếu"));
     }
 
     #[test]

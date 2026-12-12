@@ -297,6 +297,10 @@ struct QueueCard {
     /// thiệu kiến thức trước khi hỏi (Daily Classroom). Chưa có bài giảng thì dùng giải thích đã lưu.
     #[serde(skip_serializing_if = "Option::is_none")]
     lesson: Option<crate::ai::lesson_schema::Lesson>,
+    /// C3 · Kết nối kiến thức: điểm giảng của kế hoạch dạy nối mục mới với mục khác, kèm câu ví dụ.
+    /// Chỉ kèm thẻ mới (`mode = new`), lấy từ bản kế hoạch đã chốt của ngày.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bridge: Option<planner::classroom::Bridge>,
 }
 
 #[derive(Serialize)]
@@ -384,6 +388,7 @@ fn present_card(
     card: memory::CardRow,
     step: Option<&planner::contrast::Step>,
     troubles: &std::collections::HashMap<i64, assessment::weak::Trouble>,
+    plans: &planner::classroom::DayPlans,
 ) -> anyhow::Result<Option<QueueCard>> {
     let is_kanji = card.skill == memory::Skill::Kanji.as_str();
     let is_usage = card.skill == memory::Skill::Usage.as_str();
@@ -438,6 +443,11 @@ fn present_card(
     } else {
         "review"
     };
+    let bridge = if mode == "new" {
+        plans.bridge(c, card.item_id)?
+    } else {
+        None
+    };
     let intervene = match trouble {
         Some(t) => {
             let (round, method) = crate::coach::intervention(t.days);
@@ -485,7 +495,21 @@ fn present_card(
         mode,
         intervene,
         lesson,
+        bridge,
     }))
+}
+
+/// Kế hoạch dạy của ngày cho các thẻ mới trong lô (chốt phiên bản khi Unit được dùng lần đầu trong ngày).
+fn day_plans(
+    c: &Connection,
+    cards: &[memory::CardRow],
+) -> anyhow::Result<planner::classroom::DayPlans> {
+    let ids: Vec<i64> = cards
+        .iter()
+        .filter(|c| c.state == "new")
+        .map(|c| c.item_id)
+        .collect();
+    planner::classroom::DayPlans::load(c, &ids, today(), Utc::now())
 }
 
 #[derive(Serialize)]
@@ -504,10 +528,11 @@ async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, 
     let (out, queued) = with_db(&s, move |c| {
         let q = planner::review_queue(c, now, day, QUEUE_LIMIT)?;
         let troubles = troubles_now(c)?;
+        let plans = day_plans(c, &q.cards)?;
         let mut cards = Vec::with_capacity(q.cards.len());
         for card in q.cards {
             let step = q.contrast.get(&card.id);
-            if let Some(qc) = present_card(c, card, step, &troubles)? {
+            if let Some(qc) = present_card(c, card, step, &troubles, &plans)? {
                 cards.push(qc);
             }
         }
@@ -1042,6 +1067,8 @@ async fn answer(
         let tx = c.transaction()?;
         let out = memory::answer_hinted_in(&tx, card_id, &ans, hints, now)?
             .ok_or_else(|| ApiError::NotFound(format!("Không có thẻ {card_id}")))?;
+        // Bằng chứng theo đúng phiên bản kế hoạch dạy đã chốt của ngày (C3).
+        planner::classroom::record_evidence(&tx, out.log_id, card.item_id, today())?;
         let mut mistake_id = None;
         if graded.correct == Some(false) {
             mistake_id = Some(mistake::record_wrong(
@@ -1598,10 +1625,11 @@ async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiE
     let (out, queued) = with_db(&s, move |c| {
         let pack = planner::quick::build_pack(c, now, day)?;
         let troubles = troubles_now(c)?;
+        let plans = day_plans(c, &pack.cards)?;
         let mut cards = Vec::with_capacity(pack.cards.len());
         for card in pack.cards {
             let step = pack.contrast.get(&card.id);
-            if let Some(qc) = present_card(c, card, step, &troubles)? {
+            if let Some(qc) = present_card(c, card, step, &troubles, &plans)? {
                 cards.push(qc);
             }
         }

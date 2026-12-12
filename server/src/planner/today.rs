@@ -275,6 +275,9 @@ pub struct Today {
     /// Tầng thứ hai: các dòng «vì sao hôm nay học những bài này» (lý do từng bài nằm ở `picks`).
     pub why: Vec<String>,
     pub picks: Vec<TodayPick>,
+    /// Mục tiêu hôm nay (C3): điểm giảng của kế hoạch dạy có các mục mới hôm nay, không phải mục tiêu
+    /// của cả Unit. Rỗng khi Unit chưa có kế hoạch.
+    pub focus: Vec<super::classroom::TodayFocus>,
     pub quota: roadmap::DailyQuota,
     pub warnings: Vec<String>,
 }
@@ -619,6 +622,9 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
         levels.goal
     };
     let new_items = items_by_kind(conn, &w.new_item_ids)?;
+    let new_ids: Vec<i64> = w.new_item_ids.iter().copied().collect();
+    let focus =
+        super::classroom::DayPlans::load(conn, &new_ids, today, now)?.focus(&w.new_item_ids);
     let studied_minutes =
         crate::motivation::time::minutes_of(crate::motivation::time::seconds_on(conn, today)?);
     let scored = picks_on(conn, today)?;
@@ -676,6 +682,7 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
         ),
         why,
         picks,
+        focus,
         quota,
     })
 }

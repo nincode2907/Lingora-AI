@@ -73,6 +73,9 @@ export const api = {
   kanjiSuggestions: () => request('GET', '/kanji/suggestions'),
   component: (ch, all = false) => request('GET', `/components/${enc(ch)}${all ? '?all=1' : ''}`),
   coverage: () => request('GET', '/stats/coverage'),
+  // Kế hoạch dạy của Unit (chế độ nâng cao trong chi tiết Unit): xem và sửa tay, không gọi AI.
+  unitPlan: (seq) => request('GET', `/units/${seq}/plan`),
+  editUnitPlan: (seq, body) => request('PUT', `/units/${seq}/plan`, body),
 
   // Bài học, sửa tay, soạn lại (AI chạy ở nền; các lệnh này chỉ xếp việc).
   lessons: () => request('GET', '/lessons'),

@@ -6,7 +6,7 @@
    *
    * Props: intro ({ card, index, total } của ReviewSession), onnext(), onskip().
    */
-  import { introOf, KIND_LABELS } from '../lesson-intro.js';
+  import { bridgeOf, introOf, KIND_LABELS } from '../lesson-intro.js';
   import { inWordReading, highlightLiteral } from '../study-extras.js';
   import { rubySegments, readingLine } from '../sentence-ruby.js';
   import LessonBlock from './LessonBlock.svelte';
@@ -15,6 +15,8 @@
 
   const card = $derived(intro.card);
   const it = $derived(introOf(card));
+  // C3 · Kết nối kiến thức: điểm giảng của kế hoạch dạy (bản đã chốt của ngày), nối mục mới với mục khác.
+  const bridge = $derived(bridgeOf(card));
   const last = $derived(intro.index + 1 >= intro.total);
   const ruby = $derived(rubySegments(it?.example ?? null));
   const exReading = $derived(ruby ? null : readingLine(it?.example ?? null));
@@ -30,6 +32,33 @@
 </script>
 
 <svelte:window onkeydown={onKey} />
+
+{#snippet connection()}
+  {#if bridge}
+    <section class="panel bridge" data-testid="intro-bridge" aria-label="Kết nối kiến thức">
+      <p class="eyebrow">Kết nối kiến thức</p>
+      <h2 class="bridge-title">{bridge.title}</h2>
+      <ol class="bridge-items">
+        {#each bridge.items as b, i (b.id)}
+          {#if i > 0}<li class="arrow" aria-hidden="true">→</li>{/if}
+          <li class="bridge-item" class:current={b.current}>
+            <span class="ja b-text">{b.text}</span>
+            {#if b.reading}<span class="ja muted small">{b.reading}</span>{/if}
+            {#if b.meaning}<span class="small">{b.meaning}</span>{/if}
+          </li>
+        {/each}
+      </ol>
+      {#if bridge.anchor}
+        <div class="bridge-anchor">
+          <p class="ja sentence">{bridge.anchor.ja}</p>
+          {#if bridge.anchor.kana}<p class="ja muted small">{bridge.anchor.kana}</p>{/if}
+          <p class="small">{bridge.anchor.vi}</p>
+        </div>
+      {/if}
+      <p class="bridge-note">{bridge.text}</p>
+    </section>
+  {/if}
+{/snippet}
 
 {#if it}
   {#key card.item_id}
@@ -48,7 +77,8 @@
             <p class="meaning">{it.meaning.text}{#if it.meaning.provisional} <span class="muted small">(tiếng Anh, tạm)</span>{/if}</p>
           {/if}
         </div>
-        {#if it.example}
+        {@render connection()}
+        {#if it.example && !bridge?.anchor}
           <div class="panel">
             <p class="eyebrow">Trong câu</p>
             <div class="ja sentence">
@@ -75,6 +105,7 @@
             {#if it.kun.length}<span>Âm Kun: <span class="ja">{it.kun.join('・')}</span></span>{/if}
           </p>
         </div>
+        {@render connection()}
         {#if it.words.length}
           <div class="panel">
             <p class="eyebrow">Ghi nhớ qua từ vựng</p>
@@ -105,6 +136,7 @@
             <p class="meaning">{it.meaning.text}{#if it.meaning.provisional} <span class="muted small">(tiếng Anh, tạm)</span>{/if}</p>
           {/if}
         </div>
+        {@render connection()}
         {#if it.lesson}
           <LessonBlock lesson={it.lesson} selfId={card.item_id} />
         {:else if it.explanation}
@@ -232,6 +264,72 @@
     padding: 10px 12px;
     border-radius: var(--radius-sm);
     background: var(--warn-soft);
+  }
+  .bridge {
+    gap: 10px;
+    border-color: var(--theme-soft);
+  }
+  .bridge-title {
+    margin: 0;
+    font-size: var(--fs-lg);
+    line-height: 1.3;
+  }
+  .bridge-items {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .bridge-item {
+    flex: 1 1 0;
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+    align-content: start;
+    justify-items: center;
+    text-align: center;
+    padding: 8px 6px;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+  .bridge-item.current {
+    border-color: var(--theme-ink);
+  }
+  .b-text {
+    font-size: var(--fs-lg);
+    font-weight: 650;
+  }
+  .bridge-item .small {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  .b-text {
+    overflow-wrap: anywhere;
+  }
+  .arrow {
+    align-self: center;
+    color: var(--muted);
+    font-size: var(--fs-lg);
+  }
+  .bridge-anchor {
+    display: grid;
+    gap: 2px;
+  }
+  .bridge-anchor p {
+    margin: 0;
+  }
+  .bridge-note {
+    margin: 0;
+    padding-left: 10px;
+    border-left: 3px solid var(--theme-ink);
+    line-height: 1.5;
   }
   .explain {
     margin: 0;

@@ -129,6 +129,18 @@ pub fn active(conn: &Connection, key: &str) -> Result<Option<StoredPlan>> {
     row.map(finish_row).transpose()
 }
 
+/// Một phiên bản theo mã.
+pub fn by_id(conn: &Connection, id: i64) -> Result<Option<StoredPlan>> {
+    let row = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM unit_plan WHERE id = ?1"),
+            [id],
+            read_row,
+        )
+        .optional()?;
+    row.map(finish_row).transpose()
+}
+
 /// Mọi phiên bản của Unit `key`, mới trước.
 pub fn history(conn: &Connection, key: &str) -> Result<Vec<StoredPlan>> {
     let mut stmt = conn.prepare(&format!(
@@ -344,6 +356,157 @@ fn known_before(conn: &Connection, id: i64) -> Result<bool> {
     ) || super::radar::confirmed_at(conn, id)?.is_some())
 }
 
+/// Trạng thái theo kỹ năng của các mục `ids` (mục chưa gặp kỹ năng nào thì không có).
+fn skill_states(
+    conn: &Connection,
+    ids: &[i64],
+    now: DateTime<Utc>,
+) -> Result<HashMap<i64, BTreeMap<String, String>>> {
+    let answers = memory::answers_of_items(conn, ids)?;
+    let mut by_card: HashMap<(i64, &str), Vec<&AnswerRow>> = HashMap::new();
+    for a in answers.iter().filter(|a| a.answered_at <= now) {
+        by_card
+            .entry((a.item_id, a.skill.as_str()))
+            .or_default()
+            .push(a);
+    }
+    let mut out = HashMap::new();
+    for &id in ids {
+        let mut skills = BTreeMap::new();
+        for card in memory::cards_of_item(conn, id)? {
+            let rows = by_card
+                .get(&(id, card.skill.as_str()))
+                .cloned()
+                .unwrap_or_default();
+            let gap = weak::gap_status_of(
+                &rows,
+                super::local_day,
+                now,
+                crate::coach::GAP_LOOKBACK_DAYS,
+            );
+            if let Some(s) = skill_state(&card, &rows, gap) {
+                skills.insert(card.skill.clone(), s.to_string());
+            }
+        }
+        if !skills.is_empty() {
+            out.insert(id, skills);
+        }
+    }
+    Ok(out)
+}
+
+/// Số lỗi cùng nhóm tối thiểu (trong khoảng nhìn lại của lỗ hổng) để coi là điểm yếu: một lần sai có
+/// thể là nhầm tay, chưa đủ căn cứ (cổng dữ liệu của Coach).
+pub const MIN_SAME_MISTAKES: usize = 2;
+
+/// Điểm yếu của mục Unit và mục nền (nhanxet 12/12/2026 vòng sau, mục 6), code tính từ dữ liệu học:
+/// kỹ năng đang có lỗ hổng chưa khắc phục (nghĩa, cách đọc, dùng trong câu), lỗi đã phân tích lặp lại
+/// cùng nhóm (trợ từ, chia thể, nhầm hai mẫu, nghĩa, cách đọc), và cặp sếp từng nhầm. Mục của Unit
+/// trước, tối đa [`ups::MAX_WEAKNESSES`].
+fn weaknesses(
+    conn: &Connection,
+    unit_ids: &[i64],
+    prior: &[PriorItemIn],
+    links: &[(i64, i64, String)],
+    now: DateTime<Utc>,
+) -> Result<Vec<ups::WeaknessIn>> {
+    let ids: Vec<i64> = unit_ids
+        .iter()
+        .copied()
+        .chain(prior.iter().map(|p| p.id))
+        .collect();
+    let known: HashSet<i64> = ids.iter().copied().collect();
+    let mut states = skill_states(conn, unit_ids, now)?;
+    for p in prior {
+        states.insert(p.id, p.skills.clone());
+    }
+    let since = now - chrono::Duration::days(crate::coach::GAP_LOOKBACK_DAYS);
+    let mut found: Vec<(i64, &'static str, Option<i64>, String)> = Vec::new();
+    // Một điểm yếu mỗi (mục, loại); “nhầm hai mục” tính theo cặp, không kể chiều.
+    let mut push = |id: i64, kind: &'static str, other: Option<i64>, basis: String| {
+        let dup = found.iter().any(|(i, k, o, _)| {
+            *k == kind
+                && (*i == id
+                    || (kind == "confusion" && *i == other.unwrap_or(-1) && *o == Some(id)))
+        });
+        if !dup {
+            found.push((id, kind, other, basis));
+        }
+    };
+    for &id in &ids {
+        if let Some(skills) = states.get(&id) {
+            for (skill, kind) in [
+                ("meaning", "meaning"),
+                ("reading", "reading"),
+                ("usage", "usage"),
+            ] {
+                if skills.get(skill).map(String::as_str) == Some("weak") {
+                    push(id, kind, None, "đang có lỗ hổng chưa khắc phục".into());
+                }
+            }
+        }
+        let mut by_cat: HashMap<&'static str, (usize, Option<i64>)> = HashMap::new();
+        for m in crate::assessment::mistake::of_item(conn, id, 20)? {
+            if m.status != "analyzed" || db::parse_ts(&m.created_at)? < since {
+                continue;
+            }
+            let kind = match m.category.as_deref() {
+                Some("meaning") => "meaning",
+                Some("reading") => "reading",
+                Some("particle") => "particle",
+                Some("conjugation") => "conjugation",
+                Some("confusable") => "confusion",
+                _ => continue,
+            };
+            let e = by_cat.entry(kind).or_insert((0, None));
+            e.0 += 1;
+            if e.1.is_none() {
+                e.1 = m.confused_item_id.filter(|o| known.contains(o));
+            }
+        }
+        let mut cats: Vec<_> = by_cat.into_iter().collect();
+        cats.sort_by_key(|(k, _)| *k);
+        for (kind, (n, other)) in cats {
+            if n < MIN_SAME_MISTAKES || (kind == "confusion" && other.is_none()) {
+                continue;
+            }
+            push(
+                id,
+                kind,
+                other,
+                format!(
+                    "sai {n} lần cùng nhóm trong {} ngày",
+                    crate::coach::GAP_LOOKBACK_DAYS
+                ),
+            );
+        }
+    }
+    for (a, b, kind) in links {
+        if kind == content::LINK_PERSONAL_CONFUSION && known.contains(a) && known.contains(b) {
+            push(
+                *a,
+                "confusion",
+                Some(*b),
+                "sếp từng nhầm hai mục này".into(),
+            );
+        }
+    }
+    let unit: HashSet<i64> = unit_ids.iter().copied().collect();
+    found.sort_by_key(|(id, _, _, _)| !unit.contains(id));
+    Ok(found
+        .into_iter()
+        .take(ups::MAX_WEAKNESSES)
+        .enumerate()
+        .map(|(i, (item_id, kind, other_id, basis))| ups::WeaknessIn {
+            key: format!("w{}", i + 1),
+            item_id,
+            kind: kind.into(),
+            other_id,
+            basis,
+        })
+        .collect())
+}
+
 /// Mục nền: mục ngoài Unit, nối với mục của Unit bằng quan hệ kiến thức dùng chung, và sếp đã gặp
 /// (có thẻ ôn hoặc đã đánh dấu biết).
 fn prior_items(
@@ -367,35 +530,13 @@ fn prior_items(
         }
     }
     ids.truncate(MAX_PRIOR);
-    let answers = memory::answers_of_items(conn, &ids)?;
-    let mut by_card: HashMap<(i64, &str), Vec<&AnswerRow>> = HashMap::new();
-    for a in answers.iter().filter(|a| a.answered_at <= now) {
-        by_card
-            .entry((a.item_id, a.skill.as_str()))
-            .or_default()
-            .push(a);
-    }
+    let mut states = skill_states(conn, &ids, now)?;
     let mut out = Vec::new();
     for id in ids {
         let Some(l) = content::item_label(conn, id)? else {
             continue;
         };
-        let mut skills = BTreeMap::new();
-        for card in memory::cards_of_item(conn, id)? {
-            let rows = by_card
-                .get(&(id, card.skill.as_str()))
-                .cloned()
-                .unwrap_or_default();
-            let gap = weak::gap_status_of(
-                &rows,
-                super::local_day,
-                now,
-                crate::coach::GAP_LOOKBACK_DAYS,
-            );
-            if let Some(s) = skill_state(&card, &rows, gap) {
-                skills.insert(card.skill.clone(), s.to_string());
-            }
-        }
+        let skills = states.remove(&id).unwrap_or_default();
         out.push(PriorItemIn {
             id,
             kind: l.kind,
@@ -464,6 +605,7 @@ pub fn build_input(
         .into_iter()
         .map(|(from, to, kind)| KnownRelation { from, to, kind })
         .collect();
+    let weaknesses = weaknesses(conn, &unit_ids, &prior, &links, now)?;
     Ok(UnitPlanInput {
         goal_id: g.id,
         goal: g.label(),
@@ -476,6 +618,7 @@ pub fn build_input(
         known_relations,
         prereqs,
         dismissed,
+        weaknesses,
     })
 }
 
@@ -581,6 +724,76 @@ pub fn overview(conn: &Connection) -> Result<Vec<UnitPlanView>> {
         });
     }
     Ok(out)
+}
+
+/// Tấm sửa tay trong chi tiết Unit (chế độ nâng cao): bản đang dùng kèm nhãn các mục được nhắc tới.
+#[derive(Debug, Clone, Serialize)]
+pub struct EditView {
+    pub seq: usize,
+    pub title: String,
+    pub plan: Option<StoredPlan>,
+    /// Chữ của các mục mà kế hoạch nhắc tới (mã → chữ).
+    pub labels: BTreeMap<i64, String>,
+}
+
+fn unit_by_seq(conn: &Connection, seq: usize) -> Result<Option<(goal::Goal, Unit)>> {
+    let Some(g) = goal::current_goal(conn)? else {
+        return Ok(None);
+    };
+    let unit = units::stored(conn, g.id)?
+        .into_iter()
+        .find(|u| u.seq == seq);
+    Ok(unit.map(|u| (g, u)))
+}
+
+pub fn edit_view(conn: &Connection, seq: usize) -> Result<Option<EditView>> {
+    let Some((g, u)) = unit_by_seq(conn, seq)? else {
+        return Ok(None);
+    };
+    let plan = active(conn, &unit_key(g.id, &u.item_ids))?;
+    let mut labels = BTreeMap::new();
+    if let Some(p) = &plan {
+        let ids = p
+            .plan
+            .teaching_points
+            .iter()
+            .flat_map(|t| t.item_ids.iter())
+            .chain(p.plan.anchors.iter().flat_map(|a| a.uses.iter()))
+            .chain(p.plan.relations.iter().flat_map(|r| [&r.from, &r.to]));
+        for id in ids {
+            if labels.contains_key(id) {
+                continue;
+            }
+            if let Some(l) = content::item_label(conn, *id)? {
+                let text = if l.kind == content::KIND_GRAMMAR {
+                    content::grammar::display_pattern_of(conn, *id, &l.text)?
+                } else {
+                    l.text
+                };
+                labels.insert(*id, text);
+            }
+        }
+    }
+    Ok(Some(EditView {
+        seq: u.seq,
+        title: u.title,
+        plan,
+        labels,
+    }))
+}
+
+/// Sửa tay kế hoạch của Unit thứ `seq`. `None` khi không có Unit đó; lỗi nội dung trả `Some(Err)`.
+pub fn edit_unit(
+    conn: &Connection,
+    seq: usize,
+    change: &PlanEdit,
+    now: DateTime<Utc>,
+) -> Result<Option<std::result::Result<StoredPlan, String>>> {
+    let Some((g, u)) = unit_by_seq(conn, seq)? else {
+        return Ok(None);
+    };
+    let input = build_input(conn, &g, &u, now)?;
+    Ok(Some(edit(conn, &input, change, now)?))
 }
 
 #[cfg(test)]

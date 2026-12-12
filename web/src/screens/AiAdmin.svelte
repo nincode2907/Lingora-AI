@@ -8,9 +8,16 @@
    */
   import { backTo } from '../back-nav.js';
   import { onMount } from 'svelte';
+
+  // Nhật ký vòng đời bài giảng ngữ pháp của tab này (lesson-trace.js), để tra khi bài AI soạn xong mà không hiện.
+  let traceList = $state([]);
+  const traceGaps = $derived(findGaps(traceList));
+  const traceTail = $derived(traceList.slice(-20).reverse());
+  const traceTime = (at) => new Date(at).toLocaleTimeString('vi-VN');
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
   import GrammarBatch from '../components/GrammarBatch.svelte';
+  import { readTrace, clearTrace, findGaps } from '../lesson-trace.js';
   import {
     REASONING_HINTS,
     STATUS_LABELS,
@@ -546,6 +553,31 @@
           <div class="skeleton" style="height: 60px; border-radius: 12px" aria-busy="true"></div>
         {/if}
       </section>
+
+      <details class="trace" ontoggle={(e) => e.currentTarget.open && (traceList = readTrace())}>
+        <summary>Nhật ký cập nhật bài giảng (tab này)</summary>
+        <p class="muted small">
+          Ghi lúc trang ngữ pháp nhận tin AI xong, tải lại, nhận bản nào và hiện bản nào. Máy chủ ghi phần của mình vào log
+          với nhãn <code>lesson_trace</code>.
+        </p>
+        {#if traceGaps.length}
+          <p class="small warn">
+            Có {traceGaps.length} lần đã nhận bài mới mà màn chưa hiện (mẫu {traceGaps.map((g) => g.item).join(', ')}).
+          </p>
+        {/if}
+        {#if traceTail.length}
+          <ol class="trace-list mono small">
+            {#each traceTail as e, i (i)}
+              <li>
+                {traceTime(e.at)} · {e.step} · mẫu {e.item ?? '—'}{e.seq ? ` · #${e.seq}` : ''}{e.reason ? ` · ${e.reason}` : ''}{e.stale ? ' · bỏ (đến muộn)' : ''}{e.job ? ` · việc ${e.job}` : ''}{e.step === 'render' ? ` · tab ${e.mode}/${e.tab}` : ''}{e.revision !== undefined ? ` · bản ${e.revision ?? 'không có'}` : ''}
+              </li>
+            {/each}
+          </ol>
+          <button class="btn sm" type="button" onclick={() => (clearTrace(), (traceList = []))}>Xoá nhật ký</button>
+        {:else}
+          <p class="muted small">Chưa có dòng nào.</p>
+        {/if}
+      </details>
     </div>
   </div>
 </div>
@@ -860,6 +892,23 @@
 
   /* Cài đặt. */
   .settings h3,
+  .trace {
+    margin-top: 16px;
+  }
+  .trace summary {
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .trace-list {
+    margin: 8px 0;
+    padding-left: 18px;
+    display: grid;
+    gap: 4px;
+    overflow-wrap: anywhere;
+  }
+  .warn {
+    color: var(--danger, #b3261e);
+  }
   .server h3,
   section h3 {
     margin: 0 0 12px;

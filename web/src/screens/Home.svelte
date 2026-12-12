@@ -238,6 +238,16 @@
           <h2>Giáo trình hôm nay</h2>
           <span class="muted small">{curriculum.total} kiến thức mới</span>
         </div>
+        <!-- Mục tiêu hôm nay (C3): điểm giảng của kế hoạch dạy có mục mới hôm nay, không phải mục tiêu cả Unit. -->
+        {#if curriculum.focus}
+          <div class="focus" aria-label="Mục tiêu hôm nay">
+            <p class="eyebrow">Mục tiêu hôm nay</p>
+            {#each curriculum.focus.lines as f (f.text)}
+              <p class="focus-line">{#if f.title}<strong>{f.title}.</strong> {/if}{f.text}</p>
+            {/each}
+            {#if curriculum.focus.unit}<p class="muted small focus-unit">Thuộc Unit “{curriculum.focus.unit}”</p>{/if}
+          </div>
+        {/if}
         {#each curriculum.groups as g (g.kind)}
           <div class="cur-group">
             <h3 class="cur-head">
@@ -988,6 +998,22 @@
     display: grid;
     gap: 10px;
     margin-top: 18px;
+  }
+  .focus {
+    display: grid;
+    gap: 4px;
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--theme-soft);
+  }
+  .focus .eyebrow,
+  .focus-unit,
+  .focus-line {
+    margin: 0;
+  }
+  .focus-line {
+    line-height: 1.5;
   }
   .cur-head {
     display: flex;

@@ -33,6 +33,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/today", get(get_today))
         .route("/plan/extra", post(plan_extra))
         .route("/probes/{id}/answer", post(probe_answer))
+        .route("/units/{seq}/plan", get(get_unit_plan).put(put_unit_plan))
         .route("/radar", get(get_radar))
         .route("/radar/notice/dismiss", post(dismiss_radar_notice))
         .route("/plan/reviews", get(list_reviews))
@@ -615,4 +616,38 @@ async fn apply_pace(
         s.ai.wake();
     }
     Ok(Json(out))
+}
+
+/// Kế hoạch dạy của Unit thứ `seq` cho tấm sửa tay (chế độ nâng cao trong chi tiết Unit).
+async fn get_unit_plan(
+    State(s): State<AppState>,
+    axum::extract::Path(seq): axum::extract::Path<usize>,
+) -> Result<Json<Value>, ApiError> {
+    with_db(&s, move |c| {
+        match crate::planner::unit_plan::edit_view(c, seq)? {
+            Some(v) => Ok(json!(v)),
+            None => Err(ApiError::NotFound(format!("Không có Unit {seq}"))),
+        }
+    })
+    .await
+    .map(Json)
+}
+
+/// Sếp sửa tay: đổi mục tiêu, thay câu ví dụ, gỡ quan hệ. Kiểm bằng cùng luật với bản AI; ghi phiên
+/// bản mới `manual` (dùng ngay trong ngày, AI soạn lại vẫn giữ phần sửa tay).
+async fn put_unit_plan(
+    State(s): State<AppState>,
+    axum::extract::Path(seq): axum::extract::Path<usize>,
+    Json(body): Json<crate::planner::unit_plan::PlanEdit>,
+) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    with_db(&s, move |c| {
+        match crate::planner::unit_plan::edit_unit(c, seq, &body, now)? {
+            None => Err(ApiError::NotFound(format!("Không có Unit {seq}"))),
+            Some(Err(why)) => Err(ApiError::BadRequest(why)),
+            Some(Ok(p)) => Ok(json!({ "plan": p })),
+        }
+    })
+    .await
+    .map(Json)
 }

@@ -250,6 +250,8 @@ struct LessonView {
     origin: String,
     /// Phương pháp khoa học bài này thật sự áp dụng, code suy từ khối có trong bài.
     methods: Vec<String>,
+    /// Phiên bản bài (lần ghi trường gần nhất), để giao diện ghi nhật ký vòng đời và biết bản nào đang hiện.
+    revision: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -259,13 +261,15 @@ pub(crate) struct GroupView {
 }
 
 fn lesson_view(c: &Connection, id: i64, field: &str) -> anyhow::Result<Option<LessonView>> {
-    Ok(
-        ai::stored_lesson(c, id, field)?.map(|(lesson, origin)| LessonView {
+    Ok(match ai::stored_lesson(c, id, field)? {
+        Some((lesson, origin)) => Some(LessonView {
             methods: ai::lesson_schema::applied_method_ids(&lesson),
             lesson,
             origin,
+            revision: content::field_updated_at(c, id, field)?,
         }),
-    )
+        None => None,
+    })
 }
 
 /// Nhóm chức năng đã gắn cho một mẫu (bỏ mã không còn trong danh sách cố định).

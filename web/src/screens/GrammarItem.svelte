@@ -9,7 +9,8 @@
    */
   import { backTo } from '../back-nav.js';
   import { patternName } from '../grammar-view.js';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import { trace } from '../lesson-trace.js';
   import { flashFresh, onAiDone } from '../ai-watch.js';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
@@ -34,6 +35,8 @@
   let data = $state(cached ?? null);
   let error = $state('');
   let notice = $state('');
+  // Bài giảng mới vừa xong trong lúc sếp đang ở tab «Soạn sửa» (tab này không vẽ bài giảng).
+  let freshReady = $state(false);
   let busy = $state(false);
   let all = $state(peek('/grammar')?.items ?? []);
   let groupList = $state(peek('/grammar')?.groups ?? []);
@@ -152,22 +155,61 @@
     if (waiting() && !closed) timer = setTimeout(load, POLL_MS);
   }
 
-  async function load(retried = false) {
+  // Thứ tự yêu cầu: trả lời đến sau một yêu cầu mới hơn thì bỏ, không ghi đè dữ liệu mới (lượt hỏi định
+  // kỳ và lượt tải khi nhận tin “AI xong” có thể chạy chồng nhau).
+  let reqSeq = 0;
+  let appliedSeq = 0;
+  const lessonRev = (d) => d?.lesson?.revision ?? null;
+
+  async function load(retried = false, reason = 'poll') {
     const wasBusy = waiting();
     const hadLesson = !!data?.lesson;
+    const oldRev = lessonRev(data);
+    const seq = ++reqSeq;
+    const watch = wasBusy || reason !== 'poll';
+    if (watch) trace('request', { item: Number(id), seq, reason });
+    let fresh;
     try {
-      data = await api.grammarPage(id);
-      ensureTimers();
+      fresh = await api.grammarPage(id);
     } catch (e) {
       error = e.message;
+      poll();
+      return;
+    }
+    if (seq < appliedSeq) {
+      trace('response', { item: Number(id), seq, stale: true, revision: lessonRev(fresh) });
+      return;
+    }
+    appliedSeq = seq;
+    data = fresh;
+    ensureTimers();
+    const newRev = lessonRev(data);
+    const changed = !!newRev && newRev !== oldRev;
+    if (watch || changed) {
+      trace('response', {
+        item: Number(id),
+        seq,
+        revision: newRev,
+        job: data.lesson_job?.status ?? null,
+      });
+    }
+    if (changed && oldRev !== null) {
+      // Soạn lại xong: thay câu “Đã xếp việc soạn lại” bằng câu báo đã xong.
+      notice = editing ? '' : 'Bài giảng mới đã soạn xong.';
+      freshReady = editing;
+    }
+    if (watch || changed) {
+      await tick();
+      const shownRev = document.querySelector('[data-lesson-revision]')?.getAttribute('data-lesson-revision') || null;
+      trace('render', { item: Number(id), revision: shownRev, mode, tab });
     }
     // Việc soạn vừa xong: nháy phần bài giảng; báo xong mà chưa thấy bài (đọc trước lúc ghi) thì đọc lại một lần.
     if (wasBusy && !waiting() && data) {
       if (!data.lesson && data.lesson_job?.status === 'done' && !retried) {
-        setTimeout(() => !closed && load(true), 1500);
+        setTimeout(() => !closed && load(true, 'retry'), 1500);
         return;
       }
-      if (data.lesson && !hadLesson) flashFresh();
+      if ((data.lesson && !hadLesson) || changed) flashFresh();
     }
     poll();
   }
@@ -324,7 +366,8 @@
       // Sếp đang làm bài trên trang có sẵn bài giảng: không dựng lại giữa chừng; mở lại trang sẽ thấy bản mới.
       if (data?.lesson && Object.keys(tried).length > 0) return;
       const before = JSON.stringify([data?.lesson, data?.explanation_vi, data?.exercises?.length]);
-      await load();
+      trace('event', { item: Number(id), kinds: d.kinds ?? [] });
+      await load(false, 'ai-done');
       if (JSON.stringify([data?.lesson, data?.explanation_vi, data?.exercises?.length]) !== before) flashFresh();
     }),
   );
@@ -456,6 +499,12 @@
         {/if}
       </div>
       {#if notice}<p class="msg" role="status">{notice}</p>{/if}
+      {#if freshReady && editing}
+        <p class="msg" role="status">
+          Bài giảng mới đã soạn xong.
+          <button class="btn link sm" type="button" onclick={() => ((mode = 'learn'), (freshReady = false))}>Xem ở tab Học</button>
+        </p>
+      {/if}
     </header>
 
     <div class="mode">
@@ -518,7 +567,9 @@
             {#if tab === 'alt'}
               <p class="hint">{brand.features.coach} đổi cách giảng vì sếp còn sai lặp lại cùng một kiểu với cách trước.</p>
             {/if}
-            <LessonBlock lesson={shownLesson} selfId={data.id} alt={tab === 'alt'} />
+            <div data-lesson-revision={shownLesson.revision ?? ''}>
+              <LessonBlock lesson={shownLesson} selfId={data.id} alt={tab === 'alt'} />
+            </div>
           {:else if editing}
             {#if data.lesson}
               <p class="hint">
