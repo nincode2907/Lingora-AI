@@ -200,6 +200,9 @@ pub fn live_line(p: &PlanCounts) -> Option<String> {
     };
     let next = if p.quick_done {
         "Sếp đã xong buổi học ngắn hôm nay; phần còn lại không cần vội."
+    } else if p.new_cards_left > 0 {
+        // Daily Classroom: có kiến thức mới thì vào bài học hôm nay (giới thiệu trước khi hỏi).
+        "Mình vào bài học hôm nay nhé, em giới thiệu từng mục trước khi hỏi."
     } else {
         "Mình bắt đầu bằng 5 phút nhé."
     };
@@ -371,6 +374,9 @@ pub fn action_for(plan: &PlanCounts) -> Value {
     let work_left = plan.review_left + plan.gap_left + plan.new_cards_left > 0;
     if work_left && plan.quick_done {
         json!({ "label": "Tiếp tục học", "href": "#/review" })
+    } else if plan.new_cards_left > 0 {
+        // Có kiến thức mới: bài học hôm nay (Ôn tập giới thiệu từng mục trước khi hỏi), không phải 5 phút.
+        json!({ "label": "Bắt đầu bài học hôm nay", "href": "#/review" })
     } else if !work_left && plan.studied_today {
         json!({ "label": "Học thêm", "href": "#/quick", "minutes": 5 })
     } else {
@@ -733,7 +739,7 @@ mod tests {
         // Con số nằm ở lớp số liệu trực tiếp.
         assert_eq!(
             r.live.as_deref(),
-            Some("Còn 1 thẻ đến hạn và 12 thẻ mới (4 từ, 2 chữ Hán và 2 mẫu). Mình bắt đầu bằng 5 phút nhé.")
+            Some("Còn 1 thẻ đến hạn và 12 thẻ mới (4 từ, 2 chữ Hán và 2 mẫu). Mình vào bài học hôm nay nhé, em giới thiệu từng mục trước khi hỏi.")
         );
         let m = r.message().unwrap();
         for bad in ["thưa", "đều đặn"] {
@@ -850,7 +856,14 @@ mod tests {
     #[test]
     fn after_quick_the_action_continues_instead_of_restarting() {
         let mut p = plan(4, 0, 2, 1, 0, 0);
-        assert_eq!(action_for(&p)["href"], "#/quick");
+        // Có kiến thức mới: vào bài học hôm nay.
+        assert_eq!(action_for(&p)["label"], "Bắt đầu bài học hôm nay");
+        assert_eq!(action_for(&p)["href"], "#/review");
+        let review_only = PlanCounts {
+            review_left: 4,
+            ..PlanCounts::default()
+        };
+        assert_eq!(action_for(&review_only)["href"], "#/quick");
         p.quick_done = true;
         let a = action_for(&p);
         assert_eq!(a["href"], "#/review");

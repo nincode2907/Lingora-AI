@@ -1,4 +1,6 @@
 <script>
+  import { initBackNav, onRouteChanged } from './back-nav.js';
+  import { startAiWatch } from './ai-watch.js';
   import { onMount, flushSync } from 'svelte';
   import brand from '../../assets/brand/brand.json';
   import { api, peek } from './api.js';
@@ -48,7 +50,9 @@
   let due = $state(peek('/summary')?.due_now ?? 0);
   async function refreshDue() {
     try {
-      due = (await api.summary())?.due_now ?? 0;
+      // Chỉ thẻ ôn đến hạn (cùng số với «Ôn thẻ đến hạn» ở Hôm nay); thẻ mới nằm ở bài học hôm nay.
+      const s = await api.summary();
+      due = s?.due_review ?? s?.due_now ?? 0;
     } catch {
       // Không lấy được thì giữ số cũ.
     }
@@ -101,14 +105,26 @@
   let failedJobs = $state(0);
   let dismissedAt = $state(0);
 
-  async function checkFailedJobs() {
-    try {
-      const jobs = await api.aiJobs();
-      failedJobs = jobs?.counts?.failed ?? 0;
-      if (failedJobs < dismissedAt) dismissedAt = failedJobs;
-    } catch {
-      // Không lấy được trạng thái thì thôi, không chặn việc học.
-    }
+  // Theo dõi việc AI ở nền (ai-watch.js): đếm việc lỗi, và khi Coach soạn xong thì các màn tự tải lại
+  // kèm một dòng báo ngắn (không báo khi đang ôn, không báo dồn dập).
+  let watch = null;
+  let aiNote = $state('');
+  let aiNoteTimer = 0;
+
+  function checkFailedJobs() {
+    watch?.poke();
+  }
+
+  function onJobs(jobs) {
+    failedJobs = jobs?.counts?.failed ?? 0;
+    if (failedJobs < dismissedAt) dismissedAt = failedJobs;
+  }
+
+  function onAiToast(text) {
+    if (isFocus(route.name)) return;
+    aiNote = text;
+    clearTimeout(aiNoteTimer);
+    aiNoteTimer = setTimeout(() => (aiNote = ''), 5000);
   }
 
   // Lần đầu mở app: chưa có mục tiêu thì vào thẳng khảo sát. Chỉ kiểm một lần khi tải; `/goal` lỗi thì ở lại.
@@ -132,7 +148,8 @@
     const prev = route.name;
     route = parse(location.hash);
     moreOpen = false;
-    window.scrollTo(0, 0);
+    // Back/Forward: về đúng chỗ cũ và nháy nút vừa bấm; màn mới: lên đầu trang.
+    onRouteChanged(() => mainEl);
     // Sang màn khác thì đưa focus vào vùng nội dung: nếu để ở liên kết điều hướng vừa bấm thì phím tắt
     // ôn (Space, 1–4) bị bỏ qua. Cùng màn (như đổi bộ lọc ở Coach) thì giữ focus tại chỗ.
     if (route.name !== prev) mainEl?.focus({ preventScroll: true });
@@ -140,7 +157,7 @@
 
   onMount(() => {
     if (!ready) openSurveyOnFirstRun();
-    checkFailedJobs();
+    watch = startAiWatch({ fetchJobs: () => api.aiJobs(), onJobs, onToast: onAiToast, coach: brand.features.coach });
     refreshDue();
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
     const onHash = () => {
@@ -150,6 +167,7 @@
       checkFailedJobs();
       refreshDue();
     };
+    const stopBackNav = initBackNav(() => mainEl);
     const onWide = () => (wideNav = wideQuery.matches);
     window.addEventListener('hashchange', onHash);
     window.addEventListener('lingora:coach', openChat);
@@ -158,6 +176,9 @@
       window.removeEventListener('hashchange', onHash);
       window.removeEventListener('lingora:coach', openChat);
       wideQuery?.removeEventListener('change', onWide);
+      stopBackNav();
+      watch?.stop();
+      clearTimeout(aiNoteTimer);
     };
   });
 </script>
@@ -173,7 +194,7 @@
   <nav class="topnav" aria-label="Điều hướng">
     {#each topItems as it (it.key)}
       <a href={it.href} class:active={active === it.key} aria-current={active === it.key ? 'page' : undefined}>
-        {it.label}
+        <span class="lbl" data-label={it.label}>{it.label}</span>
         {#if it.key === 'review' && due > 0}<span class="count" aria-label="{due} thẻ đến hạn">{due}</span>{/if}
       </a>
     {/each}
@@ -185,7 +206,7 @@
       aria-controls="more-sheet"
       onclick={toggleMore}
     >
-      Thêm
+      <span class="lbl" data-label="Thêm">Thêm</span>
       <svg viewBox="0 0 24 24" aria-hidden="true" class:open={moreOpen}><path d="m6 9 6 6 6-6" /></svg>
     </button>
   </nav>
@@ -204,6 +225,13 @@
       <a href="#/ai-admin/failed">Xem hàng đợi</a>
     </span>
     <button type="button" aria-label="Đóng" onclick={() => (dismissedAt = failedJobs)}>×</button>
+  </div>
+{/if}
+
+{#if aiNote && !(failedJobs > dismissedAt)}
+  <div class="toast ok" role="status">
+    <span>{aiNote}</span>
+    <button type="button" aria-label="Đóng" onclick={() => (aiNote = '')}>×</button>
   </div>
 {/if}
 
@@ -351,6 +379,21 @@
       color var(--dur-fast),
       background-color var(--dur-fast);
   }
+  /* Chừa sẵn bề rộng của chữ đậm: mục đang chọn in đậm hơn nhưng không đẩy các mục bên cạnh lệch đi. */
+  .topnav .lbl {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .topnav .lbl::after {
+    content: attr(data-label);
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    font-weight: 650;
+    user-select: none;
+    pointer-events: none;
+  }
   .topnav a.active,
   .topnav .more.active {
     color: var(--theme-ink);
@@ -457,6 +500,11 @@
   }
   .toast span {
     flex: 1;
+  }
+  /* Báo «Coach vừa soạn xong»: tông chủ đạo, không phải màu lỗi. */
+  .toast.ok {
+    border-color: color-mix(in srgb, var(--theme) 35%, transparent);
+    color: var(--theme-ink);
   }
   .toast button {
     border: 0;

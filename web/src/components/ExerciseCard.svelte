@@ -599,7 +599,7 @@
     text-align: center;
     opacity: 0.6;
   }
-  @media (hover: hover) and (pointer: fine) {
+  @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
     kbd {
       display: inline-block;
     }

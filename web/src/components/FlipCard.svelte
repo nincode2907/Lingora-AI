@@ -411,7 +411,7 @@
   .keys {
     display: none;
   }
-  @media (hover: hover) and (pointer: fine) {
+  @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
     .touch {
       display: none;
     }

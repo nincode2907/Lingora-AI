@@ -88,8 +88,6 @@
     font: inherit;
     font-size: var(--fs-sm);
     font-weight: 600;
-    text-decoration: underline;
-    text-underline-offset: 3px;
     cursor: pointer;
     touch-action: manipulation;
   }
@@ -111,7 +109,7 @@
     line-height: 1.4;
     opacity: 0.6;
   }
-  @media (hover: hover) and (pointer: fine) {
+  @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
     kbd {
       display: inline-block;
     }

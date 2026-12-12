@@ -1263,7 +1263,7 @@ async fn rule_brief_covers_due_cards_and_breaks_and_offline_vs_ready() {
     );
     assert_eq!(
         b["layers"]["live"]["text"],
-        "Còn 2 thẻ mới (2 từ). Mình bắt đầu bằng 5 phút nhé."
+        "Còn 2 thẻ mới (2 từ). Mình vào bài học hôm nay nhé, em giới thiệu từng mục trước khi hỏi."
     );
     assert_eq!(b["layers"]["live"]["source"], "code");
     assert_eq!(b["evidence"][0]["label"], "Ngày dùng Lingora");
@@ -1667,7 +1667,8 @@ async fn day_two_brief_links_yesterday_and_never_calls_the_rhythm_thin() {
     }
     assert_eq!(b["plan"]["new_items"]["words"], 2, "{b}");
     assert_eq!(b["plan"]["new_cards_left"], 4, "{b}");
-    assert_eq!(b["action"]["href"], "#/quick");
+    assert_eq!(b["action"]["href"], "#/review");
+    assert_eq!(b["action"]["label"], "Bắt đầu bài học hôm nay");
     let items = b["followup"]["items"].as_array().unwrap();
     assert_eq!(items.len(), 1, "{b}");
     assert_eq!(items[0]["text"], "学生");
@@ -1831,7 +1832,8 @@ async fn daily_layers_survive_new_answers_and_expire_on_their_own_conditions() {
         "{b}"
     );
     assert_eq!(b["evidence"][0]["label"], "Ngày dùng Lingora");
-    assert_eq!(b["action"]["href"], "#/quick");
+    // Còn thẻ mới: nút chính dẫn vào bài học hôm nay.
+    assert_eq!(b["action"]["href"], "#/review");
     assert_eq!(b["provenance"]["prompt_version"], 2);
 
     // Một lượt trả lời mới không làm mất lời AI (chỉ lớp số liệu đổi).

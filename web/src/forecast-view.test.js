@@ -13,6 +13,7 @@ import {
   adviceFor,
   kindsLine,
   loadVerdict,
+  loadNumbers,
 } from './forecast-view.js';
 
 const fc = {
@@ -104,17 +105,28 @@ test('bảng hiện tại so với thêm 1 từ', () => {
   assert.equal(splitText({ review_minutes_month1: 12, new_minutes_month1: 8 }), '12 phút ôn · 8 phút học mới');
 });
 
-test('câu kết luận biểu đồ tải theo số ngày quá ngân sách của ba kịch bản', () => {
-  const sc = (a, b, c) => ({
+test('câu kết luận biểu đồ tải: dựa trên thẻ tồn cuối kỳ trước, ngày quá ngân sách sau', () => {
+  const sc = (a, b, c, backlog = [0, 0, 0]) => ({
     minutes_per_day: 20,
     scenarios: [
-      { key: 'good', label: 'Thuận lợi', over_budget_days: a },
-      { key: 'normal', label: 'Thông thường', over_budget_days: b },
-      { key: 'bad', label: 'Nhiều lỗi', over_budget_days: c },
+      { key: 'good', label: 'Thuận lợi', over_budget_days: a, end_backlog: backlog[0] },
+      { key: 'normal', label: 'Thông thường', over_budget_days: b, end_backlog: backlog[1] },
+      { key: 'bad', label: 'Nhiều lỗi', over_budget_days: c, end_backlog: backlog[2] },
     ],
   });
-  assert.equal(loadVerdict(sc(0, 0, 0)), 'Nhịp hiện tại vẫn nằm trong ngân sách 20 phút ở cả 3 kịch bản mô phỏng.');
-  assert.equal(loadVerdict(sc(0, 0, 3)), 'Phần lớn ngày học nằm trong ngân sách 20 phút; chỉ có ngày cần quá ngân sách ở kịch bản “Nhiều lỗi”: 3 ngày.');
-  assert.match(loadVerdict(sc(1, 2, 3)), /^Cả 3 kịch bản đều có ngày cần quá ngân sách 20 phút \(“Thuận lợi”: 1 ngày; /);
+  assert.equal(
+    loadVerdict(sc(0, 0, 0)),
+    'Nhịp hiện tại vừa sức: cả 3 kịch bản mô phỏng đều làm hết việc đến hạn trong 20 phút mỗi ngày, không để lại thẻ tồn.',
+  );
+  assert.match(loadVerdict(sc(0, 0, 3)), /^Có ngày cần hơn 20 phút \(“Nhiều lỗi”: 3 ngày\), nhưng các ngày sau làm bù kịp/);
+  // Không ngày nào quá 10% ngân sách nhưng thẻ tồn vẫn dồn: không được gọi là vừa sức (nhanxet 7.2).
+  assert.match(loadVerdict(sc(0, 0, 0, [10, 49, 80])), /^Chưa vừa sức: .*“Thông thường”: khoảng 49 thẻ/);
+  assert.match(loadVerdict(sc(0, 0, 0, [0, 0, 80])), /^Vừa sức ở kịch bản “Thuận lợi”, “Thông thường”; .*“Nhiều lỗi”: khoảng 80 thẻ/);
   assert.equal(loadVerdict(null), '');
+});
+
+test('ba con số của một kịch bản: phút học thật, phút cần, thẻ tồn', () => {
+  const n = loadNumbers({ completed_minutes: [20, 0, 18], avg_minutes: 23.44, end_backlog: 49 });
+  assert.deepEqual(n, { done: 19, need: 23.4, backlog: 49 });
+  assert.equal(loadNumbers(null), null);
 });

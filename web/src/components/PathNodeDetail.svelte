@@ -31,27 +31,8 @@
   {#if node.unit}<p class="eyebrow unit-eyebrow">Unit {node.unit.seq}</p>{/if}
   <h3>{node.label}</h3>
   {#if node.unit}
-    <div class="unit">
-      <p><strong>Sau Unit này:</strong> {node.unit.can_do}</p>
-      <div class="unit-why">
-        <p class="small"><strong>Vì sao em nhóm các mục này?</strong> {node.unit.why}</p>
-        <p class="faint small"><OriginBadge origin="ai" /> {brand.features.coach} đặt tên và nhóm trong các mục app đã chọn; thứ tự giữa các Unit và lịch ôn do app giữ.</p>
-      </div>
-      <ul class="states" aria-label="Bốn trạng thái của Unit">
-        {#each unitStateRows(node.unit) as r (r.key)}
-          <li>
-            <span class="small">{r.label}</span>
-            <strong>{r.n}/{r.total}</strong>
-            <div class="progress" style="--p: {doneRatio(r.n, r.total)}"></div>
-            <span class="faint small">{r.note}</span>
-          </li>
-        {/each}
-      </ul>
-      <p class="faint small">Các số có thể giao nhau. Unit không khoá: mục chưa vững vẫn được ôn trong lúc sếp học tiếp.</p>
-      <ScienceIndicator id="goal-chunking" situation="roadmap_unit" />
-    </div>
+    <p class="can-do"><strong>Sau Unit này:</strong> {node.unit.can_do}</p>
   {/if}
-
   {#if node.total > 0}
     <p class="counts">
       <strong>{node.total} mục</strong>
@@ -77,14 +58,37 @@
     </div>
   {/if}
 
-  {#if when && !node.star && node.status !== 'done'}
-    <p class="muted small">Dự kiến học: {when}</p>
-  {/if}
-
-  <p class="coach small"><span class="who">{brand.features.coach}</span> {coachLine(node, perDay)}</p>
+  <!-- Cấp hai (nhanxet Phần 3): lý do nhóm, bốn trạng thái, phương pháp, ngày dự kiến; mở khi sếp muốn xem. -->
+  <details class="more-detail">
+    <summary>Khám phá chặng học</summary>
+    <div class="unit">
+      {#if node.unit}
+        <div class="unit-why">
+          <p class="small"><strong>Vì sao em nhóm các mục này?</strong> {node.unit.why}</p>
+          <p class="faint small"><OriginBadge origin="ai" /> {brand.features.coach} đặt tên và nhóm trong các mục app đã chọn; thứ tự giữa các Unit và lịch ôn do app giữ.</p>
+        </div>
+        <ul class="states" aria-label="Bốn trạng thái của Unit">
+          {#each unitStateRows(node.unit) as r (r.key)}
+            <li>
+              <span class="small">{r.label}</span>
+              <strong>{r.n}/{r.total}</strong>
+              <div class="progress" style="--p: {doneRatio(r.n, r.total)}"></div>
+              <span class="faint small">{r.note}</span>
+            </li>
+          {/each}
+        </ul>
+        <p class="faint small">Các số có thể giao nhau. Unit không khoá: mục chưa vững vẫn được ôn trong lúc sếp học tiếp.</p>
+        <ScienceIndicator id="goal-chunking" situation="roadmap_unit" />
+      {/if}
+      {#if when && !node.star && node.status !== 'done'}
+        <p class="muted small">Dự kiến học: {when}</p>
+      {/if}
+      <p class="coach small"><span class="who">{brand.features.coach}</span> {coachLine(node, perDay)}</p>
+    </div>
+  </details>
 
   {#if node.status === 'current'}
-    <a class="btn primary lg block" href="#/">Bắt đầu</a>
+    <a class="btn primary lg block" href="#/">Vào bài học hôm nay</a>
   {/if}
 </div>
 
@@ -92,6 +96,18 @@
   .unit {
     display: grid;
     gap: 10px;
+    padding-top: 10px;
+  }
+  .can-do {
+    margin: 0;
+  }
+  .more-detail summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    font-weight: 600;
+    color: var(--theme);
+    cursor: pointer;
   }
   .unit p {
     margin: 0;

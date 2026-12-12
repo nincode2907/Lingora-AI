@@ -20,6 +20,7 @@
   import { followupOf, goalLine, heroMethod, heroOf, newBlock, planHint, planProgress, planRows, reasonsOf, studyLine } from '../home-view.js';
   import { curriculumOf } from '../lesson-intro.js';
   import { href } from '../router.js';
+  import { flashFresh, onAiDone } from '../ai-watch.js';
 
   // Số liệu lần trước (nếu có) hiện ngay, rồi vẫn tải bản mới; chưa có gì thì hiện khung chờ.
   const cached = {
@@ -60,15 +61,30 @@
     if (g.status === 'fulfilled') goalMeta = g.value;
   });
 
-  onMount(async () => {
-    await todayLoad;
+  async function loadCoach() {
     const [b, p, i, j] = await Promise.allSettled([api.coachBrief(), api.coachProposals(), api.coachInsights(5), api.aiJobs('')]);
     brief = b.status === 'fulfilled' ? b.value : null;
     proposals = p.status === 'fulfilled' ? p.value : null;
     if (i.status === 'fulfilled') coachInsights = i.value;
     if (j.status === 'fulfilled') coachJobs = j.value;
     briefSettled = true;
+  }
+
+  onMount(async () => {
+    await todayLoad;
+    await loadCoach();
   });
+
+  // Coach soạn xong ở nền: tải lại lời Coach và kế hoạch (dữ liệu đã lưu), phần đổi nháy nhẹ.
+  onMount(() =>
+    onAiDone(async () => {
+      const before = JSON.stringify([brief?.title, brief?.layers, today?.picks?.map((p) => p.meaning)]);
+      const [t] = await Promise.allSettled([api.today()]);
+      if (t.status === 'fulfilled') today = t.value;
+      await loadCoach();
+      if (JSON.stringify([brief?.title, brief?.layers, today?.picks?.map((p) => p.meaning)]) !== before) flashFresh();
+    }),
+  );
 
   // «Học thêm»: thêm một lô thẻ mới cho hôm nay; ngày dự kiến đạt mục tiêu tính lại ở màn lộ trình.
   async function learnMore() {
@@ -107,6 +123,16 @@
   const goal = $derived(goalMeta?.goal ?? null);
   const surveyOpen = $derived(surveyUnfinished(today));
   const hero = $derived(today ? heroOf(today, goal) : null);
+  // Nút của thẻ Coach: ngày có giáo trình thì đúng nút «Bắt đầu bài học hôm nay · khoảng N phút» của
+  // hero bài học (kèm lối ôn nhanh 5 phút), không thì nút máy chủ gửi theo trạng thái lúc đọc.
+  const coachGo = $derived(
+    hero?.key === 'lesson'
+      ? { href: hero.primary.href, label: hero.primary.label }
+      : coachHero?.action?.href
+        ? { href: coachHero.action.href, label: actionLabel(coachHero.action) }
+        : null,
+  );
+  const coachAlt = $derived(hero?.key === 'lesson' ? hero.secondary : null);
   const rows = $derived(planRows(today));
   const progress = $derived(planProgress(today));
   const requiredRows = $derived(rows.filter((r) => !r.optional || r.done));
@@ -131,7 +157,7 @@
 
 <!-- Hero: thẻ Lingora Coach khi brief có lời; còn lại Lingora Quick. Đúng một nút chính. -->
 {#if coachHero}
-  <section class="coach-hero card" class:reveal={cached.brief === null} aria-labelledby="coach-title">
+  <section class="coach-hero card" class:reveal={cached.brief === null} aria-labelledby="coach-title" data-ai-fresh>
     <div class="ch-top">
       <a class="ch-orb" href="#/ai" aria-label="Mở {brand.features.coach}"><CoachOrb state={orb} size={40} /></a>
       <div class="ch-id">
@@ -151,13 +177,14 @@
         {/each}
       </ul>
     {/if}
-    {#if coachHero.action?.href}
-      <a class="btn primary ch-go" href={coachHero.action.href}>
+    {#if coachGo}
+      <a class="btn primary ch-go" href={coachGo.href}>
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" />
         </svg>
-        <span>{actionLabel(coachHero.action)}</span>
+        <span>{coachGo.label}</span>
       </a>
+      {#if coachAlt}<a class="ch-alt" href={coachAlt.href}>{coachAlt.label} ›</a>{/if}
     {/if}
   </section>
 {:else if hero && briefSettled}
@@ -205,7 +232,7 @@
 
     <!-- Giáo trình hôm nay: kiến thức mới cụ thể của buổi học (máy chủ đã chọn), xem trước được. -->
     {#if curriculum}
-      <section class="card curriculum" class:reveal={!cachedToday} style="--i: 1" aria-label="Giáo trình hôm nay">
+      <section class="card curriculum" class:reveal={!cachedToday} style="--i: 1" aria-label="Giáo trình hôm nay" data-ai-fresh>
         <div class="section-head first">
           <h2>Giáo trình hôm nay</h2>
           <span class="muted small">{curriculum.total} kiến thức mới</span>
@@ -574,9 +601,13 @@
     min-height: 44px;
     color: #fff;
     font-weight: 650;
-    text-decoration: underline;
-    text-decoration-color: rgba(255, 255, 255, 0.5);
-    text-underline-offset: 4px;
+  }
+  /* Không gạch chân: mũi tên cho biết đây là liên kết. */
+  .hero-link::after {
+    content: '›';
+    margin-left: 6px;
+    font-size: 1.2em;
+    line-height: 1;
   }
   .hero-method {
     justify-self: start;
@@ -689,10 +720,27 @@
     border-radius: 16px;
     white-space: nowrap;
   }
+  /* Lối phụ (ôn nhanh 5 phút) dưới nút chính: chữ liên kết, vùng chạm đủ 44px. */
+  .ch-alt {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-left: 14px;
+    font-weight: 600;
+  }
   @media (max-width: 479.98px) {
     .ch-go {
       width: 100%;
       justify-content: center;
+      /* Nhãn dài («Bắt đầu bài học hôm nay · khoảng 12 phút») được xuống dòng thay vì tràn khung. */
+      white-space: normal;
+      text-align: center;
+      padding: 10px 18px;
+    }
+    .ch-alt {
+      display: flex;
+      justify-content: center;
+      margin: 2px 0 -6px;
     }
   }
 

@@ -514,6 +514,17 @@ Cùng khoá thì chỉ một việc (dedupe của `ai_job`). Kết quả sai khu
 - Giao diện (`web/src/lesson-intro.js`, có test): `introBatch` (lô giới thiệu ở đầu hàng đợi), `introOf` (nội dung trang theo loại), `stageLabel`, `knowledgeSummary`, `curriculumOf`. `ReviewSession` giữ `introSeen`, `introList` và sổ `log { learned, fixed }`; `QuickSession` thừa hưởng. Thành phần: `LessonIntro.svelte`, `LearnedSummary.svelte`; màn Hôm nay có hero `lesson` và thẻ “Giáo trình hôm nay”.
 - `HeroPeriod.span_days` (màn Tiến bộ) và `coach::weekly::needs_text` khi tuần được tổng kết chưa có buổi nào.
 
+### Daily Classroom (vòng 2, đợt A và B)
+
+- `Summary.due_review` (`planner`): thẻ đến hạn đã học hoặc thuộc lỗ hổng mục tiêu (`profile::goal::gap_ids`), không tính thẻ mới; huy hiệu tab Ôn tập dùng số này, `due_now` giữ nguyên nghĩa cũ. `coach::brief::action_for`: còn thẻ mới (`new_cards_left > 0`) thì nút là “Bắt đầu bài học hôm nay” (`#/review`).
+- Tên mẫu ngữ pháp hiển thị: `content::grammar::display_pattern` (máy chủ) và `patternName` trong `web/src/grammar-view.js` thay ghi chú tiếng Anh trong ngoặc của khoá mẫu bằng `label_vi`, không có thì bỏ ngoặc.
+- Ngày đang diễn ra không phải ngày bỏ học: `motivation::rhythm::regularity` và `HeroPeriod.span_days` dừng ở hôm qua khi hôm nay chưa có lượt trả lời.
+- `KanjiSuggestion.meaning_en`, `item_id`: gợi ý có nghĩa tiếng Việt xếp trước; GET gợi ý xếp hàng soạn nền cho mục chỉ có nghĩa tiếng Anh (`planner::prefetch::enqueue_shown`, như các GET khác).
+- Cập nhật sau việc AI (`web/src/ai-watch.js`, có test): hỏi `/api/ai/jobs` (4 giây khi còn việc chờ, 30 giây khi rảnh, và khi quay lại tab), việc mới xong thì phát `lingora:ai-done` với danh sách loại việc; màn đăng ký bằng `onAiDone(kinds, fn)`, tải lại rồi `flashFresh` các phần có `data-ai-fresh`. Thông báo chỉ cho `TOAST_KINDS`, cách nhau `TOAST_GAP_MS`, không hiện ở chế độ tập trung; chat với Coach không báo.
+- Quay lại (`web/src/back-nav.js`, có test): `history.scrollRestoration = manual`; mỗi mục lịch sử có id `lgNav`, vị trí cuộn và phần tử vừa bấm lưu ở `sessionStorage` (`lingora:nav`); Back/Forward cuộn về chỗ cũ và gắn `.nav-spot`, đi trang mới thì cuộn về đầu.
+- Màn Lộ trình ba tab (`Roadmap.svelte`, tab nhớ ở `sessionStorage` `lingora:roadmap-tab`): Hành trình, Chiến lược, Mô phỏng. `ForecastPanel` nhận `parts` (`metrics`, `load`, `options`, `sim`); `loadVerdict` dựa vào `end_backlog`, `loadNumbers` cho ba số tải học. `RadarPanel hideQuiet` ẩn khi chưa có phát hiện. `PathNodeDetail` hai mức (mặc định gọn, “Khám phá chặng học”).
+- Giao diện chung: không gạch chân liên kết; `scrollbar-gutter: stable`; nhãn phím tắt chỉ hiện ở `(hover: hover) and (pointer: fine) and (min-width: 768px)`.
+
 ### Lộ trình có con số (đợt 3)
 
 - Lịch ôn mô phỏng: `memory::SimCard` bọc thẻ FSRS (chỉ `memory/scheduler.rs` chạm rs-fsrs); `memory::scheduled_cards` đọc thẻ đã có lịch. Bộ mô phỏng ở `planner::roadmap::forecast` (module con, dùng được hàm riêng của `roadmap`).

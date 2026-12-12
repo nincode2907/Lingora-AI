@@ -1519,9 +1519,15 @@ async fn practice_kanji(
 
 async fn kanji_suggestions(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
     with_db(&s, |c| {
-        Ok(json!({
-            "suggestions": planner::kanji_suggestions(c, planner::KANJI_SUGGESTIONS)?,
-        }))
+        let list = planner::kanji_suggestions(c, planner::KANJI_SUGGESTIONS)?;
+        // Chữ đang hiện mà còn nghĩa tiếng Anh: xếp việc soạn tiếng Việt ở nền (rẻ, không trùng việc).
+        let en: Vec<i64> = list
+            .iter()
+            .filter(|k| k.meaning_en)
+            .map(|k| k.item_id)
+            .collect();
+        planner::prefetch::best_effort(planner::prefetch::enqueue_shown(c, &en, Utc::now()));
+        Ok(json!({ "suggestions": list }))
     })
     .await
     .map(Json)

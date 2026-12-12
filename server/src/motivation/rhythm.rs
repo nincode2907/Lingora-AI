@@ -380,15 +380,18 @@ pub struct Rhythm {
 /// [max(hôm nay − 27, ngày đầu), hôm nay].
 pub fn regularity(studied: &[NaiveDate], first: Option<NaiveDate>, today: NaiveDate) -> (i64, i64) {
     let Some(first) = first else { return (0, 0) };
-    let from = first.max(today - Duration::days(REGULARITY_DAYS - 1));
-    if from > today {
+    // Hôm nay chưa học thì chưa tính là ngày bỏ: ngày chưa kết thúc (nhanxet 8). Cửa sổ dừng ở hôm qua.
+    let end = if studied.contains(&today) {
+        today
+    } else {
+        today - Duration::days(1)
+    };
+    let from = first.max(end - Duration::days(REGULARITY_DAYS - 1));
+    if from > end {
         return (0, 0);
     }
-    let regular = studied
-        .iter()
-        .filter(|d| **d >= from && **d <= today)
-        .count() as i64;
-    (regular, (today - from).num_days() + 1)
+    let regular = studied.iter().filter(|d| **d >= from && **d <= end).count() as i64;
+    (regular, (end - from).num_days() + 1)
 }
 
 pub fn rhythm(conn: &Connection, today: NaiveDate) -> Result<Rhythm> {

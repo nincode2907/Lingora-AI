@@ -8,6 +8,7 @@
    * Lệnh Coach chưa có trên máy chủ (404) hoặc lỗi thì thẻ tương ứng ẩn đi. Không điểm, cấp hay xếp hạng.
    */
   import { onMount } from 'svelte';
+  import { flashFresh, onAiDone } from '../ai-watch.js';
   import { api, peek } from '../api.js';
   import GrowthHero from '../components/GrowthHero.svelte';
   import CountUp from '../components/CountUp.svelte';
@@ -16,6 +17,7 @@
   import ProofCard from '../components/ProofCard.svelte';
   import WeeklyReport from '../components/WeeklyReport.svelte';
   import ActivityHeatmap from '../components/ActivityHeatmap.svelte';
+  import ForecastPanel from '../components/ForecastPanel.svelte';
   import { orbState } from '../coach-state.js';
   import { signed, shortDay } from '../dash-view.js';
   import { heroPeriod, sectionFlags, stageOf, coachMode, newMilestones, firstStepsList } from '../growth-view.js';
@@ -33,8 +35,8 @@
   let milestones = $state([]);
   let error = $state('');
 
-  onMount(async () => {
-    const coachLoad = Promise.allSettled([api.coachInsights(3), api.coachBrief(), api.coachWeekly()]).then(([i, b, w]) => {
+  function loadCoach() {
+    return Promise.allSettled([api.coachInsights(3), api.coachBrief(), api.coachWeekly()]).then(([i, b, w]) => {
       coach = {
         insights: i.status === 'fulfilled' ? i.value : null,
         brief: b.status === 'fulfilled' ? b.value : null,
@@ -42,6 +44,24 @@
         ok: [i, b, w].some((r) => r.status === 'fulfilled'),
       };
     });
+  }
+
+  // Coach soạn xong ở nền (nhận định, tổng kết tuần, bằng chứng): tải lại, phần đổi nháy nhẹ.
+  onMount(() =>
+    onAiDone(async () => {
+      const before = JSON.stringify([coach.insights, coach.weekly]);
+      await loadCoach();
+      try {
+        evidence = await api.evidence();
+      } catch {
+        // Không bắt buộc.
+      }
+      if (JSON.stringify([coach.insights, coach.weekly]) !== before) flashFresh();
+    }),
+  );
+
+  onMount(async () => {
+    const coachLoad = loadCoach();
     try {
       data = await api.progress();
       announce();
@@ -130,7 +150,7 @@
     {/if}
 
     {#if cmode}
-      <CoachInsightCard mode={cmode} insights={coach.insights} brief={coach.brief} {orb} />
+      <div class="fresh-wrap" data-ai-fresh><CoachInsightCard mode={cmode} insights={coach.insights} brief={coach.brief} {orb} /></div>
     {/if}
 
     {#if flags.radar || flags.proof}
@@ -139,6 +159,9 @@
         {#if flags.proof}<ProofCard proof={data.proof} {evidence} />{/if}
       </div>
     {/if}
+
+    <!-- Bốn chỉ số độ phủ, ghi nhớ, vận dụng, sẵn sàng thi: chuyển từ Lộ trình sang đây (nhanxet Phần 3). -->
+    <ForecastPanel parts={['metrics']} />
 
     {#if flags.weekly}
       <WeeklyReport weekly={coach.weekly} />
@@ -259,6 +282,9 @@
 {/if}
 
 <style>
+  .fresh-wrap {
+    border-radius: var(--radius);
+  }
   /* Ô lưới không co hẹp hơn nội dung (bảng rộng): bảng tự cuộn ngang trong .table-wrap. */
   .stack-lg > :global(*),
   .stack > :global(*) {

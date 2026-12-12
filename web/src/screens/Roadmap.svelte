@@ -12,6 +12,7 @@
    */
   import { patternName } from '../grammar-view.js';
   import { onMount } from 'svelte';
+  import { flashFresh, onAiDone } from '../ai-watch.js';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
   import { localToday } from '../onboarding.js';
@@ -50,7 +51,31 @@
   // Khối «Dự báo, độ phủ và cách tính»: mở sẵn trên màn rộng, gập trên điện thoại.
   const wideQuery = typeof matchMedia === 'function' ? matchMedia('(min-width: 1024px)') : null;
   let wide = $state(wideQuery?.matches ?? false);
-  let moreOpen = $state(wideQuery?.matches ?? false);
+  let moreOpen = $state(false);
+  // Ba tab của màn (nhanxet Phần 3). Nhớ tab đang xem trong phiên để quay lại (Back) không về tab đầu.
+  const TABS = [
+    { value: 'journey', label: 'Hành trình' },
+    { value: 'strategy', label: 'Chiến lược' },
+    { value: 'simulate', label: 'Mô phỏng' },
+  ];
+  const TAB_KEY = 'lingora:roadmap-tab';
+  let tab = $state(readTab());
+  function readTab() {
+    try {
+      const t = sessionStorage.getItem(TAB_KEY);
+      return TABS.some((x) => x.value === t) ? t : 'journey';
+    } catch {
+      return 'journey';
+    }
+  }
+  function setTab(v) {
+    tab = v;
+    try {
+      sessionStorage.setItem(TAB_KEY, v);
+    } catch {
+      // Không nhớ được thì thôi.
+    }
+  }
   // Nút đang xem (mặc định nút hiện tại) và tấm trượt chi tiết trên điện thoại.
   let selectedId = $state(null);
   let sheetOpen = $state(false);
@@ -76,6 +101,15 @@
       loaded = true;
     }
   }
+  // Coach soạn xong ở nền (Unit, nhận định nhịp học, rà lộ trình): tải lại, phần đổi nháy nhẹ.
+  onMount(() =>
+    onAiDone(async () => {
+      const before = JSON.stringify([data?.path, data?.strategy, reviews]);
+      await load();
+      if (JSON.stringify([data?.path, data?.strategy, reviews]) !== before) flashFresh();
+    }),
+  );
+
   onMount(() => {
     load();
     const onWide = () => (wide = wideQuery.matches);
@@ -285,83 +319,49 @@
   </div>
 {:else if data}
   <div class="stack-lg">
-    <!-- Mục tiêu, chương đang ở và một hành động. -->
-    <section class="card raised hero {rv}">
-      <div class="hero-grid">
-        <div class="head">
-          {@render heading(data.goal, true)}
-          {#if data.skipped_labels.length}<p class="muted small skipped">Tạm bỏ: {data.skipped_labels.join(', ')}</p>{/if}
-          <!-- Chặng gần nhất nằm cột trái (máy tính) để hai cột cân nhau, khối hero thấp lại (ticket #54). -->
-          {#if data.milestone}
-            <div class="ms">
-              <span class="ms-ico" aria-hidden="true">{@render flag()}</span>
-              <div>
-                <span class="eyebrow">Chặng gần nhất</span>
-                <strong>{data.milestone.title}</strong>
-                <span class="muted small">trong {data.milestone.days} ngày · hạn {fullDay(data.milestone.due).slice(0, 5)}</span>
-              </div>
-            </div>
-          {/if}
-        </div>
+    <!-- Ba tab (nhanxet Phần 3): Hành trình là mặc định, đủ để biết đang ở đâu, đi tới đâu, bước kế tiếp;
+         Chiến lược và Mô phỏng chỉ mở khi sếp muốn chỉnh kế hoạch. Không bỏ công cụ nào, chỉ đổi chỗ. -->
+    <div class="tabs {rv}">
+      <Segmented label="Phần của lộ trình" options={TABS} value={tab} onchange={setTab} />
+    </div>
 
-        <div class="stage-panel">
-          {#if curCh}
-            <p class="eyebrow">Đang ở chương {curCh.index}/{chapters.length} · N{curCh.level}</p>
-            <h2>{curCh.title}</h2>
-            <div class="pct-row">
-              <span class="num-xl">{Math.round(doneRatio(curTotals.done, curTotals.total) * 100)}%</span>
-              <span class="muted small">{curTotals.done}/{curTotals.total} mục của chương</span>
-            </div>
-            <div class="progress" style="--p: {doneRatio(curTotals.done, curTotals.total)}"></div>
-            <div class="muted small counts">
-              <span>Từ {curCh.words_done}/{curCh.words_total}</span>
-              {#if curCh.grammar_total}<span>Mẫu {curCh.grammar_done}/{curCh.grammar_total}</span>{/if}
-              {#if curCh.kanji_total}<span>Chữ Hán {curCh.kanji_done}/{curCh.kanji_total}</span>{/if}
-            </div>
-          {:else if chapters.length}
-            <p class="eyebrow">Hành trình</p>
-            <h2>Sếp đã đi hết các chương</h2>
-            <p class="muted small">Mọi mục trong phạm vi mục tiêu đã được học. Giữ nhịp ôn để chúng vững.</p>
-          {:else}
-            <p class="eyebrow">Hành trình</p>
-            <h2>Chưa có chương mới</h2>
-            <p class="muted small">Không còn mục mới trong phạm vi mục tiêu. Sếp vẫn có thể ôn và học thêm mỗi ngày.</p>
-          {/if}
-
-          <a class="btn primary lg block" href="#/">Bắt đầu</a>
-        </div>
-      </div>
-
-      {#if strategy}
-        <!-- Chiến lược đến ngày thi: hai ngày, một câu nhận định do app soạn từ số liệu, độ tin cậy. -->
-        <div class="strategy" aria-label={strategy.title}>
-          <p class="eyebrow">{strategy.title}</p>
-          <div class="strat-nums">
-            <div>
-              <span class="muted small">Ngày thi mục tiêu</span>
-              <strong class="num-lg">{fullDay(strategy.exam)}</strong>
-            </div>
-            <div>
-              <span class="muted small">Dự kiến hoàn thành</span>
-              <strong class="num-lg" class:late={strategy.tone === 'late'}>{strategy.eta ? fullDay(strategy.eta) : 'Chưa ước được'}</strong>
-            </div>
-            {#if strategy.gap}<span class="badge" class:warn={strategy.late}>{strategy.gap}</span>{/if}
-          </div>
-          <p class="small strat-remark"><strong>{brand.features.coach}:</strong> {strategy.remark}</p>
-          <p class="faint small">
-            Độ tin cậy: {strategy.confidence}
-            {#if strategy.late && sim && simPick}
-              <span aria-hidden="true"> · </span>
-              <button class="btn link sm" type="button" onclick={() => document.getElementById('minutes-sim')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>Thử số phút khác</button>
+    {#if tab === 'journey'}
+      <!-- Mục tiêu, một câu của Coach, chặng đang học và một hành động. -->
+      <section class="card raised hero {rv}" data-ai-fresh>
+        <div class="hero-grid">
+          <div class="head">
+            {@render heading(data.goal, true)}
+            {#if data.skipped_labels.length}<p class="muted small skipped">Tạm bỏ: {data.skipped_labels.join(', ')}</p>{/if}
+            {#if strategy}
+              <p class="small coach-line"><strong>{brand.features.coach}:</strong> {strategy.remark}</p>
+            {:else if missesExam}
+              <p class="small coach-line">Theo nhịp hiện tại, ngày dự kiến <strong>{fullDay(data.eta.date)}</strong> đang sau ngày thi.</p>
             {/if}
-          </p>
+            <button class="btn link sm to-strategy" type="button" onclick={() => setTab('strategy')}>Xem chiến lược học ›</button>
+          </div>
+
+          <div class="stage-panel">
+            {#if curCh}
+              <p class="eyebrow">Chặng đang học · N{curCh.level}</p>
+              <h2>{curCh.title}</h2>
+              <div class="pct-row">
+                <span class="num-xl">{Math.round(doneRatio(curTotals.done, curTotals.total) * 100)}%</span>
+                <span class="muted small">{curTotals.done}/{curTotals.total} mục của chương</span>
+              </div>
+              <div class="progress" style="--p: {doneRatio(curTotals.done, curTotals.total)}"></div>
+            {:else if chapters.length}
+              <p class="eyebrow">Hành trình</p>
+              <h2>Sếp đã đi hết các chương</h2>
+              <p class="muted small">Mọi mục trong phạm vi mục tiêu đã được học. Giữ nhịp ôn để chúng vững.</p>
+            {:else}
+              <p class="eyebrow">Hành trình</p>
+              <h2>Chưa có chương mới</h2>
+              <p class="muted small">Không còn mục mới trong phạm vi mục tiêu. Sếp vẫn có thể ôn và học thêm mỗi ngày.</p>
+            {/if}
+            <a class="btn primary lg block" href="#/">Vào bài học hôm nay</a>
+          </div>
         </div>
-      {:else if missesExam}
-        <p class="notice small late-line">
-          <span>Theo nhịp hiện tại, ngày dự kiến <strong>{fullDay(data.eta.date)}</strong> đang sau ngày thi.</span>
-        </p>
-      {/if}
-    </section>
+      </section>
 
     {#if pending.length}
       <section class="card review-card {rv}" style="--i: 1">
@@ -387,93 +387,97 @@
       </section>
     {/if}
 
-    <!-- Đường đi (trái) và chi tiết nút, dự báo gọn (phải, dính khi cuộn trên màn rộng). -->
-    <div class="path-grid">
-      <section class="card path-card {rv}" style="--i: 2" aria-label="Đường đi">
-        <div class="row between head-row">
-          <h2>Hành trình</h2>
-          {#if chapters.length}<span class="muted small">{chapters.length} chương</span>{/if}
-        </div>
-        {#if unitsNote && chapters.length}
-          <p class="units-note small" class:ready={path.units_status === 'ready'}>
-            <strong>{unitsNote.label}.</strong> <span class="muted">{unitsNote.text}</span>
-          </p>
-        {/if}
-        {#if chapters.length}
-          <PathMap {path} selected={viewing?.node.id ?? null} onselect={pick} />
-          {@render goalEnd(data.goal)}
-        {:else}
-          <p class="muted">Chưa có chương: không còn mục mới trong phạm vi mục tiêu.</p>
-        {/if}
-      </section>
+      <!-- Knowledge Radar: chỉ chiếm chỗ khi có phát hiện; thẻ đầy đủ nằm ở Chiến lược › phân tích. -->
+      <RadarPanel hideQuiet />
 
-      <aside class="side sticky-side {rv}" style="--i: 3">
-        {#if viewing}
-          <section class="card detail-card" aria-label="Chi tiết chặng">
-            {#key viewing.node.id}
-              <PathNodeDetail node={viewing.node} chapter={viewing.chapter} perDay={data.pace.per_day} />
-            {/key}
-          </section>
-        {/if}
-        <section class="card forecast-mini" aria-label="Dự báo theo nhịp hiện tại">
-          <p class="eyebrow">Theo nhịp hiện tại</p>
-          {#if data.eta.date}
-            <p class="fc-line">
-              <span>Học hết <strong>{fullDay(data.eta.intro_done)}</strong></span>
-              {#if data.goal.exam_date}<span class="sep" aria-hidden="true">·</span><span>thi <strong>{fullDay(data.goal.exam_date)}</strong></span>{/if}
+      <!-- Đường đi (trái) và chi tiết chặng (phải, dính khi cuộn trên màn rộng). -->
+      <div class="path-grid">
+        <section class="card path-card {rv}" style="--i: 2" aria-label="Đường đi" data-ai-fresh>
+          <div class="row between head-row">
+            <h2>Con đường phía trước</h2>
+            {#if chapters.length}<span class="muted small">{chapters.length} chương</span>{/if}
+          </div>
+          {#if unitsNote && chapters.length && path.units_status !== 'ready'}
+            <p class="units-note small">
+              <strong>{unitsNote.label}.</strong> <span class="muted">{unitsNote.text}</span>
             </p>
-            <p class="muted small">Dự kiến hoàn thành học và củng cố {fullDay(data.eta.date)} (học hết cộng khoảng {data.eta.solid_lag_days} ngày đệm){data.eta.fits_exam === true ? ', trước ngày thi.' : data.eta.fits_exam === false ? ', sau ngày thi.' : '.'}</p>
+          {/if}
+          {#if chapters.length}
+            <PathMap {path} selected={viewing?.node.id ?? null} onselect={pick} />
+            {@render goalEnd(data.goal)}
           {:else}
-            <p class="fc-line">Cần thêm dữ liệu học</p>
-            <p class="muted small">{data.eta.note}</p>
+            <p class="muted">Chưa có chương: không còn mục mới trong phạm vi mục tiêu.</p>
           {/if}
         </section>
-      </aside>
-    </div>
 
-    <div class="layout-main-side">
-      <!-- Bảng «nếu học N phút mỗi ngày»: số do máy chủ tính, không đổi mục tiêu. -->
-      {#if sim && simPick}
-        <section id="minutes-sim" class="card sim {rv}" style="--i: 4" aria-label="Thử số phút học mỗi ngày">
-          <h2>{data.goal.exam_date ? 'Sếp có kịp đến ngày thi không?' : 'Sếp học xong khi nào?'}</h2>
-          <p class="muted small lead-s">Chọn số phút học mỗi ngày để xem ngày dự kiến đổi ra sao. Chỉ để xem thử, mục tiêu của sếp không đổi.</p>
-          <Segmented
-            label="Số phút học mỗi ngày"
-            options={simOptions}
-            value={simPick.minutes}
-            onchange={(v) => (simMinutes = v)}
-            minItem={64}
-          />
-          <div class="sim-out" aria-live="polite">
-            {#if simPick.date}
-              <div>
-                <p class="eyebrow">Dự kiến hoàn thành phạm vi học và củng cố</p>
-                <p class="num-xl sim-date" class:late={verdict.tone === 'late'}>{fullDay(simPick.date)}</p>
-              </div>
-              {#if verdict.text}<p class="verdict {verdict.tone}">{verdict.text}</p>{/if}
-              <p class="muted small">
-                Học hết {fullDay(simPick.intro_done)}, cộng khoảng {data.eta.solid_lag_days} ngày đệm để củng cố.
-                Mỗi ngày chừng {simPick.per_day} mục mới ({simPick.words} từ · {simPick.grammar} mẫu · {simPick.kanji} chữ Hán).
-              </p>
-              <p class="faint small">Đây là ước tính từ nhịp học mới, lịch ôn mô phỏng và khoảng đệm, không khẳng định sếp sẽ vững hết vào ngày đó, cũng không phải ngày chắc chắn đỗ (app chưa đo kỹ năng làm đề thi, chưa có phần nghe).</p>
-            {:else}
-              <p class="eta-none">Chưa ước được</p>
-              <p class="muted small">Với {simPick.minutes} phút mỗi ngày, có loại mục chưa có chỗ nào trong ngày nên chưa tính được ngày học hết.</p>
-            {/if}
-            {#if simPick.current}
-              <p class="faint small">Đây là số phút trong mục tiêu hiện tại.</p>
-            {:else}
-              <a class="btn link sm change" href="#/onboarding">Đổi số phút mỗi ngày</a>
-            {/if}
+        <aside class="side sticky-side {rv}" style="--i: 3">
+          {#if viewing}
+            <section class="card detail-card" aria-label="Chi tiết chặng">
+              {#key viewing.node.id}
+                <PathNodeDetail node={viewing.node} chapter={viewing.chapter} perDay={data.pace.per_day} />
+              {/key}
+            </section>
+          {/if}
+        </aside>
+      </div>
+    {:else if tab === 'strategy'}
+      <!-- Kết luận trước: ngày thi, ngày dự kiến, lời Coach, độ tin cậy; rồi các phương án nhịp học. -->
+      <section class="card raised {rv}" data-ai-fresh>
+        <h2 class="tab-title">Chiến lược đến mục tiêu</h2>
+        {#if strategy}
+        <!-- Chiến lược đến ngày thi: hai ngày, một câu nhận định do app soạn từ số liệu, độ tin cậy. -->
+        <div class="strategy" aria-label={strategy.title}>
+          <p class="eyebrow">{strategy.title}</p>
+          <div class="strat-nums">
+            <div>
+              <span class="muted small">Ngày thi mục tiêu</span>
+              <strong class="num-lg">{fullDay(strategy.exam)}</strong>
+            </div>
+            <div>
+              <span class="muted small">Dự kiến hoàn thành</span>
+              <strong class="num-lg" class:late={strategy.tone === 'late'}>{strategy.eta ? fullDay(strategy.eta) : 'Chưa ước được'}</strong>
+            </div>
+            {#if strategy.gap}<span class="badge" class:warn={strategy.late}>{strategy.gap}</span>{/if}
           </div>
-        </section>
-      {/if}
+          <p class="small strat-remark"><strong>{brand.features.coach}:</strong> {strategy.remark}</p>
+          <p class="faint small">
+            Độ tin cậy: {strategy.confidence}
+            {#if strategy.late && sim && simPick}
+              <span aria-hidden="true"> · </span>
+              <button class="btn link sm" type="button" onclick={() => setTab('simulate')}>Thử số phút khác ›</button>
+            {/if}
+          </p>
+        </div>
+        {/if}
+        <p class="small fc-plain">
+          {#if data.eta.date}
+            Theo nhịp hiện tại: học hết <strong>{fullDay(data.eta.intro_done)}</strong>, hoàn thành cả củng cố khoảng <strong>{fullDay(data.eta.date)}</strong>{data.eta.fits_exam === true ? ', trước ngày thi.' : data.eta.fits_exam === false ? ', sau ngày thi.' : '.'}
+          {:else}
+            Cần thêm dữ liệu học để ước ngày hoàn thành. {data.eta.note}
+          {/if}
+        </p>
+        {#each data.warnings as w (w)}
+          <p class="notice small warn-line"><strong>Lưu ý nếu sếp thi:</strong> {w}</p>
+        {/each}
+      </section>
 
-      <!-- Knowledge Radar: phần đã biết mà mình chưa học cùng nhau. -->
-      <RadarPanel />
+      <ForecastPanel parts={['options']} onchanged={load} />
 
-      <!-- Bài kế tiếp: việc cụ thể sắp học. -->
-      <section class="card {rv}" style="--i: 5">
+      <!-- Phân tích chuyên sâu: mặc định gập. -->
+      <details class="card more {rv}" bind:open={moreOpen}>
+        <summary>
+          <span>
+            <strong>Phân tích chuyên sâu</strong>
+            <span class="muted small sub-sum">Tải ôn 30 ngày, cách tính, độ phủ, lỗ hổng, bài kế tiếp, các bản lộ trình</span>
+          </span>
+          <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </summary>
+        {#if moreOpen}
+          <div class="deep stack-lg">
+            <ForecastPanel parts={['load']} onchanged={load} />
+            <RadarPanel />
+      <!-- Bài kế tiếp: việc cụ thể sắp học, kèm lý do chọn (chi tiết nâng cao). -->
+      <section>
         <div class="head-row">
           <h2>Bài kế tiếp</h2>
           <p class="muted small quota" title="Suất mục mới của ngày học tới, tính theo lịch ôn thật hôm nay; khác nhịp trung bình dài hạn ở Ba phương án.">Kế hoạch ngày học tới: {data.quota.words} từ · {data.quota.grammar} mẫu · {data.quota.kanji} chữ Hán</p>
@@ -501,39 +505,11 @@
           <p class="muted">Chưa có bài mới phù hợp.</p>
         {/if}
       </section>
-    </div>
-
-    <!-- Lộ trình có con số (Coach đợt 3): bốn chỉ số, dự báo lịch ôn, ba phương án, mô phỏng tích lũy. -->
-    <div class="stack-lg {rv}" style="--i: 6">
-      <ForecastPanel onchanged={load} />
-    </div>
-
-    <!-- Tầng hai: lưu ý, cách tính, độ phủ, lỗ hổng và các bản lộ trình. -->
-    <details class="card more {rv}" style="--i: 6" bind:open={moreOpen}>
-      <summary>
-        <span>
-          <strong>Dự báo, độ phủ và cách tính</strong>
-          <span class="muted small sub-sum">Cách ước tính, độ phủ từng cấp, lỗ hổng, các bản lộ trình</span>
-        </span>
-        {#if data.warnings.length}<span class="badge warn">{data.warnings.length} lưu ý</span>{/if}
-        <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-      </summary>
-
       <div class="more-grid">
         <div class="stack-lg">
           <section class="forecast">
             <p class="eyebrow">Dự báo</p>
-            {#if data.eta.date}
-              <p class="num-xl eta-date">{fullDay(data.eta.date)}</p>
-              <p class="muted small">Ngày dự kiến hoàn thành phạm vi học và củng cố = ngày học hết ({fullDay(data.eta.intro_done)}) cộng khoảng {data.eta.solid_lag_days} ngày đệm để củng cố{data.eta.fits_exam === true ? '; trước ngày thi.' : data.eta.fits_exam === false ? '; sau ngày thi.' : '.'}</p>
-            {:else}
-              <p class="eta-none">Cần thêm dữ liệu học</p>
-              <p class="muted small">Ngày dự kiến được tính từ nhịp học thật. Sau vài ngày học, Lingora Path sẽ ước được.</p>
-            {/if}
-            {#if data.eta.date}<p class="muted small">Đây là ngày dự kiến học xong phạm vi cộng khoảng đệm để củng cố, ước từ nhịp học và lịch ôn mô phỏng; chưa khẳng định được sếp sẽ vững hết vào ngày đó, cũng không phải ngày chắc chắn đỗ (xem bốn chỉ số độ phủ, ghi nhớ, vận dụng, sẵn sàng thi ở trên).</p>{/if}
-            {#each data.warnings as w (w)}
-              <p class="notice small warn-line"><strong>Lưu ý nếu sếp thi:</strong> {w}</p>
-            {/each}
+            {#if data.eta.date}<p class="muted small">Ngày dự kiến hoàn thành phạm vi học và củng cố = ngày học hết ({fullDay(data.eta.intro_done)}) cộng khoảng {data.eta.solid_lag_days} ngày đệm để củng cố. Đây là ước tính từ nhịp học và lịch ôn mô phỏng, không phải ngày chắc chắn đỗ (bốn chỉ số ghi nhớ, vận dụng, sẵn sàng thi ở màn Tiến bộ).</p>{/if}
             <details class="how">
               <summary>Cách ước tính</summary>
               <p class="muted small">{data.eta.note}</p>
@@ -655,7 +631,49 @@
           </section>
         </div>
       </div>
-    </details>
+                  </div>
+        {/if}
+      </details>
+    {:else}
+      <!-- Mô phỏng: chỉ xem thử, không tự đổi mục tiêu. -->
+      {#if sim && simPick}
+        <section id="minutes-sim" class="card sim {rv}" aria-label="Thử số phút học mỗi ngày">
+          <h2>{data.goal.exam_date ? 'Sếp có kịp đến ngày thi không?' : 'Sếp học xong khi nào?'}</h2>
+          <p class="muted small lead-s">Chọn số phút học mỗi ngày để xem ngày dự kiến đổi ra sao. Chỉ để xem thử, mục tiêu của sếp không đổi.</p>
+          <Segmented
+            label="Số phút học mỗi ngày"
+            options={simOptions}
+            value={simPick.minutes}
+            onchange={(v) => (simMinutes = v)}
+            minItem={64}
+          />
+          <div class="sim-out" aria-live="polite">
+            {#if simPick.date}
+              <div>
+                <p class="eyebrow">Dự kiến hoàn thành phạm vi học và củng cố</p>
+                <p class="num-xl sim-date" class:late={verdict.tone === 'late'}>{fullDay(simPick.date)}</p>
+              </div>
+              {#if verdict.text}<p class="verdict {verdict.tone}">{verdict.text}</p>{/if}
+              <p class="muted small">
+                Học hết {fullDay(simPick.intro_done)}, cộng khoảng {data.eta.solid_lag_days} ngày đệm để củng cố.
+                Mỗi ngày chừng {simPick.per_day} mục mới ({simPick.words} từ · {simPick.grammar} mẫu · {simPick.kanji} chữ Hán).
+              </p>
+              <p class="faint small">Đây là ước tính từ nhịp học mới, lịch ôn mô phỏng và khoảng đệm, không khẳng định sếp sẽ vững hết vào ngày đó, cũng không phải ngày chắc chắn đỗ (app chưa đo kỹ năng làm đề thi, chưa có phần nghe).</p>
+            {:else}
+              <p class="eta-none">Chưa ước được</p>
+              <p class="muted small">Với {simPick.minutes} phút mỗi ngày, có loại mục chưa có chỗ nào trong ngày nên chưa tính được ngày học hết.</p>
+            {/if}
+            {#if simPick.current}
+              <p class="faint small">Đây là số phút trong mục tiêu hiện tại.</p>
+            {:else}
+              <a class="btn link sm change" href="#/onboarding">Đổi số phút mỗi ngày</a>
+            {/if}
+          </div>
+        </section>
+      {/if}
+
+      <ForecastPanel parts={['sim']} onchanged={load} />
+    {/if}
   </div>
 
   {#if sheetOpen && viewing && !wide}
@@ -671,6 +689,33 @@
 {/if}
 
 <style>
+  /* ---- Ba tab ---- */
+  .tabs {
+    position: sticky;
+    top: calc(var(--topbar-h) + 8px);
+    z-index: 5;
+  }
+  .tab-title {
+    margin: 0 0 12px;
+  }
+  .coach-line {
+    margin: 12px 0 0;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--theme-soft);
+  }
+  .to-strategy {
+    margin-top: 4px;
+    padding: 0;
+    color: var(--theme);
+    font-weight: 600;
+  }
+  .fc-plain {
+    margin: 12px 0 0;
+  }
+  .deep {
+    margin-top: 14px;
+  }
   /* Ô lưới không co hẹp hơn nội dung: bảng/chuỗi dài tự xuống dòng thay vì đẩy trang. */
   .stack-lg > :global(*),
   .stack > :global(*) {
@@ -782,9 +827,8 @@
   .late-line .btn.link {
     min-height: 32px;
     padding: 0;
-    color: inherit;
+    color: var(--theme);
     font-weight: 600;
-    text-decoration: underline;
   }
   .head .ms {
     margin-top: 16px;

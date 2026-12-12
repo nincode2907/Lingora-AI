@@ -188,17 +188,38 @@ export const CONFIDENCE_TIERS = [
 ];
 
 /**
- * Một câu kết luận đặt trên biểu đồ tải: so số ngày cần quá ngân sách của ba kịch bản mô phỏng, để sếp
- * không phải tự đọc từng đường. `''` khi chưa có kịch bản.
+ * Một câu kết luận đặt trên biểu đồ tải. Mô phỏng luôn dừng ở ngân sách phút nên «không quá ngân sách»
+ * chưa có nghĩa là vừa sức: phần ôn không kịp dồn thành thẻ tồn. Vì vậy câu dựa trên thẻ tồn cuối 30 ngày
+ * trước, số ngày cần quá ngân sách sau. `''` khi chưa có kịch bản.
  */
 export function loadVerdict(fc) {
   const sc = fc?.scenarios ?? [];
   if (!sc.length) return '';
+  const m = fc.minutes_per_day;
+  const backed = sc.filter((s) => (s.end_backlog ?? 0) > 0);
   const over = sc.filter((s) => (s.over_budget_days ?? 0) > 0);
-  if (!over.length) return `Nhịp hiện tại vẫn nằm trong ngân sách ${fc.minutes_per_day} phút ở cả ${sc.length} kịch bản mô phỏng.`;
-  const list = over.map((s) => `“${s.label}”: ${s.over_budget_days} ngày`).join('; ');
-  if (over.length === sc.length) {
-    return `Cả ${sc.length} kịch bản đều có ngày cần quá ngân sách ${fc.minutes_per_day} phút (${list}); phần không kịp sẽ dồn thành thẻ tồn.`;
+  if (!backed.length) {
+    if (!over.length) {
+      return `Nhịp hiện tại vừa sức: cả ${sc.length} kịch bản mô phỏng đều làm hết việc đến hạn trong ${m} phút mỗi ngày, không để lại thẻ tồn.`;
+    }
+    const list = over.map((s) => `“${s.label}”: ${s.over_budget_days} ngày`).join('; ');
+    return `Có ngày cần hơn ${m} phút (${list}), nhưng các ngày sau làm bù kịp nên cuối 30 ngày không còn thẻ tồn.`;
   }
-  return `Phần lớn ngày học nằm trong ngân sách ${fc.minutes_per_day} phút; chỉ có ngày cần quá ngân sách ở kịch bản ${list}.`;
+  const list = backed.map((s) => `“${s.label}”: khoảng ${num(s.end_backlog)} thẻ`).join('; ');
+  if (backed.length === sc.length) {
+    return `Chưa vừa sức: mỗi ngày vẫn chỉ học ${m} phút nhưng phần ôn không kịp dồn lại, cuối 30 ngày còn thẻ tồn ở cả ${sc.length} kịch bản (${list}).`;
+  }
+  const ok = sc.filter((s) => !(s.end_backlog > 0)).map((s) => `“${s.label}”`).join(', ');
+  return `Vừa sức ở kịch bản ${ok}; nếu nhớ kém hơn thì phần ôn không kịp dồn lại, cuối 30 ngày còn thẻ tồn (${list}).`;
+}
+
+/**
+ * Ba con số của một kịch bản, tách bạch: phút học thật mỗi ngày học (trong ngân sách), phút cần để làm hết
+ * việc đến hạn, và thẻ tồn cuối 30 ngày. `null` khi không có kịch bản.
+ */
+export function loadNumbers(s) {
+  if (!s) return null;
+  const done = (s.completed_minutes ?? []).filter((v) => v > 0);
+  const avg = done.length ? done.reduce((a, b) => a + b, 0) / done.length : 0;
+  return { done: round1(avg), need: round1(s.avg_minutes ?? 0), backlog: s.end_backlog ?? 0 };
 }

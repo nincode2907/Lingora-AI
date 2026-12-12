@@ -415,6 +415,47 @@ Sếp yêu cầu làm tiếp sau khi phạm vi 2.0 đã chốt. Không viết l�
 
 Chưa làm ở vòng này (cần bàn tiếp): bài đọc kết nối kiến thức trong ngày (cần lời gọi AI theo sự kiện và khuôn mới), bài tập “có hướng dẫn” riêng cho mục mới (thêm dạng bài phải thêm khuôn và phần kiểm), animation chuyển giai đoạn, danh sách 23 kiến thức theo kỹ năng ở màn Tiến bộ, thêm phương pháp vào Science Layer (phải tra nguồn trước).
 
+## Daily Classroom vòng 2 · đợt A và B (`nhanxet.md` 12/12/2026, sếp duyệt)
+
+Nội dung `nhanxet.md` đã chuyển vào mục này và tệp được làm trống (bản cũ còn trong lịch sử git). Đã làm:
+
+| Mức | Việc | Cách làm |
+| --- | --- | --- |
+| P0 | Hôm nay vẫn mời “Bắt đầu học · 5 phút” khi có mục mới | `coach::brief::action_for`: còn thẻ mới thì nút chính là “Bắt đầu bài học hôm nay” (`#/review`), lời số liệu sống mời vào bài học; thẻ Coach trên Hôm nay dùng nút của hero và thêm “Chỉ có 5 phút? Ôn nhanh ›”. |
+| P0 | Huy hiệu 21 thẻ khác 5 thẻ đến hạn | `Summary.due_review`: thẻ đến hạn đã học (hoặc nằm trong lỗ hổng mục tiêu), không tính thẻ mới; huy hiệu tab Ôn tập dùng số này. |
+| P0 | Nhận định tải học trái với số thẻ tồn | `loadVerdict` dựa vào `end_backlog` của kịch bản thường; thêm ba số “xong mỗi ngày / cần mỗi ngày / tồn cuối kỳ” (`loadNumbers`). |
+| P1 | Ngày đang diễn ra bị tính là ngày bỏ học | `motivation::rhythm::regularity` và `growth` `span_days` kết thúc cửa sổ ở hôm qua khi hôm nay chưa học. |
+| P1 | Nhận định Coach cũ lẫn với cái đang áp dụng | `topInsights` giữ bản mới nhất mỗi loại, ghi “từ dd/mm”; bản cũ ở “Xem tất cả”. |
+| P1 | Kanji gợi ý tràn chữ, nghĩa tiếng Anh | Gợi ý có nghĩa tiếng Việt xếp trước; mục chỉ có nghĩa tiếng Anh được xếp hàng soạn nền (`prefetch::enqueue_shown`) và gắn nhãn EN; ô chữ cắt 2 dòng. |
+| P1 | Giao diện không đổi khi AI soạn xong, phải tải lại | `web/src/ai-watch.js`: theo dõi `/api/ai/jobs` (4 giây khi có việc đang chạy, 30 giây khi rảnh, khi quay lại tab); việc xong thì phát sự kiện `lingora:ai-done`, các màn Hôm nay, Coach, Tiến bộ, Lộ trình, Kanji, Ngữ pháp tải lại phần liên quan và loé viền nhẹ (`data-ai-fresh`, tôn trọng reduced motion). Một thông báo ngắn tự tắt sau 5 giây, cách nhau ít nhất 20 giây, không hiện khi đang ôn. |
+| P1 | Giao diện nhảy khi chuyển tab | `scrollbar-gutter: stable`; nhãn tab giữ chỗ cho chữ đậm. Phần thanh cuộn suy từ trình duyệt có thanh cuộn cố định, chưa đo được ở trình duyệt thử. |
+| P1 | Bấm Back không về đúng chỗ | `web/src/back-nav.js`: nhớ vị trí cuộn và phần tử vừa bấm theo từng mục lịch sử; Back/Forward cuộn về chỗ cũ và chiếu sáng nhẹ phần tử đó. |
+| P2 | Liên kết có gạch chân | Bỏ gạch chân toàn app; liên kết nhận biết bằng màu, chữ đậm và nền khi rê chuột. |
+| P2 | Phím tắt 1 2 3 4 hiện trên điện thoại | Mọi nhãn phím tắt chỉ hiện khi có chuột và màn rộng từ 768px. |
+| P2 | Vòng sáng quanh nút Lộ trình lệch | Vòng tính theo độ dày cạnh nổi (`--lift`) của nút. |
+| Đợt B | Lộ trình quá nhiều thông tin một lúc | Ba tab: **Hành trình** (chặng hiện tại, một câu của Coach, Radar chỉ khi có phát hiện, con đường phía trước), **Chiến lược** (thẻ chiến lược, phương án nhịp học, “Phân tích chuyên sâu” gập lại), **Mô phỏng** (thử số phút). `ForecastPanel` nhận `parts` để mỗi tab chỉ hiện phần của mình; Tiến bộ dùng phần chỉ số. Chi tiết chặng hai mức: mặc định gọn, “Khám phá chặng học” mở thêm. |
+
+### Đợt C · còn lại của Daily Classroom vòng 2 (chưa làm)
+
+- Thời gian giới thiệu kiến thức mới trong Daily Planner và bộ mô phỏng (đo thời gian giảng, luyện, ôn thật rồi hiệu chỉnh; hiện chỉ dùng thời gian trả lời thẻ).
+- Soạn trước bài giảng ngữ pháp có cấu trúc cho các mẫu sắp học; thử chất lượng thật trước khi soạn hàng loạt.
+- Kết nối từ, chữ Hán và ngữ pháp trong cùng buổi (code tìm quan hệ kiểm được: từ chứa chữ Hán, mẫu dùng từ; không ép nối mục không liên quan); mục tiêu đầu ra của bài học trên Hôm nay lấy từ Unit khi có căn cứ.
+- Bài đọc tổng hợp: mở rộng `reading_passage` bằng id kiến thức mục tiêu, soạn theo Unit và dùng lại, có phương án dự phòng không chặn buổi học.
+- Luyện có hướng dẫn bằng các dạng bài sẵn có (cho xem công thức, ví dụ, gợi ý), sau đó kiểm bằng câu mới không trợ giúp; kết quả có hướng dẫn không tính là bằng chứng tự nhớ, không tạo lịch sử FSRS.
+- Radar: phương án nhiễu cùng loại từ, gần cấp độ, gần nhóm nghĩa; dùng kết quả Daily Classroom đúng loại bằng chứng.
+- Tiến bộ: bấm “N kiến thức đã bắt đầu học” để xem danh sách theo loại và trạng thái. Màn Bài học hướng tới thư viện khám phá kiến thức; tạo bộ bài thủ công để ở khu riêng.
+- Animation nhẹ ở điểm chuyển giai đoạn buổi học.
+- Science Layer: kiểm registry, tra nguồn cho Worked Examples, Scaffolding, Cognitive Load Management, Transfer of Learning trước khi thêm.
+- Nghiệm thu bằng giáo trình ngày 12/12/2026: học mới, ôn nhanh, giảng lại, Radar, tổng kết; xem bằng mắt bài giảng và bài đọc thật.
+
+### Phần 2 · Unit Teaching Plan và AI Lesson Composer (cần bàn trước khi làm)
+
+Đề xuất của sếp: code chọn phạm vi, tính ngân sách thời gian, tìm quan hệ cấu trúc, chấm bài, cập nhật FSRS và xác nhận bằng chứng; AI đề xuất quan hệ ngữ nghĩa, nhóm kiến thức thành bài, đặt mục tiêu, chọn cách giảng, tạo ví dụ, bài tập, bài đọc liên kết, và code kiểm lại. Mở rộng `path_units` thành bản kế hoạch dạy của Unit (mục tiêu, kiến thức nền đã biết, quan hệ có ý nghĩa sư phạm, câu ví dụ xuyên suốt, thứ tự giới thiệu, kế hoạch luyện và vận dụng, id bài giảng, bài tập, bài đọc liên quan; dùng id trong cơ sở dữ liệu, không dùng chuỗi tiếng Nhật). Các việc AI hiện có (bài giảng, bài đọc) nhận bản này làm ngữ cảnh; Radar xác nhận sếp đã biết mục nào thì bỏ phần giới thiệu mục đó mà không soạn lại Unit. Nội dung chung (nghĩa, bài giảng chuẩn, ví dụ cơ bản) soạn một lần; phần cá nhân hoá chỉ là trọng tâm và hoạt động. Cần chốt: khuôn của bản kế hoạch, sự kiện kích hoạt, cách kiểm quan hệ AI đề xuất.
+
+### Ghi chú vận hành
+
+- Việc `coach_pace` có thể kẹt ở trạng thái chờ khi lời AI chứa chữ số trong `summary` (bị phần kiểm từ chối, thử lại nhiều lần). Cần xem lại lời nhắc hoặc giới hạn số lần thử của loại việc này.
+
 ## Thứ tự và phụ thuộc
 
 1. Đợt 1 và 2 không cần gì thêm, làm ngay.

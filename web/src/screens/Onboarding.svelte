@@ -743,7 +743,7 @@
     line-height: 1.5;
     text-align: center;
   }
-  @media (hover: hover) and (pointer: fine) {
+  @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
     .q kbd {
       display: inline-block;
     }

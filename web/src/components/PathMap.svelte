@@ -136,7 +136,8 @@
           {:else if ch.status === 'current'}
             <span class="sub muted small">{tot.done}/{tot.total} mục{ch.start ? ` · ${monthRange(ch.start, ch.core_end ?? ch.end)}` : ''}</span>
           {:else}
-            <span class="sub muted small">{ch.node_count} chặng{ch.start ? ` · ${monthRange(ch.start, ch.core_end ?? ch.end)}` : ''}</span>
+            <!-- Cấp phía trước thu gọn, không khoá: một dòng trạng thái, mở ra mới thấy các chặng. -->
+            <span class="sub muted small">{ch === path.chapters[path.chapters.length - 1] ? 'Mục tiêu' : 'Phía trước'} · {ch.node_count} chặng{ch.start ? ` · ${monthRange(ch.start, ch.core_end ?? ch.end)}` : ''}</span>
           {/if}
         </span>
         {@render chev()}
@@ -420,6 +421,8 @@
     background: var(--grey);
     color: var(--faint);
     box-shadow: 0 6px 0 var(--grey-depth);
+    /* Độ dày phần đế nổi (box-shadow phía dưới): các vòng quanh nút tính cả phần này để nằm giữa khối. */
+    --lift: 6px;
     font: inherit;
     cursor: pointer;
     touch-action: manipulation;
@@ -448,15 +451,27 @@
     background: var(--theme);
     color: #fff;
     box-shadow: 0 7px 0 var(--depth);
+    --lift: 7px;
   }
   .node.current:not(:disabled):active {
     box-shadow: 0 3px 0 var(--depth);
   }
-  /* Vòng sáng lan ra từ nút hiện tại. */
-  .node.current::after {
+  /* Vòng quanh nút (vòng sáng, vòng đang chọn) ôm cả mặt nút lẫn phần đế: tâm hạ xuống nửa độ dày đế,
+     đường kính cộng thêm độ dày đế; `--gap`: khoảng từ mép khối tới mép ngoài của vòng. */
+  .node.current::after,
+  .node.sel::before {
     content: '';
     position: absolute;
-    inset: -2px;
+    top: calc(-1 * var(--gap));
+    left: calc(-1 * (var(--lift) / 2 + var(--gap)));
+    width: calc(100% + var(--lift) + 2 * var(--gap));
+    height: calc(100% + var(--lift) + 2 * var(--gap));
+    box-sizing: border-box;
+    pointer-events: none;
+  }
+  /* Vòng sáng lan ra từ nút hiện tại. */
+  .node.current::after {
+    --gap: 2px;
     border-radius: 50%;
     border: 3px solid var(--accent);
     opacity: 0;
@@ -474,9 +489,16 @@
     color: #fff;
     box-shadow: 0 6px 0 var(--gold-deep);
   }
-  .node.sel {
-    outline: 3px solid color-mix(in srgb, var(--theme) 38%, transparent);
-    outline-offset: 4px;
+  .node.sel::before {
+    --gap: 7px;
+    border-radius: 50%;
+    border: 3px solid color-mix(in srgb, var(--theme) 38%, transparent);
+  }
+  /* Nút ngôi sao là ô vuông bo góc: vòng chọn chỉ cao thêm phần đế, không rộng thêm. */
+  .node.star.sel::before {
+    left: calc(-1 * var(--gap));
+    width: calc(100% + 2 * var(--gap));
+    border-radius: 29px;
   }
   .node:focus-visible {
     outline: 3px solid var(--theme);

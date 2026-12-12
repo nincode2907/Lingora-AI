@@ -8,6 +8,7 @@
    * Mọi lệnh GET của Coach chỉ đọc kết quả đã lưu; server chưa có (404) thì mục đó hiện lời giải thích, không vỡ trang.
    */
   import { onMount, tick } from 'svelte';
+  import { flashFresh, onAiDone } from '../ai-watch.js';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
   import OriginBadge from '../components/OriginBadge.svelte';
@@ -116,6 +117,14 @@
       queueError = e.message;
     }
   }
+
+  // Việc AI xong (bất kỳ việc nào, kể cả việc xếp từ màn khác): tải lại phần người đồng hành, nháy phần đổi.
+  onMount(() =>
+    onAiDone(async () => {
+      await loadCoach();
+      flashFresh();
+    }),
+  );
 
   onMount(() => {
     loadCoach();
@@ -298,7 +307,7 @@
     </section>
 
     <!-- 3. Tổng kết tuần. -->
-    <section class="card" aria-labelledby="co-week">
+    <section class="card" aria-labelledby="co-week" data-ai-fresh>
       <div class="row between head-row">
         <h2 id="co-week">Tổng kết tuần</h2>
         <span class="row">
@@ -351,7 +360,7 @@
     </section>
 
     <!-- 4. Em đã nhận thấy. -->
-    <section class="card" aria-labelledby="co-ins">
+    <section class="card" aria-labelledby="co-ins" data-ai-fresh>
       <div class="row between head-row">
         <h2 id="co-ins">Em đã nhận thấy</h2>
         {#if items.length}<OriginBadge origin="ai" />{/if}

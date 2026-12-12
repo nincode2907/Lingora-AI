@@ -9,6 +9,7 @@
    */
   import { patternName } from '../grammar-view.js';
   import { onMount } from 'svelte';
+  import { flashFresh, onAiDone } from '../ai-watch.js';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
   import { href } from '../router.js';
@@ -292,6 +293,16 @@
     all.filter((g) => g.id !== Number(id) && !linkedOf(linkKind).some((p) => p.id === g.id)),
   );
 
+  // Bài giảng, giải thích, bài tập vừa soạn xong ở nền: tải lại ngay (không chờ lượt hỏi kế), nháy phần đổi.
+  onMount(() =>
+    onAiDone(async (d) => {
+      if (!(d.kinds ?? []).some((k) => k.startsWith('grammar_'))) return;
+      const before = JSON.stringify([data?.lesson, data?.explanation_vi, data?.exercises?.length]);
+      await load();
+      if (JSON.stringify([data?.lesson, data?.explanation_vi, data?.exercises?.length]) !== before) flashFresh();
+    }),
+  );
+
   onMount(() => {
     load();
     api
@@ -449,7 +460,7 @@
     <!-- Hẹp: một cột theo thứ tự `order`; rộng (khung ≥ 900px): cột chính + cột phụ. -->
     <div class="cols">
       <div class="main">
-        <section class="card sec" style="order: 1" class:reveal={!fromCache}>
+        <section class="card sec" style="order: 1" class:reveal={!fromCache} data-ai-fresh>
           <div class="sec-head">
             <h2>Bài giảng</h2>
             {#if data.lesson && data.lesson_alt}
@@ -999,7 +1010,7 @@
     font: inherit;
     font-weight: 600;
   }
-  @media (hover: hover) and (pointer: fine) {
+  @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
     .next-key {
       display: inline;
     }

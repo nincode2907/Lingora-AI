@@ -182,8 +182,8 @@ export function strategyCard(roadmap) {
   if (late) {
     remark = `Với nhịp hiện tại, ${what} dự kiến chưa học và củng cố xong trước ngày thi.`;
     remark += early
-      ? ' Sếp mới bắt đầu nên em chưa khuyến nghị thay đổi lớn chỉ dựa vào chừng này dữ liệu; sếp có thể xem thử số phút khác ở bảng bên dưới.'
-      : ' Sếp có thể xem thử số phút khác ở bảng bên dưới trước khi quyết định.';
+      ? ' Sếp mới bắt đầu nên em chưa khuyến nghị thay đổi lớn chỉ dựa vào chừng này dữ liệu; sếp có thể xem thử số phút khác ở tab Mô phỏng.'
+      : ' Sếp có thể xem thử số phút khác ở tab Mô phỏng trước khi quyết định.';
   } else {
     remark = `Với nhịp hiện tại, ${what} dự kiến học và củng cố xong trước ngày thi. Sếp chỉ cần giữ nhịp.`;
     if (early) remark += ' Số liệu còn ít nên em sẽ xem lại khi sếp học thêm vài tuần.';

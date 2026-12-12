@@ -69,7 +69,7 @@
     <div class="meta">
       {#if explore}
         <span class="badge">Câu thăm dò</span>
-        <span class="muted small">phần mình chưa học cùng nhau, chưa biết cũng không sao</span>
+        <span class="muted small">Phần mình chưa học cùng nhau, chưa biết cũng không sao.</span>
       {:else}
         <span class="badge">Câu dò nhanh</span>
         <span class="muted small">mục sếp đã đánh dấu “đã biết”</span>
@@ -202,7 +202,7 @@
     border-color: rgba(255, 255, 255, 0.55);
     opacity: 0.85;
   }
-  @media (hover: hover) and (pointer: fine) {
+  @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
     kbd {
       display: inline-block;
     }

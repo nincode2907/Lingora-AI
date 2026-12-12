@@ -651,7 +651,11 @@ pub fn contrast_front(
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Summary {
+    /// Mọi thẻ trong lượt học lúc này (thẻ ôn đến hạn và thẻ mới đã xếp).
     pub due_now: usize,
+    /// Chỉ thẻ ôn đến hạn (gồm thẻ lấp lỗ hổng, không gồm thẻ mới): số trên tab «Ôn tập», cùng số với
+    /// dòng «Ôn thẻ đến hạn» của kế hoạch Hôm nay.
+    pub due_review: usize,
     pub new_today: i64,
     pub new_limit: i64,
     /// Số từ N5 thông dụng chưa học còn lại.
@@ -663,9 +667,15 @@ pub struct Summary {
 pub fn summary(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Summary> {
     let hidden = undeliverable_items(conn)?;
     let touched = profile::touched_items(conn)?;
-    let due_now = memory::due_cards(conn, now)?
-        .iter()
+    let due: Vec<_> = memory::due_cards(conn, now)?
+        .into_iter()
         .filter(|c| !hidden.contains(&c.item_id))
+        .collect();
+    let due_now = due.len();
+    let gaps = profile::goal::gap_ids(conn)?;
+    let due_review = due
+        .iter()
+        .filter(|c| c.state != "new" || gaps.contains(&c.item_id))
         .count();
     let candidates = content::word_candidates(conn, LANG_JA, START_LEVEL, true)?;
     let new_available = candidates
@@ -674,6 +684,7 @@ pub fn summary(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
         .count();
     Ok(Summary {
         due_now,
+        due_review,
         new_today: picked_on(conn, today)?,
         new_limit: roadmap::daily_quota(conn, now, today)?.words,
         new_available,
@@ -1160,6 +1171,10 @@ pub struct KanjiSuggestion {
     pub han_viet: Vec<String>,
     pub han_viet_origin: Option<String>,
     pub meaning: Option<String>,
+    /// `meaning` là nghĩa tiếng Anh của KANJIDIC2 (chưa có nghĩa tiếng Việt): giao diện gắn nhãn «EN».
+    pub meaning_en: bool,
+    /// Id mục, để xếp việc soạn nghĩa tiếng Việt ở nền cho chữ đang hiện.
+    pub item_id: i64,
     /// Thành phần chung với chữ đã có thẻ.
     pub shared: Vec<String>,
     pub in_learning_word: bool,
@@ -1230,12 +1245,15 @@ pub fn kanji_suggestions(conn: &Connection, limit: usize) -> Result<Vec<KanjiSug
         } else {
             format!("Có trong từ N{START_LEVEL}")
         };
-        let meaning = brief
+        let vi = brief
             .meanings_vi
             .as_ref()
-            .and_then(|m| m.value.first().cloned())
-            .or_else(|| brief.meanings.first().cloned());
+            .and_then(|m| m.value.first().cloned());
+        let meaning_en = vi.is_none();
+        let meaning = vi.or_else(|| brief.meanings.first().cloned());
         out.push(KanjiSuggestion {
+            meaning_en,
+            item_id: c.id,
             ch: c.ch,
             han_viet: brief.han_viet,
             han_viet_origin: brief.han_viet_origin,
@@ -1245,6 +1263,8 @@ pub fn kanji_suggestions(conn: &Connection, limit: usize) -> Result<Vec<KanjiSug
             reason,
         });
     }
+    // Chữ đã có nghĩa tiếng Việt lên trước (giữ thứ tự cũ trong mỗi nhóm).
+    out.sort_by_key(|s| s.meaning_en);
     Ok(out)
 }
 

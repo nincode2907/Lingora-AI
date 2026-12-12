@@ -7,6 +7,8 @@
   import { api } from '../api.js';
   import { exploreLine, itemHref, radarSections } from '../radar-view.js';
 
+  // `hideQuiet`: chưa có phát hiện thì không hiện gì (tab Hành trình chỉ nêu Radar khi có điều đáng báo).
+  let { hideQuiet = false } = $props();
   let summary = $state(null);
 
   onMount(async () => {
@@ -20,7 +22,9 @@
   const sections = $derived(radarSections(summary));
 </script>
 
-{#if summary && sections.length === 0}
+{#if summary && sections.length === 0 && hideQuiet}
+  <!-- Chưa có phát hiện: không chiếm chỗ. -->
+{:else if summary && sections.length === 0}
   <!-- Chưa có phát hiện: thẻ gọn, không giải thích dài (nhanxet mục 6). Có phát hiện thật mới mở rộng. -->
   <section class="card radar quiet" id="radar" aria-labelledby="radar-panel-h">
     <h2 id="radar-panel-h">Knowledge Radar</h2>

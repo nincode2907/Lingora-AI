@@ -62,7 +62,7 @@
               {#if g.han_viet.length && g.han_viet_origin !== 'ai'}
                 <strong class="hv">{g.han_viet.join(', ')}</strong>
               {/if}
-              {#if g.meaning}<span class="mean">{g.meaning}</span>{/if}
+              {#if g.meaning}<span class="mean">{g.meaning}{#if g.meaning_en}<span class="en" title="Nghĩa tiếng Anh của KANJIDIC2, đang chờ soạn tiếng Việt">EN</span>{/if}</span>{/if}
               {#if g.han_viet.length && g.han_viet_origin === 'manual'}<OriginBadge origin="manual" />{/if}
             </span>
           </a>
@@ -168,10 +168,33 @@
     min-width: 0;
     display: grid;
     line-height: 1.3;
+    overflow: hidden;
   }
+  /* Nghĩa dài (nhiều nghĩa, tiếng Anh) tối đa hai dòng, không tràn ô trên điện thoại. */
   .mean {
     font-weight: 600;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+  }
+  .en {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 4px;
+    border-radius: 4px;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--faint);
+    border: 1px solid var(--line);
+    vertical-align: 1px;
+  }
+  .hv {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .hv {
     color: var(--theme);

@@ -321,6 +321,13 @@ test('khối Coach: nhận định, lời nhắn hôm nay, hay câu “cần th�
   const items = { items: [{ id: 1, text: 'Sếp học đều' }, { id: 2, text: '  ' }] };
   assert.equal(coachMode(items, null), 'insights');
   assert.equal(topInsights(items).length, 1);
+  // Mỗi loại chỉ giữ nhận định mới nhất: lời khuyên 30 phút cũ không hiện cạnh lời khuyên 20 phút mới.
+  const two = { items: [
+    { id: 14, kind: 'method', text: '20 phút mỗi ngày' },
+    { id: 13, kind: 'method', text: '30 phút mỗi ngày' },
+    { id: 15, kind: 'weakness', text: 'Hai mục sai lặp lại' },
+  ] };
+  assert.deepEqual(topInsights(two).map((i) => i.id), [14, 15]);
   assert.equal(coachMode({ items: [] }, { message: 'Hôm nay em đề xuất…' }), 'brief');
   assert.equal(coachMode(null, { message: null, needs: 'Cần thêm khoảng 30 lượt trả lời' }), 'needs');
   assert.equal(coachMode(null, null), null);

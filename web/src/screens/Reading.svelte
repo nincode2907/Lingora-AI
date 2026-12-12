@@ -690,7 +690,7 @@
     margin: 0;
   }
   /* Câu đang nhận phím 1–9 (câu đầu tiên chưa chọn): viền nhẹ màu chủ đạo, chỉ trên máy có bàn phím. */
-  @media (hover: hover) and (pointer: fine) {
+  @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
     .question.active {
       box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme) 30%, transparent), var(--shadow);
     }
@@ -709,7 +709,7 @@
     line-height: 1.5;
     opacity: 0.85;
   }
-  @media (hover: hover) and (pointer: fine) {
+  @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
     kbd {
       display: inline-block;
     }

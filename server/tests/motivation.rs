@@ -1022,6 +1022,9 @@ fn regularity_counts_from_the_first_study_day_not_a_fixed_window() {
     let r = rhythm::rhythm(&conn, day_of(3)).unwrap();
     assert_eq!((r.regular_days, r.window_days), (2, 4));
     assert_eq!(r.regularity_percent, Some(50));
+    // Ngày thứ 5 chưa học gì: hôm nay chưa kết thúc nên chưa tính là ngày bỏ, vẫn 2/4.
+    let r = rhythm::rhythm(&conn, day_of(4)).unwrap();
+    assert_eq!((r.regular_days, r.window_days), (2, 4));
     // Chưa học gì: cửa sổ 0.
     let fresh = db::open_in_memory().unwrap();
     let r = rhythm::rhythm(&fresh, day_of(3)).unwrap();
@@ -1031,6 +1034,11 @@ fn regularity_counts_from_the_first_study_day_not_a_fixed_window() {
     let studied = vec![day_of(0), day_of(40)];
     assert_eq!(
         rhythm::regularity(&studied, Some(day_of(0)), day_of(40)),
+        (1, 28)
+    );
+    // Hôm nay (ngày 41) chưa học: cửa sổ 28 ngày dừng ở hôm qua.
+    assert_eq!(
+        rhythm::regularity(&studied, Some(day_of(0)), day_of(41)),
         (1, 28)
     );
 }

@@ -27,9 +27,13 @@
     SIGNAL_LABELS,
     CONFIDENCE_TIERS,
     loadVerdict,
+    loadNumbers,
   } from '../forecast-view.js';
 
-  let { onchanged = () => {} } = $props();
+  // `parts`: phần cần hiện (màn Lộ trình chia ba tab, màn Tiến bộ chỉ cần bốn chỉ số):
+  // 'metrics' bốn chỉ số, 'load' tải ôn 30 ngày, 'options' ba phương án, 'sim' mô phỏng tích lũy.
+  let { onchanged = () => {}, parts = ['metrics', 'load', 'options', 'sim'] } = $props();
+  const has = (k) => parts.includes(k);
 
   let data = $state(null);
   let error = $state('');
@@ -118,6 +122,7 @@
     <p class="muted small">Đang tính dự báo lịch ôn…</p>
   </section>
 {:else}
+  {#if has('metrics')}
   <!-- Bốn chỉ số: học hết phạm vi không đồng nghĩa với nhớ, dùng được hay đỗ kỳ thi. -->
   <section class="card" aria-labelledby="fp-metrics">
     <h2 id="fp-metrics">Bốn chỉ số khác nhau</h2>
@@ -133,7 +138,9 @@
       {/each}
     </ul>
   </section>
+  {/if}
 
+  {#if has('load')}
   <!-- Dự báo lịch ôn: lịch đã biết khác lịch mô phỏng. -->
   <section class="card" aria-labelledby="fp-load">
     <div class="head-row">
@@ -150,9 +157,14 @@
         : ' (mức đích của FSRS, chưa đủ lượt ôn của sếp)'}; học {fc.days_per_week} ngày mỗi tuần.
     </p>
     {#if normal}
-      <p class="small">
-        Kịch bản thông thường: {normal.over_budget_days} ngày cần quá ngân sách, cuối 30 ngày còn khoảng {num(normal.end_backlog)} thẻ tồn.
-      </p>
+      {@const n3 = loadNumbers(normal)}
+      <!-- Ba con số tách bạch (nhanxet 7.2): học được bao nhiêu, cần bao nhiêu, còn dồn lại bao nhiêu. -->
+      <dl class="load3" aria-label="Kịch bản thông thường">
+        <div><dt>Phút học được mỗi ngày</dt><dd>{n3.done} phút</dd></div>
+        <div><dt>Phút cần để ôn hết</dt><dd>{n3.need} phút</dd></div>
+        <div><dt>Thẻ tồn cuối 30 ngày</dt><dd>{num(n3.backlog)} thẻ</dd></div>
+      </dl>
+      <p class="muted small">Theo kịch bản thông thường; {normal.over_budget_days} ngày cần quá ngân sách.</p>
     {/if}
     {#if data.signal}<p class="small">{SIGNAL_LABELS[data.signal.key]}: {data.signal.reason}.</p>{/if}
     {#if fc.confidence}
@@ -170,7 +182,9 @@
       </div>
     {/if}
   </section>
+  {/if}
 
+  {#if has('options')}
   <!-- Ba phương án và lời so sánh của Coach. -->
   <section class="card" aria-labelledby="fp-options">
     <h2 id="fp-options">Ba phương án nhịp học</h2>
@@ -223,9 +237,10 @@
       ngày chắc chắn đạt trình độ thi.
     </p>
   </section>
+  {/if}
 
   <!-- Mô phỏng tích lũy: sếp tự chỉnh, chỉ để xem, không đổi mục tiêu. -->
-  {#if sim}
+  {#if sim && has('sim')}
     <section class="card" aria-labelledby="fp-sim">
       <h2 id="fp-sim">Mô phỏng tích lũy</h2>
       <p class="muted small">Chỉnh thử để xem tích lũy và tải ôn đổi ra sao. Chỉ để xem, mục tiêu không đổi.</p>
@@ -294,7 +309,7 @@
           </button>
           <p class="faint small">Số từ mới mỗi ngày do app tính từ số phút; ô “Từ mới mỗi ngày học” chỉ để thử.</p>
         {:else}
-          <p class="small">Muốn đổi nhịp thì chọn một phương án ở trên, hoặc thử số phút khác ở đây. Mục tiêu chỉ đổi khi sếp bấm chọn.</p>
+          <p class="small">Muốn đổi nhịp thì chọn một phương án ở tab Chiến lược; ở đây chỉ để thử. Mục tiêu chỉ đổi khi sếp bấm chọn.</p>
         {/if}
       </div>
       <details class="how">
@@ -530,5 +545,25 @@
   .metric .early {
     justify-self: start;
     white-space: normal;
+  }
+  .load3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 4px 0 0;
+  }
+  .load3 > div {
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+  .load3 dt {
+    font-size: var(--fs-xs);
+    color: var(--muted);
+  }
+  .load3 dd {
+    margin: 2px 0 0;
+    font-weight: 650;
   }
 </style>

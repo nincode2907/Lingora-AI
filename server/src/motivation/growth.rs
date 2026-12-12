@@ -277,10 +277,16 @@ fn hero_period(
         }
     }
     let full = (to - from).num_days() + 1;
-    let span_days = match memory::first_answer_at(conn)? {
+    let mut span_days = match memory::first_answer_at(conn)? {
         Some(first) => ((to - planner::local_day(first).max(from)).num_days() + 1).clamp(1, full),
         None => full,
     };
+    // Kỳ nhiều ngày kết thúc ở hôm nay mà hôm nay chưa học: ngày chưa kết thúc, chưa tính vào mẫu số
+    // («2/2 ngày», không phải «2/3 ngày»).
+    let today_open = to == planner::local_day(now) && !acts.get(&to).is_some_and(|a| a.studied());
+    if from < to && today_open && span_days > 1 {
+        span_days -= 1;
+    }
     Ok(HeroPeriod {
         key: key.into(),
         label: label.into(),

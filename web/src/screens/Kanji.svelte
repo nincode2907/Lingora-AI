@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { flashFresh, onAiDone } from '../ai-watch.js';
   import brand from '../../../assets/brand/brand.json';
   import { api, peek } from '../api.js';
   import { href } from '../router.js';
@@ -60,6 +61,15 @@
   }
 
   onMount(load);
+  // Nghĩa tiếng Việt, mẹo nhớ vừa soạn xong ở nền: tải lại trang chữ, phần đổi nháy nhẹ.
+  onMount(() =>
+    onAiDone(async (d) => {
+      if (!(d.kinds ?? []).some((k) => k === 'kanji_enrich' || k === 'word_enrich')) return;
+      const before = JSON.stringify(data);
+      await load();
+      if (JSON.stringify(data) !== before) flashFresh();
+    }),
+  );
 
   // Nghĩa và âm Hán Việt của từng thành phần: lấy từ trang kanji của chính thành phần đó (chỉ đọc dữ liệu, không gọi AI).
   // Thành phần không phải chữ kanji (bộ nét như ⺌) thì không có trang riêng, chỉ hiện số chữ chứa nó.
@@ -242,7 +252,7 @@
     </div>
 
     <div class="stack-lg">
-      <section class="card vi" class:reveal={!fromCache} style="--i: 2" aria-labelledby="k-vi">
+      <section class="card vi" class:reveal={!fromCache} style="--i: 2" aria-labelledby="k-vi" data-ai-fresh>
         <h2 id="k-vi">Nghĩa và cách nhớ</h2>
         <EditableField
           itemId={data.id}

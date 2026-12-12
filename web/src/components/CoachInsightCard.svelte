@@ -7,7 +7,7 @@
   import brand from '../../../assets/brand/brand.json';
   import CoachOrb from './CoachOrb.svelte';
   import OriginBadge from './OriginBadge.svelte';
-  import { INSIGHT_KIND_LABELS, topInsights } from '../growth-view.js';
+  import { INSIGHT_KIND_LABELS, shortDate, topInsights } from '../growth-view.js';
 
   let { mode, insights = null, brief = null, orb = 'idle' } = $props();
   const items = $derived(topInsights(insights, 3));
@@ -19,7 +19,9 @@
     <CoachOrb state={orb} size={44} />
     <div class="grow">
       <h2 id="coach-title">Nhận định của {brand.features.coach}</h2>
-      <p class="muted small">Em chỉ nói khi đã có số liệu làm căn cứ.</p>
+      <p class="muted small">
+        Em chỉ nói khi đã có số liệu làm căn cứ.{#if mode === 'insights'} Mỗi loại chỉ hiện nhận định đang áp dụng; bản cũ xem ở “Xem tất cả”.{/if}
+      </p>
     </div>
     <a class="all small" href="#/coach">Xem tất cả</a>
   </div>
@@ -31,6 +33,7 @@
           <div class="meta">
             <span class="kind {it.kind}">{INSIGHT_KIND_LABELS[it.kind] ?? 'Nhận định'}</span>
             <OriginBadge origin="ai" />
+            {#if shortDate(it.created_at)}<span class="when muted small">từ {shortDate(it.created_at)}</span>{/if}
           </div>
           <p class="text">{it.text}</p>
           {#if it.evidence?.length}

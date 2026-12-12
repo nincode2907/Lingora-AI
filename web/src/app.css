@@ -105,6 +105,12 @@
   box-sizing: border-box;
 }
 
+/* Luôn chừa chỗ cho thanh cuộn (máy tính dùng thanh cuộn cố định): đổi giữa màn ngắn (Ôn tập) và màn
+   dài không làm cả trang, kể cả thanh điều hướng, dịch ngang. Thanh cuộn nổi (điện thoại) không ảnh hưởng. */
+html {
+  scrollbar-gutter: stable;
+}
+
 body {
   margin: 0;
   /* 100vh trên Safari iPhone tính cả phần thanh địa chỉ; dvh đúng hơn, máy cũ dùng dòng trên. */
@@ -114,9 +120,78 @@ body {
   overflow-wrap: break-word;
 }
 
+/* Liên kết không gạch chân. Liên kết chữ thường (không class, nằm trong câu) vẫn nhận ra nhờ màu chủ đạo
+   và chữ đậm hơn; rê chuột thì có nền nhạt. Liên kết dạng khối (thẻ, hàng, nút) tự đặt kiểu riêng. */
 a {
   color: var(--theme);
-  text-underline-offset: 2px;
+  text-decoration: none;
+}
+
+a:not([class]) {
+  font-weight: 600;
+  border-radius: 4px;
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+@media (hover: hover) {
+  a:not([class]):hover {
+    color: var(--theme-ink);
+    background: var(--theme-soft);
+  }
+}
+
+/* Lingora Coach vừa soạn xong ở nền và màn đã tự tải lại: phần vừa đổi sáng viền nhẹ một lần (ai-watch.js). */
+.ai-fresh {
+  animation: ai-fresh 1.6s var(--ease-out) 1;
+}
+
+@keyframes ai-fresh {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  40% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 12px transparent;
+  }
+}
+
+/* Quay lại màn trước (Back): nút vừa bấm nháy nhẹ một lần để sếp biết mình đã bấm gì (back-nav.js). */
+.nav-spot {
+  animation: nav-spot 1.4s var(--ease-out) 1;
+}
+
+/* Phần tử không tự bo góc (liên kết chữ) thì bo nhẹ vòng sáng; phần tử có góc riêng (thẻ, nút) giữ góc của nó. */
+:where(.nav-spot) {
+  border-radius: 6px;
+}
+
+@keyframes nav-spot {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--theme) 45%, transparent);
+    background-color: var(--theme-soft);
+  }
+  35% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--theme) 22%, transparent);
+    background-color: var(--theme-soft);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Không chuyển động: chỉ một viền đứng yên rồi tắt. */
+  .nav-spot {
+    animation: nav-spot-still 1.4s steps(1, end) 1;
+  }
+  @keyframes nav-spot-still {
+    0% {
+      outline: 2px solid var(--theme);
+      outline-offset: 2px;
+    }
+  }
 }
 
 /* Ô nhập dưới 16px làm iOS tự phóng to khi chạm; các màn tự đặt cỡ lớn hơn thì vẫn giữ. */

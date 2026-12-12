@@ -472,7 +472,23 @@ export function metricView(m) {
 
 /** Nhận định đầu tiên đủ đẹp để hiện: tối đa `n` mục, không rỗng. */
 export function topInsights(insights, n = 3) {
-  return (insights?.items ?? []).filter((i) => typeof i.text === 'string' && i.text.trim()).slice(0, n);
+  // Máy chủ trả mới trước. Mỗi loại chỉ giữ nhận định mới nhất (đang áp dụng): đổi mục tiêu sinh nhận
+  // định mới thì bản cũ (như «30 phút» trước khi đổi sang «20 phút») là lịch sử, xem ở màn Coach.
+  const seen = new Set();
+  const out = [];
+  for (const i of insights?.items ?? []) {
+    if (typeof i.text !== 'string' || !i.text.trim() || seen.has(i.kind)) continue;
+    seen.add(i.kind);
+    out.push(i);
+  }
+  return out.slice(0, n);
+}
+
+/** «11/12» từ thời điểm ISO (giờ máy), rỗng khi không đọc được. */
+export function shortDate(iso) {
+  const t = new Date(iso);
+  if (Number.isNaN(t.getTime())) return '';
+  return `${String(t.getDate()).padStart(2, '0')}/${String(t.getMonth() + 1).padStart(2, '0')}`;
 }
 
 /** Khối Coach hiện gì: 'insights' | 'brief' | 'needs' | null (null thì ẩn thẻ). */
