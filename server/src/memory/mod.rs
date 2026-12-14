@@ -1,7 +1,8 @@
 //! `memory`: lịch FSRS của từng thẻ ôn và nhật ký lượt trả lời.
 //!
 //! Bảng của module này: `review_card`, `review_log` (chỉ thêm, trigger chặn sửa và xoá),
-//! `review_override` (bản sửa của nút «tính là đúng»; không sửa dòng nhật ký gốc).
+//! `review_override` (bản sửa của nút «tính là đúng»; không sửa dòng nhật ký gốc), `review_void`
+//! (lượt không hợp lệ vì bài sai đề; mọi phép tính đọc qua view `review_log_valid`).
 //! FSRS chỉ trả lời «khi nào ôn lại»; «học gì tiếp» là việc của `planner`.
 
 mod scheduler;
@@ -260,6 +261,9 @@ pub struct HintUse {
     pub steps: i64,
     /// Đã bấm «Xem đáp án».
     pub gave_up: bool,
+    /// Trong các gợi ý đã mở có gợi ý lộ một phần đáp án (âm đầu, chữ đầu, mảnh đầu câu, cặp ghép
+    /// sẵn): câu đúng không được tính là tự nhớ (nhanxet 14/12/2026, FSRS Rating Policy).
+    pub revealed: bool,
 }
 
 /// Số gợi ý tối đa của một câu (bước 3 là «Xem đáp án», không đếm vào đây).
@@ -439,10 +443,11 @@ pub fn answer_hinted_in(
         let mut all = common.to_vec();
         all.push(&hints.steps);
         all.push(&hints.gave_up);
+        all.push(&hints.revealed);
         conn.execute(
             &format!(
-                "INSERT INTO review_log ({columns}, hints_used, gave_up)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
+                "INSERT INTO review_log ({columns}, hints_used, gave_up, hint_revealed)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)"
             ),
             all.as_slice(),
         )?;
@@ -511,6 +516,8 @@ pub enum OverrideResult {
     NotWrong,
     /// Lượt ghi trước khi có ảnh chụp thẻ nên không dựng lại lịch được.
     NoSnapshot,
+    /// «Em đoán thôi»: lượt này không được chấm là nhớ (đã «Quên»), hoặc là thẻ lật tự chấm.
+    NotRemembered,
 }
 
 /// Nút «tính là đúng»: ghi thêm một bản sửa (không sửa hay xoá dòng nhật ký gốc) và xếp lại lịch của
@@ -522,61 +529,108 @@ pub fn override_answer(
     saved_answer: bool,
     now: DateTime<Utc>,
 ) -> Result<OverrideResult> {
-    let row: Option<(i64, i64, String, Option<String>, i64, bool)> = conn
+    let Some(log) = amendable(conn, log_id)? else {
+        return Ok(OverrideResult::NoLog);
+    };
+    if let Some(reason) = log.blocked.clone() {
+        return Ok(reason);
+    }
+    // Xem đáp án không phải chấm sai oan. Đã dùng gợi ý thì «tính là đúng» chỉ nâng tới «Khó», như
+    // lúc chấm (một câu đúng sau gợi ý không được tính là «Được»). Gợi ý đã lộ một phần đáp án thì
+    // lượt đó vẫn là «Quên»: bản sửa chỉ rút lỗi, lịch giữ như cũ.
+    let best = if log.revealed {
+        Grade::Again
+    } else if log.hints_used > 0 {
+        Grade::Hard
+    } else {
+        Grade::Good
+    };
+    if log.gave_up || log.rating > best.value() || (log.rating == best.value() && !log.revealed) {
+        return Ok(OverrideResult::NotWrong);
+    }
+    rewrite(conn, &log, best, "count_correct", saved_answer, now)
+}
+
+/// Lượt trả lời đang xét sửa: dữ liệu cần để dựng lại lịch, kèm lý do không sửa được (nếu có).
+struct Amendable {
+    log_id: i64,
+    card_id: i64,
+    rating: i64,
+    exercise_type: String,
+    answered_at: String,
+    before: Option<String>,
+    hints_used: i64,
+    gave_up: bool,
+    revealed: bool,
+    blocked: Option<OverrideResult>,
+}
+
+fn amendable(conn: &Connection, log_id: i64) -> Result<Option<Amendable>> {
+    let row = conn
         .query_row(
-            "SELECT card_id, rating, answered_at, card_before, hints_used, gave_up
+            "SELECT card_id, rating, exercise_type, answered_at, card_before, hints_used, gave_up,
+                    hint_revealed
              FROM review_log WHERE id = ?1",
             [log_id],
             |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                ))
+                Ok(Amendable {
+                    log_id,
+                    card_id: r.get(0)?,
+                    rating: r.get(1)?,
+                    exercise_type: r.get(2)?,
+                    answered_at: r.get(3)?,
+                    before: r.get(4)?,
+                    hints_used: r.get(5)?,
+                    gave_up: r.get(6)?,
+                    revealed: r.get(7)?,
+                    blocked: None,
+                })
             },
         )
         .optional()?;
-    let Some((card_id, rating, answered_at, before, hints_used, gave_up)) = row else {
-        return Ok(OverrideResult::NoLog);
+    let Some(mut log) = row else {
+        return Ok(None);
     };
     let done: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM review_override WHERE log_id = ?1)",
         [log_id],
         |r| r.get(0),
     )?;
-    if done {
-        return Ok(OverrideResult::AlreadyOverridden);
-    }
     let latest: Option<i64> = conn.query_row(
-        "SELECT MAX(id) FROM review_log WHERE card_id = ?1",
-        [card_id],
+        "SELECT MAX(id) FROM review_log_valid WHERE card_id = ?1",
+        [log.card_id],
         |r| r.get(0),
     )?;
-    if latest != Some(log_id) {
-        return Ok(OverrideResult::NotLatest);
-    }
-    // Xem đáp án không phải chấm sai oan. Đã dùng gợi ý thì «tính là đúng» chỉ nâng tới «Khó», như
-    // lúc chấm (một câu đúng sau gợi ý không được tính là «Được»).
-    let best = if hints_used > 0 {
-        Grade::Hard
+    log.blocked = if done || is_void(conn, log_id)? {
+        Some(OverrideResult::AlreadyOverridden)
+    } else if latest != Some(log_id) {
+        Some(OverrideResult::NotLatest)
     } else {
-        Grade::Good
+        None
     };
-    if gave_up || rating >= best.value() {
-        return Ok(OverrideResult::NotWrong);
-    }
-    let Some(before) = before else {
+    Ok(Some(log))
+}
+
+/// Dựng lại lịch của thẻ từ ảnh chụp trước lượt `log`, chấm lại bằng `best` ở đúng thời điểm trả
+/// lời, rồi ghi bản sửa (dòng nhật ký gốc giữ nguyên).
+fn rewrite(
+    conn: &Connection,
+    log: &Amendable,
+    best: Grade,
+    kind: &str,
+    saved_answer: bool,
+    now: DateTime<Utc>,
+) -> Result<OverrideResult> {
+    let (log_id, card_id, rating) = (log.log_id, log.card_id, log.rating);
+    let Some(before) = log.before.as_deref() else {
         return Ok(OverrideResult::NoSnapshot);
     };
     let Some(card) = get_card(conn, card_id)? else {
         return Ok(OverrideResult::NoLog);
     };
-    let snapshot: CardSnapshot = serde_json::from_str(&before)?;
+    let snapshot: CardSnapshot = serde_json::from_str(before)?;
     let restored = snapshot.into_card(card.id, card.item_id, &card.skill)?;
-    let at = db::parse_ts(&answered_at)?;
+    let at = db::parse_ts(&log.answered_at)?;
     let next = scheduler::schedule(&restored, best, at)?;
     conn.execute(
         "UPDATE review_card SET due = ?2, stability = ?3, difficulty = ?4, elapsed_days = ?5,
@@ -597,8 +651,8 @@ pub fn override_answer(
     )?;
     conn.execute(
         "INSERT INTO review_override (log_id, old_rating, new_rating, due_after, stability_after,
-             difficulty_after, scheduled_days_after, saved_answer, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             difficulty_after, scheduled_days_after, saved_answer, created_at, kind)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         params![
             log_id,
             rating,
@@ -608,7 +662,8 @@ pub fn override_answer(
             next.difficulty,
             next.scheduled_days,
             saved_answer,
-            db::ts(now)
+            db::ts(now),
+            kind
         ],
     )?;
     Ok(OverrideResult::Done(AnswerOutcome {
@@ -618,6 +673,156 @@ pub fn override_answer(
         state: next.state.to_string(),
         scheduled_days: next.scheduled_days,
     }))
+}
+
+/// «Em đoán thôi» (nhanxet 14/12/2026, mục 3.2): câu máy chấm đúng nhưng sếp biết mình chỉ đoán.
+/// Ghi bản sửa «Quên» (dòng nhật ký gốc giữ nguyên) và xếp lại lịch như thể đã trả lời «Quên» ngay
+/// từ đầu, nên thẻ quay lại sớm và các phép đếm (dùng mức sau sửa) không tính là nhớ. Chỉ lượt mới
+/// nhất của thẻ, chỉ câu có máy chấm (thẻ lật đã có 4 nút). Chạy trong giao dịch của người gọi.
+pub fn mark_guessed(conn: &Connection, log_id: i64, now: DateTime<Utc>) -> Result<OverrideResult> {
+    let Some(log) = amendable(conn, log_id)? else {
+        return Ok(OverrideResult::NoLog);
+    };
+    if let Some(reason) = log.blocked.clone() {
+        return Ok(reason);
+    }
+    if log.exercise_type == "flip" || log.rating <= Grade::Again.value() {
+        return Ok(OverrideResult::NotRemembered);
+    }
+    rewrite(conn, &log, Grade::Again, "guessed", false, now)
+}
+
+/// Lượt trả lời đã bị vô hiệu (bài sai đề) chưa.
+pub fn is_void(conn: &Connection, log_id: i64) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM review_void WHERE log_id = ?1)",
+        [log_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Kết quả vô hiệu một lượt trả lời.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VoidResult {
+    /// Đã vô hiệu. `replayed`: số lượt hợp lệ sau đó được chấm lại trên lịch dựng lại; `rescheduled`:
+    /// lịch của thẻ đã được dựng lại (lượt ghi trước khi có ảnh chụp thẻ thì giữ lịch hiện tại).
+    Done {
+        card_id: i64,
+        item_id: i64,
+        replayed: usize,
+        rescheduled: bool,
+        due: DateTime<Utc>,
+    },
+    NoLog,
+    AlreadyVoid,
+}
+
+fn grade_of(value: i64) -> Grade {
+    match value {
+        1 => Grade::Again,
+        2 => Grade::Hard,
+        4 => Grade::Easy,
+        _ => Grade::Good,
+    }
+}
+
+/// Vô hiệu một lượt trả lời vì bài sai đề (nhanxet 14/12/2026, mục 6). Dòng nhật ký gốc giữ để truy
+/// vết; lượt bị loại khỏi mọi phép tính (view `review_log_valid`). Lịch FSRS của thẻ được dựng lại từ
+/// ảnh chụp ngay trước lượt đó rồi chấm lại lần lượt các lượt hợp lệ sau nó (mức đã sửa nếu có), đúng
+/// thời điểm trả lời: lượt ôn hợp lệ lúc 08:05 hay 12:00 sau bài sai đề lúc 08:00 vẫn giữ tác dụng.
+/// Thời gian đã học không bị trừ. Chạy trong giao dịch của người gọi.
+pub fn void_answer(
+    conn: &Connection,
+    log_id: i64,
+    exercise_id: Option<i64>,
+    reason: &str,
+    now: DateTime<Utc>,
+) -> Result<VoidResult> {
+    let row: Option<(i64, Option<String>)> = conn
+        .query_row(
+            "SELECT card_id, card_before FROM review_log WHERE id = ?1",
+            [log_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((card_id, before)) = row else {
+        return Ok(VoidResult::NoLog);
+    };
+    if is_void(conn, log_id)? {
+        return Ok(VoidResult::AlreadyVoid);
+    }
+    let Some(card) = get_card(conn, card_id)? else {
+        return Ok(VoidResult::NoLog);
+    };
+    conn.execute(
+        "INSERT INTO review_void (log_id, exercise_id, reason, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![log_id, exercise_id, reason, db::ts(now)],
+    )?;
+    let Some(before) = before else {
+        return Ok(VoidResult::Done {
+            card_id,
+            item_id: card.item_id,
+            replayed: 0,
+            rescheduled: false,
+            due: card.due,
+        });
+    };
+    let snapshot: CardSnapshot = serde_json::from_str(&before)?;
+    let mut state = snapshot.into_card(card.id, card.item_id, &card.skill)?;
+    let mut stmt = conn.prepare(
+        "SELECT COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating),
+                l.answered_at
+         FROM review_log_valid l WHERE l.card_id = ?1 AND l.id > ?2 ORDER BY l.id",
+    )?;
+    let later: Vec<(i64, DateTime<Utc>)> = stmt
+        .query_map(params![card_id, log_id], |r| {
+            Ok((r.get(0)?, db::ts_col(r, 1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (rating, at) in &later {
+        let next = scheduler::schedule(&state, grade_of(*rating), *at)?;
+        state = CardRow {
+            due: next.due,
+            stability: next.stability,
+            difficulty: next.difficulty,
+            elapsed_days: next.elapsed_days,
+            scheduled_days: next.scheduled_days,
+            reps: next.reps,
+            lapses: next.lapses,
+            state: next.state.to_string(),
+            last_review: Some(next.last_review),
+            ..state
+        };
+    }
+    conn.execute(
+        "UPDATE review_card SET due = ?2, stability = ?3, difficulty = ?4, elapsed_days = ?5,
+             scheduled_days = ?6, reps = ?7, lapses = ?8, state = ?9, last_review = ?10
+         WHERE id = ?1",
+        params![
+            card_id,
+            db::ts(state.due),
+            state.stability,
+            state.difficulty,
+            state.elapsed_days,
+            state.scheduled_days,
+            state.reps,
+            state.lapses,
+            state.state,
+            state.last_review.map(db::ts)
+        ],
+    )?;
+    Ok(VoidResult::Done {
+        card_id,
+        item_id: card.item_id,
+        replayed: later.len(),
+        rescheduled: true,
+        due: state.due,
+    })
+}
+
+/// Số lượt trả lời đã bị vô hiệu.
+pub fn void_count(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM review_void", [], |r| r.get(0))?)
 }
 
 /// Số dòng bản sửa «tính là đúng» (để test và thống kê).
@@ -649,7 +854,7 @@ pub struct LogRow {
 pub fn logs_of_card(conn: &Connection, card_id: i64) -> Result<Vec<LogRow>> {
     let mut stmt = conn.prepare(
         "SELECT id, card_id, rating, exercise_type, shown_at, answered_at, response_ms
-         FROM review_log WHERE card_id = ?1 ORDER BY id",
+         FROM review_log_valid WHERE card_id = ?1 ORDER BY id",
     )?;
     let rows = stmt.query_map([card_id], |r| {
         Ok(LogRow {
@@ -930,7 +1135,7 @@ pub struct SessionLog {
 /// từ») không làm mục thành «mới».
 pub fn item_reviewed(conn: &Connection, item_id: i64) -> Result<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM review_log l JOIN review_card c ON c.id = l.card_id
+        "SELECT EXISTS (SELECT 1 FROM review_log_valid l JOIN review_card c ON c.id = l.card_id
                         WHERE c.item_id = ?1)",
         [item_id],
         |r| r.get(0),
@@ -952,9 +1157,9 @@ pub fn logs_of_session(conn: &Connection, session_id: i64) -> Result<Vec<Session
         "SELECT l.card_id, c.item_id,
                 COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating),
                 l.response_ms,
-                NOT EXISTS (SELECT 1 FROM review_log l2 JOIN review_card c2 ON c2.id = l2.card_id
+                NOT EXISTS (SELECT 1 FROM review_log_valid l2 JOIN review_card c2 ON c2.id = l2.card_id
                             WHERE c2.item_id = c.item_id AND l2.id < l.id)
-         FROM review_log l JOIN review_card c ON c.id = l.card_id
+         FROM review_log_valid l JOIN review_card c ON c.id = l.card_id
          WHERE l.session_id = ?1 ORDER BY l.id",
     )?;
     let rows = stmt.query_map([session_id], |r| {
@@ -1014,7 +1219,7 @@ pub fn spaced_review_count(conn: &Connection, min_days: i64) -> Result<i64> {
         "SELECT COUNT(*) FROM (
              SELECT julianday(answered_at)
                     - julianday(LAG(answered_at) OVER (PARTITION BY card_id ORDER BY answered_at, id)) AS gap
-             FROM review_log
+             FROM review_log_valid
          ) WHERE gap >= ?1",
         [min_days],
         |r| r.get(0),
@@ -1025,7 +1230,7 @@ const ANSWER_ROW_SQL: &str = "SELECT l.id, l.card_id, c.item_id, c.skill, l.stat
             COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating),
             l.exercise_type, l.response_ms, l.answered_at, l.session_id,
             l.hints_used, l.gave_up
-     FROM review_log l JOIN review_card c ON c.id = l.card_id";
+     FROM review_log_valid l JOIN review_card c ON c.id = l.card_id";
 
 fn answer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<AnswerRow> {
     Ok(AnswerRow {
@@ -1120,7 +1325,7 @@ pub fn card_histories(conn: &Connection) -> Result<Vec<CardHistory>> {
         "SELECT l.card_id, c.item_id, c.skill, l.answered_at,
                 COALESCE((SELECT scheduled_days_after FROM review_override WHERE log_id = l.id),
                          l.scheduled_days_after)
-         FROM review_log l JOIN review_card c ON c.id = l.card_id
+         FROM review_log_valid l JOIN review_card c ON c.id = l.card_id
          ORDER BY l.card_id, l.answered_at, l.id",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -1153,7 +1358,7 @@ pub fn first_answer_by_item(
     conn: &Connection,
 ) -> Result<std::collections::HashMap<i64, DateTime<Utc>>> {
     let mut stmt = conn.prepare(
-        "SELECT c.item_id, MIN(l.answered_at) FROM review_log l
+        "SELECT c.item_id, MIN(l.answered_at) FROM review_log_valid l
          JOIN review_card c ON c.id = l.card_id GROUP BY c.item_id",
     )?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, db::ts_col(r, 1)?)))?;
@@ -1168,7 +1373,7 @@ pub fn first_answer_by_item(
 /// Số lượt ôn lại (thẻ đã học trước đó) nhớ được: mức (đã sửa) «Được» hoặc «Dễ».
 pub fn recalled_count(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row(
-        "SELECT COUNT(*) FROM review_log l
+        "SELECT COUNT(*) FROM review_log_valid l
          WHERE l.state_before != 'new'
            AND COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating) >= 3",
         [],
@@ -1194,7 +1399,7 @@ pub fn last_answer_before(
 /// Số lượt trả lời của mọi thẻ thuộc một mục trước thời điểm `before`.
 pub fn answers_before_count(conn: &Connection, item_id: i64, before: DateTime<Utc>) -> Result<i64> {
     Ok(conn.query_row(
-        "SELECT COUNT(*) FROM review_log l JOIN review_card c ON c.id = l.card_id
+        "SELECT COUNT(*) FROM review_log_valid l JOIN review_card c ON c.id = l.card_id
          WHERE c.item_id = ?1 AND l.answered_at < ?2",
         params![item_id, db::ts(before)],
         |r| r.get(0),
@@ -1205,7 +1410,7 @@ pub fn answers_before_count(conn: &Connection, item_id: i64, before: DateTime<Ut
 pub fn last_ratings(conn: &Connection, item_id: i64, n: i64) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare(
         "SELECT COALESCE((SELECT new_rating FROM review_override WHERE log_id = l.id), l.rating)
-         FROM review_log l JOIN review_card c ON c.id = l.card_id
+         FROM review_log_valid l JOIN review_card c ON c.id = l.card_id
          WHERE c.item_id = ?1 ORDER BY l.answered_at DESC, l.id DESC LIMIT ?2",
     )?;
     let rows = stmt.query_map(params![item_id, n], |r| r.get::<_, i64>(0))?;

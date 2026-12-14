@@ -12,7 +12,21 @@
 //!   tự nhận ra: chỗ trống chỉ đích đến với động từ di chuyển nhận cả へ lẫn に (あした、京都＿＿行きます),
 //!   nên không để trợ từ còn lại làm phương án nhiễu. へ và に cùng xuất hiện ở câu khác vẫn được.
 //!
+//! - Content Quality Gate, tầng ngữ nghĩa bằng code (nhanxet 14/12/2026 vòng sau, mục 4 và 7): bài
+//!   chỉ nhận một đáp án thì đáp án còn lại phải sai thật. Ba nhóm hay bị soạn sai được code nhận ra:
+//!   は↔が (khác trọng tâm thông tin, cả hai thường đúng ngữ pháp), に↔へ chỉ đích đến của động từ di
+//!   chuyển hay người nhận của động từ gửi, から↔ので chỉ nguyên nhân. Bài sửa câu sai mà chỗ sai chỉ là đổi trong một nhóm như vậy thì
+//!   câu gốc không thật sự sai; câu chọn hay câu điền は/が mà đề không có ngữ cảnh (câu hỏi, hội thoại)
+//!   thì không bắt được một đáp án duy nhất. Một luật chung theo nhóm, không thêm luật cấm riêng cho
+//!   từng câu. [`ambiguous_exercise`] chạy khi lưu bài mới và khi rà lại bài đã lưu ([`sweep_stored`]).
+//!
 //! Tầng 3 (dễ hiểu, ví dụ tự nhiên) kiểm bằng mắt trên tập mẫu, không nằm ở đây.
+
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use rusqlite::Connection;
+
+use crate::content::exercise::{self, Payload};
 
 /// Thể chia nền tảng cần bảng chia đủ nhóm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -370,8 +384,10 @@ const MOTION: &[&str] = &[
     "来る",
     "来た",
     "来て",
-    "きます",
-    "きました",
+    "へきま",
+    "にきま",
+    "へきた",
+    "にきた",
     "くる",
     "帰",
     "かえり",
@@ -400,6 +416,347 @@ pub fn has_motion_verb(text: &str) -> bool {
     MOTION.iter().any(|m| text.contains(m))
 }
 
+/// Động từ gửi, viết cho ai (送る, 出す, 届ける, 手紙を書く): người nhận đánh dấu được bằng cả に lẫn へ.
+const SENDING: &[&str] = &[
+    "送",
+    "おくり",
+    "おくる",
+    "おくっ",
+    "出しま",
+    "出す",
+    "出した",
+    "届け",
+    "とどけ",
+    "手紙を書",
+    "てがみを書",
+    "てがみをか",
+];
+
+/// Chỗ trước động từ nhận cả に lẫn へ: đích đến của động từ di chuyển, hay người nhận của động từ gửi.
+pub fn takes_direction(text: &str) -> bool {
+    has_motion_verb(text) || SENDING.iter().any(|m| text.contains(m))
+}
+
+/// Động từ đi qua một chỗ (飛ぶ, 泳ぐ, 渡る, 散歩する): を đánh dấu đường đi qua (空を飛ぶ, 橋を渡る).
+const ROUTE: &[&str] = &[
+    "飛び",
+    "飛ん",
+    "飛ぶ",
+    "飛べ",
+    "とび",
+    "とん",
+    "とぶ",
+    "泳ぎ",
+    "泳い",
+    "泳ぐ",
+    "およ",
+    "渡り",
+    "渡っ",
+    "渡る",
+    "わたり",
+    "わたっ",
+    "わたる",
+    "散歩",
+    "さんぽ",
+];
+
+/// Đi bộ, chạy: cũng đi với を chỉ đường (公園を歩く), trừ khi chỉ là cách đi tới đích (歩いて行く).
+const WALKING: &[&str] = &[
+    "歩き",
+    "歩い",
+    "歩く",
+    "走り",
+    "走っ",
+    "走る",
+    "あるき",
+    "あるい",
+    "あるく",
+    "はしり",
+    "はしっ",
+    "はしる",
+];
+
+/// Thể て nối với động từ di chuyển (歩いて行く, 走って来る): khi đó đi bộ, chạy chỉ cách đi.
+const MANNER: &[&str] = &[
+    "て行",
+    "て来",
+    "て帰",
+    "ていき",
+    "ていく",
+    "ていっ",
+    "てき",
+    "てく",
+    "てかえ",
+];
+
+/// Phần câu ngay sau chỗ đang xét có động từ đi qua một chỗ không: chỗ đó nhận を chỉ đường đi qua.
+fn route_after(after: &str) -> bool {
+    ROUTE.iter().any(|m| after.contains(m))
+        || (WALKING.iter().any(|m| after.contains(m)) && !MANNER.iter().any(|m| after.contains(m)))
+}
+
+/// Phần đề sau chỗ trống.
+fn after_blank(stem: &str) -> &str {
+    stem.split_once(exercise::BLANK)
+        .map_or("", |(_, rest)| rest)
+}
+
+/// Chỗ trống đứng sau một từ chỉ thời điểm (７時＿＿, 日曜日＿＿): に ở đây chỉ thời điểm, へ sai thật.
+fn after_time_word(stem: &str) -> bool {
+    let before = stem.split(exercise::BLANK).next().unwrap_or("").trim_end();
+    before.ends_with(|c: char| c.is_ascii_digit() || ('０'..='９').contains(&c))
+        || ["時", "分", "日", "曜", "月", "年", "ごろ"]
+            .iter()
+            .any(|t| before.ends_with(t))
+}
+
+/// Đề có ngữ cảnh để phân biệt trợ từ (câu hỏi, hội thoại, câu trích, hay một câu trọn vẹn đứng trước
+/// như わたしは学生です。先生＿＿…): は/が cần ngữ cảnh mới bắt được một đáp án.
+pub fn has_context(text: &str) -> bool {
+    let marked = [
+        "？", "?", "か。", "か、", "「", "」", "A：", "B：", "Ａ：", "Ｂ：", "A:", "B:", "\n",
+    ]
+    .iter()
+    .any(|m| text.contains(m));
+    let preceding = text
+        .split_once('。')
+        .is_some_and(|(_, rest)| !rest.trim().is_empty());
+    marked || preceding
+}
+
+/// Trợ từ còn lại của cặp thay được cho nhau trong `text` (hoặc `None`): は↔が luôn; に↔へ khi câu có
+/// động từ di chuyển và chỗ đó không chỉ thời điểm; から↔ので chỉ khi `with_cause` (bài sửa câu: cách
+/// sửa ので cho biết から ở đó chỉ nguyên nhân, không phải «từ»).
+fn interchangeable(x: &str, text: &str, with_cause: bool) -> Option<&'static str> {
+    match x.trim() {
+        "は" => Some("が"),
+        "が" => Some("は"),
+        "に" if takes_direction(text) && !after_time_word(text) => Some("へ"),
+        "へ" if takes_direction(text) && !after_time_word(text) => Some("に"),
+        "から" if with_cause => Some("ので"),
+        "ので" if with_cause => Some("から"),
+        _ => None,
+    }
+}
+
+/// Phần khác nhau của hai chuỗi sau khi bỏ phần đầu và phần cuối giống nhau.
+fn differing_core<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
+    let pre: usize = a
+        .char_indices()
+        .zip(b.chars())
+        .take_while(|((_, x), y)| x == y)
+        .map(|((_, x), _)| x.len_utf8())
+        .sum();
+    let (ra, rb) = (&a[pre..], &b[pre..]);
+    let suf: usize = ra
+        .chars()
+        .rev()
+        .zip(rb.chars().rev())
+        .take_while(|(x, y)| x == y)
+        .map(|(x, _)| x.len_utf8())
+        .sum();
+    (&ra[..ra.len() - suf], &rb[..rb.len() - suf])
+}
+
+/// Content Quality Gate, tầng ngữ nghĩa bằng code: bài có hai đáp án cùng đúng mà chỉ nhận một không.
+/// Trả lời giải thích khi mơ hồ (bài không được lưu, hoặc bị gỡ khi rà lại).
+pub fn ambiguous_exercise(p: &Payload) -> Option<String> {
+    match p {
+        Payload::Choice(c) => {
+            if let Some(why) = ambiguous_choice(&c.stem, &c.correct, &c.distractors) {
+                return Some(why);
+            }
+            if let Some(why) = answers_a_ga_question(&c.stem, c.correct.trim()) {
+                return Some(why);
+            }
+            let correct = c.correct.trim();
+            if (correct == "へ" || correct == "に")
+                && c.distractors.iter().any(|d| d.trim() == "を")
+                && route_after(after_blank(&c.stem))
+            {
+                return Some(format!(
+                    "câu “{}” cho chọn {correct} nhưng を cũng đúng (đường đi qua, như 空を飛ぶ): đổi phương án \
+                     nhiễu を hoặc đổi động từ",
+                    c.stem
+                ));
+            }
+            let other = match c.correct.trim() {
+                "は" => "が",
+                "が" => "は",
+                _ => return None,
+            };
+            if c.distractors.iter().any(|d| d.trim() == other) && !has_context(&c.stem) {
+                return Some(format!(
+                    "câu “{}” cho chọn {} nhưng {other} cũng đúng ngữ pháp khi không có ngữ cảnh: thêm câu hỏi \
+                     hay hội thoại để chỉ một đáp án hợp lệ, hoặc đổi phương án nhiễu",
+                    c.stem,
+                    c.correct.trim()
+                ));
+            }
+            None
+        }
+        Payload::Cloze(c) => {
+            let model = c.answers.first()?.trim();
+            if let Some(why) = answers_a_ga_question(&c.stem, model) {
+                return Some(why);
+            }
+            let has = |x: &str| c.answers.iter().any(|a| a.trim() == x);
+            if (model == "へ" || model == "に") && !has("を") && route_after(after_blank(&c.stem))
+            {
+                return Some(format!(
+                    "câu điền “{}” chỉ nhận {model} nhưng を cũng đúng (đường đi qua, như 空を飛ぶ): ghi cả を vào \
+                     answers hoặc đổi động từ",
+                    c.stem
+                ));
+            }
+            // へ chỉ hướng của động từ di chuyển hay gửi: に cũng đúng (ngược lại thì không chắc: に chỉ
+            // mục đích, thời điểm thì へ sai).
+            if model == "へ" && takes_direction(&c.stem) && !has("に") {
+                return Some(format!(
+                    "câu điền “{}” chỉ nhận へ nhưng に cũng đúng (đích đến, người nhận): ghi cả に vào answers",
+                    c.stem
+                ));
+            }
+            let other = match model {
+                "は" => "が",
+                "が" => "は",
+                _ => return None,
+            };
+            if has(other) || has_context(&c.stem) {
+                return None;
+            }
+            Some(format!(
+                "câu điền “{}” chỉ nhận {model} nhưng {other} cũng đúng ngữ pháp khi không có ngữ cảnh: thêm \
+                 ngữ cảnh hoặc ghi cả {other} vào answers",
+                c.stem
+            ))
+        }
+        Payload::Correction(c) => {
+            let sentence = c.pieces.concat();
+            let wrong = c.pieces.get(c.wrong_index)?;
+            let fixes: Vec<(&str, &str)> =
+                c.answers.iter().map(|a| differing_core(wrong, a)).collect();
+            let fixed = |z: &str| fixes.iter().any(|(_, y)| y.trim() == z);
+            // Trước động từ đi qua một chỗ, を chỉ đường đi: sửa を thành へ/に là sửa câu đúng, còn sửa
+            // thành へ/に thì を cũng là cách sửa đúng.
+            let after: String = c
+                .pieces
+                .iter()
+                .skip(c.wrong_index + 1)
+                .map(String::as_str)
+                .collect();
+            if route_after(&after) {
+                for (x, y) in &fixes {
+                    let y = y.trim();
+                    if y != "へ" && y != "に" {
+                        continue;
+                    }
+                    if x.trim() == "を" {
+                        return Some(format!(
+                            "câu “{sentence}” không thật sự sai: を trước động từ đi qua một chỗ chỉ đường đi \
+                             (空を飛ぶ); bài sửa câu sai phải có lỗi thật"
+                        ));
+                    }
+                    if !fixed("を") {
+                        return Some(format!(
+                            "câu “{sentence}” sửa thành {y} nhưng を cũng đúng (đường đi qua): ghi cả を vào \
+                             answers"
+                        ));
+                    }
+                }
+            }
+            // Cách sửa に hay へ chỉ hướng: trợ từ còn lại cũng là cách sửa đúng (ngữ cảnh không đổi
+            // được điều đó).
+            for (_, y) in &fixes {
+                let y = y.trim();
+                if let Some(other) =
+                    interchangeable(y, &sentence, false).filter(|_| y == "に" || y == "へ")
+                {
+                    if !fixed(other) {
+                        return Some(format!(
+                            "câu “{sentence}” sửa thành {y} nhưng {other} cũng đúng (đích đến, người nhận): \
+                             ghi cả {other} vào answers"
+                        ));
+                    }
+                }
+            }
+            if has_context(&sentence) {
+                return None;
+            }
+            if let Some((x, y)) = fixes.iter().find(|(x, y)| {
+                !x.is_empty() && interchangeable(x, &sentence, true) == Some(y.trim())
+            }) {
+                return Some(format!(
+                    "câu “{sentence}” không thật sự sai: đổi {x} thành {y} chỉ đổi sắc thái, cả hai đều \
+                     đúng ngữ pháp; bài sửa câu sai phải có lỗi thật"
+                ));
+            }
+            // Cách sửa là は hay が mà không có ngữ cảnh: trợ từ còn lại cũng là cách sửa đúng.
+            fixes.iter().find_map(|(_, y)| {
+                let other = match y.trim() {
+                    "は" => "が",
+                    "が" => "は",
+                    _ => return None,
+                };
+                (!fixed(other)).then(|| {
+                    format!(
+                        "câu “{sentence}” sửa thành {} nhưng {other} cũng đúng khi không có ngữ cảnh: ghi cả \
+                         {other} vào answers hoặc thêm ngữ cảnh",
+                        y.trim()
+                    )
+                })
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Từ để hỏi đi với が (だれが, 何が…): câu trả lời đặt thông tin mới vào chủ ngữ nên dùng が, không dùng
+/// は.
+const GA_QUESTIONS: &[&str] = &[
+    "だれが",
+    "誰が",
+    "何が",
+    "なにが",
+    "どれが",
+    "どちらが",
+    "どこが",
+];
+
+/// Đề có câu hỏi «từ để hỏi + が» mà đáp án là は: sai (trả lời だれが phải là が).
+fn answers_a_ga_question(stem: &str, answer: &str) -> Option<String> {
+    let q = GA_QUESTIONS.iter().find(|q| stem.contains(**q))?;
+    (answer == "は").then(|| {
+        format!(
+            "câu “{stem}” trả lời câu hỏi {q} nên phải dùng が, không phải は (thông tin mới nằm ở chủ ngữ)"
+        )
+    })
+}
+
+/// Kết quả rà lại bài đã lưu.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sweep {
+    /// Bài đã gỡ (id, mục).
+    pub retired: Vec<(i64, i64)>,
+}
+
+/// Rà lại bài AI soạn còn dùng bằng [`ambiguous_exercise`]: bài mơ hồ thì gỡ (đặt `retired_at`, lượt
+/// cũ vẫn trỏ tới) và ghi một dòng vấn đề nguồn `gate`. Bài sếp sửa tay hay có đáp án sếp đã thêm thì
+/// không đụng (sếp đã xem bài đó). Chạy lại nhiều lần cũng chỉ gỡ một lần.
+pub fn sweep_stored(conn: &Connection, now: DateTime<Utc>) -> Result<Sweep> {
+    let mut out = Sweep::default();
+    for row in exercise::active_ai_exercises(conn)? {
+        if !row.extra_answers.is_empty() {
+            continue;
+        }
+        if let Some(why) = ambiguous_exercise(&row.payload) {
+            exercise::retire_with_issue(conn, row.id, None, exercise::ISSUE_GATE, &why, now)?;
+            out.retired.push((row.id, row.item_id));
+        }
+    }
+    Ok(out)
+}
+
 /// Câu chỉ cho chọn một đáp án mà có hai đáp án hợp lệ không: đáp án là へ hay に, phương án nhiễu có
 /// trợ từ còn lại, và chỗ trống chỉ đích đến của động từ di chuyển. Không cấm へ và に cùng xuất hiện:
 /// に chỉ người nhận, chỉ thời điểm… thì へ là phương án nhiễu sai thật. Trả lời giải thích khi mơ hồ.
@@ -413,7 +770,7 @@ pub fn ambiguous_choice(stem: &str, correct: &str, distractors: &[String]) -> Op
     if !distractors.iter().any(|d| d.trim() == other) {
         return None;
     }
-    if !has_motion_verb(stem) {
+    if !takes_direction(stem) || after_time_word(stem) {
         return None;
     }
     Some(format!(

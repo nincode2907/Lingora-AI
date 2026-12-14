@@ -334,6 +334,134 @@ fn retract_confusable(conn: &Connection, m: &MistakeRow) -> Result<()> {
     Ok(())
 }
 
+/// Rút một câu sai khỏi hồ sơ: bớt lỗi đã phân tích, huỷ dòng lỗi (`cancelled`), huỷ câu kiểm tra lại
+/// hẹn từ lỗi đó, thu hồi liên kết «dễ nhầm» chỉ dựa vào lỗi đó.
+fn withdraw(conn: &Connection, m: &MistakeRow) -> Result<()> {
+    if m.status == "cancelled" {
+        return Ok(());
+    }
+    if m.status == "analyzed" {
+        if let Some(cat) = &m.category {
+            profile::retract_error(conn, m.item_id, cat)?;
+        }
+    }
+    conn.execute(
+        "UPDATE mistake SET status = 'cancelled' WHERE id = ?1",
+        [m.id],
+    )?;
+    planner::recheck::cancel_for_mistake(conn, m.id)?;
+    retract_confusable(conn, m)
+}
+
+/// Kết quả «Bài này có vấn đề?».
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReportOutcome {
+    pub log_id: i64,
+    pub exercise_id: i64,
+    pub card_id: i64,
+    /// Lượt trả lời đã được loại khỏi đánh giá (lần báo đầu tiên).
+    pub voided: bool,
+    /// Lịch ôn của thẻ đã được dựng lại từ các lượt hợp lệ.
+    pub rescheduled: bool,
+    /// Số lượt hợp lệ sau bài sai đề được chấm lại trên lịch dựng lại.
+    pub replayed: usize,
+    /// Câu sai của lượt đó đã được rút khỏi hồ sơ lỗi.
+    pub mistake_withdrawn: bool,
+    /// Đã xếp việc soạn lại bài luyện (mẫu còn quá ít bài).
+    pub refill_queued: bool,
+    /// Hạn ôn mới của thẻ.
+    pub due: String,
+}
+
+/// Lý do từ chối báo bài.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReportRejected {
+    NoLog,
+    NoExercise,
+    /// Bài không thuộc mục của thẻ trong lượt đó.
+    Mismatch,
+}
+
+/// «Bài này có vấn đề?» (nhanxet 14/12/2026 vòng sau, mục 5 và 6). Bản cá nhân: báo của sếp được xác
+/// nhận ngay. Bài bị gỡ (không dùng lại, ghi `exercise_issue` để làm ca hồi quy); lượt trả lời bị vô
+/// hiệu (dòng gốc giữ, lịch FSRS dựng lại từ các lượt hợp lệ, xem [`memory::void_answer`]); câu sai của
+/// lượt đó rút khỏi hồ sơ lỗi; mẫu còn ít bài thì xếp một việc soạn lại. Thời gian đã học giữ nguyên.
+/// Chạy trong giao dịch của người gọi.
+pub fn report_exercise(
+    conn: &Connection,
+    log_id: i64,
+    exercise_id: i64,
+    reason: &str,
+    now: DateTime<Utc>,
+) -> Result<std::result::Result<ReportOutcome, ReportRejected>> {
+    let card_id: Option<i64> = conn
+        .query_row(
+            "SELECT card_id FROM review_log WHERE id = ?1",
+            [log_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(card) = card_id
+        .map(|id| memory::get_card(conn, id))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(Err(ReportRejected::NoLog));
+    };
+    let Some(row) = exercise::exercise(conn, exercise_id)? else {
+        return Ok(Err(ReportRejected::NoExercise));
+    };
+    if row.item_id != card.item_id {
+        return Ok(Err(ReportRejected::Mismatch));
+    }
+    let reason = reason.trim();
+    let reason = if reason.is_empty() {
+        "Sếp báo bài có vấn đề"
+    } else {
+        reason
+    };
+    let (voided, rescheduled, replayed, due) =
+        match memory::void_answer(conn, log_id, Some(exercise_id), reason, now)? {
+            memory::VoidResult::Done {
+                rescheduled,
+                replayed,
+                due,
+                ..
+            } => (true, rescheduled, replayed, due),
+            memory::VoidResult::AlreadyVoid | memory::VoidResult::NoLog => {
+                let c = memory::get_card(conn, card.id)?.unwrap_or(card.clone());
+                (false, false, 0, c.due)
+            }
+        };
+    let mut mistake_withdrawn = false;
+    if let Some(m) = by_log(conn, log_id)? {
+        mistake_withdrawn = m.status != "cancelled";
+        withdraw(conn, &m)?;
+    }
+    if voided {
+        exercise::retire_with_issue(
+            conn,
+            exercise_id,
+            Some(log_id),
+            exercise::ISSUE_LEARNER,
+            reason,
+            now,
+        )?;
+    }
+    let refill_queued = ai::refill_grammar_exercises(conn, card.item_id, now)?;
+    Ok(Ok(ReportOutcome {
+        log_id,
+        exercise_id,
+        card_id: card.id,
+        voided,
+        rescheduled,
+        replayed,
+        mistake_withdrawn,
+        refill_queued,
+        due: db::ts(due),
+    }))
+}
+
 /// «Tính là đúng» cho một lượt bị chấm sai oan: ghi thêm bản sửa (lượt gốc giữ nguyên), xếp lại lịch
 /// như lượt trả lời «Được», rút lỗi khỏi hồ sơ, huỷ câu kiểm tra lại hẹn từ lỗi đó, thu hồi liên kết «dễ nhầm» chỉ dựa vào lỗi đó; nếu `save_answer`
 /// thì lưu câu trả lời thành đáp án hợp lệ. Chạy trong giao dịch của người gọi.
@@ -355,17 +483,7 @@ pub fn count_as_correct(
     };
     let mut saved_answer = false;
     if let Some(m) = &mistake {
-        if m.status == "analyzed" {
-            if let Some(cat) = &m.category {
-                profile::retract_error(conn, m.item_id, cat)?;
-            }
-        }
-        conn.execute(
-            "UPDATE mistake SET status = 'cancelled' WHERE id = ?1",
-            [m.id],
-        )?;
-        planner::recheck::cancel_for_mistake(conn, m.id)?;
-        retract_confusable(conn, m)?;
+        withdraw(conn, m)?;
         if let (Some(answer), Some(ex_id)) = (&to_save, m.exercise_id) {
             saved_answer = exercise::add_extra_answer(conn, ex_id, answer, &db::ts(now))?;
         }

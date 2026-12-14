@@ -16,6 +16,7 @@
   import CoachOrb from '../components/CoachOrb.svelte';
   import ScienceIndicator from '../components/ScienceIndicator.svelte';
   import RadarNotice from '../components/RadarNotice.svelte';
+  import ForecastChange from '../components/ForecastChange.svelte';
   import { actionLabel, briefHero, heroDateLine, heroEvidence, heroLayers, orbState, previousOf } from '../coach-state.js';
   import { localToday, surveyUnfinished } from '../onboarding.js';
   import { followupOf, goalLine, heroMethod, heroOf, newBlock, planHint, planProgress, planRows, reasonsOf, studyLine } from '../home-view.js';
@@ -225,6 +226,8 @@
       {#each today.warnings as w (w)}
         <p class="notice" class:reveal={!cachedToday}>{w}</p>
       {/each}
+      <!-- Living Roadmap: chỉ một câu khi ngày dự kiến đổi đáng kể; chi tiết ở màn Lộ trình. -->
+      {#if today.forecast_change}<ForecastChange change={today.forecast_change} compact />{/if}
     {/if}
 
     {#if summary && summary.n5_common_total === 0}

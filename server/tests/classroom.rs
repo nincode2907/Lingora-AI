@@ -137,13 +137,13 @@ async fn the_plan_is_locked_for_the_day_and_feeds_the_intro_today_and_evidence()
     assert!(plans.bridge(&conn, first[2]).unwrap().is_none());
     // Mục tiêu hôm nay: điểm giảng có mục mới hôm nay, không phải mục tiêu của cả Unit.
     let today: HashSet<i64> = [first[2]].into();
-    let focus = plans.focus(&today);
+    let focus = plans.focus(&conn, &today).unwrap();
     assert_eq!(focus.len(), 1);
     assert!(focus[0].text.starts_with("Từ thứ ba"), "{focus:?}");
     assert_eq!(focus[0].unit_title, "Một ngày của sếp");
     let both: HashSet<i64> = [first[0], first[1], first[2]].into();
     assert_eq!(
-        plans.focus(&both)[0].title.as_deref(),
+        plans.focus(&conn, &both).unwrap()[0].title.as_deref(),
         Some("Hai việc trong ngày")
     );
 
@@ -377,4 +377,233 @@ async fn guided_steps_run_after_the_intro_and_count_as_study_time_only() {
         4
     );
     assert_eq!(guided::cost_ms(&conn).unwrap(), guided::DEFAULT_GUIDED_MS);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Knowledge-aware Content: từ hỗ trợ sếp chưa học trong câu
+
+mod scope_words {
+    use super::common;
+    use lingora::content::sentence::StoredToken;
+    use lingora::db;
+    use lingora::planner::scope::{self, Scope};
+
+    #[test]
+    fn unlearned_words_in_a_plain_sentence_are_glossed_from_the_store() {
+        let conn = db::open_in_memory().unwrap();
+        let shumatsu = common::word(&conn, "週末", "しゅうまつ", 5, 1, "weekend");
+        let tomodachi = common::word(&conn, "友達", "ともだち", 5, 2, "friend");
+        let dekakeru = common::word(&conn, "出かける", "でかける", 5, 3, "to go out");
+        let iku = common::word(&conn, "行く", "いく", 5, 4, "to go");
+        let ginkou = common::word(&conn, "銀行", "ぎんこう", 5, 5, "bank");
+        let scope = Scope::from_known([tomodachi, iku]);
+
+        // 友達 đã biết, 出かける là mục đang dạy (dạng đã chia vẫn khớp), 週末 là từ hỗ trợ.
+        let s = scope::in_text(&conn, &scope, "週末、友達と出かけます。", &[dekakeru]).unwrap();
+        assert_eq!(s.len(), 1, "{s:?}");
+        assert_eq!(
+            (s[0].item_id, s[0].surface.as_str(), s[0].reading.as_str()),
+            (Some(shumatsu), "週末", "しゅうまつ")
+        );
+        assert_eq!(s[0].meaning.as_ref().unwrap().value, "weekend");
+        assert_eq!(s[0].meaning.as_ref().unwrap().origin, "en");
+        assert!(scope::over_limit("週末、友達と出かけます。", &s).is_none());
+
+        // Đoạn dài thắng: 行 của 行きます (đã biết) không che 銀行 (chưa học).
+        let s = scope::in_text(&conn, &scope, "銀行へ行きます。", &[]).unwrap();
+        assert_eq!(
+            s.iter().map(|w| w.item_id).collect::<Vec<_>>(),
+            vec![Some(ginkou)]
+        );
+
+        // Chữ Hán không khớp từ nào trong kho vẫn được báo (không có nghĩa để chú thích).
+        let s = scope::in_text(&conn, &scope, "雨の週末に出かけます。", &[dekakeru]).unwrap();
+        assert_eq!(
+            s.iter().map(|w| w.surface.as_str()).collect::<Vec<_>>(),
+            vec!["雨", "週末"]
+        );
+        assert!(s[0].item_id.is_none() && s[0].meaning.is_none());
+        assert!(scope::over_limit("雨の週末に出かけます。", &s).is_some());
+    }
+
+    #[test]
+    fn a_known_verb_stem_beats_an_unlearned_noun_with_the_same_kanji() {
+        let conn = db::open_in_memory().unwrap();
+        let iku = common::word(&conn, "行く", "いく", 5, 1, "to go");
+        let iki = common::word(&conn, "行き", "いき", 3, 2, "the way there; outbound leg");
+        let michi = common::word(&conn, "道", "みち", 5, 3, "road; path; street");
+        let scope = Scope::from_known([iku]);
+
+        // 行きます là 行く đã học: không chú thích nhầm thành danh từ 行き.
+        let s = scope::in_text(&conn, &scope, "あした、スーパーへ行きます。", &[]).unwrap();
+        assert!(s.is_empty(), "{s:?}");
+        // Chưa học 行く thì vẫn báo (chọn đoạn dài hơn).
+        let s = scope::in_text(&conn, &Scope::default(), "スーパーへ行きます。", &[]).unwrap();
+        assert_eq!(
+            s.iter().map(|w| w.item_id).collect::<Vec<_>>(),
+            vec![Some(iki)]
+        );
+        assert_eq!(s[0].meaning.as_ref().unwrap().value, "the way there");
+
+        // Nghĩa chú thích chỉ lấy đoạn đầu.
+        let s = scope::in_text(&conn, &scope, "この道はきれいです。", &[]).unwrap();
+        assert_eq!(
+            s.iter().map(|w| w.item_id).collect::<Vec<_>>(),
+            vec![Some(michi)]
+        );
+        assert_eq!(s[0].meaning.as_ref().unwrap().value, "road");
+    }
+
+    #[test]
+    fn kana_words_and_words_outside_the_list_are_glossed() {
+        let conn = db::open_in_memory().unwrap();
+        let ashita = common::word(&conn, "明日", "あした", 5, 1, "tomorrow");
+        let iku = common::word(&conn, "行く", "いく", 5, 2, "to go");
+        common::word(&conn, "橋", "はし", 5, 3, "bridge");
+        common::word(&conn, "箸", "はし", 5, 4, "chopsticks");
+        common::word(&conn, "下", "した", 5, 5, "below");
+        for (w, r, m) in [
+            ("母", "はは", r#"["mother"]"#),
+            (
+                "スーパー",
+                "スーパー",
+                r#"["supermarket","subtitles; telop"]"#,
+            ),
+        ] {
+            conn.execute(
+                "INSERT INTO dict_form (written, reading, seq, common, meanings_en)
+                 VALUES (?1, ?2, '1', 1, ?3)",
+                rusqlite::params![w, r, m],
+            )
+            .unwrap();
+        }
+        let scope = Scope::from_known([iku]);
+
+        // Câu trong đề ngữ pháp: あした (viết kana) khớp 明日; 母 và スーパー ngoài danh sách JLPT
+        // được chú thích bằng JMdict; した bên trong あした không bị bắt nhầm.
+        let s = scope::in_text(&conn, &scope, "あした、母＿＿スーパーへ行きます。", &[]).unwrap();
+        let got: Vec<_> = s
+            .iter()
+            .map(|w| {
+                (
+                    w.surface.as_str(),
+                    w.item_id,
+                    w.reading.as_str(),
+                    w.meaning
+                        .as_ref()
+                        .map(|m| (m.value.as_str(), m.origin.as_str())),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("あした", Some(ashita), "あした", Some(("tomorrow", "en"))),
+                ("母", None, "はは", Some(("mother", "jmdict"))),
+                (
+                    "スーパー",
+                    None,
+                    "スーパー",
+                    Some(("supermarket", "jmdict"))
+                ),
+            ]
+        );
+
+        // Cách đọc trùng hai từ chưa học (橋, 箸): không đoán.
+        let s = scope::in_text(&conn, &scope, "はしで食べます。", &[]).unwrap();
+        assert!(s.iter().all(|w| w.surface != "はし"), "{s:?}");
+    }
+
+    #[test]
+    fn grammar_exercises_gloss_support_words_but_not_the_tested_ones() {
+        use lingora::content::exercise::{PublicExercise, PublicPiece};
+        let conn = db::open_in_memory().unwrap();
+        let heya = common::word(&conn, "部屋", "へや", 5, 1, "room");
+        let tsukue = common::word(&conn, "机", "つくえ", 5, 2, "desk");
+        let scope = Scope::from_known([]);
+        let blank = PublicExercise {
+            id: 1,
+            kind: "choice",
+            purpose: "practice".into(),
+            hint_vi: "Trong phòng có một cái bàn.".into(),
+            stem: Some("部屋＿＿机があります。".into()),
+            options: vec!["に".into(), "で".into(), "を".into()],
+            pieces: Vec::new(),
+            lefts: Vec::new(),
+            rights: Vec::new(),
+            form_vi: None,
+        };
+        // Bài kiểm trợ từ に: chưa biết 部屋, 机 không được làm sai câu trợ từ.
+        let got: Vec<Option<i64>> = scope::exercise_support(&conn, &scope, &blank, &[])
+            .unwrap()
+            .iter()
+            .map(|w| w.item_id)
+            .collect();
+        assert_eq!(got, vec![Some(heya), Some(tsukue)]);
+
+        // Phương án là chính từ đang được chọn: không chú thích (lộ đáp án); từ trong câu hỏi vẫn có.
+        let pick_word = PublicExercise {
+            stem: Some("部屋に＿＿があります。".into()),
+            options: vec!["机".into(), "いす".into()],
+            ..blank.clone()
+        };
+        let got: Vec<Option<i64>> = scope::exercise_support(&conn, &scope, &pick_word, &[])
+            .unwrap()
+            .iter()
+            .map(|w| w.item_id)
+            .collect();
+        assert_eq!(got, vec![Some(heya)]);
+
+        // Ghép từ với nghĩa: vế trái là chính từ đang kiểm; mảnh câu thì vẫn chú thích.
+        let matching = PublicExercise {
+            kind: "matching",
+            stem: None,
+            options: Vec::new(),
+            lefts: vec!["部屋".into()],
+            rights: vec!["căn phòng".into()],
+            pieces: vec![PublicPiece {
+                index: 0,
+                text: "机に".into(),
+            }],
+            ..blank
+        };
+        let got: Vec<Option<i64>> = scope::exercise_support(&conn, &scope, &matching, &[])
+            .unwrap()
+            .iter()
+            .map(|w| w.item_id)
+            .collect();
+        assert_eq!(got, vec![Some(tsukue)]);
+    }
+
+    #[test]
+    fn tokenized_sentences_use_the_token_ids_and_catch_kana_words() {
+        let conn = db::open_in_memory().unwrap();
+        let totemo = common::word(&conn, "とても", "とても", 5, 1, "very");
+        let neko = common::word(&conn, "猫", "ねこ", 5, 2, "cat");
+        let tok = |surface: &str, content: bool, id: Option<i64>| StoredToken {
+            surface: surface.into(),
+            base: surface.into(),
+            reading: String::new(),
+            content,
+            item_id: id,
+        };
+        let tokens = vec![
+            tok("猫", true, Some(neko)),
+            tok("は", false, None),
+            tok("とても", true, Some(totemo)),
+            tok("かわいい", true, None),
+            tok("雨", true, None),
+            tok("。", false, None),
+        ];
+        let s = scope::in_tokens(&conn, &Scope::default(), &tokens, &[neko]).unwrap();
+        assert_eq!(
+            s.iter()
+                .map(|w| (w.surface.as_str(), w.item_id))
+                .collect::<Vec<_>>(),
+            // かわいい chỉ có kana và không khớp kho: bỏ qua; 雨 là chữ Hán lạ: vẫn báo.
+            vec![("とても", Some(totemo)), ("雨", None)]
+        );
+        let s = scope::in_tokens(&conn, &Scope::from_known([totemo]), &tokens, &[neko]).unwrap();
+        assert_eq!(s.len(), 1);
+    }
 }

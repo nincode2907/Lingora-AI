@@ -73,6 +73,7 @@ test('mọi lượt gửi kèm session_id; hết gói thì có tổng kết, kh�
     contrastNote: '',
     feedbackVi: '',
     offTarget: false,
+    hintRevealed: false,
     logId: null,
     mistakeId: null,
     exerciseType: 'choice',
@@ -80,6 +81,12 @@ test('mọi lượt gửi kèm session_id; hết gói thì có tổng kết, kh�
     overridden: false,
     overrideError: '',
     saved: false,
+    guessed: false,
+    guessError: '',
+    exerciseId: null,
+    reported: false,
+    reportError: '',
+    reportResult: null,
   });
   assert.equal(s.done, false, 'chờ bấm “Tiếp”');
   await s.next();

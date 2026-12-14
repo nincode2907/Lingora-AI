@@ -36,6 +36,8 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/grammar/{id}/links", post(add_link))
         .route("/grammar/{id}/links/remove", post(remove_link))
         .route("/logs/{id}/override", post(override_log))
+        .route("/logs/{id}/guessed", post(guessed_log))
+        .route("/logs/{id}/report", post(report_log))
         .route("/mistakes", get(list_mistakes))
 }
 
@@ -673,7 +675,7 @@ fn rejection(r: OverrideResult, log_id: i64) -> ApiError {
         },
         OverrideResult::AlreadyOverridden => ApiError::Conflict {
             code: "already_overridden",
-            message: "Lượt này đã được tính là đúng rồi.".to_string(),
+            message: "Lượt này đã được sửa rồi.".to_string(),
         },
         OverrideResult::NotWrong => ApiError::Conflict {
             code: "not_wrong",
@@ -684,6 +686,10 @@ fn rejection(r: OverrideResult, log_id: i64) -> ApiError {
             message:
                 "Lượt này ghi trước khi có tính năng “tính là đúng” nên không dựng lại lịch được."
                     .to_string(),
+        },
+        OverrideResult::NotRemembered => ApiError::Conflict {
+            code: "not_remembered",
+            message: "Lượt này chưa được tính là nhớ nên không cần sửa.".to_string(),
         },
         OverrideResult::Done(_) => {
             ApiError::Internal(anyhow::anyhow!("kết quả “Done” không phải lý do từ chối"))
@@ -725,6 +731,86 @@ async fn override_log(
     })
     .await
     .map(Json)
+}
+
+/// «Em đoán thôi»: câu máy chấm đúng nhưng sếp tự nhận là đoán. Ghi bản sửa «Quên» (lượt gốc giữ
+/// nguyên), xếp lại lịch như lượt «Quên» nên thẻ quay lại sớm. Không ghi câu sai (không có câu trả
+/// lời sai để phân tích).
+async fn guessed_log(
+    State(s): State<AppState>,
+    Path(log_id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    with_db(&s, move |c| {
+        let tx = c.transaction()?;
+        match memory::mark_guessed(&tx, log_id, now)? {
+            OverrideResult::Done(outcome) => {
+                tx.commit()?;
+                Ok(json!({
+                    "log_id": log_id,
+                    "card_id": outcome.card_id,
+                    "due": db::ts(outcome.due),
+                    "state": outcome.state,
+                    "scheduled_days": outcome.scheduled_days,
+                    "rating": "again",
+                }))
+            }
+            r => Err(rejection(r, log_id)),
+        }
+    })
+    .await
+    .map(Json)
+}
+
+#[derive(Deserialize)]
+struct ReportBody {
+    exercise_id: i64,
+    #[serde(default)]
+    reason: String,
+}
+
+/// Độ dài tối đa của lý do sếp ghi khi báo bài.
+const MAX_REPORT_REASON_CHARS: usize = 300;
+
+/// «Bài này có vấn đề?»: gỡ bài, loại lượt trả lời khỏi đánh giá (dòng gốc giữ, lịch ôn dựng lại từ
+/// các lượt hợp lệ), rút câu sai khỏi hồ sơ lỗi; mẫu còn ít bài thì xếp việc soạn lại.
+async fn report_log(
+    State(s): State<AppState>,
+    Path(log_id): Path<i64>,
+    Json(body): Json<ReportBody>,
+) -> Result<Json<Value>, ApiError> {
+    if body.reason.chars().count() > MAX_REPORT_REASON_CHARS {
+        return Err(ApiError::BadRequest(format!(
+            "lý do dài quá {MAX_REPORT_REASON_CHARS} ký tự"
+        )));
+    }
+    let now = Utc::now();
+    let out = with_db(&s, move |c| {
+        let tx = c.transaction()?;
+        match mistake::report_exercise(&tx, log_id, body.exercise_id, &body.reason, now)? {
+            Ok(out) => {
+                tx.commit()?;
+                Ok(out)
+            }
+            Err(mistake::ReportRejected::NoLog) => Err(ApiError::NotFound(format!(
+                "Không có lượt trả lời {log_id}"
+            ))),
+            Err(mistake::ReportRejected::NoExercise) => Err(ApiError::NotFound(format!(
+                "Không có bài {}",
+                body.exercise_id
+            ))),
+            Err(mistake::ReportRejected::Mismatch) => Err(ApiError::BadRequest(
+                "bài này không thuộc mục của lượt trả lời".to_string(),
+            )),
+        }
+    })
+    .await?;
+    if out.refill_queued {
+        s.ai.wake();
+    }
+    Ok(Json(
+        serde_json::to_value(&out).map_err(anyhow::Error::from)?,
+    ))
 }
 
 // ---------------------------------------------------------------------------------------------

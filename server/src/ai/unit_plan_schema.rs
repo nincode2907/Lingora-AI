@@ -650,6 +650,23 @@ pub fn drop_dependents(plan: &mut UnitPlan) {
     plan.dropped.extend(dropped);
 }
 
+/// Bỏ ghi chú tiếng Anh trong ngoặc của khoá mẫu (`〜に（frequency）` → `〜に`) khi AI chép nguyên khoá
+/// vào lời tiếng Việt: lời hiện cho sếp không có chữ tiếng Anh.
+fn strip_english_notes(text: &str, u: &Universe) -> String {
+    let mut out = text.to_string();
+    for (kind, key, _) in u.all.values() {
+        if *kind != "grammar" {
+            continue;
+        }
+        if let Some(note) = label_of(key) {
+            for (open, close) in [('（', '）'), ('(', ')')] {
+                out = out.replace(&format!("{open}{note}{close}"), "");
+            }
+        }
+    }
+    out
+}
+
 /// Tên ngắn của điểm giảng: 4–40 ký tự, một dòng. Sai thì bỏ tên (điểm giảng vẫn dùng được).
 fn check_title(raw: Option<&str>) -> Option<String> {
     let t = raw?.trim();
@@ -783,12 +800,34 @@ pub fn validate(input: &UnitPlanInput, value: Value) -> Result<UnitPlan, String>
             break;
         }
         let checked = (|| {
-            let text = check_unit_text(&p.text, &what, (20, 220), 2)?;
+            let text = check_unit_text(&strip_english_notes(&p.text, &u), &what, (20, 220), 2)?;
             u.check_ids(&p.item_ids, (1, 6), &what)?;
-            let anchor = p.anchor.as_deref().map(str::trim).filter(|k| !k.is_empty());
+            let mut anchor = p.anchor.as_deref().map(str::trim).filter(|k| !k.is_empty());
             if let Some(k) = anchor {
                 if !anchor_keys.contains(k) {
                     return Err(format!("{what} dựa trên anchor “{k}” không còn"));
+                }
+            }
+            // Câu ví dụ của điểm giảng phải có mọi mục của Unit mà điểm đó dạy (nhanxet 14/12/2026, mục
+            // 3.2–3.3: điểm あまり dùng câu không có あまり, điểm 出かける dùng câu うちを出る). Không có thì
+            // bỏ câu khỏi điểm giảng (điểm vẫn dùng); câu vẫn dùng ở chỗ khác của kế hoạch.
+            if let Some(a) = anchor.and_then(|k| anchors.iter().find(|a| a.key == k)) {
+                let missing: Vec<&str> = p
+                    .item_ids
+                    .iter()
+                    .filter(|id| u.unit.contains(id) && !a.uses.contains(id))
+                    .filter_map(|id| u.all.get(id).map(|x| x.1))
+                    .collect();
+                if !missing.is_empty() {
+                    drop(
+                        "teaching_points",
+                        format!(
+                            "{what}: câu “{}” không có mục mới {}, bỏ câu khỏi điểm giảng",
+                            a.key,
+                            missing.join(", ")
+                        ),
+                    );
+                    anchor = None;
                 }
             }
             // Chữa điểm yếu sai cách thì bỏ riêng phần “chữa”, điểm giảng vẫn dùng.
@@ -807,7 +846,12 @@ pub fn validate(input: &UnitPlanInput, value: Value) -> Result<UnitPlan, String>
             };
             Ok::<_, String>((
                 Point {
-                    title: check_title(p.title.as_deref()),
+                    title: check_title(
+                        p.title
+                            .as_deref()
+                            .map(|t| strip_english_notes(t, &u))
+                            .as_deref(),
+                    ),
                     text,
                     item_ids: p.item_ids.clone(),
                     anchor: anchor.map(str::to_string),
@@ -1087,7 +1131,20 @@ tiếng Việt. uses là MỌI mục có mặt trong câu (chữ của mục ph�
 mục mà câu dạy đúng chức năng. Không ép mọi mục vào một câu: tối đa 5 mục mỗi câu, mục không hợp ngữ cảnh thì \
 để ngoài anchor. Mẫu cùng chữ nhưng khác chức năng (に chỉ đích đến và に chỉ người nhận) là hai mục khác \
 nhau: chỉ ghi đúng mã của chức năng mà câu dùng.\n\
+- Câu ví dụ phục vụ KIẾN THỨC MỚI: anchor của một điểm giảng phải chứa mọi mục của Unit mà điểm đó dạy \
+(dạy あまり thì câu phải có あまり, ở đúng cách dùng đang học: あまり + phủ định). Câu chỉ có mục nền không \
+minh hoạ được mục mới; muốn đối chiếu thì viết câu có cả hai (時々映画を見ます。 ↔ あまり映画を見ません。 là \
+hai anchor). Code bỏ câu khỏi điểm giảng nếu thiếu mục của Unit.\n\
+- Chữ Hán: nối chữ với TỪ CHỨA CHÍNH CHỮ ĐÓ mà sếp đã học hoặc có trong Unit (以 qua 以上, 以下), nhất là từ \
+sếp đang yếu cách đọc. Không nối chữ Hán theo chuỗi nghĩa (長 → 長い → 以). Không có từ như vậy thì để chữ \
+Hán ngoài điểm giảng.\n\
+- Không phải càng nhiều mối liên hệ càng tốt: chỉ giữ quan hệ thật sự giúp hiểu hay nhớ mục mới.\n\
+- Trong mọi chữ tiếng Việt (objective, title, text, note), gọi mẫu bằng phần tiếng Nhật (〜に, 〜と), KHÔNG chép \
+ghi chú tiếng Anh trong ngoặc của mã mẫu (frequency, with, destination…).\n\
 - Chỉ dùng chữ Hán sếp đã biết hoặc có trong Unit; mục nền “đang yếu cách đọc” thì đừng mặc định sếp đọc được.\n\
+- Từ hỗ trợ: ngoài mục của Unit và kiến thức nền, câu ngắn (tới 20 ký tự) dùng tối đa 1 từ sếp chưa học, câu \
+dài hơn tối đa 2; chọn từ thông dụng, dễ đoán nghĩa. App tự chú thích cách đọc và nghĩa của từ hỗ trợ; câu \
+vượt giới hạn bị bỏ khỏi điểm giảng. Không dùng mẫu ngữ pháp sếp chưa học nếu không cần.\n\
 - relations: 0–8 quan hệ phục vụ Unit, kind thuộc: grammatical_usage (một từ đi với một MẪU NGỮ PHÁP trong danh sách; \
 hai từ thường thì không phải loại này), \
 contrastive_usage (hai mục dùng đối lập, như 見る và 見せる), similar_meaning, opposite_meaning, same_context, \
@@ -1392,6 +1449,43 @@ mod tests {
         assert_eq!(p.practice[0].evidence, "guided");
         assert_eq!(p.practice[1].evidence, "independent");
         assert_eq!(p.intro_order.as_deref(), Some(&[10, 12, 11, 13, 14][..]));
+    }
+
+    /// Nhanxet 14/12/2026, mục 3.2: câu ví dụ của điểm giảng phải có mục mới mà điểm đó dạy. Thiếu thì
+    /// bỏ câu khỏi điểm giảng (điểm vẫn dùng); câu vẫn ở lại kế hoạch cho chỗ khác.
+    #[test]
+    fn a_point_sentence_without_its_new_item_is_detached() {
+        let mut v = good();
+        // Điểm giảng nối thêm 出す (mục của Unit) nhưng câu a1 không có 出す.
+        v["teaching_points"][0]["item_ids"] = json!([20, 11, 12, 14]);
+        let p = validate(&input(), v).unwrap();
+        assert_eq!(p.teaching_points[0].anchor, None);
+        assert_eq!(p.anchors.len(), 1, "câu vẫn ở lại kế hoạch");
+        assert!(
+            p.dropped
+                .iter()
+                .any(|d| d.reason.contains("không có mục mới 出す")),
+            "{:#?}",
+            p.dropped
+        );
+    }
+
+    /// Lời tiếng Việt không chép ghi chú tiếng Anh của mã mẫu (〜に（indirect object）→ 〜に).
+    #[test]
+    fn english_notes_of_pattern_keys_are_stripped_from_vietnamese_text() {
+        let mut v = good();
+        v["teaching_points"][0]["text"] =
+            json!("見る là tự mình xem; 見せる cần 〜に（indirect object） trước người được xem.");
+        v["teaching_points"][0]["title"] = json!("Cho xem với 〜に（indirect object）");
+        let p = validate(&input(), v).unwrap();
+        assert_eq!(
+            p.teaching_points[0].text,
+            "見る là tự mình xem; 見せる cần 〜に trước người được xem."
+        );
+        assert_eq!(
+            p.teaching_points[0].title.as_deref(),
+            Some("Cho xem với 〜に")
+        );
     }
 
     #[test]

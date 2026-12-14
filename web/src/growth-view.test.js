@@ -14,6 +14,7 @@ import {
   percentText,
   skillDelta,
   skillLine,
+  selfRatedText,
   skillFill,
   weekdayIndex,
   lastDays,
@@ -95,6 +96,10 @@ test('câu mở đầu theo kỳ: có thêm, đang học, chưa học', () => {
   assert.equal(heroSentence(hero('today', { stabilised: { total: 2 } })), 'Hôm nay sếp có thêm 2 kiến thức ghi nhớ ổn định.');
   assert.match(heroSentence(hero('30d', { minutes: 40, days_studied: 6, answers: 80 })), /30 ngày qua sếp học 6\/30 ngày, 40 phút/);
   assert.match(heroSentence(hero('today')), /chưa học/);
+  // Mục mới học hôm nay chưa ổn định: câu nói rõ số mục mới học, không để «+0» như chưa học gì.
+  const fresh = heroSentence(hero('today', { minutes: 9, answers: 24, started: { words: 6, kanji: 3, grammar: 1, total: 10 } }));
+  assert.match(fresh, /bắt đầu học 10 mục mới \(6 từ vựng · 3 kanji · 1 mẫu ngữ pháp\)/);
+  assert.match(fresh, /ôn cách ngày/);
   assert.equal(heroSentence(null), '');
   assert.equal(heroPeriod({ hero: [hero('7d')] }, '7d').key, '7d');
   assert.equal(heroPeriod({ hero: [] }, '7d'), null);
@@ -165,8 +170,8 @@ test('chữ kỹ năng: số, thay đổi, chưa đủ dữ liệu', () => {
   assert.deepEqual(skillDelta({ value: 0.5, prev: 0.5 }), { text: 'giữ nguyên', tone: 'flat' });
   assert.equal(skillDelta({ value: 0.5, prev: null }), null);
   assert.equal(skillLine(skill('a', { enough: true, value: 0.9 })), '90%');
-  assert.equal(skillLine(skill('a', { answers: 12 })), 'chưa đủ dữ liệu · 12/20 câu');
-  assert.equal(skillLine(skill('a', { answers: 99 })), 'chưa đủ dữ liệu · 20/20 câu');
+  assert.equal(skillLine(skill('a', { answers: 12 })), 'chưa đủ dữ liệu · 12/20 câu kiểm chứng');
+  assert.equal(skillLine(skill('a', { answers: 99 })), 'chưa đủ dữ liệu · 20/20 câu kiểm chứng');
   assert.equal(skillFill(skill('a', { answers: 5 })), 0.25);
   assert.equal(skillFill(skill('a', { answers: 50 })), 1);
 });
@@ -332,4 +337,9 @@ test('khối Coach: nhận định, lời nhắn hôm nay, hay câu “cần th�
   assert.equal(coachMode(null, { message: null, needs: 'Cần thêm khoảng 30 lượt trả lời' }), 'needs');
   assert.equal(coachMode(null, null), null);
   assert.equal(coachMode({ items: [] }, { message: null, needs: null }), null);
+});
+
+test('lượt tự chấm tách khỏi số câu kiểm chứng (Kanji 41 lượt lật, 0/20 câu máy chấm)', () => {
+  assert.equal(selfRatedText({ self_rated: 41 }), '41 lượt tự đánh giá (thẻ lật), không tính vào điểm');
+  assert.equal(selfRatedText({}), '');
 });

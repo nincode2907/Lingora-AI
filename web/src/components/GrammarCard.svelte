@@ -4,7 +4,9 @@
    * sắp xếp câu, ghép cặp), máy chủ chấm ngay không chờ AI. Chưa trả lời thì không lộ tên mẫu để
    * khỏi gợi đáp án; trả lời xong hiện mẫu, nghĩa và giải thích.
    */
+  import { vietSlots } from '../lesson-view.js';
   import { href } from '../router.js';
+  import SupportWords from './SupportWords.svelte';
   import ExerciseBody from './ExerciseBody.svelte';
   import AiNote from './AiNote.svelte';
   import { aiFieldsOfGrammar } from '../ai-origin.js';
@@ -36,6 +38,8 @@
   {/if}
   {#key card.card_id}
     <ExerciseBody data={card.exercise.data} {feedback} {busy} {onanswer} {ladder} {hotkeys} />
+    <!-- Từ ngoài mục tiêu trong đề không thành rào cản trả lời: chú thích từ sếp chưa học. -->
+    <SupportWords words={card.exercise.support} />
   {/key}
   <!-- Mẫu được hé lộ sau khi trả lời: một dòng gọn. Khối giải thích lớn chỉ hiện khi đã có giải thích lưu sẵn. -->
   {#if feedback && grammar}
@@ -62,7 +66,7 @@
              (sai lặp lại ở nhiều ngày) thì luôn mở: đó là phần giảng lại. -->
         <details class="panel explain" open={!feedback.feedbackVi || card.mode === 'intervene'}>
           <summary class="muted small">Giải thích đầy đủ</summary>
-          <p>{grammar.explanation_vi.value}</p>
+          <p>{vietSlots(grammar.explanation_vi.value)}</p>
         </details>
       {/if}
       {#if feedback.contrastNote}

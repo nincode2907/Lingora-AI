@@ -285,6 +285,42 @@ fn with_vi(conn: &Connection, id: i64, meaning: &str) {
     .unwrap();
 }
 
+/// Thẻ kanji có câu «chọn nghĩa» do máy chấm (nhanxet 14/12/2026, mục 9.2: trục Kanji ở Tiến bộ chỉ
+/// tính câu có chấm nên từng đứng mãi ở 0/20 khi thẻ kanji luôn là thẻ lật).
+#[test]
+fn a_kanji_card_becomes_a_checked_meaning_choice() {
+    let mut conn = db::open_in_memory().unwrap();
+    let s = seed(&conn);
+    for (id, m) in [
+        (s.k_gaku, "học"),
+        (s.k_ki, "cây"),
+        (s.k_hayashi, "rừng thưa"),
+        (s.k_hon, "gốc; sách"),
+    ] {
+        with_vi(&conn, id, m);
+    }
+    let card = memory::ensure_card(&conn, s.k_gaku, Skill::Kanji, t0()).unwrap();
+    let get = |c: &Connection| memory::get_card(c, card).unwrap().unwrap();
+    // Lượt đầu vẫn là thẻ lật (giới thiệu).
+    assert_eq!(
+        planner::exercise_for(&conn, &get(&conn)).unwrap().kind,
+        "flip"
+    );
+    answer(&mut conn, card, Grade::Good, t0(), 3000);
+    let ex = planner::exercise_for(&conn, &get(&conn)).unwrap();
+    assert_eq!(ex.kind, "choice");
+    assert_eq!(ex.options.len(), planner::CHOICE_OPTIONS);
+    assert_eq!(ex.options.iter().filter(|o| *o == "học").count(), 1);
+    // Chữ chưa có nghĩa tiếng Việt: vẫn thẻ lật (không lấy nghĩa tiếng Anh làm đáp án).
+    let other = memory::ensure_card(&conn, s.k_sei, Skill::Kanji, t0()).unwrap();
+    answer(&mut conn, other, Grade::Good, t0(), 3000);
+    let o = memory::get_card(&conn, other).unwrap().unwrap();
+    assert_eq!(planner::exercise_for(&conn, &o).unwrap().kind, "flip");
+    // Động từ nhận theo nghĩa JMdict “to …”.
+    assert!(content::is_verb(&conn, s.yasumu).unwrap());
+    assert!(!content::is_verb(&conn, s.hon).unwrap());
+}
+
 #[test]
 fn exercise_types_follow_rules() {
     let mut conn = db::open_in_memory().unwrap();

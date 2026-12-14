@@ -280,6 +280,16 @@
           <div><dt>Kanji</dt><dd>{num(picked.kanji_year)}</dd></div>
           <div><dt>Ngữ pháp</dt><dd>{num(picked.grammar_year)}</dd></div>
         </dl>
+        <!-- Nhanxet 14/12/2026: dự báo một năm đổi theo số đo thật (giây mỗi lượt, ngày học mỗi tuần, tỉ lệ
+             nhớ, thời gian giới thiệu), nên nói rõ giả định. Ngày hoàn thành ở Lộ trình dùng cùng bộ mô phỏng
+             (Forecast Engine), nên hai con số đi cùng nhau. -->
+        {#if fc}
+          <p class="muted small assumptions-line">
+            Tính theo số đo hiện tại: {Math.max(1, Math.round((fc.ms_per_card ?? 0) / 1000))} giây mỗi lượt trả lời, học {fc.days_per_week} ngày mỗi
+            tuần, tỉ lệ nhớ {Math.round((fc.recall?.rate ?? 0) * 100)}%. Những số này đổi theo dữ liệu thật nên dự báo còn dao động mạnh
+            trong vài tuần đầu. Ngày dự kiến hoàn thành ở Lộ trình dùng cùng bộ mô phỏng và cùng giả định này.
+          </p>
+        {/if}
         <p class="small">
           Tháng thứ 12 cần trung bình {minutesText(picked.minutes_month12)}/ngày học{picked.over_budget_days > 0
             ? `; ${picked.over_budget_days} ngày trong năm cần hơn ${picked.minutes} phút`

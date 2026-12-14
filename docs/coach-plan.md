@@ -14,6 +14,30 @@ Luật giữ nguyên: không viết lại phần lõi học (FSRS, chấm bài, 
 
 Thiết kế đã chốt, tiến độ và việc còn lại ở `docs/unit-teaching-plan.md`. Đã làm: bước 1 (bảng, khuôn, phần kiểm, sự kiện), bước 2 (thử hai Unit thật), C3 (kết nối kiến thức, mục tiêu hôm nay, chốt bản theo ngày, điểm yếu → hoạt động, sửa tay), C4 (luyện có hướng dẫn rồi tự làm). Tiếp theo: C5, nghiệm thu một luồng học đủ rồi merge (sếp chọn hướng này, nhanxet 12/12/2026 vòng sau mục 10). Không thêm kiến trúc mới trước khi xong vòng học.
 
+## Learning Quality (nhanxet 14/12/2026)
+
+Đã làm (không thêm bảng, không thêm việc AI):
+
+- Thẻ kết nối: câu ví dụ phải chứa mục đang học (câu của điểm giảng thiếu mục thì lấy câu khác của kế hoạch có mục, không có thì không hiện); chữ Hán chỉ nối với từ chứa chính chữ đó; máy chủ chọn `layout` theo quan hệ (`same_kanji`, `contrast`, `grammar`, `context`), giao diện vẽ riêng từng loại, không dùng mũi tên cho mọi loại, chữ Nhật không bẻ dòng. Nghĩa phụ của từ (あまり) gập lại.
+- Kế hoạch dạy mới: câu ví dụ của điểm giảng thiếu mục của Unit thì code tách câu khỏi điểm giảng; ghi chú tiếng Anh của mã mẫu bị bỏ khỏi lời tiếng Việt; lời nhắc thêm luật câu ví dụ phục vụ mục mới, chữ Hán nối qua từ ghép, không chép ghi chú tiếng Anh.
+- Luyện có hướng dẫn: phương án nhiễu cùng loại từ (động từ với động từ), ưu tiên mục của bước và từ chung chữ Hán (kể cả từ đã học); bước nhiều mục ghi “Bài phân biệt …”; `guided_practice.item_ids` chỉ ghi mục bị khoét.
+- Thẻ kanji có «chọn nghĩa» do máy chấm (trục Kanji có dữ liệu từ nay; lượt lật cũ không tính lại).
+- Tiến bộ: `hero.started` (mục mới học trong kỳ) hiện cạnh “+N ổn định”.
+- Tên mẫu ngữ pháp Việt hoá ở mọi chỗ hiện cho sếp hay gửi Coach (`content::item_label`; `item_label_raw` giữ khoá gốc cho luật に/へ của kế hoạch dạy). Công thức bài giảng đổi N, V… sang “Danh từ”, “Động từ” lúc hiện.
+- Coach can thiệp phân nhánh theo kết quả: tự đúng thì ghi nhận, đúng nhờ gợi ý thì củng cố ngắn, sai mới giảng lại.
+- Coach cuối buổi có dữ kiện `recovered_today` (từng sai, hôm nay tự đúng), lời nhắc phiên bản 3.
+- Dự báo một năm ghi rõ giả định (giây mỗi lượt, ngày mỗi tuần, tỉ lệ nhớ).
+
+Vòng hai (nhanxet 14/12/2026, ba việc P0 và phần hiển thị), chi tiết ở `docs/architecture.md`:
+
+- FSRS Rating Policy: gợi ý lộ một phần đáp án thì câu đúng chấm «Quên» (FSRS coi «Khó» là nhớ thành công); nút «Em đoán thôi» sau câu máy chấm đúng hạ lượt thành «Quên» (bản sửa, lượt gốc giữ nguyên). Đã kiểm mã: mỗi kỹ năng một thẻ, nên chọn nghĩa (nhận diện) và gõ cách đọc (tự nhớ) không chung lịch; không cần đổi cấu trúc thẻ. Không hỏi 4 mức sau mỗi câu, không dùng thời gian trả lời để chấm «Dễ».
+- Knowledge-aware Content: từ hỗ trợ sếp chưa học trong câu ví dụ, câu neo và đề bài được chú thích cách đọc, nghĩa từ kho; giới hạn thử nghiệm 1 từ (câu ngắn) hoặc 2 từ; câu neo vượt giới hạn bị tách khỏi điểm giảng. Câu ví dụ ít từ lạ lên trước.
+- Forecast Engine: ngày dự kiến, chặng, chương và bảng «nếu học N phút» lấy từ cùng bộ mô phỏng lịch ôn với dự báo một năm (cùng đầu vào); bộ tính theo suất cũ đã bỏ.
+- Tổng kết ngày: «Thành quả học tập hôm nay» lấy mục đã tiếp cận làm số chính, kèm chữ Hán học hôm nay; ổn định là dòng phụ. Trục Kanji/Từ vựng/Ngữ pháp hiện riêng lượt tự đánh giá (thẻ lật) cạnh số câu kiểm chứng.
+- Phương án nhiễu của luyện có hướng dẫn ưu tiên lỗi nhầm thật của sếp (`personal_confusion`), rồi mục của bước, mục dễ nhầm theo kho, chung chữ Hán.
+
+Còn lại: Kanji Assessment phần ngữ cảnh và hiện bằng chứng «đọc trong từ» (từ thẻ «đọc được» của các từ chứa chữ) ở trục Kanji; C5 bài đọc tổng hợp (dùng chính sách từ hỗ trợ ở trên); tổng kết “làm được gì” cuối buổi (câu mục tiêu kèm bằng chứng); bottom sheet danh sách kiến thức ổn định (C7); đổi nhãn ba chỉ số “Ghi nhớ”; thông báo khi Radar xác nhận một mục; lưu dự báo theo ngày để đối chiếu sai lệch. Kế hoạch dạy đã soạn trước 14/12/2026 không tự soạn lại: phần hiển thị đã sửa ở lúc đọc, câu neo cũ vẫn được chú thích từ hỗ trợ khi hiện.
+
 ## Daily Classroom vòng 2 · đợt C (phần còn lại)
 
 | Mã | Việc | Ghi chú |

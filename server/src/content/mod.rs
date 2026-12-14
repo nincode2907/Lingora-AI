@@ -832,8 +832,47 @@ pub struct ItemLabel {
     pub meaning: Option<String>,
 }
 
-/// Nhãn ngắn của một mục, đọc từ trường đã lưu (không gọi AI). Mục không tồn tại thì `None`.
+/// Nghĩa tiếng Việt của một chữ Hán (đã lưu, AI soạn hoặc sếp sửa) để làm câu «chọn nghĩa» cho thẻ
+/// kanji; `None` khi chưa có nghĩa tiếng Việt (không dùng nghĩa tiếng Anh làm đáp án).
+pub fn kanji_meanings_vi(conn: &Connection, id: i64) -> Result<Option<Vec<String>>> {
+    if item_kind(conn, id)?.as_deref() != Some(KIND_KANJI) {
+        return Ok(None);
+    }
+    let f = fields(conn, id)?;
+    let list: Vec<String> = list_field(&f, FIELD_MEANINGS_VI)
+        .into_iter()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect();
+    Ok((!list.is_empty()).then_some(list))
+}
+
+/// Từ là động từ: một nghĩa tiếng Anh của JMdict bắt đầu bằng “to ” (cách JMdict ghi động từ). Dùng để
+/// chọn phương án nhiễu cùng loại; không phải phân tích từ loại đầy đủ.
+pub fn is_verb(conn: &Connection, id: i64) -> Result<bool> {
+    let f = fields(conn, id)?;
+    Ok(list_field(&f, "meanings_en")
+        .iter()
+        .any(|m| m.trim_start().starts_with("to ")))
+}
+
+/// Nhãn ngắn của một mục để hiện cho sếp hay gửi AI soạn lời: như [`item_label_raw`], nhưng mẫu ngữ
+/// pháp dùng tên đã Việt hoá (`〜に（frequency）` → `〜に（tần suất）`, chưa dịch thì bỏ ghi chú tiếng
+/// Anh). Mục không tồn tại thì `None`.
 pub fn item_label(conn: &Connection, id: i64) -> Result<Option<ItemLabel>> {
+    let Some(mut l) = item_label_raw(conn, id)? else {
+        return Ok(None);
+    };
+    if l.kind == KIND_GRAMMAR {
+        l.text = grammar::display_pattern_of(conn, id, &l.text)?;
+    }
+    Ok(Some(l))
+}
+
+/// Nhãn ngắn của một mục, đọc từ trường đã lưu (không gọi AI); mẫu ngữ pháp giữ nguyên khoá gốc, kể
+/// cả ghi chú tiếng Anh (luật kiểm chức năng に/へ của kế hoạch dạy đọc ghi chú đó). Mục không tồn
+/// tại thì `None`.
+pub fn item_label_raw(conn: &Connection, id: i64) -> Result<Option<ItemLabel>> {
     let (Some(kind), Some(key)) = (item_kind(conn, id)?, item_key(conn, id)?) else {
         return Ok(None);
     };
@@ -952,6 +991,9 @@ pub struct WordView {
     pub kanji: Vec<String>,
     /// Nghĩa tiếng Việt (AI soạn hoặc sếp sửa).
     pub meanings_vi: Option<Sourced<Vec<String>>>,
+    /// Nghĩa ngắn tiếng Việt của việc dịch nhanh `word_gloss` (AI), dùng khi chưa có `meanings_vi`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gloss_vi: Option<Sourced<String>>,
     /// Âm Hán Việt của cả từ, ví dụ «học sinh».
     pub han_viet: Option<Sourced<String>>,
     /// Cảnh báo âm Hán Việt dễ hiểu sai nghĩa; chữ rỗng là «không cần cảnh báo».
@@ -1008,6 +1050,7 @@ pub fn word_view(conn: &Connection, item_id: i64) -> Result<Option<WordView>> {
         is_common: item.is_common,
         kanji,
         meanings_vi: sourced_list(&fo, FIELD_MEANINGS_VI),
+        gloss_vi: sourced_text(&fo, FIELD_GLOSS_VI),
         han_viet: sourced_text(&fo, FIELD_HAN_VIET),
         han_viet_warning: sourced_text(&fo, FIELD_HAN_VIET_WARNING),
         examples: sentence::examples_of(conn, item.id)?,
@@ -1037,6 +1080,227 @@ pub fn words_by_written(
         out.push((id, split_word_key(&key).1));
     }
     Ok(out)
+}
+
+/// Một từ trong kho xuất hiện trong một đoạn chữ (xem [`words_in_text`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordInText {
+    pub id: i64,
+    pub written: String,
+    pub reading: String,
+    /// Phần chữ khớp trong đoạn: chữ viết, hoặc chữ viết bỏ chữ kana cuối (động từ, tính từ đã chia).
+    pub matched: String,
+    pub jlpt_level: Option<i64>,
+}
+
+/// Một từ còn chỉ có nghĩa tiếng Anh (chưa có `meanings_vi` lẫn `gloss_vi`), cho việc dịch nhanh
+/// `word_gloss`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WordGlossRow {
+    pub id: i64,
+    pub written: String,
+    pub reading: String,
+    pub jlpt_level: Option<i64>,
+    pub meanings_en: Vec<String>,
+}
+
+/// Các từ trong `ids` (theo thứ tự, bỏ trùng) còn dùng, có nghĩa tiếng Anh mà chưa có nghĩa tiếng Việt
+/// nào (`meanings_vi`, `gloss_vi`). Mục không phải từ thì bỏ qua.
+pub fn word_gloss_rows_of(conn: &Connection, ids: &[i64]) -> Result<Vec<WordGlossRow>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT k.key, k.jlpt_level,
+                (SELECT value FROM item_field f WHERE f.item_id = k.id AND f.field = 'meanings_en')
+         FROM knowledge_item k
+         WHERE k.id = ?1 AND k.kind = 'word' AND k.retired_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM item_field f WHERE f.item_id = k.id
+                             AND f.field IN ('meanings_vi', 'gloss_vi')
+                             AND TRIM(f.value) NOT IN ('', '[]'))",
+    )?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for id in ids {
+        if !seen.insert(*id) {
+            continue;
+        }
+        let row = stmt
+            .query_row([id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .optional()?;
+        let Some((key, jlpt_level, en)) = row else {
+            continue;
+        };
+        let meanings_en: Vec<String> = en
+            .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| !m.trim().is_empty())
+            .collect();
+        if meanings_en.is_empty() {
+            continue;
+        }
+        let (written, reading) = split_word_key(&key);
+        out.push(WordGlossRow {
+            id: *id,
+            written,
+            reading,
+            jlpt_level,
+            meanings_en,
+        });
+    }
+    Ok(out)
+}
+
+/// Từ trong kho (còn dùng) mà cách đọc (≥ 2 kana) nằm trong `text`: để bắt từ viết bằng kana trong
+/// câu chưa tách thành phần (あした của 明日, スーパー). `matched` là cách đọc như trong câu (katakana giữ
+/// nguyên khi chữ viết là katakana). Người gọi tự kiểm ranh giới từ và từ đồng âm.
+pub fn kana_words_in_text(conn: &Connection, lang: &str, text: &str) -> Result<Vec<WordInText>> {
+    if !text.chars().any(kanji_reading::is_kana) {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, key, jlpt_level FROM knowledge_item
+         WHERE lang = ?1 AND kind = 'word' AND retired_at IS NULL
+           AND instr(key, '|') > 1
+           AND length(substr(key, instr(key, '|') + 1)) >= 2
+           AND (instr(?2, substr(key, instr(key, '|') + 1)) > 0
+                OR instr(?2, substr(key, 1, instr(key, '|') - 1)) > 0)",
+    )?;
+    let rows = stmt.query_map(params![lang, text], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<i64>>(2)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, key, jlpt_level) = row?;
+        let (written, reading) = split_word_key(&key);
+        let kana_written = written.chars().all(kanji_reading::is_kana);
+        let matched = if kana_written && text.contains(written.as_str()) {
+            written.clone()
+        } else if text.contains(reading.as_str()) {
+            reading.clone()
+        } else {
+            continue;
+        };
+        if matched.chars().count() < 2 {
+            continue;
+        }
+        out.push(WordInText {
+            id,
+            written,
+            reading,
+            matched,
+            jlpt_level,
+        });
+    }
+    Ok(out)
+}
+
+/// Từ có chữ Hán trong kho (còn dùng) mà chữ viết, hay chữ viết bỏ một chữ kana cuối (thân của dạng
+/// đã chia: 出かけ của 出かけます, 行 của 行きます), nằm trong `text`. Không tách từ: chỉ đối chiếu
+/// chuỗi, nên người gọi tự chọn đoạn khớp dài nhất. Từ chỉ có kana không trả về (không đối chiếu được
+/// an toàn bằng chuỗi).
+pub fn words_in_text(conn: &Connection, lang: &str, text: &str) -> Result<Vec<WordInText>> {
+    if !text.chars().any(import_jlpt::is_kanji) {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, key, jlpt_level FROM knowledge_item
+         WHERE lang = ?1 AND kind = 'word' AND retired_at IS NULL
+           AND instr(key, '|') > 1
+           AND instr(?2, substr(key, 1, 1)) > 0",
+    )?;
+    let rows = stmt.query_map(params![lang, text], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, Option<i64>>(2)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, key, jlpt_level) = row?;
+        let (written, reading) = split_word_key(&key);
+        if !written.chars().any(import_jlpt::is_kanji) {
+            continue;
+        }
+        let matched = if text.contains(written.as_str()) {
+            written.clone()
+        } else {
+            let mut chars: Vec<char> = written.chars().collect();
+            let last_is_kana = chars.last().is_some_and(|c| !import_jlpt::is_kanji(*c));
+            if !last_is_kana || chars.len() < 2 {
+                continue;
+            }
+            chars.pop();
+            let stem: String = chars.into_iter().collect();
+            if !text.contains(stem.as_str()) {
+                continue;
+            }
+            stem
+        };
+        out.push(WordInText {
+            id,
+            written,
+            reading,
+            matched,
+            jlpt_level,
+        });
+    }
+    Ok(out)
+}
+
+/// Nghĩa ngắn của một từ để chú thích: nghĩa tiếng Việt đầu tiên đã lưu, kèm nguồn (`ai`, `manual`…);
+/// không có thì nghĩa tiếng Anh đầu tiên của JMdict, nguồn ghi `en`. `None` khi không có nghĩa nào.
+pub fn word_gloss(conn: &Connection, id: i64) -> Result<Option<Sourced<String>>> {
+    let fo = fields_with_origin(conn, id)?;
+    if let Some(vi) = sourced_list(&fo, FIELD_MEANINGS_VI) {
+        if let Some(first) = vi
+            .value
+            .iter()
+            .map(|m| first_sense(m))
+            .find(|m| !m.is_empty())
+        {
+            return Ok(Some(Sourced {
+                value: first,
+                origin: vi.origin,
+            }));
+        }
+    }
+    if let Some(g) = sourced_text(&fo, FIELD_GLOSS_VI) {
+        let first = first_sense(&g.value);
+        if !first.is_empty() {
+            return Ok(Some(Sourced {
+                value: first,
+                origin: g.origin,
+            }));
+        }
+    }
+    let en: Vec<String> = fo
+        .get("meanings_en")
+        .and_then(|(v, _)| serde_json::from_str(v).ok())
+        .unwrap_or_default();
+    Ok(en
+        .iter()
+        .map(|m| first_sense(m))
+        .find(|m| !m.is_empty())
+        .map(|m| Sourced {
+            value: m,
+            origin: "en".to_string(),
+        }))
+}
+
+/// Đoạn nghĩa đầu của một nghĩa gộp nhiều cách nói ("road; path; street" → "road"): chú thích từ
+/// hỗ trợ cần ngắn.
+fn first_sense(m: &str) -> String {
+    m.split([';', '；']).next().unwrap_or("").trim().to_string()
 }
 
 /// Nghĩa tiếng Việt (nghĩa đầu) của các từ khác để làm phương án nhiễu cho câu «chọn nghĩa»:

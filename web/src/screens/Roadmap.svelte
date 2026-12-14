@@ -32,6 +32,7 @@
   import Segmented from '../components/Segmented.svelte';
   import ScienceIndicator from '../components/ScienceIndicator.svelte';
   import ForecastPanel from '../components/ForecastPanel.svelte';
+  import ForecastChange from '../components/ForecastChange.svelte';
   import { firstSentence } from '../forecast-view.js';
   import RadarPanel from '../components/RadarPanel.svelte';
 
@@ -363,6 +364,9 @@
           </div>
         </div>
       </section>
+
+      <!-- Living Roadmap: ngày dự kiến đổi đáng kể so với ảnh chụp dự báo trước (máy chủ tính). -->
+      {#if data.forecast_change}<div class={rv} style="--i: 1"><ForecastChange change={data.forecast_change} /></div>{/if}
 
     {#if pending.length}
       <section class="card review-card {rv}" style="--i: 1">

@@ -107,3 +107,37 @@ export function defaultLessonTab(page) {
   if (page?.lesson) return 'main';
   return 'none';
 }
+
+// Ký hiệu tiếng Anh trong công thức (N, V, Noun…) → tiếng Việt, để bài giảng đã lưu không còn chữ tiếng
+// Anh (nhanxet 14/12/2026: “một số ngữ pháp còn đi kèm tiếng Anh”). Chỉ đổi ký hiệu đứng riêng ở đầu chip.
+const SLOT_VI = [
+  [/^(?:Noun|N)(\d?)(?=$|[\s（(])/u, (_m, d) => `Danh từ${d ? ' ' + d : ''}`],
+  [/^(?:Verb|V)ます語幹/u, () => 'Gốc động từ thể ます'],
+  [/^(?:Verb|V)ます/u, () => 'Động từ thể ます'],
+  [/^(?:Verb|V)辞書形/u, () => 'Động từ thể từ điển'],
+  [/^(?:Verb|V)る(?=$|[\s（(])/u, () => 'Động từ thể từ điển'],
+  [/^(?:Verb|V)て形?/u, () => 'Động từ thể て'],
+  [/^(?:Verb|V)た形?/u, () => 'Động từ thể た'],
+  [/^(?:Verb|V)ない形?/u, () => 'Động từ thể ない'],
+  [/^(?:Verb|V)(?=$|[\s（(])/u, () => 'Động từ'],
+  [/^い-?(?:Adj|A)(?=$|[\s（(])/u, () => 'Tính từ い'],
+  [/^な-?(?:Adj|A)(?=$|[\s（(])/u, () => 'Tính từ な'],
+  [/^(?:Adjective|Adj)(?=$|[\s（(])/u, () => 'Tính từ'],
+];
+
+/** Một chip của công thức với ký hiệu tiếng Anh đã đổi sang tiếng Việt (`N` → «Danh từ»). */
+export function formulaPart(part) {
+  const t = String(part ?? '').trim();
+  for (const [re, to] of SLOT_VI) {
+    if (re.test(t)) return t.replace(re, to);
+  }
+  return t;
+}
+
+/** Thay «Noun +», «Verb +» tiếng Anh trong lời giải thích đã lưu bằng tiếng Việt. */
+export function vietSlots(text) {
+  return String(text ?? '')
+    .replace(/\bNoun\b/g, 'Danh từ')
+    .replace(/\bVerb\b/g, 'Động từ')
+    .replace(/\bAdjective\b/g, 'Tính từ');
+}

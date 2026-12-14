@@ -49,6 +49,14 @@ pub struct Label {
     pub text: String,
     pub reading: Option<String>,
     pub meaning: Option<String>,
+    /// Từ là động từ (theo nghĩa JMdict “to …”): phương án nhiễu phải cùng loại với đáp án, để không
+    /// loại trừ được ngay mà không cần hiểu bài (東, 方 cho chỗ trống cần động từ).
+    pub verb: bool,
+    /// Mục sếp từng nhầm với mục này (liên kết `personal_confusion`, từ câu sai thật): phương án nhiễu
+    /// giá trị nhất (nhanxet 14/12/2026, mục 7).
+    pub confused_with: Vec<i64>,
+    /// Mục dễ nhầm với mục này theo kho (liên kết `confusable`).
+    pub confusable_with: Vec<i64>,
 }
 
 fn short_meaning(m: &str) -> String {
@@ -142,7 +150,30 @@ pub fn build(step: &Step, anchor: Option<&Anchor>, labels: &[Label]) -> Option<P
                 && form_text != t.text
                 && t.reading.as_deref() != Some(form_text.as_str());
             let mut distractors: Vec<String> = Vec::new();
-            for l in labels.iter().filter(|l| l.id != t.id && l.kind == t.kind) {
+            // Phương án nhiễu cùng loại (mẫu với mẫu, từ với từ, động từ với động từ), ưu tiên mục kiểm
+            // được đúng sự khác biệt vừa giảng: mục khác của chính bước, rồi mục chung chữ Hán với đáp
+            // án (出る · 出す · 出かける), rồi mục khác của kế hoạch (nhanxet 14/12/2026, mục 5).
+            let shares_kanji = |l: &Label| {
+                l.text
+                    .chars()
+                    .any(|c| content::is_kanji(c) && t.text.contains(c))
+            };
+            let mut pool: Vec<&Label> = labels
+                .iter()
+                .filter(|l| l.id != t.id && l.kind == t.kind)
+                .filter(|l| t.kind != KIND_WORD || l.verb == t.verb)
+                .collect();
+            // Thứ tự ưu tiên: lỗi nhầm thật của sếp, mục của bước, mục dễ nhầm theo kho, chung chữ Hán,
+            // rồi cùng loại (nhanxet 14/12/2026, mục 7).
+            pool.sort_by_key(|l| {
+                (
+                    !(t.confused_with.contains(&l.id) || l.confused_with.contains(&t.id)),
+                    !step.item_ids.contains(&l.id),
+                    !(t.confusable_with.contains(&l.id) || l.confusable_with.contains(&t.id)),
+                    !shares_kanji(l),
+                )
+            });
+            for l in pool {
                 let Some(f) = ups::parallel_form(&l.kind, &l.text, stem_like) else {
                     continue;
                 };
@@ -161,9 +192,26 @@ pub fn build(step: &Step, anchor: Option<&Anchor>, labels: &[Label]) -> Option<P
                 }
             }
             if form == "choice" && distractors.len() == CHOICE_DISTRACTORS {
+                // Bước có nhiều mục là bài phân biệt: nói rõ mục tiêu (theo thứ tự của bước, không lộ
+                // đáp án).
+                let contrast: Vec<String> = step
+                    .item_ids
+                    .iter()
+                    .filter_map(|id| labels.iter().find(|l| l.id == *id && l.kind == t.kind))
+                    .filter_map(|l| ups::parallel_form(&l.kind, &l.text, stem_like))
+                    .filter(|f| *f == form_text || distractors.contains(f))
+                    .collect();
+                let hint_vi = if contrast.len() >= 2 {
+                    format!(
+                        "Bài phân biệt {}. Dựa vào điểm giảng và nghĩa của câu ở trên.",
+                        contrast.join(" · ")
+                    )
+                } else {
+                    hint()
+                };
                 Payload::Choice(ChoicePayload {
                     stem,
-                    hint_vi: hint(),
+                    hint_vi,
                     feedback_vi,
                     correct: form_text,
                     distractors,
@@ -216,7 +264,22 @@ pub fn build(step: &Step, anchor: Option<&Anchor>, labels: &[Label]) -> Option<P
         _ => return None,
     };
     exercise::validate_payload(&payload).ok()?;
+    // Content Quality Gate: bài dựng từ câu của kế hoạch dạy cũng không được có hai đáp án cùng đúng.
+    if crate::ai::knowledge_check::ambiguous_exercise(&payload).is_some() {
+        return None;
+    }
     Some(payload)
+}
+
+/// Mục bài dựng từ bước thật sự kiểm (để ghi `guided_practice`): bài khoét câu chỉ kiểm mục bị khoét,
+/// không phải mọi mục của bước (bài 出る trong câu うちを出る không là bằng chứng về 出かける).
+pub fn tested_items(step: &Step, anchor: Option<&Anchor>, labels: &[Label]) -> Vec<i64> {
+    match (step.form.as_str(), anchor) {
+        ("kana_input" | "matching", _) | (_, None) => step.item_ids.clone(),
+        (_, Some(a)) => target(step, a, labels)
+            .map(|(t, _)| vec![t.id])
+            .unwrap_or_else(|| step.item_ids.clone()),
+    }
 }
 
 /// Phần hướng dẫn hiện sẵn khi luyện: điểm giảng có mục của bước (ưu tiên điểm dùng cùng câu ví dụ)
@@ -260,6 +323,22 @@ fn help_of(plan: &UnitPlan, step: &Step) -> Help {
     }
 }
 
+/// Thay khoá mẫu có ghi chú tiếng Anh trong lời đã lưu bằng tên Việt hoá (`〜に（frequency）`).
+fn localize_help(conn: &Connection, plan: &UnitPlan, mut h: Help) -> Result<Help> {
+    let ids: Vec<i64> = plan
+        .teaching_points
+        .iter()
+        .flat_map(|p| p.item_ids.iter().copied())
+        .collect();
+    if let Some(t) = &h.title {
+        h.title = Some(content::grammar::localize_keys(conn, t, &ids)?);
+    }
+    if let Some(t) = &h.text {
+        h.text = Some(content::grammar::localize_keys(conn, t, &ids)?);
+    }
+    Ok(h)
+}
+
 /// Một bài có hướng dẫn gửi giao diện (không chứa đáp án; máy chủ chấm).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GuidedExercise {
@@ -280,17 +359,35 @@ pub struct GuidedExercise {
 fn labels_for(conn: &Connection, ids: impl IntoIterator<Item = i64>) -> Result<Vec<Label>> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
+    let ids: Vec<i64> = ids.into_iter().filter(|id| seen.insert(*id)).collect();
+    let links = content::links_touching(
+        conn,
+        &ids,
+        &[content::LINK_PERSONAL_CONFUSION, content::LINK_CONFUSABLE],
+    )?;
+    let others = |id: i64, kind: &str| -> Vec<i64> {
+        links
+            .iter()
+            .filter(|(_, _, k)| k == kind)
+            .filter_map(|(a, b, _)| match (*a == id, *b == id) {
+                (true, _) => Some(*b),
+                (_, true) => Some(*a),
+                _ => None,
+            })
+            .collect()
+    };
     for id in ids {
-        if !seen.insert(id) {
-            continue;
-        }
         if let Some(l) = content::item_label(conn, id)? {
+            let verb = l.kind == KIND_WORD && content::is_verb(conn, id)?;
             out.push(Label {
                 id,
                 kind: l.kind,
                 text: l.text,
                 reading: l.reading,
                 meaning: l.meaning,
+                verb,
+                confused_with: others(id, content::LINK_PERSONAL_CONFUSION),
+                confusable_with: others(id, content::LINK_CONFUSABLE),
             });
         }
     }
@@ -338,12 +435,50 @@ fn rebuild(
     if let Some(order) = &stored.plan.intro_order {
         ids.extend(order.iter().copied());
     }
+    // Từ sếp đã học có chung chữ Hán với mục của bước (出す cho 出る): phương án nhiễu kiểm đúng sự khác
+    // biệt, chỉ từ đã học nên không đưa từ lạ vào bài.
+    let mut chars: Vec<char> = Vec::new();
+    for id in &s.item_ids {
+        if let Some(l) = content::item_label(conn, *id)? {
+            chars.extend(l.text.chars().filter(|c| content::is_kanji(*c)));
+        }
+    }
+    ids.extend(learned_words_with(conn, &chars)?);
+    // Mục sếp từng nhầm với mục của bước (từ câu sai thật) và đã học: phương án nhiễu cá nhân hoá.
+    let learned = learned_items(conn)?;
+    for (a, b, _) in
+        content::links_touching(conn, &s.item_ids, &[content::LINK_PERSONAL_CONFUSION])?
+    {
+        for other in [a, b] {
+            if !s.item_ids.contains(&other) && learned.contains(&other) {
+                ids.push(other);
+            }
+        }
+    }
     let labels = labels_for(conn, ids)?;
     let Some(payload) = build(&s, anchor.as_ref(), &labels) else {
         return Ok(None);
     };
-    let item = s.item_ids.first().copied().unwrap_or(0);
+    let tested = tested_items(&s, anchor.as_ref(), &labels);
+    let item = tested.first().copied().unwrap_or(0);
     Ok(Some((stored.plan, s, row_of(payload, item))))
+}
+
+/// Từ đã có thẻ ôn chứa một trong các chữ Hán `chars` (tối đa vài từ mỗi chữ).
+fn learned_words_with(conn: &Connection, chars: &[char]) -> Result<Vec<i64>> {
+    let mut out = Vec::new();
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT k.id FROM knowledge_item k JOIN review_card c ON c.item_id = k.id
+         WHERE k.kind = 'word' AND k.retired_at IS NULL AND instr(k.key, ?1) > 0
+         ORDER BY k.id LIMIT 6",
+    )?;
+    for ch in chars {
+        let ids = stmt
+            .query_map([ch.to_string()], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<i64>>>()?;
+        out.extend(ids);
+    }
+    Ok(out)
 }
 
 fn done_steps(conn: &Connection) -> Result<HashSet<(i64, usize)>> {
@@ -402,7 +537,7 @@ pub fn for_queue(
                     .collect(),
                 form: step.form.clone(),
                 targets_weakness: step.addresses.is_some(),
-                help: help_of(&plan, &step),
+                help: localize_help(conn, &plan, help_of(&plan, &step))?,
                 data: exercise::public_view(&row, ((stored.id as u64) << 8) | i as u64),
             });
         }
@@ -438,6 +573,12 @@ pub fn answer(
     let Some((_, s, row)) = rebuild(conn, plan_id, step)? else {
         return Ok(None);
     };
+    // Bài khoét câu chỉ là bằng chứng (có hướng dẫn) về mục bị khoét.
+    let tested: Vec<i64> = if row.item_id != 0 && blanks_anchor(&s) {
+        vec![row.item_id]
+    } else {
+        s.item_ids.clone()
+    };
     let verdict = match assessment::grade_exercise(&row, response) {
         Ok(v) => v,
         Err(e) => return Ok(Some(Err(e))),
@@ -449,7 +590,7 @@ pub fn answer(
         params![
             plan_id,
             step as i64,
-            serde_json::to_string(&s.item_ids)?,
+            serde_json::to_string(&tested)?,
             s.form,
             verdict.correct,
             response_ms.clamp(0, MAX_COUNTED_MS),
@@ -564,6 +705,11 @@ mod tests {
             text: text.into(),
             reading: reading.map(str::to_string),
             meaning: meaning.map(str::to_string),
+            // Trong test: từ kết thúc bằng âm hàng う là động từ (thật thì đọc nghĩa JMdict “to …”).
+            verb: kind == "word"
+                && text.ends_with(['う', 'く', 'ぐ', 'す', 'つ', 'ぬ', 'ぶ', 'む', 'る']),
+            confused_with: Vec::new(),
+            confusable_with: Vec::new(),
         }
     }
 
@@ -665,20 +811,23 @@ mod tests {
 
     #[test]
     fn a_verb_blank_uses_stems_for_every_option() {
+        // Phương án nhiễu của động từ chỉ là động từ (không lấy 本, 友達): thêm hai động từ khác.
+        let mut ls = labels();
+        ls.push(label(22, "word", "出す", Some("だす"), Some("lấy ra")));
+        ls.push(label(23, "word", "書く", Some("かく"), Some("viết")));
+        let p = build(&step(&[11], "choice", Some("a1")), Some(&anchor()), &ls).unwrap();
+        let Payload::Choice(c) = p else { panic!() };
+        assert_eq!(c.stem, "友達に本を＿＿ます。");
+        assert_eq!(c.correct, "見せ");
+        assert_eq!(c.distractors, vec!["見", "出", "書"]);
+        // Chỉ có danh từ làm phương án nhiễu thì không thành câu chọn đáp án.
         let p = build(
             &step(&[11], "choice", Some("a1")),
             Some(&anchor()),
             &labels(),
         )
         .unwrap();
-        let Payload::Choice(c) = p else { panic!() };
-        assert_eq!(c.stem, "友達に本を＿＿ます。");
-        assert_eq!(c.correct, "見せ");
-        assert!(
-            c.distractors.contains(&"見".to_string()),
-            "{:?}",
-            c.distractors
-        );
+        assert!(matches!(p, Payload::Cloze(_)), "{p:?}");
         // Không đủ phương án nhiễu cùng loại thì thành câu điền chỗ trống.
         let only = vec![labels()[1].clone(), labels()[5].clone()];
         let p = build(&step(&[11], "choice", Some("a1")), Some(&anchor()), &only).unwrap();
@@ -745,5 +894,52 @@ mod tests {
         assert!(ok.correct);
         let bad = assessment::grade_exercise(&row, &Response::Typed("を".into())).unwrap();
         assert!(!bad.correct);
+    }
+
+    /// Ảnh IMG_1167 (nhanxet 14/12/2026, mục 5): うちを＿＿ với đáp án 出る từng có phương án 東, 方 (danh
+    /// từ, loại được ngay). Nay phương án nhiễu cùng là động từ, ưu tiên mục của bước và từ chung chữ 出.
+    #[test]
+    fn distractors_share_the_word_class_and_prefer_the_same_kanji() {
+        let a = Anchor {
+            key: "a3".into(),
+            ja: "うちを出る。".into(),
+            kana: "うちをでる。".into(),
+            vi: "Rời khỏi nhà.".into(),
+            uses: vec![30],
+            focus: vec![30],
+            ai_filled: true,
+        };
+        let ls = vec![
+            label(30, "word", "出る", Some("でる"), Some("ra; rời khỏi")),
+            label(31, "word", "出かける", Some("でかける"), Some("ra ngoài")),
+            label(40, "word", "東", Some("ひがし"), Some("phía đông")),
+            label(41, "word", "方", Some("ほう"), Some("phía")),
+            label(42, "word", "行く", Some("いく"), Some("đi")),
+            label(43, "word", "出す", Some("だす"), Some("lấy ra")),
+        ];
+        let st = step(&[30, 31], "choice", Some("a3"));
+        let p = build(&st, Some(&a), &ls).unwrap();
+        let Payload::Choice(c) = p else {
+            panic!("{p:?}")
+        };
+        assert_eq!(c.correct, "出る");
+        assert_eq!(c.distractors, vec!["出かける", "出す", "行く"]);
+        assert!(c.hint_vi.contains("出る · 出かける"), "{}", c.hint_vi);
+        // Bài chỉ kiểm mục bị khoét (出る), không phải bằng chứng về 出かける.
+        assert_eq!(tested_items(&st, Some(&a), &ls), vec![30]);
+        // Sếp từng nhầm 出る với 行く (câu sai thật): 行く lên đầu, trước cả mục của bước.
+        let mut mixed = ls.clone();
+        mixed[4].confused_with = vec![30];
+        let Payload::Choice(c) = build(&st, Some(&a), &mixed).unwrap() else {
+            panic!()
+        };
+        assert_eq!(c.distractors, vec!["行く", "出かける", "出す"]);
+        // Không đủ ba động từ thì thành câu gõ đáp án, không lấy danh từ bù vào.
+        let few: Vec<Label> = ls.iter().filter(|l| l.id != 43).cloned().collect();
+        let few: Vec<Label> = few.into_iter().filter(|l| l.id != 42).collect();
+        assert!(matches!(
+            build(&st, Some(&a), &few).unwrap(),
+            Payload::Cloze(_)
+        ));
     }
 }

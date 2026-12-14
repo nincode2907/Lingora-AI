@@ -24,6 +24,7 @@ pub mod schema;
 pub mod settings;
 pub mod stats;
 pub mod unit_plan_schema;
+pub mod word_gloss;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -52,7 +53,7 @@ use schema::{
     KIND_GRAMMAR_EXERCISES, KIND_GRAMMAR_GLOSS, KIND_GRAMMAR_GROUP, KIND_GRAMMAR_LESSON,
     KIND_GRAMMAR_REEXPLAIN, KIND_KANJI_ENRICH, KIND_MISTAKE_ANALYSIS, KIND_PATH_UNITS,
     KIND_PLAN_REVIEW, KIND_PROGRESS_EVIDENCE, KIND_READING_PASSAGE, KIND_TOPIC_TAG, KIND_UNIT_PLAN,
-    KIND_WORD_ENRICH,
+    KIND_WORD_ENRICH, KIND_WORD_GLOSS,
 };
 
 /// Số lần thử tối đa cho một việc khi codex-server không trả lời được (tắt, quá giờ, 502) trước khi
@@ -425,14 +426,68 @@ pub fn grammar_exercises_input(
         .take(SIMILAR_PATTERNS)
         .map(|r| r.pattern)
         .collect();
+    let avoid = exercise::confirmed_issues(conn, id, MAX_AVOID)?
+        .into_iter()
+        .map(|(row, reason)| format!("{} — {reason}", exercise::question_text(&row)))
+        .collect();
     Ok(Some(GrammarExercisesInput {
         item_id: id,
         pattern: g.pattern,
         level: g.level,
         meaning_en: g.meaning_en.unwrap_or_default(),
         similar,
+        avoid,
     }))
 }
+
+/// Số bài sai đề tối đa đưa vào lời nhắc soạn lại.
+const MAX_AVOID: usize = 5;
+
+/// Bài luyện của một mẫu vừa bị gỡ vì sai đề: còn ít hơn [`MIN_ACTIVE_PRACTICE`] bài thì xếp việc soạn
+/// lại bài luyện (một việc AI cho một sự kiện; đầu vào kèm các bài đã gỡ để AI không soạn lại kiểu đó).
+/// Trả `true` khi đã xếp việc.
+pub fn refill_grammar_exercises(conn: &Connection, id: i64, now: DateTime<Utc>) -> Result<bool> {
+    if content::item_kind(conn, id)?.as_deref() != Some(content::KIND_GRAMMAR) {
+        return Ok(false);
+    }
+    if exercise::count_practice(conn, id)? >= MIN_ACTIVE_PRACTICE {
+        return Ok(false);
+    }
+    let Some(input) = grammar_exercises_input(conn, id)? else {
+        return Ok(false);
+    };
+    let value = serde_json::to_value(&input)?;
+    enqueue(
+        conn,
+        KIND_GRAMMAR_EXERCISES,
+        &item_key(id),
+        &value,
+        now,
+        true,
+    )?;
+    Ok(true)
+}
+
+/// Rà lại bài đã lưu bằng cổng kiểm chất lượng ([`knowledge_check::sweep_stored`]) rồi xếp việc soạn
+/// lại cho mẫu còn quá ít bài. Một giao dịch. Trả (số bài đã gỡ, số việc soạn lại đã xếp).
+pub fn sweep_exercises(conn: &Connection, now: DateTime<Utc>) -> Result<(usize, usize)> {
+    let tx = conn.unchecked_transaction()?;
+    let sweep = knowledge_check::sweep_stored(&tx, now)?;
+    let mut items: Vec<i64> = sweep.retired.iter().map(|(_, item)| *item).collect();
+    items.sort_unstable();
+    items.dedup();
+    let mut refills = 0;
+    for id in items {
+        if refill_grammar_exercises(&tx, id, now)? {
+            refills += 1;
+        }
+    }
+    tx.commit()?;
+    Ok((sweep.retired.len(), refills))
+}
+
+/// Mẫu còn ít hơn số bài này thì soạn lại bài luyện sau khi gỡ bài sai đề.
+pub const MIN_ACTIVE_PRACTICE: i64 = 4;
 
 /// Chỉ xếp việc soạn nghĩa tiếng Việt và giải thích (`grammar_enrich`) cho một mẫu, không xếp việc
 /// soạn bài tập (việc đó xếp khi mẫu được chọn học). Dùng cho soạn trước.
@@ -1415,6 +1470,7 @@ pub fn prompt_for(kind: &str, input: &str) -> Result<String, String> {
         KIND_GRAMMAR_CONTRAST => prompt::grammar_contrast(&parse_input::<ContrastInput>(input)?),
         KIND_GRAMMAR_REEXPLAIN => prompt::grammar_reexplain(&parse_input::<ReexplainInput>(input)?),
         KIND_GRAMMAR_GLOSS => gloss::prompt(&parse_input::<gloss::GlossInput>(input)?),
+        KIND_WORD_GLOSS => word_gloss::prompt(&parse_input::<word_gloss::WordGlossInput>(input)?),
         KIND_GRAMMAR_LESSON => lesson_schema::prompt(&parse_input(input)?),
         KIND_GRAMMAR_GROUP => group_tag::prompt(&parse_input(input)?),
         KIND_DOC_EXTRACT => prompt::doc_extract(&parse_input::<DocExtractInput>(input)?),
@@ -1456,6 +1512,7 @@ pub fn check_shape(kind: &str, input: &str, text: &str) -> Result<Value, String>
         KIND_GRAMMAR_CONTRAST => out(schema::validate_contrast(&parse_input(input)?, value)?),
         KIND_GRAMMAR_REEXPLAIN => out(schema::validate_reexplain(&parse_input(input)?, value)?),
         KIND_GRAMMAR_GLOSS => out(gloss::validate(&parse_input(input)?, value)?),
+        KIND_WORD_GLOSS => out(word_gloss::validate(&parse_input(input)?, value)?),
         KIND_GRAMMAR_LESSON => out(lesson_schema::validate(&parse_input(input)?, value)?),
         KIND_GRAMMAR_GROUP => out(group_tag::validate(&parse_input(input)?, value)?),
         KIND_DOC_EXTRACT => out(schema::validate_doc_extract(&parse_input(input)?, value)?),
@@ -1647,10 +1704,12 @@ fn apply_result(
             exercise::retire_ai_exercises(conn, input.item_id, PURPOSE_PRACTICE, None, now)?;
             // Câu còn lại là câu sếp đã lưu đáp án: câu mới trùng đề thì bỏ, để một đề chỉ có một
             // bản chấm.
-            let kept: Vec<String> = exercise::practice_exercises(conn, input.item_id)?
+            let mut kept: Vec<String> = exercise::practice_exercises(conn, input.item_id)?
                 .iter()
                 .map(|r| r.payload.prompt_key())
                 .collect();
+            // Đề trùng bài đã bị gỡ vì sai đề cũng bỏ (Repair & Regression).
+            kept.extend(exercise::issue_keys(conn, input.item_id)?);
             for p in payloads.iter().filter(|p| !kept.contains(&p.prompt_key())) {
                 exercise::insert_exercise(
                     conn,
@@ -1796,6 +1855,18 @@ fn apply_result(
                 Err(e) => return Ok(Err(e)),
             };
             group_tag::apply(conn, &checked, now)?;
+            Ok(Ok(serde_json::to_value(&checked)?))
+        }
+        KIND_WORD_GLOSS => {
+            let input: word_gloss::WordGlossInput = match parse_input(&job.input) {
+                Ok(i) => i,
+                Err(e) => return Ok(Err(e)),
+            };
+            let checked = match word_gloss::validate(&input, value) {
+                Ok(c) => c,
+                Err(e) => return Ok(Err(e)),
+            };
+            word_gloss::apply(conn, &checked, now)?;
             Ok(Ok(serde_json::to_value(&checked)?))
         }
         KIND_GRAMMAR_GLOSS => {

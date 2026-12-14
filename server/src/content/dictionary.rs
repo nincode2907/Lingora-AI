@@ -90,6 +90,21 @@ pub fn forms_by_written(conn: &Connection, written: &str) -> Result<Vec<DictForm
     Ok(out)
 }
 
+/// Dạng thông dụng nhất của `written` trong JMdict kèm đoạn nghĩa tiếng Anh đầu ("mother"), để chú
+/// thích từ ngoài danh sách học (母, スーパー). `None` khi JMdict không có.
+pub fn gloss_by_written(conn: &Connection, written: &str) -> Result<Option<(DictForm, String)>> {
+    let Some(form) = forms_by_written(conn, written)?.into_iter().next() else {
+        return Ok(None);
+    };
+    let gloss = form
+        .meanings_en
+        .iter()
+        .map(|m| m.split([';', '；']).next().unwrap_or("").trim().to_string())
+        .find(|m| !m.is_empty())
+        .unwrap_or_default();
+    Ok(Some((form, gloss)))
+}
+
 /// Kết quả đối chiếu một cặp chữ viết – cách đọc với từ điển.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Lookup {

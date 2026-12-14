@@ -145,15 +145,27 @@ impl DayPlans {
             .and_then(|k| stored.plan.anchors.iter().find(|a| a.key == k))
             .map(|a| a.uses.clone())
             .unwrap_or_default();
-        let others: Vec<i64> = point
-            .item_ids
-            .iter()
-            .copied()
-            .filter(|id| *id != item_id)
-            .collect();
         let Some(current) = bridge_item(conn, item_id, true)? else {
             return Ok(None);
         };
+        // Chữ Hán chỉ nối với từ chứa chính chữ đó (以 → 以上), không nối theo một chuỗi nghĩa gượng ép
+        // như 長 → 長い → 以 (nhanxet 14/12/2026, mục 3.4). Không còn từ nào thì không có thẻ kết nối:
+        // trang giới thiệu đã có khối “ghi nhớ qua từ vựng” với từ sếp đang học.
+        let kanji_char = (current.kind == content::KIND_KANJI)
+            .then(|| current.text.chars().next())
+            .flatten();
+        let mut others: Vec<i64> = Vec::new();
+        for id in point.item_ids.iter().copied().filter(|id| *id != item_id) {
+            if let Some(ch) = kanji_char {
+                let Some(l) = content::item_label(conn, id)? else {
+                    continue;
+                };
+                if l.kind != content::KIND_WORD || !l.text.contains(ch) {
+                    continue;
+                }
+            }
+            others.push(id);
+        }
         // Chữ Hán 本 và từ 本 cùng chữ: chỉ hiện một lần.
         let mut items: Vec<BridgeItem> = Vec::new();
         for id in closest(&others, item_id, &stored.plan.relations, &anchor_uses) {
@@ -170,21 +182,57 @@ impl DayPlans {
             return Ok(None);
         }
         items.push(current);
+        let layout = layout_of(&items, item_id, &stored.plan.relations);
+        // Câu ví dụ phải có chính mục đang học (nhanxet 14/12/2026, mục 3.2: thẻ あまり đưa câu không có
+        // あまり). Câu của điểm giảng không chứa mục thì tìm câu khác của kế hoạch có mục; không có thì
+        // không hiện câu (giao diện dùng câu ví dụ đã lưu của mục).
         let anchor = point
             .anchor
             .as_deref()
             .and_then(|k| stored.plan.anchors.iter().find(|a| a.key == k))
-            .map(|a| BridgeAnchor {
-                ja: a.ja.clone(),
-                kana: a.kana.clone(),
-                vi: a.vi.clone(),
-                ai_filled: a.ai_filled,
+            .filter(|a| a.uses.contains(&item_id))
+            .or_else(|| {
+                stored
+                    .plan
+                    .anchors
+                    .iter()
+                    .find(|a| a.focus.contains(&item_id))
+            })
+            .or_else(|| {
+                stored
+                    .plan
+                    .anchors
+                    .iter()
+                    .find(|a| a.uses.contains(&item_id))
             });
+        // Từ hỗ trợ sếp chưa học trong câu (Knowledge-aware Content): code chú thích ngay cách đọc và
+        // nghĩa từ kho; mục của câu (`uses`) và mục đang học không tính.
+        let anchor = match anchor {
+            Some(a) => {
+                let mut targets = a.uses.clone();
+                targets.push(item_id);
+                let scope = super::scope::Scope::load(conn)?;
+                Some(BridgeAnchor {
+                    ja: a.ja.clone(),
+                    kana: a.kana.clone(),
+                    vi: a.vi.clone(),
+                    ai_filled: a.ai_filled,
+                    support: super::scope::in_text(conn, &scope, &a.ja, &targets)?,
+                })
+            }
+            None => None,
+        };
         Ok(Some(Bridge {
             plan_id: stored.id,
             version: stored.version,
-            title: point.title.clone(),
-            text: point.text.clone(),
+            title: point
+                .title
+                .as_deref()
+                .map(|t| content::grammar::localize_keys(conn, t, &point.item_ids))
+                .transpose()?,
+            text: content::grammar::localize_keys(conn, &point.text, &point.item_ids)?,
+            layout: layout.0,
+            shared: layout.1,
             items,
             anchor,
         }))
@@ -192,7 +240,7 @@ impl DayPlans {
 
     /// Mục tiêu hôm nay: điểm giảng có nhiều mục mới của hôm nay nhất (tối đa [`FOCUS_MAX`]), theo
     /// thứ tự của kế hoạch khi bằng nhau.
-    pub fn focus(&self, new_ids: &HashSet<i64>) -> Vec<TodayFocus> {
+    pub fn focus(&self, conn: &Connection, new_ids: &HashSet<i64>) -> Result<Vec<TodayFocus>> {
         let mut scored: Vec<(usize, usize, TodayFocus)> = Vec::new();
         for (u, p) in &self.plans {
             for point in &p.plan.teaching_points {
@@ -211,18 +259,22 @@ impl DayPlans {
                     TodayFocus {
                         plan_id: p.id,
                         unit_title: u.title.clone(),
-                        title: point.title.clone(),
-                        text: point.text.clone(),
+                        title: point
+                            .title
+                            .as_deref()
+                            .map(|t| content::grammar::localize_keys(conn, t, &point.item_ids))
+                            .transpose()?,
+                        text: content::grammar::localize_keys(conn, &point.text, &point.item_ids)?,
                     },
                 ));
             }
         }
         scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-        scored
+        Ok(scored
             .into_iter()
             .take(FOCUS_MAX)
             .map(|(_, _, f)| f)
-            .collect()
+            .collect())
     }
 }
 
@@ -275,19 +327,59 @@ fn closest(
     ranked.into_iter().map(|(_, id)| id).collect()
 }
 
+/// Cách hiển thị thẻ kết nối theo bản chất quan hệ (nhanxet 14/12/2026, mục 4), do code chọn:
+/// - `same_kanji`: mọi mục có chung một chữ Hán (出る · 出す · 出かける), kèm chữ đó;
+/// - `contrast`: đối chiếu (quan hệ đối lập, dễ nhầm, gần nghĩa, đối nghĩa với mục đang học);
+/// - `grammar`: một từ đi với một mẫu ngữ pháp;
+/// - `context`: chỉ cùng xuất hiện trong một tình huống (không vẽ mũi tên như quan hệ tuần tự).
+fn layout_of(
+    items: &[BridgeItem],
+    item_id: i64,
+    relations: &[crate::ai::unit_plan_schema::Relation],
+) -> (String, Option<String>) {
+    let kanji_of = |t: &str| -> Vec<char> { t.chars().filter(|c| content::is_kanji(*c)).collect() };
+    if let Some(first) = items.first() {
+        let shared = kanji_of(&first.text)
+            .into_iter()
+            .find(|c| items.iter().all(|it| it.text.contains(*c)));
+        if let Some(c) = shared.filter(|_| items.len() >= 2) {
+            return ("same_kanji".into(), Some(c.to_string()));
+        }
+    }
+    let kinds: Vec<&str> = relations
+        .iter()
+        .filter(|r| {
+            (r.from == item_id && items.iter().any(|it| it.id == r.to))
+                || (r.to == item_id && items.iter().any(|it| it.id == r.from))
+        })
+        .map(|r| r.kind.as_str())
+        .collect();
+    let has = |k: &[&str]| kinds.iter().any(|x| k.contains(x));
+    let layout = if has(&[
+        "contrastive_usage",
+        "confusable",
+        "similar_meaning",
+        "opposite_meaning",
+    ]) {
+        "contrast"
+    } else if has(&["grammatical_usage"]) || items.iter().any(|it| it.kind == content::KIND_GRAMMAR)
+    {
+        "grammar"
+    } else {
+        "context"
+    };
+    (layout.into(), None)
+}
+
 fn bridge_item(conn: &Connection, id: i64, current: bool) -> Result<Option<BridgeItem>> {
+    // `item_label` đã dùng tên mẫu ngữ pháp Việt hoá.
     let Some(l) = content::item_label(conn, id)? else {
         return Ok(None);
-    };
-    let text = if l.kind == content::KIND_GRAMMAR {
-        content::grammar::display_pattern_of(conn, id, &l.text)?
-    } else {
-        l.text
     };
     Ok(Some(BridgeItem {
         id,
         kind: l.kind,
-        text,
+        text: l.text,
         reading: l.reading,
         meaning: l.meaning,
         current,
@@ -347,6 +439,10 @@ pub struct Bridge {
     /// Tên ngắn của điểm giảng (bản kế hoạch cũ không có thì giao diện dùng nhãn chung).
     pub title: Option<String>,
     pub text: String,
+    /// Cách hiển thị theo bản chất quan hệ: `same_kanji`, `contrast`, `grammar`, `context`.
+    pub layout: String,
+    /// Chữ Hán chung khi `layout = same_kanji`.
+    pub shared: Option<String>,
     /// Mục khác trước, mục đang giới thiệu cuối.
     pub items: Vec<BridgeItem>,
     pub anchor: Option<BridgeAnchor>,
@@ -370,6 +466,9 @@ pub struct BridgeAnchor {
     pub vi: String,
     /// Câu do AI viết (giao diện ghi nguồn).
     pub ai_filled: bool,
+    /// Từ hỗ trợ sếp chưa học trong câu, kèm cách đọc và nghĩa từ kho.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub support: Vec<crate::content::sentence::SupportWord>,
 }
 
 /// Một dòng mục tiêu hôm nay.
@@ -428,5 +527,49 @@ mod tests {
         assert_eq!(p.item_ids, vec![11, 12]);
         assert!(best_point(&points[..1], 11, has).is_none());
         assert!(best_point(&points, 99, has).is_none());
+    }
+
+    fn bitem(id: i64, kind: &str, text: &str) -> BridgeItem {
+        BridgeItem {
+            id,
+            kind: kind.into(),
+            text: text.into(),
+            reading: None,
+            meaning: None,
+            current: false,
+        }
+    }
+
+    /// Nhanxet 14/12/2026, mục 4: mỗi loại quan hệ một cách hiển thị, không dùng mũi tên cho mọi loại.
+    #[test]
+    fn the_bridge_layout_follows_the_relation() {
+        use crate::ai::unit_plan_schema::Relation;
+        let rel = |from, to, kind: &str| Relation {
+            from,
+            to,
+            kind: kind.into(),
+            note: "ghi chú đủ dài".into(),
+        };
+        let same = [
+            bitem(1, "word", "出る"),
+            bitem(2, "word", "出す"),
+            bitem(3, "word", "出かける"),
+        ];
+        assert_eq!(
+            layout_of(&same, 3, &[]),
+            ("same_kanji".to_string(), Some("出".to_string()))
+        );
+        let pair = [bitem(1, "word", "時々"), bitem(2, "word", "あまり")];
+        assert_eq!(
+            layout_of(&pair, 2, &[rel(1, 2, "contrastive_usage")]).0,
+            "contrast"
+        );
+        let gram = [bitem(1, "word", "友達"), bitem(2, "grammar", "〜と")];
+        assert_eq!(layout_of(&gram, 2, &[]).0, "grammar");
+        let ctx = [bitem(1, "word", "アパート"), bitem(2, "word", "いす")];
+        assert_eq!(
+            layout_of(&ctx, 2, &[rel(1, 2, "same_context")]).0,
+            "context"
+        );
     }
 }

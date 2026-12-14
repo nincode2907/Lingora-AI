@@ -31,7 +31,7 @@ test('giảng lại chỉ ở câu Coach can thiệp, sau khi trả lời', () =
   const card = wordCard({ mode: 'intervene', intervene: { days: 2, skill: 'meaning', round: 1, method: 'restate', note: 'Sếp đã gặp khó…' } });
   assert.equal(reteachOf(card, null), null);
   assert.equal(reteachOf(wordCard({ mode: 'review' }), { correct: false }), null);
-  const r = reteachOf(card, { correct: true });
+  const r = reteachOf(card, { correct: false });
   assert.equal(r.kind, 'word');
   assert.equal(r.title, 'Em giảng lại');
   assert.equal(r.reading, 'がくせい');
@@ -43,6 +43,24 @@ test('giảng lại chỉ ở câu Coach can thiệp, sau khi trả lời', () =
   const kana = reteachOf({ mode: 'intervene', word: { written: 'これ', reading: 'これ', meanings: ['this'] } }, { correct: false });
   assert.equal(kana.reading, '');
   assert.deepEqual(kana.meaning, { text: 'this', provisional: true });
+});
+
+test('can thiệp phân nhánh theo kết quả: tự đúng thì ghi nhận, đúng nhờ gợi ý thì củng cố ngắn', () => {
+  const card = wordCard({ mode: 'intervene', intervene: { round: 2, method: 'alternate', parts: [{ literal: '学' }] } });
+  const own = reteachOf(card, { correct: true, hintsUsed: 0 });
+  assert.equal(own.kind, 'affirm');
+  assert.equal(own.title, 'Lần này sếp đã tự nhớ được');
+  assert.match(own.text, /không cần gợi ý/);
+  const hinted = reteachOf(card, { correct: true, hintsUsed: 1 });
+  assert.equal(hinted.kind, 'word');
+  assert.equal(hinted.title, 'Củng cố ngắn');
+  assert.equal(hinted.example, null);
+  assert.deepEqual(hinted.parts, []);
+  // «Em đoán thôi» hay gợi ý đã lộ đáp án: chưa phải tự nhớ, giảng lại như câu sai.
+  assert.notEqual(reteachOf(card, { correct: true, hintsUsed: 0, guessed: true }).kind, 'affirm');
+  assert.equal(reteachOf(card, { correct: true, hintsUsed: 1, hintRevealed: true }).title, 'Em giảng theo cách khác: tách từng chữ Hán');
+  // Xem đáp án vẫn là chưa nhớ: giảng lại (vòng sau đổi cách).
+  assert.equal(reteachOf(card, { correct: false, gaveUp: true }).title, 'Em giảng theo cách khác: tách từng chữ Hán');
 });
 
 test('giảng lại mà vẫn sai thì vòng sau đổi cách giảng', () => {

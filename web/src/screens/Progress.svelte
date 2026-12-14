@@ -101,6 +101,7 @@
   const dailyMinutes = $derived(data ? data.rhythm.calendar.filter((d) => d.minutes > 0).slice(-14).reverse() : []);
   const maxMinutes = $derived(Math.max(1, ...dailyMinutes.map((d) => d.minutes)));
   const periodName = $derived(hero?.label === 'Hôm nay' ? 'hôm nay' : hero ? hero.label : '');
+  const isToday = $derived(hero?.label === 'Hôm nay');
 
   const TILES = [
     { key: 'words', label: 'Từ vựng' },
@@ -137,16 +138,49 @@
     <GrowthHero {data} {mode} {period} onperiod={(v) => (period = v)} {milestones} {steps} {evidenceReady} {today} />
 
     {#if flags.tiles}
-      <!-- Ba ô: kiến thức mới ghi nhớ ổn định theo loại, trong kỳ đang chọn. -->
-      <ul class="tiles3" aria-label="Kiến thức mới ghi nhớ ổn định, {periodName}">
-        {#each TILES as t, i (t.key)}
-          <li class="tile {rv}" style="--i: {i}">
-            <span class="t-l">{t.label}</span>
-            <strong class="t-n"><CountUp value={hero?.stabilised?.[t.key] ?? 0} prefix="+" /></strong>
-            <span class="t-s">{hero?.label === 'Hôm nay' ? 'hôm nay' : `trong ${periodName}`}</span>
-          </li>
-        {/each}
-      </ul>
+      {#if isToday}
+        <!-- Tổng kết ngày (nhanxet 14/12/2026, mục 6): thành quả học hôm nay là trọng tâm; mục mới chưa thể
+             ổn định ngay nên số «ổn định» chỉ là dòng phụ. Màn dài hạn (tuần, tháng) vẫn lấy ổn định làm chính. -->
+        <section class="today-sum" aria-labelledby="today-sum-h">
+          <h2 id="today-sum-h" class="small muted">Thành quả học tập hôm nay</h2>
+          <ul class="tiles3" aria-label="Kiến thức mới đã tiếp cận hôm nay">
+            {#each TILES as t, i (t.key)}
+              <li class="tile {rv}" style="--i: {i}">
+                <span class="t-l">{t.label}</span>
+                <strong class="t-n"><CountUp value={hero?.started?.[t.key] ?? 0} prefix="+" /></strong>
+                <span class="t-s">đã tiếp cận</span>
+                {#if (hero?.stabilised?.[t.key] ?? 0) > 0}<span class="t-new">+{hero.stabilised[t.key]} ổn định</span>{/if}
+              </li>
+            {/each}
+          </ul>
+          {#if (hero?.started?.total ?? 0) > 0}
+            <p class="small building">
+              <strong>Đang xây dựng trí nhớ dài hạn.</strong> {hero.started.total} kiến thức mới cần được luyện và kiểm chứng ở những buổi tiếp theo.
+            </p>
+          {/if}
+          {#if hero?.started_kanji?.length}
+            <div class="kanji-today" aria-label="Kanji hôm nay">
+              <span class="small muted">Kanji hôm nay</span>
+              <ul>
+                {#each hero.started_kanji as k (k)}<li class="ja">{k}</li>{/each}
+              </ul>
+            </div>
+          {/if}
+        </section>
+      {:else}
+        <!-- Ba ô: kiến thức mới ghi nhớ ổn định theo loại, trong kỳ đang chọn. -->
+        <ul class="tiles3" aria-label="Kiến thức mới ghi nhớ ổn định, {periodName}">
+          {#each TILES as t, i (t.key)}
+            <li class="tile {rv}" style="--i: {i}">
+              <span class="t-l">{t.label}</span>
+              <strong class="t-n"><CountUp value={hero?.stabilised?.[t.key] ?? 0} prefix="+" /></strong>
+              <span class="t-s">ổn định trong {periodName}</span>
+              <!-- Mục mới học chưa thể ổn định ngay: hiện riêng để «+0» không bị hiểu là chưa học gì. -->
+              {#if (hero?.started?.[t.key] ?? 0) > 0}<span class="t-new">{hero.started[t.key]} mới học, chờ ôn</span>{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
     {/if}
 
     {#if cmode}
@@ -334,6 +368,46 @@
   .t-s {
     font-size: var(--fs-xs);
     color: var(--faint);
+    line-height: 1.3;
+  }
+  .today-sum {
+    display: grid;
+    gap: 10px;
+  }
+  .today-sum h2 {
+    margin: 0;
+    font-weight: 650;
+  }
+  .building {
+    margin: 0;
+  }
+  .kanji-today {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .kanji-today ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .kanji-today li {
+    min-width: 40px;
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    text-align: center;
+    font-size: 1.25rem;
+  }
+  .t-new {
+    margin-top: 4px;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--muted);
     line-height: 1.3;
   }
   @media (min-width: 768px) {

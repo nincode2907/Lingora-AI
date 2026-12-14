@@ -5,7 +5,7 @@
    * Đa giác chỉ có khi từ 3 trục đủ dữ liệu; dưới đó hiện danh sách «đang gom dữ liệu» với thanh tiến
    * tới ngưỡng của từng kỹ năng. Đa giác vẽ ra từ nét đầu tới nét cuối rồi vùng tô hiện dần.
    */
-  import { radarGeometry, percentText, skillDelta, skillLine, skillFill, enoughSkills } from '../growth-view.js';
+  import { radarGeometry, percentText, skillDelta, skillLine, skillFill, enoughSkills, selfRatedText } from '../growth-view.js';
 
   let { skills } = $props();
   const CX = 180;
@@ -65,12 +65,16 @@
         <span class="val" class:off={!s.enough}>{skillLine(s)}</span>
         {#if d}<span class="delta {d.tone}">{d.text}</span>{/if}
         {#if !s.enough}<span class="progress" style="--p: {skillFill(s)}" aria-hidden="true"></span>{/if}
+        {#if selfRatedText(s)}<span class="self small muted">{selfRatedText(s)}</span>{/if}
       </li>
     {/each}
   </ul>
 </section>
 
 <style>
+  .self {
+    grid-column: 1 / -1;
+  }
   .head {
     margin-bottom: 8px;
   }

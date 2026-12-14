@@ -3,6 +3,8 @@
    * Thang gợi ý của một câu (chọn nghĩa, gõ cách đọc, bài ngữ pháp): một liên kết nhỏ «Cho sếp một
    * gợi ý» thay vì lộ đáp án ngay. Gợi ý hiện ngay tại chỗ; mở hết thì liên kết thành «Xem đáp án»
    * (tính là «Quên»). Mở gợi ý thì thẻ quay lại sớm hơn (đúng sau gợi ý chỉ được «Khó»), có ghi nhỏ.
+   * Gợi ý lộ một phần đáp án (âm đầu, chữ đầu, mảnh đầu câu, cặp ghép sẵn) có nhãn riêng: câu đúng
+   * sau gợi ý đó chấm «Quên» (FSRS Rating Policy, nhanxet 14/12/2026).
    * Gợi ý lấy từ dữ liệu đã lưu hoặc do code tính, không gọi AI. Phím tắt H nằm ở ExerciseCard.
    *
    * Khi đã mở ít nhất một gợi ý, có thêm dòng ScienceIndicator nhỏ “Thang gợi ý” (chưa mở gợi ý nào thì
@@ -21,6 +23,10 @@
 {#if fb}
   {#if fb.gaveUp}
     <p class="note small muted">Đã xem đáp án: tính là “Quên”, thẻ sẽ quay lại sớm.</p>
+  {:else if fb.hintRevealed}
+    <p class="note small muted">
+      Gợi ý đã lộ một phần đáp án nên lần này chưa tính là tự nhớ: thẻ tính là “Quên” và sẽ quay lại sớm.
+    </p>
   {:else if fb.hintsUsed > 0}
     <p class="note small muted">
       Có dùng gợi ý nên {fb.correct ? 'thẻ tính là “Khó” và ' : 'thẻ '}sẽ quay lại sớm hơn.
@@ -29,7 +35,7 @@
 {:else}
   <div class="ladder">
     {#each ladder.shown as h, i (i)}
-      <p class="line reveal" data-testid="hint-line"><span class="muted small">Gợi ý {i + 1}</span> {h.text}</p>
+      <p class="line reveal" data-testid="hint-line"><span class="muted small">Gợi ý {i + 1}</span> {h.text}{#if h.reveals}<span class="tag small">lộ một phần đáp án</span>{/if}</p>
     {/each}
     <div class="ask">
       {#if ladder.remaining > 0}
@@ -40,7 +46,9 @@
         <button type="button" class="link-btn give-up" disabled={ladder.locked} onclick={ladder.reveal}>Xem đáp án</button>
       {/if}
       <span class="quiet faint small">
-        {ladder.remaining > 0 ? 'Dùng gợi ý thì thẻ sẽ quay lại sớm hơn.' : 'Xem đáp án tính là “Quên”.'}
+        {ladder.remaining > 0
+          ? 'Dùng gợi ý thì thẻ quay lại sớm hơn; gợi ý lộ một phần đáp án thì chưa tính là tự nhớ.'
+          : 'Xem đáp án tính là “Quên”.'}
       </span>
     </div>
     {#if ladder.error}<p class="error small">{ladder.error}</p>{/if}
@@ -64,6 +72,15 @@
     color: var(--theme-ink);
     font-size: var(--fs-sm);
     line-height: 1.5;
+  }
+  .line .tag {
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--surface, #fff);
+    color: var(--theme-ink);
+    font-weight: 600;
+    white-space: nowrap;
   }
   .line .muted {
     margin-right: 6px;

@@ -15,6 +15,9 @@
   import GrammarCard from './GrammarCard.svelte';
   import EditableField from './EditableField.svelte';
   import OverrideBar from './OverrideBar.svelte';
+  import GuessBar from './GuessBar.svelte';
+  import ReportBar from './ReportBar.svelte';
+  import SupportWords from './SupportWords.svelte';
   import ItemMenu from './ItemMenu.svelte';
   import ScienceIndicator from './ScienceIndicator.svelte';
   import { scienceDisplay } from '../science-display.svelte.js';
@@ -230,11 +233,18 @@
             </div>
             {#if exampleReading}<div class="ja muted small">{exampleReading}</div>{/if}
             {#if example.translation_vi?.value}<div class="muted small">{example.translation_vi.value}</div>{/if}
+            <SupportWords words={example.support} />
           </div>
         {/if}
 
         <!-- Câu Coach can thiệp (sai lặp lại ở hai ngày học khác nhau): giảng lại điều cốt lõi bằng dữ liệu đã lưu. -->
-        {#if reteach && reteach.kind !== 'grammar'}
+        {#if reteach?.kind === 'affirm'}
+          <div class="panel reteach reveal" data-testid="reteach-affirm">
+            <span class="muted small">Lingora Coach</span>
+            <strong>{reteach.title}</strong>
+            <div class="small">{reteach.text}</div>
+          </div>
+        {:else if reteach && reteach.kind !== 'grammar'}
           <div class="panel reteach reveal" data-testid="reteach">
             <span class="muted small">{reteach.title}</span>
             <div class="rt-head">
@@ -298,7 +308,11 @@
         {/if}
 
         <!-- Chấm sai oan thì sửa ngay: ghi thêm bản sửa (lượt gốc giữ nguyên), lịch ôn xếp như đã trả lời «Được». -->
-        <OverrideBar fb={fb?.gaveUp ? null : fb} busy={view.busy} {canSave} oncount={(save) => session.countCorrect(save)} />
+        <OverrideBar fb={fb?.gaveUp || fb?.reported ? null : fb} busy={view.busy} {canSave} oncount={(save) => session.countCorrect(save)} />
+        <!-- Câu đúng: đánh giá tự động, sếp hạ được thành «Quên» nếu chỉ đoán (FSRS Rating Policy). -->
+        <GuessBar fb={fb?.reported ? null : fb} busy={view.busy} onguess={() => session.markGuessed()} />
+        <!-- Bài AI soạn sai đề: sếp báo thì gỡ bài và không tính câu vừa rồi vào đánh giá. -->
+        <ReportBar {fb} busy={view.busy} onreport={(reason) => session.reportExercise(reason)} />
 
         <!-- Nút chính (Lật thẻ, 4 nút chấm, Tiếp) dính đáy màn hình, nên luôn thấy mà không phải cuộn kể
              cả khi mặt sau thẻ dài (ticket #54). «Đã biết / Bỏ từ này» nằm trong menu ba chấm. -->

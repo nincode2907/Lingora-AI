@@ -127,6 +127,9 @@ export const api = {
     request('POST', `/grammar/${id}/links/remove`, { kind, target_id: targetId }),
   // Luôn gửi thân JSON (máy chủ đọc `{ save_answer }`).
   overrideLog: (logId, body = { save_answer: false }) => request('POST', `/logs/${logId}/override`, body),
+  guessedLog: (logId) => request('POST', `/logs/${logId}/guessed`, {}),
+  // «Bài này có vấn đề?»: gỡ bài, loại lượt trả lời khỏi đánh giá, xếp lại lịch ôn từ các lượt hợp lệ.
+  reportLog: (logId, body) => request('POST', `/logs/${logId}/report`, body),
   mistakes: () => request('GET', '/mistakes'),
 
   // Tài liệu của sếp (Mốc 4): dán chữ, tệp chữ đã giải mã ở trình duyệt, PDF gửi nguyên tệp.

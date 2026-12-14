@@ -5,6 +5,7 @@
   import { api, peek } from '../api.js';
   import { href } from '../router.js';
   import EditableField from '../components/EditableField.svelte';
+  import { wordMeaning, freqText } from '../kanji-view.js';
 
   let { ch } = $props();
 
@@ -94,6 +95,7 @@
   // Nghĩa ngắn để đặt dưới ô thành phần: ưu tiên tiếng Việt, rồi tới nghĩa tiếng Anh của KANJIDIC2.
   const shortMeaning = (k) => k?.meanings_vi?.value?.[0] ?? k?.meanings?.[0] ?? '';
   const viMeaning = $derived(data?.meanings_vi?.value ?? []);
+  const freq = $derived(freqText(data?.freq));
   // Chữ chỉ có một thành phần là chính nó: đã là mảnh cơ bản, không tách nhỏ hơn.
   const atomic = $derived(!!data && data.components.length <= 1 && (data.components[0]?.ch ?? data.literal) === data.literal);
 
@@ -162,10 +164,11 @@
           <span class="eyebrow">Âm Kun</span>
           <span class="ja rd-val">{data.kun.length ? data.kun.join('、') : '—'}</span>
         </div>
-        {#if data.freq}
-          <div class="rd">
+        {#if freq}
+          <div class="rd" title={freq.note}>
             <span class="eyebrow">Tần suất</span>
-            <span class="rd-val">hạng {data.freq}</span>
+            <span class="rd-val">{freq.value}</span>
+            <span class="rd-note">chữ hay gặp trên báo</span>
           </div>
         {/if}
       </div>
@@ -229,14 +232,15 @@
           </div>
           <ul class="words">
             {#each data.words.slice(0, wordsShown) as w (w.id)}
-              {@const vi = w.meanings_vi?.value?.[0]}
+              {@const m = wordMeaning(w)}
               <li class="word">
                 <div class="w-top">
                   <span class="ja w">{#each [...w.written] as c, i (i)}<span class:hit={c === data.literal}>{c}</span>{/each}</span>
                   {#if w.jlpt_level}<span class="badge ok">N{w.jlpt_level}</span>{/if}
                 </div>
                 {#if w.written !== w.reading}<div class="ja rd2">{w.reading}</div>{/if}
-                <div class="wm" class:en={!vi}>{vi ?? w.meanings[0] ?? ''}</div>
+                <div class="wm" class:en={m.english}>{m.text}</div>
+                {#if m.english}<div class="en-tag">tiếng Anh · đang chờ dịch</div>{/if}
               </li>
             {/each}
           </ul>
@@ -713,6 +717,18 @@
     overflow: hidden;
   }
   .wm.en {
+    color: var(--muted);
+    font-style: italic;
+  }
+
+  .en-tag {
+    margin-top: 2px;
+    font-size: var(--fs-xs, 0.75rem);
+    color: var(--muted);
+  }
+
+  .rd-note {
+    font-size: var(--fs-xs, 0.75rem);
     color: var(--muted);
   }
 

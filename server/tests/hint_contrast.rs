@@ -186,6 +186,8 @@ fn hint_ladder_is_stored_data_then_a_code_computed_cue_per_exercise_kind() {
         (cues[0].kind, cues[0].text.as_str()),
         ("stored", "Chọn từ nối chỉ lý do chủ quan.")
     );
+    // Gợi ý đã lưu và loại một phương án không lộ đáp án; chữ đầu, mảnh đầu, cặp ghép sẵn thì lộ.
+    assert!(!cues[0].reveals && !cues[1].reveals);
     let gone = cues[1].eliminate.clone().unwrap();
     assert!(
         ["まで", "より", "へ"].contains(&gone.as_str()),
@@ -195,6 +197,7 @@ fn hint_ladder_is_stored_data_then_a_code_computed_cue_per_exercise_kind() {
     let cloze = stored(&conn, kara, cloze_json());
     let cues = hint::cues(&conn, &card, Some(cloze.id), None).unwrap();
     assert_eq!(cues[1].kind, "structure");
+    assert!(cues[1].reveals && hint::revealed(&cues, 2) && !hint::revealed(&cues, 1));
     assert!(
         cues[1].text.contains("1 chữ") && cues[1].text.contains("「本」"),
         "{}",
@@ -204,9 +207,11 @@ fn hint_ladder_is_stored_data_then_a_code_computed_cue_per_exercise_kind() {
     let ordering = stored(&conn, kara, ordering_json());
     let cues = hint::cues(&conn, &card, Some(ordering.id), None).unwrap();
     assert_eq!(cues[1].place, Some(0));
+    assert!(cues[1].reveals);
 
     let matching = stored(&conn, kara, matching_json());
     let cues = hint::cues(&conn, &card, Some(matching.id), None).unwrap();
+    assert!(cues[1].reveals);
     let (l, r) = cues[1].pair.clone().unwrap();
     assert!(["〜から", "〜ので", "〜たい"].contains(&l.as_str()) && !r.is_empty());
 
@@ -242,6 +247,8 @@ fn word_cards_hint_with_han_viet_then_kana_count_and_first_kana() {
     let cues = hint::cues(&conn, &card, None, None).unwrap();
     assert_eq!(cues.len(), 2, "{cues:?}");
     assert!(cues[0].text.contains("học sinh"));
+    // Âm Hán Việt là gợi ý nhớ, không lộ cách đọc; số âm và âm đầu thì lộ.
+    assert!(!cues[0].reveals && cues[1].reveals);
     assert!(
         cues[1].text.contains("4 âm kana") && cues[1].text.contains("「が」"),
         "{}",
@@ -335,6 +342,7 @@ async fn hints_cap_the_fsrs_grade_and_are_recorded_with_the_answer() {
 
     // Sai thì «Quên», gợi ý hay không.
     let (_, r) = post_answer(addr, card, with(json!({"choice": "まで", "hints_used": 1}))).await;
+    assert!(r.get("hint_revealed").is_none(), "{r}");
     assert_eq!(
         (r["rating"].as_str(), r["correct"].as_bool()),
         (Some("again"), Some(false))
@@ -405,7 +413,7 @@ fn counting_a_hinted_answer_correct_is_capped_at_hard_and_gave_up_is_not_overrid
     // Sai sau một gợi ý, sếp bấm «tính là đúng»: xếp như «Khó», không phải «Được».
     let hinted = memory::HintUse {
         steps: 1,
-        gave_up: false,
+        ..memory::HintUse::default()
     };
     let (card, log) = mk(&mut conn, hinted, Grade::Again);
     let r = memory::override_answer(&conn, log, false, t0() + Duration::minutes(1)).unwrap();
@@ -461,6 +469,7 @@ fn counting_a_hinted_answer_correct_is_capped_at_hard_and_gave_up_is_not_overrid
             memory::HintUse {
                 steps: 2,
                 gave_up: true,
+                revealed: false,
             },
             t0(),
         )
@@ -744,4 +753,152 @@ async fn quick_pack_leads_with_the_contrast_pair() {
     assert_eq!(cards[0]["card_id"], ca);
     assert_eq!(cards[1]["card_id"], cb);
     assert_eq!(cards[0]["contrast_with"]["item_id"], b);
+}
+
+#[tokio::test]
+async fn a_correct_answer_after_a_revealing_cue_is_not_self_recall() {
+    let mut conn = imported();
+    let kara = gid(&conn, "〜から");
+    let cloze = stored(&conn, kara, cloze_json());
+    let card = learn(&mut conn, kara);
+    let (addr, db) = start(conn).await;
+    let body = |hints: i64| json!({"exercise_type": "cloze", "exercise_id": cloze.id, "typed": "本", "hints_used": hints});
+    // Gợi ý 1 (gợi ý đã lưu) không lộ đáp án: «Khó».
+    let (_, r) = post_answer(addr, card, body(1)).await;
+    assert_eq!(
+        (r["rating"].as_str(), r["correct"].as_bool()),
+        (Some("hard"), Some(true)),
+        "{r}"
+    );
+    assert!(r.get("hint_revealed").is_none(), "{r}");
+    // Gợi ý 2 lộ chữ đầu của đáp án: đúng nhưng «Quên», không ghi câu sai.
+    let mistakes_before = assessment_count(&db.lock().unwrap());
+    let (_, r) = post_answer(addr, card, body(2)).await;
+    assert_eq!(
+        (
+            r["rating"].as_str(),
+            r["correct"].as_bool(),
+            r["hint_revealed"].as_bool()
+        ),
+        (Some("again"), Some(true), Some(true)),
+        "{r}"
+    );
+    assert_eq!(assessment_count(&db.lock().unwrap()), mistakes_before);
+    let revealed: bool = db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT hint_revealed FROM review_log ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(revealed);
+    // «Em đoán thôi» không áp cho lượt đã «Quên».
+    let log = r["log_id"].as_i64().unwrap();
+    let (st, r) = call(
+        addr,
+        "POST",
+        &format!("/api/logs/{log}/guessed"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(
+        (st, r["code"].as_str()),
+        (409, Some("not_remembered")),
+        "{r}"
+    );
+}
+
+fn assessment_count(conn: &Connection) -> i64 {
+    conn.query_row("SELECT COUNT(*) FROM mistake", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn marking_a_correct_answer_as_guessed_reschedules_it_as_again() {
+    let mut conn = db::open_in_memory().unwrap();
+    let word = common::word(&conn, "犬", "いぬ", 5, 1, "dog");
+    let card = memory::ensure_card(&conn, word, Skill::Meaning, t0()).unwrap();
+    let answer = |conn: &mut Connection, grade: Grade, kind: &str, at| {
+        let ans = Answer {
+            grade,
+            shown_at: at,
+            response_ms: 3000,
+            exercise_type: kind.into(),
+            session_id: None,
+        };
+        let tx = conn.transaction().unwrap();
+        let out = memory::answer_hinted_in(&tx, card, &ans, memory::HintUse::default(), at)
+            .unwrap()
+            .unwrap();
+        tx.commit().unwrap();
+        out
+    };
+    // Lượt đầu (thẻ lật, tự chấm) rồi một câu chọn nghĩa đúng một ngày sau.
+    answer(&mut conn, Grade::Good, "flip", t0());
+    let day1 = t0() + Duration::days(1);
+    let good = answer(&mut conn, Grade::Good, "choice", day1);
+    // Cùng ảnh chụp, chấm «Quên» ngay từ đầu thì hạn mới là bao nhiêu.
+    let mut fresh = db::open_in_memory().unwrap();
+    let w2 = common::word(&fresh, "犬", "いぬ", 5, 1, "dog");
+    let c2 = memory::ensure_card(&fresh, w2, Skill::Meaning, t0()).unwrap();
+    for (g, k, at) in [(Grade::Good, "flip", t0()), (Grade::Again, "choice", day1)] {
+        let a = Answer {
+            grade: g,
+            shown_at: at,
+            response_ms: 3000,
+            exercise_type: k.into(),
+            session_id: None,
+        };
+        memory::answer(&mut fresh, c2, &a, at).unwrap().unwrap();
+    }
+    let expected_due = memory::get_card(&fresh, c2).unwrap().unwrap().due;
+
+    let r = memory::mark_guessed(&conn, good.log_id, day1 + Duration::seconds(5)).unwrap();
+    let memory::OverrideResult::Done(out) = r else {
+        panic!("{r:?}");
+    };
+    assert_eq!(out.due, expected_due);
+    assert_eq!(
+        memory::get_card(&conn, card).unwrap().unwrap().due,
+        expected_due
+    );
+    let (new_rating, kind): (i64, String) = conn
+        .query_row(
+            "SELECT new_rating, kind FROM review_override WHERE log_id = ?1",
+            [good.log_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((new_rating, kind.as_str()), (1, "guessed"));
+    // Dòng nhật ký gốc giữ nguyên.
+    let rating: i64 = conn
+        .query_row(
+            "SELECT rating FROM review_log WHERE id = ?1",
+            [good.log_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rating, 3);
+    // Sửa lần hai, hay «tính là đúng» sau đó: đã sửa rồi.
+    assert_eq!(
+        memory::mark_guessed(&conn, good.log_id, day1).unwrap(),
+        memory::OverrideResult::AlreadyOverridden
+    );
+    assert_eq!(
+        memory::override_answer(&conn, good.log_id, false, day1).unwrap(),
+        memory::OverrideResult::AlreadyOverridden
+    );
+    // Thẻ lật tự chấm và câu đã «Quên» không có «em đoán thôi».
+    let flip = answer(&mut conn, Grade::Good, "flip", day1 + Duration::minutes(30));
+    assert_eq!(
+        memory::mark_guessed(&conn, flip.log_id, day1).unwrap(),
+        memory::OverrideResult::NotRemembered
+    );
+    let again = answer(&mut conn, Grade::Again, "choice", day1 + Duration::hours(1));
+    assert_eq!(
+        memory::mark_guessed(&conn, again.log_id, day1).unwrap(),
+        memory::OverrideResult::NotRemembered
+    );
 }

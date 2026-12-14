@@ -77,6 +77,14 @@ async fn main() -> Result<()> {
         if reset > 0 {
             tracing::info!("đặt lại {reset} việc AI đang chạy dở về hàng chờ");
         }
+        // Content Quality Gate: rà lại bài đã lưu theo luật hiện hành (bài soạn trước khi có luật).
+        match ai::sweep_exercises(&conn, chrono::Utc::now()) {
+            Ok((0, _)) => {}
+            Ok((n, refills)) => tracing::info!(
+                "cổng kiểm chất lượng gỡ {n} bài mơ hồ, xếp {refills} việc soạn lại bài luyện"
+            ),
+            Err(e) => tracing::warn!("không rà lại được bài đã lưu: {e:#}"),
+        }
         Ok(conn)
     })
     .await

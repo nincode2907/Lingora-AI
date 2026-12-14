@@ -108,6 +108,58 @@ pub fn display_pattern(pattern: &str, label_vi: Option<&str>) -> String {
     }
 }
 
+/// Thay khoá gốc của các mẫu `ids` có ghi chú tiếng Anh (`〜に（frequency）`) trong một đoạn chữ AI đã
+/// viết bằng tên Việt hoá (`〜に（tần suất）`). Dùng khi hiện lời đã lưu (điểm giảng của kế hoạch dạy
+/// soạn trước khi có luật cấm chép ghi chú tiếng Anh). Mục không phải mẫu ngữ pháp thì bỏ qua.
+pub fn localize_keys(conn: &Connection, text: &str, ids: &[i64]) -> Result<String> {
+    let mut out = text.to_string();
+    for id in ids {
+        let Some(item) = item_by_id(conn, *id)? else {
+            continue;
+        };
+        if item.kind != KIND_GRAMMAR || label_of(&item.key).is_none() || !out.contains(&item.key) {
+            continue;
+        }
+        let shown = display_pattern_of(conn, *id, &item.key)?;
+        out = out.replace(&item.key, &shown);
+    }
+    Ok(out)
+}
+
+/// Các khoá mẫu có ghi chú tiếng Anh cùng tên Việt hoá, khoá dài trước (để `〜に（frequency）` không
+/// bị thay dở bởi một khoá ngắn hơn).
+pub fn english_noted_keys(conn: &Connection) -> Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, key FROM knowledge_item
+         WHERE kind = ?1 AND (key LIKE '%）' OR key LIKE '%)')",
+    )?;
+    let rows = stmt.query_map([KIND_GRAMMAR], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, key) = row?;
+        if label_of(&key).is_some() {
+            let shown = display_pattern_of(conn, id, &key)?;
+            out.push((key, shown));
+        }
+    }
+    out.sort_by_key(|k| std::cmp::Reverse(k.0.chars().count()));
+    Ok(out)
+}
+
+/// Thay mọi khoá mẫu có ghi chú tiếng Anh trong `text` bằng tên Việt hoá (`keys` từ
+/// [`english_noted_keys`]). Dùng cho lời AI đã lưu từ trước khi tên mẫu gửi AI được Việt hoá.
+pub fn localize_with(keys: &[(String, String)], text: &str) -> String {
+    let mut out = text.to_string();
+    for (key, shown) in keys {
+        if out.contains(key.as_str()) {
+            out = out.replace(key.as_str(), shown);
+        }
+    }
+    out
+}
+
 /// `display_pattern` của một mẫu đã lưu (đọc `label_vi` của mục).
 pub fn display_pattern_of(conn: &Connection, id: i64, pattern: &str) -> Result<String> {
     let vi: Option<String> = conn
@@ -960,6 +1012,29 @@ mod tests {
             NOW,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn saved_text_with_english_noted_keys_is_shown_localized() {
+        let conn = db::open_in_memory().unwrap();
+        let freq = g(&conn, "〜に（frequency）", 5, 1);
+        g(&conn, "〜に（time）", 5, 2);
+        g(&conn, "〜ので", 5, 3);
+        conn.execute(
+            "INSERT INTO item_field (item_id, field, value, origin, updated_at)
+             VALUES (?1, ?2, 'tần suất', 'manual', ?3)",
+            params![freq, FIELD_LABEL_VI, NOW],
+        )
+        .unwrap();
+        let keys = english_noted_keys(&conn).unwrap();
+        assert_eq!(keys.len(), 2, "{keys:?}");
+        assert_eq!(
+            localize_with(
+                &keys,
+                "chỉ dùng được 〜に（frequency） khi có gợi ý; 〜に（time） vững; 〜ので"
+            ),
+            "chỉ dùng được 〜に（tần suất） khi có gợi ý; 〜に vững; 〜ので"
+        );
     }
 
     #[test]

@@ -74,6 +74,23 @@ pub struct StoredToken {
     pub item_id: Option<i64>,
 }
 
+/// Từ hỗ trợ trong một câu: từ sếp chưa học, không phải mục đang dạy (Knowledge-aware Content,
+/// nhanxet 14/12/2026). Cách đọc và nghĩa lấy từ kho (dữ liệu gốc hoặc nghĩa đã lưu kèm nguồn), không
+/// gọi AI. Không thêm thẻ ôn.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SupportWord {
+    /// Như trong câu (dạng đã chia thì là phần khớp).
+    pub surface: String,
+    /// Id từ trong kho; `None` khi chữ không khớp được từ nào trong kho.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_id: Option<i64>,
+    /// Dạng từ điển.
+    pub written: String,
+    pub reading: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meaning: Option<Sourced<String>>,
+}
+
 /// Một câu ví dụ như giao diện cần.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SentenceView {
@@ -86,6 +103,9 @@ pub struct SentenceView {
     pub unmatched: Vec<String>,
     /// Nguồn của nội dung câu (`ai`).
     pub origin: String,
+    /// Từ hỗ trợ sếp chưa học (do `planner::scope` điền theo hồ sơ người học; rỗng khi chưa xét).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub support: Vec<SupportWord>,
 }
 
 /// Kết quả ghi nội dung AI cho một từ.
@@ -453,6 +473,7 @@ pub fn sentence_view(conn: &Connection, id: i64) -> Result<Option<SentenceView>>
         tokens,
         unmatched,
         origin,
+        support: Vec::new(),
     }))
 }
 

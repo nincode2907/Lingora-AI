@@ -503,7 +503,7 @@ async fn good_session_result_is_stored_with_evidence_from_code() {
         );
         assert!(layers["strategy"]["type"].is_string());
         // Nguồn gốc: ngữ cảnh, phiên bản lời nhắc, việc AI.
-        assert_eq!(brief.prompt_version, Some(2));
+        assert_eq!(brief.prompt_version, Some(3));
         assert!(brief.context.as_deref().unwrap().starts_with("2026-12-10|"));
         let (ctx, pv, job): (String, i64, i64) = c
             .query_row(
@@ -513,7 +513,7 @@ async fn good_session_result_is_stored_with_evidence_from_code() {
             )
             .unwrap();
         assert!(ctx.starts_with("2026-12-10|"), "{ctx}");
-        assert_eq!(pv, 2);
+        assert_eq!(pv, 3);
         assert!(job > 0);
         assert_eq!(brief.evidence[0]["label"], "Ngữ pháp 7 ngày");
         assert!(brief.evidence[0]["value"]
@@ -1315,7 +1315,7 @@ async fn brief_is_analyzing_while_a_job_runs_then_shows_the_ai_card() {
     assert_eq!(ins["evidence"][0]["label"], "Ngữ pháp 7 ngày");
     assert_eq!(b["layers"]["strategy"]["source"], "ai", "{b}");
     assert_eq!(b["layers"]["live"]["source"], "code");
-    assert_eq!(b["provenance"]["prompt_version"], 2);
+    assert_eq!(b["provenance"]["prompt_version"], 3);
     assert!(b["previous"].is_null());
     assert!(b["generated_at"].is_string());
     // Mất kết nối vẫn thấy thẻ AI còn mới.

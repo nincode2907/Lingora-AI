@@ -227,7 +227,8 @@ pub fn grammar_enrich(input: &GrammarInput) -> String {
          Yêu cầu:\n\
          - Không tự thêm mẫu ngoài danh sách; không chọn chính mẫu này.\n\
          - Giải thích ngắn gọn, có ít nhất một ví dụ tiếng Nhật kèm nghĩa tiếng Việt.\n\
-         - Nếu có tư liệu gốc ở trên, dựa vào cách ghép và ghi chú đó, không nói trái với chúng; dịch sang tiếng Việt, không chép nguyên văn tiếng Anh.\n",
+         - Nếu có tư liệu gốc ở trên, dựa vào cách ghép và ghi chú đó, không nói trái với chúng; dịch sang tiếng Việt, không chép nguyên văn tiếng Anh.\n\
+         - Gọi loại từ bằng tiếng Việt (danh từ, động từ, tính từ): viết “Danh từ + を”, không viết “Noun + を” hay “N + を”.\n",
         max = MAX_EXPLANATION_CHARS,
         pre = MAX_PREREQUISITES,
     ));
@@ -321,8 +322,28 @@ pub fn grammar_exercises(input: &GrammarExercisesInput) -> String {
          câu đó; còn に chỉ người nhận thì へ là phương án nhiễu sai thật). Phân biệt mục đích: luyện dùng mẫu \
          (phương án nhiễu phải sai trong câu này); phân biệt hai mẫu gần nhau (hỏi sắc thái hay tình huống, \
          không bắt chọn một khi cả hai đều đúng); kiểm tra tổng hợp (dùng cloze và liệt kê mọi đáp án đúng).\n\
-         - Không dùng chỗ trống {BLANK} ở dạng bài khác ngoài choice và cloze.\n"
+         - Không dùng chỗ trống {BLANK} ở dạng bài khác ngoài choice và cloze.\n\
+         - Phân biệt ba loại câu hỏi: sửa lỗi ngữ pháp (câu gốc phải thật sự sai, không phải câu đúng với \
+         sắc thái khác); luyện mẫu mục tiêu (có thể có cách nói khác cũng đúng, nhưng đề phải nói rõ là \
+         dùng mẫu này); chọn cách diễn đạt phù hợp (phải cho đủ ngữ cảnh).\n\
+         - Các cặp thường thay được cho nhau: は và が, に và へ (đích đến của động từ di chuyển, người nhận \
+         của động từ gửi), から và \
+         ので. Không soạn bài sửa câu sai mà chỗ sai chỉ là đổi trong một cặp như vậy. Muốn kiểm は hay が \
+         thì cho ngữ cảnh bằng câu hỏi hoặc hội thoại (ví dụ: 誰がご飯を食べますか。妹＿＿ご飯を食べます。).\n\
+         - Trước động từ đi qua một chỗ (飛ぶ, 泳ぐ, 渡る, 散歩する, đi bộ hay chạy trong một nơi), を chỉ \
+         đường đi qua (空を飛ぶ, 橋を渡る) nên cũng đúng: không để を làm phương án nhiễu cho へ hay に ở đó, \
+         và câu điền thì ghi cả を.\n\
+         - Bài sửa câu hay câu điền mà đáp án là は hoặc が, câu lại không có ngữ cảnh: ghi cả trợ từ còn lại \
+         vào answers (ví dụ sửa わたしを thành わたしは thì answers gồm cả わたしが).\n"
     ));
+    if !input.avoid.is_empty() {
+        out.push_str(
+            "\nCác bài sau của mẫu này đã bị gỡ vì sai đề; không soạn lại bài giống hoặc cùng kiểu lỗi:\n",
+        );
+        for a in &input.avoid {
+            out.push_str(&format!("- {a}\n"));
+        }
+    }
     out
 }
 
@@ -706,7 +727,7 @@ use super::coach_schema::{
 use crate::coach::eligibility::Eligibility;
 
 /// Phiên bản lời nhắc của các việc Coach (lưu cạnh mỗi lời Coach để biết lời nào sinh từ lời nhắc nào).
-pub const COACH_SESSION_PROMPT_VERSION: i64 = 2;
+pub const COACH_SESSION_PROMPT_VERSION: i64 = 3;
 pub const COACH_DAILY_PROMPT_VERSION: i64 = 2;
 pub const COACH_GOAL_PROMPT_VERSION: i64 = 1;
 
@@ -928,6 +949,13 @@ pub fn coach_session(input: &SessionInput) -> String {
     out.push_str(&candidates_text(&input.candidates));
     out.push('\n');
     out.push_str(LIVE_NOTE);
+    out.push_str(
+        "\nNhận xét giá trị của chính buổi vừa xong, đừng chỉ liệt kê lại lỗi cũ. Mục trong \
+         recovered_today (từng sai, hôm nay tự trả lời đúng không cần gợi ý) không nêu như điểm yếu \
+         hiện tại: nối hai dữ kiện (trước đây sai, hôm nay tự nhớ được) và nói sẽ kiểm lại ở lần ôn sau \
+         khoảng nghỉ, chưa kết luận là đã vững. Gọi từ bằng chữ Nhật như trong số liệu (大人), không \
+         đổi sang âm Hán Việt.\n",
+    );
     out.push_str(
         "\nNhận định trong `insights` cũng theo cổng dữ liệu: `strength` cần loại skill_strength, \
          `weakness` cần skill_weakness hoặc recent_mistakes, `habit` cần habit_consistency, `progress` cần \

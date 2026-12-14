@@ -95,9 +95,15 @@ export function heroSentence(p) {
       : `${lead} sếp${days}, có thêm ${gained} kiến thức ghi nhớ ổn định.`;
   }
   if (p.minutes > 0 || p.answers > 0) {
+    // Mục mới học trong kỳ chưa thể ổn định ngay (cần vài lần ôn cách ngày): nói rõ để «+0» không bị
+    // hiểu là chưa học được gì.
+    const started = p.started?.total ?? 0;
+    const fresh = started > 0
+      ? ` Sếp bắt đầu học ${started} mục mới (${kindsText(p.started)}); mục mới cần qua vài lần ôn cách ngày mới tính là ghi nhớ ổn định.`
+      : ' Các mục đang đi đúng lịch ôn để ổn định.';
     return p.key === 'today'
-      ? `Hôm nay sếp đã học ${p.minutes} phút. Các mục mới đang đi đúng lịch ôn để ổn định.`
-      : `${lead} sếp${days}, ${p.minutes} phút. Chưa có mục mới ổn định thêm, các mục đang đi đúng lịch ôn.`;
+      ? `Hôm nay sếp đã học ${p.minutes} phút.${fresh}`
+      : `${lead} sếp${days}, ${p.minutes} phút. Chưa có mục mới ổn định thêm.${fresh}`;
   }
   return p.key === 'today'
     ? 'Hôm nay sếp chưa học. Một buổi 5 phút là đủ để giữ nhịp.'
@@ -219,7 +225,16 @@ export function skillDelta(s) {
 /** Dòng mô tả một kỹ năng cho danh sách dưới radar. */
 export function skillLine(s) {
   if (s.enough) return percentText(s.value);
-  return `chưa đủ dữ liệu · ${Math.min(s.answers ?? 0, s.need ?? SKILL_MIN_ANSWERS)}/${s.need ?? SKILL_MIN_ANSWERS} câu`;
+  return `chưa đủ dữ liệu · ${Math.min(s.answers ?? 0, s.need ?? SKILL_MIN_ANSWERS)}/${s.need ?? SKILL_MIN_ANSWERS} câu kiểm chứng`;
+}
+
+/**
+ * Lượt tự chấm (thẻ lật) của một trục: công sức đã ghi nhận, tách khỏi số câu kiểm chứng khách quan
+ * (nhanxet 14/12/2026, mục 4). Rỗng khi không có.
+ */
+export function selfRatedText(s) {
+  const n = Number(s?.self_rated) || 0;
+  return n > 0 ? `${n} lượt tự đánh giá (thẻ lật), không tính vào điểm` : '';
 }
 
 /** Tỉ lệ 0–1 tới ngưỡng dữ liệu của một kỹ năng. */

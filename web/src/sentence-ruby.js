@@ -46,3 +46,43 @@ export function readingLine(sentence) {
   if (!r || r === String(sentence?.text ?? '').trim()) return null;
   return r;
 }
+
+/**
+ * Từ hỗ trợ sếp chưa học trong một câu (máy chủ điền theo hồ sơ người học, Knowledge-aware Content):
+ * mỗi dòng gồm chữ (dạng từ điển), cách đọc (khi khác chữ viết), nghĩa và ghi chú nguồn. Không có thì
+ * mảng rỗng.
+ */
+export function supportLines(words) {
+  if (!Array.isArray(words)) return [];
+  return words
+    .filter((w) => w && typeof (w.written || w.surface) === 'string')
+    .map((w) => {
+      const text = w.written || w.surface;
+      const reading = kataToHira(w.reading ?? '').trim();
+      const origin = w.meaning?.origin ?? '';
+      return {
+        text,
+        surface: w.surface || text,
+        reading: reading && reading !== kataToHira(text) ? reading : '',
+        meaning: w.meaning?.value ?? '',
+        note: supportNote(w, origin),
+      };
+    });
+}
+
+/** Ghi chú nguồn của một từ hỗ trợ: từ ngoài danh sách học lấy nghĩa JMdict (tiếng Anh). */
+function supportNote(w, origin) {
+  if (!w.meaning) return w.item_id == null ? 'chưa có trong kho' : '';
+  if (origin === 'jmdict') return 'ngoài danh sách học, nghĩa JMdict tiếng Anh';
+  if (origin === 'en') return 'tiếng Anh, tạm';
+  if (origin === 'ai') return 'AI điền';
+  return '';
+}
+
+/** Đánh dấu đoạn ruby trùng một từ hỗ trợ (gạch chân chấm ở giao diện). */
+export function markSupport(segments, words) {
+  if (!Array.isArray(segments)) return segments;
+  const set = new Set(supportLines(words).map((l) => l.surface));
+  if (set.size === 0) return segments;
+  return segments.map((s) => (set.has(s.text) ? { ...s, support: true } : s));
+}

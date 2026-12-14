@@ -187,6 +187,12 @@ test('thẻ kết nối: mục đã biết trước, mục đang học cuối, c
   assert.equal(bridgeOf(card).anchor.kana, '');
   assert.equal(bridgeOf(card).title, BRIDGE_TITLE);
   // Không đủ hai mục, hoặc không có kế hoạch: không có thẻ kết nối.
+  // Không có `layout` (bản cũ) thì hiện như cùng ngữ cảnh; cùng chữ Hán thì kèm chữ chung.
+  assert.equal(bridgeOf(card).layout, 'context');
+  const same = bridgeOf({ ...card, bridge: { ...card.bridge, layout: 'same_kanji', shared: '出' } });
+  assert.equal(same.layoutLabel, 'Cùng chữ Hán');
+  assert.equal(same.shared, '出');
+  assert.equal(bridgeOf({ ...card, bridge: { ...card.bridge, layout: 'lạ' } }).layout, 'context');
   assert.equal(bridgeOf(word(1)), null);
   assert.equal(bridgeOf(word(1, { bridge: { items: [{ id: 1, kind: 'word', text: 'x' }] } })), null);
 });

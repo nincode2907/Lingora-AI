@@ -20,6 +20,7 @@
     timelineRows,
     exampleParts,
     skillLine,
+    formulaPart,
   } from '../lesson-view.js';
 
   let { lesson, selfId, alt = false } = $props();
@@ -45,7 +46,7 @@
             <div class="chips">
               {#each r.parts as p, k (k)}
                 <!-- Dấu + đi liền chip sau để khi xuống dòng không treo ở cuối dòng. -->
-                <span class="seg">{#if k > 0}<span class="plus" aria-hidden="true">+</span>{/if}<span class="chip ja">{p}</span></span>
+                <span class="seg">{#if k > 0}<span class="plus" aria-hidden="true">+</span>{/if}<span class="chip ja">{formulaPart(p)}</span></span>
               {/each}
             </div>
             {#if r.meaning_vi}<span class="muted small">{r.meaning_vi}</span>{/if}

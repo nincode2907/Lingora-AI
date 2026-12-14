@@ -195,11 +195,12 @@ fn enough_keys(g: &Gathered, keys: &[&str]) -> Vec<String> {
 }
 
 /// Các sự kiện về mục sai gần đây (hôm qua, hôm nay, sai lặp lại, cặp dễ nhầm) đang đủ dữ liệu.
-const MISTAKE_KEYS: [&str; 5] = [
+const MISTAKE_KEYS: [&str; 6] = [
     "last_day",
     "today_wrong",
     "today_hinted",
     "repeat_wrong",
+    "recovered_today",
     "confusable",
 ];
 

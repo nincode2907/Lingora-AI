@@ -59,6 +59,31 @@ export function hintStepsOf(card) {
   return Math.min(MAX_HINT_STEPS, Math.max(0, Number(card.exercise?.hint_steps) || 0));
 }
 
+/**
+ * Câu vừa chấm có được bấm «Em đoán thôi» không: câu máy chấm đúng, còn được tính là nhớ (chưa
+ * «Quên»: không xem đáp án, gợi ý không lộ đáp án), chưa sửa. Thẻ lật đã có 4 nút nên không có.
+ */
+export function canMarkGuessed(fb) {
+  return Boolean(
+    fb &&
+      fb.correct &&
+      !fb.gaveUp &&
+      !fb.overridden &&
+      !fb.guessed &&
+      fb.logId != null &&
+      fb.exerciseType !== EXERCISE_FLIP &&
+      fb.rating !== 'again',
+  );
+}
+
+/**
+ * Câu vừa chấm có báo «Bài này có vấn đề?» được không: chỉ bài ngữ pháp đã lưu (có `exerciseId`), đã
+ * ghi lượt trả lời, chưa báo.
+ */
+export function canReportExercise(fb) {
+  return Boolean(fb && fb.logId != null && fb.exerciseId != null && !fb.reported);
+}
+
 /** Tham số hỏi gợi ý của một thẻ (bài đã lưu hoặc mẫu kia của bước đối chiếu). */
 export function hintParams(card, step) {
   const out = { step };
@@ -572,6 +597,8 @@ export class ReviewSession {
           // Lời phản hồi ngắn cho đúng bài vừa làm (soạn kèm bài, lưu sẵn; bài cũ có thể chưa có).
           feedbackVi: out?.feedback_vi ?? '',
           offTarget: Boolean(out?.off_target),
+          // Đúng nhưng gợi ý đã lộ một phần đáp án: máy chủ chấm «Quên» (chưa tính là tự nhớ).
+          hintRevealed: Boolean(out?.hint_revealed),
           // Chấm sai thì máy chủ đã ghi «câu sai» (AI phân tích ở nền); `logId` để «tính là đúng».
           logId: out?.log_id ?? null,
           mistakeId: out?.mistake_id ?? null,
@@ -581,6 +608,14 @@ export class ReviewSession {
           overridden: false,
           overrideError: '',
           saved: false,
+          // «Em đoán thôi»: sếp tự hạ câu đúng thành «Quên».
+          guessed: false,
+          guessError: '',
+          // «Bài này có vấn đề?»: bài đã lưu của thẻ ngữ pháp.
+          exerciseId: card.exercise?.exercise_id ?? null,
+          reported: false,
+          reportError: '',
+          reportResult: null,
         };
       }
     } catch (e) {
@@ -633,6 +668,47 @@ export class ReviewSession {
       };
     } catch (e) {
       this.feedback = { ...fb, overrideError: e.message };
+    } finally {
+      this.busy = false;
+      this.changed();
+    }
+  }
+
+  /**
+   * «Em đoán thôi» cho câu máy chấm đúng (nhanxet 14/12/2026, mục 3.2): máy chủ ghi bản sửa «Quên»
+   * (lượt gốc giữ nguyên) và xếp lại lịch, nên thẻ quay lại sớm và không được tính là nhớ.
+   */
+  async markGuessed() {
+    const fb = this.feedback;
+    if (!canMarkGuessed(fb) || this.busy) return;
+    this.busy = true;
+    this.changed();
+    try {
+      await this.api.guessedLog(fb.logId);
+      this.feedback = { ...fb, guessed: true, rating: 'again', guessError: '' };
+    } catch (e) {
+      this.feedback = { ...fb, guessError: e.message };
+    } finally {
+      this.busy = false;
+      this.changed();
+    }
+  }
+
+  /**
+   * «Bài này có vấn đề?» (nhanxet 14/12/2026 vòng sau, mục 5): máy chủ gỡ bài, loại lượt vừa rồi khỏi
+   * đánh giá (lượt gốc giữ để truy vết), xếp lại lịch ôn từ các lượt hợp lệ, rút câu sai khỏi hồ sơ
+   * lỗi. Thời gian đã học vẫn tính. `reason` không bắt buộc.
+   */
+  async reportExercise(reason = '') {
+    const fb = this.feedback;
+    if (!canReportExercise(fb) || this.busy) return;
+    this.busy = true;
+    this.changed();
+    try {
+      const out = await this.api.reportLog(fb.logId, { exercise_id: fb.exerciseId, reason: String(reason).trim() });
+      this.feedback = { ...fb, reported: true, reportResult: out ?? {}, reportError: '' };
+    } catch (e) {
+      this.feedback = { ...fb, reportError: e.message };
     } finally {
       this.busy = false;
       this.changed();

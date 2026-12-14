@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::{Context, EvidenceItem};
+use crate::content::grammar;
 use crate::db;
 
 /// Nguồn gốc của một lời Coach: việc AI nào, trên ngữ cảnh nào, lời nhắc phiên bản nào, model và mức
@@ -53,6 +54,29 @@ fn evidence_json(items: &[EvidenceItem]) -> String {
 
 fn parse_json(s: &str) -> Value {
     serde_json::from_str(s).unwrap_or(Value::Null)
+}
+
+/// Lời đã lưu viết trước khi tên mẫu gửi AI được Việt hoá còn khoá gốc có ghi chú tiếng Anh
+/// (`〜に（frequency）`): thay bằng tên Việt hoá lúc hiện, không sửa bản đã lưu.
+fn localize_value(keys: &[(String, String)], v: &mut Value) {
+    match v {
+        Value::String(s) => *s = grammar::localize_with(keys, s),
+        Value::Array(a) => a.iter_mut().for_each(|x| localize_value(keys, x)),
+        Value::Object(o) => o.values_mut().for_each(|x| localize_value(keys, x)),
+        _ => {}
+    }
+}
+
+fn localize_brief(conn: &Connection, b: Option<StoredBrief>) -> Result<Option<StoredBrief>> {
+    let Some(mut b) = b else { return Ok(None) };
+    let keys = grammar::english_noted_keys(conn)?;
+    b.title = grammar::localize_with(&keys, &b.title);
+    b.message = grammar::localize_with(&keys, &b.message);
+    localize_value(&keys, &mut b.evidence);
+    if let Some(l) = b.layers.as_mut() {
+        localize_value(&keys, l);
+    }
+    Ok(Some(b))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -114,13 +138,16 @@ pub fn list_insights(conn: &Connection, limit: i64) -> Result<Vec<InsightView>> 
         "SELECT id, kind, text, evidence, event, created_at, seen_at IS NULL
          FROM coach_insight ORDER BY created_at DESC, id DESC LIMIT ?1",
     )?;
+    let keys = grammar::english_noted_keys(conn)?;
     let rows = stmt.query_map([limit], |r| {
         let evidence: String = r.get(3)?;
+        let mut evidence = parse_json(&evidence);
+        localize_value(&keys, &mut evidence);
         Ok(InsightView {
             id: r.get(0)?,
             kind: r.get(1)?,
-            text: r.get(2)?,
-            evidence: parse_json(&evidence),
+            text: grammar::localize_with(&keys, &r.get::<_, String>(2)?),
+            evidence,
             event: r.get(4)?,
             created_at: r.get(5)?,
             unseen: r.get(6)?,
@@ -232,13 +259,14 @@ fn brief_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<StoredBrief> {
 }
 
 pub fn latest_brief(conn: &Connection) -> Result<Option<StoredBrief>> {
-    Ok(conn
+    let b = conn
         .query_row(
             &format!("SELECT {BRIEF_COLS} FROM coach_brief ORDER BY id DESC LIMIT 1"),
             [],
             brief_row,
         )
-        .optional()?)
+        .optional()?;
+    localize_brief(conn, b)
 }
 
 /// Thẻ AI mới nhất viết trước `before` (để hiện «nhận xét sau buổi gần nhất» của ngày trước).
@@ -246,7 +274,7 @@ pub fn latest_brief_before(
     conn: &Connection,
     before: DateTime<Utc>,
 ) -> Result<Option<StoredBrief>> {
-    Ok(conn
+    let b = conn
         .query_row(
             &format!(
                 "SELECT {BRIEF_COLS} FROM coach_brief WHERE generated_at < ?1
@@ -255,7 +283,8 @@ pub fn latest_brief_before(
             [db::ts(before)],
             brief_row,
         )
-        .optional()?)
+        .optional()?;
+    localize_brief(conn, b)
 }
 
 // ---------------------------------------------------------------------------------------------

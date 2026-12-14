@@ -114,6 +114,22 @@ pub fn learning_items(conn: &Connection) -> Result<HashSet<i64>> {
     )
 }
 
+/// Mục sếp đang học, đã thuộc hoặc đã biết từ trước (không tính mục đã bỏ).
+pub fn known_or_learning_items(conn: &Connection) -> Result<HashSet<i64>> {
+    collect_ids(
+        conn,
+        "SELECT item_id FROM item_state WHERE state != 'dropped'",
+    )
+}
+
+/// Mục sếp đã bỏ.
+pub fn dropped_items(conn: &Connection) -> Result<HashSet<i64>> {
+    collect_ids(
+        conn,
+        "SELECT item_id FROM item_state WHERE state = 'dropped'",
+    )
+}
+
 /// Mục đã có trạng thái (không còn là «chưa học»).
 pub fn touched_items(conn: &Connection) -> Result<HashSet<i64>> {
     collect_ids(conn, "SELECT item_id FROM item_state")

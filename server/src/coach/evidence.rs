@@ -187,6 +187,10 @@ pub struct Snapshot {
     pub repeat_wrong: Vec<(i64, i64)>,
     /// Mục sai ít nhất một lần trong 14 ngày (để tìm cặp dễ nhầm cùng sai).
     pub wrong_items: Vec<i64>,
+    /// Mục từng sai ở một ngày trước `end` mà trong ngày `end` chỉ có lượt tự trả lời đúng (không gợi
+    /// ý, không sai): Coach nối dữ kiện này với lịch sử lỗi thay vì chỉ liệt kê lỗi cũ (nhanxet
+    /// 14/12/2026, mục 8). Chưa phải bằng chứng đã vững: cần lần ôn sau khoảng nghỉ.
+    pub recovered: Vec<i64>,
     pub lapses: i64,
     /// Ngày đầu tiên sếp trả lời (ngày bắt đầu dùng app), nếu đã học.
     pub first_day: Option<NaiveDate>,
@@ -297,6 +301,23 @@ impl Snapshot {
             }
         }
 
+        // Kết quả trong ngày `end` theo mục: (có lượt tự đúng, có lượt sai hay nhờ gợi ý).
+        let mut on_end: HashMap<i64, (bool, bool)> = HashMap::new();
+        for a in answers.iter().filter(|a| a.day == end) {
+            let e = on_end.entry(a.item_id).or_insert((false, false));
+            if a.correct() {
+                e.0 = true;
+            } else {
+                e.1 = true;
+            }
+        }
+        let mut recovered: Vec<i64> = wrong_days
+            .iter()
+            .filter(|(_, days)| days.iter().any(|d| *d < end))
+            .filter(|(i, _)| on_end.get(i) == Some(&(true, false)))
+            .map(|(i, _)| *i)
+            .collect();
+        recovered.sort_unstable();
         let mut repeat_wrong: Vec<(i64, i64)> = wrong_days
             .iter()
             .map(|(i, days)| (*i, days.len() as i64))
@@ -331,6 +352,7 @@ impl Snapshot {
             longest_break,
             repeat_wrong,
             wrong_items: wrong_items.into_iter().map(|(i, _)| i).collect(),
+            recovered,
             lapses,
             first_day: None,
             day_number: None,
@@ -697,16 +719,45 @@ pub fn facts(snap: &Snapshot, x: &Extras) -> Vec<Fact> {
             .join(", ")
     };
     let repeat_ids: Vec<i64> = snap.repeat_wrong.iter().map(|(i, _)| *i).collect();
+    let fixed_today: Vec<i64> = repeat_ids
+        .iter()
+        .copied()
+        .filter(|i| snap.recovered.contains(i))
+        .collect();
     out.push(Fact {
         key: "repeat_wrong".into(),
         label: "Mục sai lặp lại (14 ngày)".into(),
         value: format!(
-            "{} mục sai ở từ {REPEAT_WRONG_DAYS} ngày học khác nhau: {}",
+            "{} mục sai ở từ {REPEAT_WRONG_DAYS} ngày học khác nhau: {}{}",
             repeat_ids.len(),
-            names(&repeat_ids)
+            names(&repeat_ids),
+            if fixed_today.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "; trong đó hôm nay đã tự trả lời đúng: {}",
+                    names(&fixed_today)
+                )
+            }
         ),
         n: repeat_ids.len() as i64,
         enough: !repeat_ids.is_empty(),
+        topic: None,
+    });
+    out.push(Fact {
+        key: "recovered_today".into(),
+        label: "Mục từng sai, hôm nay tự trả lời đúng (không gợi ý)".into(),
+        value: if snap.recovered.is_empty() {
+            "không có".into()
+        } else {
+            format!(
+                "{} mục: {} (chưa phải đã vững: cần lần ôn sau khoảng nghỉ để xác nhận)",
+                snap.recovered.len(),
+                names(&snap.recovered)
+            )
+        },
+        n: snap.recovered.len() as i64,
+        enough: !snap.recovered.is_empty(),
         topic: None,
     });
     let pair_names: Vec<String> = x
@@ -825,9 +876,10 @@ pub fn load_range(conn: &Connection, from: NaiveDate, to: NaiveDate) -> Result<V
 
 fn item_label(conn: &Connection, id: i64) -> Result<String> {
     Ok(match content::item_kind(conn, id)?.as_deref() {
-        Some(content::KIND_GRAMMAR) => grammar_content::brief(conn, id)?
-            .map(|g| g.pattern)
-            .unwrap_or_default(),
+        Some(content::KIND_GRAMMAR) => match grammar_content::brief(conn, id)? {
+            Some(g) => grammar_content::display_pattern_of(conn, id, &g.pattern)?,
+            None => String::new(),
+        },
         _ => content::item_key(conn, id)?
             .map(|k| k.split('|').next().unwrap_or("").to_string())
             .unwrap_or_default(),
@@ -884,7 +936,12 @@ pub fn gather_for(
         today: day_result(conn, today)?,
         ..Extras::default()
     };
-    for (id, _) in &snap.repeat_wrong {
+    for id in snap
+        .repeat_wrong
+        .iter()
+        .map(|(id, _)| id)
+        .chain(snap.recovered.iter())
+    {
         x.item_labels.insert(*id, item_label(conn, *id)?);
     }
     // Cặp dễ nhầm cùng sai: chỉ xét các mục sai nhiều nhất (vài chục cặp xét là đủ).
@@ -1163,6 +1220,42 @@ mod tests {
         assert!(s.repeat_wrong.is_empty());
         let f = facts(&s, &Extras::default());
         assert!(!f.iter().find(|f| f.key == "repeat_wrong").unwrap().enough);
+    }
+
+    /// Nhanxet 14/12/2026, mục 8: mục từng sai mà hôm nay tự trả lời đúng (không gợi ý) được nêu riêng,
+    /// để Coach nối với lịch sử lỗi thay vì chỉ liệt kê lỗi cũ.
+    #[test]
+    fn items_wrong_before_and_self_recalled_today_are_recovered() {
+        let today = d("2026-12-14");
+        let a = vec![
+            // 大人: sai 12/12 và 13/12, hôm nay tự đúng.
+            ans(1, Kind::Word, "reading", "2026-12-12", 1, 3000),
+            ans(1, Kind::Word, "reading", "2026-12-13", 1, 3000),
+            ans(1, Kind::Word, "reading", "2026-12-14", 3, 3000),
+            // Hôm nay đúng nhờ gợi ý («Khó»): chưa tính.
+            ans(2, Kind::Word, "reading", "2026-12-12", 1, 3000),
+            ans(2, Kind::Word, "reading", "2026-12-14", 2, 3000),
+            // Hôm nay vừa sai vừa đúng: chưa tính.
+            ans(3, Kind::Word, "meaning", "2026-12-12", 1, 3000),
+            ans(3, Kind::Word, "meaning", "2026-12-14", 1, 3000),
+            ans(3, Kind::Word, "meaning", "2026-12-14", 3, 3000),
+            // Chỉ sai hôm nay: không phải «từng sai trước đó».
+            ans(4, Kind::Word, "meaning", "2026-12-14", 1, 3000),
+        ];
+        let s = Snapshot::compute(&a, today, today, Some(today));
+        assert_eq!(s.recovered, vec![1]);
+        let mut x = Extras::default();
+        x.item_labels.insert(1, "大人".into());
+        let f = facts(&s, &x);
+        let r = f.iter().find(|f| f.key == "recovered_today").unwrap();
+        assert!(r.enough);
+        assert!(r.value.contains("大人"), "{}", r.value);
+        let rw = f.iter().find(|f| f.key == "repeat_wrong").unwrap();
+        assert!(
+            rw.value.contains("hôm nay đã tự trả lời đúng: 大人"),
+            "{}",
+            rw.value
+        );
     }
 
     #[test]

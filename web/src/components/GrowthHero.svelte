@@ -102,7 +102,7 @@
         <div class="figure">
           <strong class="big"><CountUp value={stable} /></strong>
           <span class="delta" class:zero={gained === 0}>
-            {#if gained > 0}<CountUp value={gained} prefix="+" /> <span class="in">{p.label === 'Hôm nay' ? 'hôm nay' : `trong ${p.label}`}</span>{:else}<span class="in">chưa thêm mục mới trong kỳ này</span>{/if}
+            {#if gained > 0}<CountUp value={gained} prefix="+" /> <span class="in">{p.label === 'Hôm nay' ? 'hôm nay' : `trong ${p.label}`}</span>{:else}<span class="in">chưa có mục mới đạt ổn định trong kỳ này</span>{/if}
           </span>
           {#if milestones.length}<i class="burst" aria-hidden="true"></i>{/if}
         </div>

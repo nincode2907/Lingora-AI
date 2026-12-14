@@ -167,12 +167,9 @@ impl SimCard {
         } else {
             Rating::Again
         };
-        if let Some(info) = fsrs.repeat(self.0.clone(), now).get(&rating) {
-            self.0 = info.card.clone();
-        } else {
-            // Không có lịch (không xảy ra với rs-fsrs 1.x): hẹn ngày mai để vòng lặp không kẹt.
-            self.0.due = now + chrono::Duration::days(1);
-        }
+        // `next` chỉ tính đúng mức cần (cùng kết quả với `repeat(..).get(rating)`, vì `repeat` gọi
+        // `review` cho từng mức): mô phỏng nhiều năm của Lộ trình gọi hàm này hàng trăm nghìn lần.
+        self.0 = fsrs.next(self.0.clone(), now, rating).card;
         self.0.due
     }
 }

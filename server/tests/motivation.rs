@@ -1216,6 +1216,13 @@ fn growth_skills_hero_day_detail_and_proof_come_from_the_logs() {
     let get = |k: &str| skills.iter().find(|s| s.key == k).unwrap();
     // Mọi lượt của bộ dữ liệu này là thẻ lật tự chấm: không vào điểm năng lực, chỉ vào Ghi nhớ.
     assert_eq!(get("vocab").answers, 0, "thẻ lật không tính vào Từ vựng");
+    // …nhưng công sức đó vẫn được ghi nhận riêng, là lượt tự đánh giá.
+    assert!(get("vocab").self_rated > 0);
+    assert_eq!(
+        get("retention").self_rated,
+        0,
+        "chỉ ba trục loại mục có lượt tự chấm"
+    );
     assert!(!get("vocab").enough && get("vocab").value.is_none());
     assert!(get("retention").answers >= growth::SKILL_MIN_ANSWERS);
     assert!(get("retention").enough && get("retention").value.is_some());
@@ -1237,6 +1244,19 @@ fn growth_skills_hero_day_detail_and_proof_come_from_the_logs() {
     );
     for (h, t) in hero.iter().zip(&p.tabs) {
         assert_eq!(h.stabilised.total, t.solid_gained, "{}", h.key);
+        // Mục mới học trong kỳ (hiện cạnh “+N ổn định” để +0 không bị hiểu là chưa học gì).
+        assert_eq!(h.started.total, t.new_items, "{}", h.key);
+        assert_eq!(
+            h.started.total,
+            h.started.words + h.started.kanji + h.started.grammar
+        );
+        // Chữ Hán học lần đầu trong kỳ được nêu tên, không quá giới hạn.
+        assert_eq!(
+            h.started_kanji.len() as i64,
+            h.started.kanji.min(growth::STARTED_KANJI_MAX as i64),
+            "{}",
+            h.key
+        );
         assert_eq!(h.minutes, t.minutes, "{}", h.key);
         assert_eq!(h.days_studied, t.days_studied, "{}", h.key);
         assert_eq!(h.stable_now, p.solid_now);

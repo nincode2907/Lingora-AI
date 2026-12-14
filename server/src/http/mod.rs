@@ -390,6 +390,7 @@ fn present_card(
     step: Option<&planner::contrast::Step>,
     troubles: &std::collections::HashMap<i64, assessment::weak::Trouble>,
     plans: &planner::classroom::DayPlans,
+    scope: &planner::scope::Scope,
 ) -> anyhow::Result<Option<QueueCard>> {
     let is_kanji = card.skill == memory::Skill::Kanji.as_str();
     let is_usage = card.skill == memory::Skill::Usage.as_str();
@@ -416,7 +417,11 @@ fn present_card(
         }
     } else {
         match content::word_view(c, card.item_id)? {
-            Some(w) => word = Some(w),
+            Some(mut w) => {
+                // Câu ví dụ: chú thích từ sếp chưa học, câu ít từ lạ lên trước (Knowledge-aware Content).
+                planner::scope::annotate_word(c, scope, &mut w)?;
+                word = Some(w);
+            }
             None => return Ok(None),
         }
     }
@@ -424,6 +429,19 @@ fn present_card(
         Some(s) => planner::Exercise::contrast(s),
         None => planner::exercise_for_on(c, &card, today())?,
     };
+    // Đề bài ngữ pháp: từ ngoài mục tiêu không được thành rào cản trả lời, nên chú thích từ sếp chưa
+    // học, theo kỹ năng đang kiểm (không lộ chính thứ đang kiểm).
+    if let Some(data) = exercise.data.as_ref() {
+        exercise.support = planner::scope::exercise_support(c, scope, data, &[card.item_id])?;
+    }
+    // Từ hỗ trợ còn chỉ có nghĩa tiếng Anh: xếp việc dịch nhanh ở nền (rẻ, mỗi từ một lần).
+    let mut english: Vec<i64> = planner::scope::english_only(&exercise.support);
+    if let Some(w) = &word {
+        for ex in &w.examples {
+            english.extend(planner::scope::english_only(&ex.support));
+        }
+    }
+    ai::word_gloss::enqueue_best_effort(c, &english, Utc::now());
     if exercise.kind != assessment::EXERCISE_FLIP {
         exercise.hint_steps =
             planner::hint::cues(c, &card, exercise.exercise_id, step.map(|s| s.partner_id))?.len();
@@ -550,10 +568,11 @@ async fn review_queue(State(s): State<AppState>) -> Result<Json<QueueResponse>, 
         let q = planner::review_queue(c, now, day, QUEUE_LIMIT)?;
         let troubles = troubles_now(c)?;
         let plans = day_plans(c, &q.cards)?;
+        let scope = planner::scope::Scope::load(c)?;
         let mut cards = Vec::with_capacity(q.cards.len());
         for card in q.cards {
             let step = q.contrast.get(&card.id);
-            if let Some(qc) = present_card(c, card, step, &troubles, &plans)? {
+            if let Some(qc) = present_card(c, card, step, &troubles, &plans, &scope)? {
                 cards.push(qc);
             }
         }
@@ -689,6 +708,9 @@ struct AnswerResponse {
     /// Câu đúng nhưng không dùng mẫu đang luyện: giao diện nói rõ và hẹn kiểm lại bằng câu khác.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     off_target: bool,
+    /// Câu đúng nhưng đã mở gợi ý lộ một phần đáp án: chấm «Quên» (chưa tính là tự nhớ).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    hint_revealed: bool,
 }
 
 fn rating_name(g: memory::Grade) -> &'static str {
@@ -781,18 +803,11 @@ fn grade_answer(
             })
         }
         assessment::EXERCISE_CHOICE if !is_usage => {
-            if card.skill != memory::Skill::Meaning.as_str() {
-                return Err(ApiError::BadRequest(
-                    "“chọn nghĩa” chỉ dùng cho thẻ hiểu nghĩa".to_string(),
-                ));
-            }
             let chosen = body
                 .choice
                 .as_deref()
                 .ok_or_else(|| ApiError::BadRequest("thiếu choice".to_string()))?;
-            let word = content::word_view(c, card.item_id)?
-                .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
-            let meanings = word.display_meanings().to_vec();
+            let meanings = choice_meanings(c, card)?;
             let correct = assessment::check_choice(chosen, &meanings);
             Ok(Graded::auto(correct, meanings.join("; "), chosen.to_string()).with_list(meanings))
         }
@@ -822,6 +837,23 @@ fn grade_answer(
             "dạng bài chưa hỗ trợ: {other}"
         ))),
     }
+}
+
+/// Nghĩa đúng của câu «chọn nghĩa»: thẻ hiểu nghĩa của từ, hoặc thẻ kanji (nghĩa tiếng Việt của chữ).
+fn choice_meanings(c: &Connection, card: &memory::CardRow) -> Result<Vec<String>, ApiError> {
+    if card.skill == memory::Skill::Kanji.as_str() {
+        return content::kanji_meanings_vi(c, card.item_id)?.ok_or_else(|| {
+            ApiError::NotFound(format!("Chữ {} chưa có nghĩa tiếng Việt", card.item_id))
+        });
+    }
+    if card.skill != memory::Skill::Meaning.as_str() {
+        return Err(ApiError::BadRequest(
+            "“chọn nghĩa” chỉ dùng cho thẻ hiểu nghĩa hoặc thẻ kanji".to_string(),
+        ));
+    }
+    let word = content::word_view(c, card.item_id)?
+        .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
+    Ok(word.display_meanings().to_vec())
 }
 
 /// «Xem đáp án»: câu bị chấm sai, đáp án đúng lấy từ dữ liệu đã lưu như lúc chấm thường.
@@ -856,16 +888,18 @@ fn gave_up_graded(
             (exercise::expected_text(&row), Some(ex_id))
         }
     } else {
-        let word = content::word_view(c, card.item_id)?
-            .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
         match exercise_type {
             assessment::EXERCISE_CHOICE => {
-                let meanings = word.display_meanings().to_vec();
+                let meanings = choice_meanings(c, card)?;
                 let joined = meanings.join("; ");
                 expected_list = Some(meanings);
                 (joined, None)
             }
-            assessment::EXERCISE_KANA_INPUT => (word.reading, None),
+            assessment::EXERCISE_KANA_INPUT => {
+                let word = content::word_view(c, card.item_id)?
+                    .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
+                (word.reading, None)
+            }
             other => {
                 return Err(ApiError::BadRequest(format!(
                     "dạng bài chưa hỗ trợ: {other}"
@@ -1063,10 +1097,16 @@ async fn answer(
             }
         }
         let graded = grade_answer(c, &card, &body, &exercise_type)?;
-        // Đã dùng gợi ý thì đúng chỉ được «Khó»; xem đáp án là «Quên».
+        // Đã dùng gợi ý thì đúng chỉ được «Khó»; gợi ý lộ một phần đáp án hay xem đáp án là «Quên».
+        let revealed = body.hints_used > 0
+            && planner::hint::revealed(
+                &planner::hint::cues(c, &card, body.exercise_id, body.contrast_with)?,
+                body.hints_used as usize,
+            );
         let hints = memory::HintUse {
             steps: body.hints_used,
             gave_up: body.gave_up,
+            revealed,
         };
         let grade = match graded.correct {
             Some(ok) => assessment::grade_with_hints(ok, &hints),
@@ -1167,6 +1207,7 @@ async fn answer(
             contrast_note,
             gave_up: body.gave_up,
             off_target: graded.off_target,
+            hint_revealed: revealed && graded.correct == Some(true) && !body.gave_up,
         })
     })
     .await?;
@@ -1284,20 +1325,29 @@ async fn kanji(
 ) -> Result<Json<KanjiPage>, ApiError> {
     let ch = single_char(&ch)?;
     let ai_enabled = s.ai.is_enabled();
-    with_db(&s, move |c| {
+    let (page, queued) = with_db(&s, move |c| {
         let view = content::kanji_view(c, &ch)?
             .ok_or_else(|| ApiError::NotFound(format!("Kho chưa có chữ {ch}")))?;
         let card = memory::card_of(c, view.id, memory::Skill::Kanji)?.map(CardBrief::from);
         let job = ai::job_for_item(c, ai::schema::KIND_KANJI_ENRICH, view.id)?;
-        Ok(KanjiPage {
-            view,
-            card,
-            job,
-            ai_enabled,
-        })
+        // Từ đang hiện mà còn chỉ có nghĩa tiếng Anh: xếp việc dịch nhanh ở nền (rẻ, không trùng).
+        let word_ids: Vec<i64> = view.words.iter().map(|w| w.id).collect();
+        let queued = ai::word_gloss::enqueue_best_effort(c, &word_ids, Utc::now());
+        Ok((
+            KanjiPage {
+                view,
+                card,
+                job,
+                ai_enabled,
+            },
+            queued,
+        ))
     })
-    .await
-    .map(Json)
+    .await?;
+    if queued > 0 {
+        s.ai.wake();
+    }
+    Ok(Json(page))
 }
 
 #[derive(Deserialize)]
@@ -1699,10 +1749,11 @@ async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiE
         let pack = planner::quick::build_pack(c, now, day)?;
         let troubles = troubles_now(c)?;
         let plans = day_plans(c, &pack.cards)?;
+        let scope = planner::scope::Scope::load(c)?;
         let mut cards = Vec::with_capacity(pack.cards.len());
         for card in pack.cards {
             let step = pack.contrast.get(&card.id);
-            if let Some(qc) = present_card(c, card, step, &troubles, &plans)? {
+            if let Some(qc) = present_card(c, card, step, &troubles, &plans, &scope)? {
                 cards.push(qc);
             }
         }

@@ -17,6 +17,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 pub mod forecast;
+pub mod living;
 mod path;
 
 pub use path::{Path, PathChapter, PathNode};
@@ -881,49 +882,31 @@ impl Pool {
     }
 }
 
-/// Nhịp từng loại (mục mỗi ngày): nhịp chung chia theo tỉ lệ suất kế hoạch của loại. Bộ xếp giao theo
-/// suất từng loại và loại học hết rồi cũng không dồn suất sang loại khác, nên mỗi loại có nhịp riêng.
-fn kind_rates(planned: [i64; 3], per_day: f64) -> [f64; 3] {
-    let sum: i64 = planned.iter().sum();
-    std::array::from_fn(|i| {
-        if sum > 0 {
-            per_day * planned[i] as f64 / sum as f64
-        } else {
-            0.0
-        }
-    })
-}
-
-/// Ngày (từ hôm nay, 0 là hôm nay) học mục thứ `index` (từ 0) của một loại: `room` mục đầu học hôm
-/// nay (chỗ còn lại của suất hôm nay), các mục sau theo nhịp `rate` của loại; `None` khi loại không
-/// có nhịp.
-fn day_of(index: usize, room: i64, rate: f64) -> Option<i64> {
-    let after = index as i64 + 1 - room;
-    if after <= 0 {
-        Some(0)
-    } else if rate <= 0.0 {
-        None
-    } else {
-        Some((after as f64 / rate).ceil() as i64)
-    }
-}
-
 /// Lịch học dự kiến: ngày học của từng mục chưa học. Một lịch duy nhất cho ngày dự kiến, chặng và
 /// chương trên lộ trình: ngày học hết là ngày của mục cuối cùng, và cũng là ngày kết thúc của chặng
-/// cuối.
+/// cuối. Lịch lấy từ mô phỏng lịch ôn FSRS, cùng bộ tính với dự báo tích lũy (Forecast Engine).
+#[derive(Clone)]
 struct Schedule {
     /// Theo từng loại, cùng thứ tự với [`Pool::order`]; `None` khi loại không có suất mỗi ngày.
     days: [Vec<Option<i64>>; 3],
 }
 
 impl Schedule {
-    fn new(counts: [usize; 3], rooms: [i64; 3], planned: [i64; 3], per_day: f64) -> Self {
-        let rates = kind_rates(planned, per_day);
+    /// Lịch từ một lần mô phỏng ([`forecast::Basis::plan_run`]): mục thứ `j` của loại `k` học vào ngày
+    /// đầu tiên mô phỏng đã học quá `j` mục của loại đó. Mô phỏng không học hết thì mục còn lại không
+    /// có ngày.
+    fn from_run(counts: [usize; 3], introduced: &[[i64; 3]]) -> Self {
         Self {
             days: std::array::from_fn(|k| {
-                (0..counts[k])
-                    .map(|j| day_of(j, rooms[k], rates[k]))
-                    .collect()
+                let mut out = Vec::with_capacity(counts[k]);
+                let mut d = 0usize;
+                for j in 0..counts[k] {
+                    while d < introduced.len() && introduced[d][k] <= j as i64 {
+                        d += 1;
+                    }
+                    out.push((d < introduced.len()).then_some(d as i64));
+                }
+                out
             }),
         }
     }
@@ -933,24 +916,23 @@ impl Schedule {
         self.days.iter().flatten().flatten().copied().max()
     }
 
-    /// Số mục mỗi loại không có ngày (loại không có suất mỗi ngày).
+    /// Số mục mỗi loại không có ngày (loại không có suất mỗi ngày, hoặc mô phỏng chưa học tới).
     fn unscheduled(&self) -> [usize; 3] {
         std::array::from_fn(|k| self.days[k].iter().filter(|d| d.is_none()).count())
     }
 }
 
-fn eta(g: &Goal, pool: &Pool, sched: &Schedule, pace: &Pace, today: NaiveDate) -> Eta {
+fn eta(g: &Goal, plan: &Plan, pace: &Pace, today: NaiveDate) -> Eta {
+    let (pool, sched, input) = (&plan.pool, &plan.sched, &plan.input);
     let counts = pool.counts();
     let [rw, rg, rk] = counts;
     let remaining = rw + rg + rk;
     let kind_names = ["từ", "mẫu", "chữ Hán"];
-    let no_quota: Vec<String> = sched
-        .unscheduled()
+    let no_quota: Vec<String> = counts
         .iter()
-        .zip(counts)
-        .zip(kind_names)
-        .filter(|((miss, _), _)| **miss > 0)
-        .map(|((_, left), name)| format!("{left} {name}"))
+        .enumerate()
+        .filter(|(k, left)| **left > 0 && input.new_per_day[*k] <= 0)
+        .map(|(k, left)| format!("{left} {}", kind_names[k]))
         .collect();
     let (intro_done, date, note) = if remaining == 0 {
         (
@@ -958,12 +940,6 @@ fn eta(g: &Goal, pool: &Pool, sched: &Schedule, pace: &Pace, today: NaiveDate) -
             Some(today + Duration::days(SOLID_LAG_DAYS)),
             "Đã bắt đầu học mọi mục trong phạm vi; ước thêm khoảng 2 tuần để các mục vững."
                 .to_string(),
-        )
-    } else if pace.per_day <= 0.0 {
-        (
-            None,
-            None,
-            "Chưa ước được: 7 ngày qua chưa học mục mới nào.".to_string(),
         )
     } else if !no_quota.is_empty() {
         (
@@ -974,24 +950,35 @@ fn eta(g: &Goal, pool: &Pool, sched: &Schedule, pace: &Pace, today: NaiveDate) -
                 no_quota.join(", ")
             ),
         )
+    } else if sched.last().is_none() || sched.unscheduled().iter().any(|n| *n > 0) {
+        (
+            None,
+            None,
+            format!(
+                "Chưa ước được: với {} phút mỗi ngày học, mô phỏng {} năm vẫn chưa học hết phạm vi (thẻ ôn chiếm gần hết thời gian). Tăng số phút mỗi ngày hoặc thu hẹp phạm vi.",
+                input.minutes,
+                forecast::MAX_PLAN_DAYS / 365
+            ),
+        )
     } else {
         let done = today + Duration::days(sched.last().unwrap_or(0));
-        let basis = if pace.basis == "observed" {
+        let observed = if pace.basis == "observed" {
             format!(
-                "nhịp thật 7 ngày gần nhất ({:.1} mục mới mỗi ngày)",
+                " Nhịp thật 7 ngày gần nhất: {:.1} mục mới mỗi ngày.",
                 pace.per_day
             )
         } else {
-            format!(
-                "kế hoạch {} mục mới mỗi ngày (chưa đủ 7 ngày học thật để tính theo nhịp thật)",
-                pace.per_day.round() as i64
-            )
+            String::new()
         };
         (
             Some(done),
             Some(done + Duration::days(SOLID_LAG_DAYS)),
             format!(
-                "Còn {rw} từ, {rg} mẫu và {rk} chữ Hán chưa học trong phạm vi; theo {basis} thì học hết vào {}, cộng khoảng 2 tuần để vững. Danh sách JLPT là của cộng đồng nên tổng số mục có thể lệch.",
+                "Còn {rw} từ, {rg} mẫu và {rk} chữ Hán chưa học trong phạm vi. Mô phỏng lịch ôn FSRS, cùng bộ tính với dự báo một năm ({} phút mỗi ngày học, {} ngày mỗi tuần, tỉ lệ nhớ {}%, mỗi lượt khoảng {} giây; thẻ đến hạn ôn trước, mục mới học trong thời gian còn lại), cho thấy học hết vào {}, cộng khoảng 2 tuần để vững.{observed} Danh sách JLPT là của cộng đồng nên tổng số mục có thể lệch.",
+                input.minutes,
+                input.days_per_week,
+                (input.recall * 100.0).round() as i64,
+                (input.ms_per_card as f64 / 1000.0).round() as i64,
                 done.format("%d/%m/%Y")
             ),
         )
@@ -1013,11 +1000,13 @@ fn eta(g: &Goal, pool: &Pool, sched: &Schedule, pace: &Pace, today: NaiveDate) -
     }
 }
 
-/// Mọi thứ phụ thuộc lịch học, tính một lần từ một bộ xếp: mục chưa học, chỗ hôm nay, lịch.
+/// Mọi thứ phụ thuộc lịch học, tính một lần từ một bộ xếp: mục chưa học, chỗ hôm nay, lịch (từ mô
+/// phỏng) và đầu vào của mô phỏng đó.
 struct Plan {
     pool: Pool,
     rooms: [i64; 3],
     sched: Schedule,
+    input: forecast::SimInput,
 }
 
 impl Plan {
@@ -1025,13 +1014,19 @@ impl Plan {
         conn: &Connection,
         ctx: &Context,
         quota: &DailyQuota,
-        pace: &Pace,
+        basis: &forecast::Basis,
         today: NaiveDate,
     ) -> Result<Self> {
         let pool = Pool::load(ctx);
         let rooms = today_rooms(conn, quota, today)?;
-        let sched = Schedule::new(pool.counts(), rooms, quota.planned_by_kind(), pace.per_day);
-        Ok(Self { pool, rooms, sched })
+        let (input, run) = basis.plan_run(basis.goal.minutes_per_day);
+        let sched = Schedule::from_run(pool.counts(), &run.introduced);
+        Ok(Self {
+            pool,
+            rooms,
+            sched,
+            input,
+        })
     }
 }
 
@@ -1048,8 +1043,9 @@ pub fn roadmap_eta(
     let quota = daily_quota(conn, now, today)?;
     let ctx = Context::load(conn, &g)?;
     let pace = pace(conn, &g, &quota, today)?;
-    let plan = Plan::load(conn, &ctx, &quota, &pace, today)?;
-    Ok(eta(&g, &plan.pool, &plan.sched, &pace, today).date)
+    let basis = forecast::Basis::from_ctx(conn, g.clone(), &ctx, now)?;
+    let plan = Plan::load(conn, &ctx, &quota, &basis, today)?;
+    Ok(eta(&g, &plan, &pace, today).date)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1076,71 +1072,75 @@ pub struct SimOption {
     pub current: bool,
 }
 
-/// Bảng ước ngày đạt mục tiêu theo số phút mỗi ngày, máy chủ tính bằng đúng công thức của suất mỗi
-/// ngày ([`budget_cards`], [`split_cards`]) và lịch ([`Schedule`]) để giao diện chỉ hiển thị, không tự
-/// tính lại. Không đổi mục tiêu.
+/// Bảng ước ngày đạt mục tiêu theo số phút mỗi ngày, máy chủ tính bằng cùng bộ mô phỏng lịch ôn của
+/// Lộ trình và dự báo ([`forecast::Basis::plan_run`]) để giao diện chỉ hiển thị, không tự tính lại.
+/// Không đổi mục tiêu.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Simulator {
     pub options: Vec<SimOption>,
     pub exam_date: Option<NaiveDate>,
 }
 
-fn simulator(
-    g: &Goal,
-    params: &QuotaParams,
-    quota: &DailyQuota,
-    pace: &Pace,
-    plan: &Plan,
-    today: NaiveDate,
-) -> Simulator {
+fn simulator(g: &Goal, basis: &forecast::Basis, plan: &Plan, today: NaiveDate) -> Simulator {
     let counts = plan.pool.counts();
-    // Nhịp thật khác kế hoạch thì mọi dòng nhân cùng tỉ lệ (người học đang đạt bao nhiêu phần kế hoạch).
-    let adherence = pace.per_day / quota.planned_items().max(1) as f64;
+    let remaining: usize = counts.iter().sum();
     let mut minutes: Vec<i64> = SIM_MINUTES.to_vec();
     if !minutes.contains(&g.minutes_per_day) {
         minutes.push(g.minutes_per_day);
         minutes.sort_unstable();
     }
+    // Dòng của mục tiêu hiện hành dùng đúng lần mô phỏng của Lộ trình, nên trùng ngày dự kiến; dòng
+    // khác chạy cùng bộ mô phỏng với số phút đó, song song (mỗi lần là một mô phỏng nhiều năm).
+    let others: HashMap<i64, ([i64; 3], Schedule)> = std::thread::scope(|sc| {
+        let handles: Vec<_> = minutes
+            .iter()
+            .copied()
+            .filter(|m| *m != g.minutes_per_day)
+            .map(|m| {
+                sc.spawn(move || {
+                    let (input, run) = basis.plan_run(m);
+                    (
+                        m,
+                        (
+                            input.new_per_day,
+                            Schedule::from_run(counts, &run.introduced),
+                        ),
+                    )
+                })
+            })
+            .collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
     let options = minutes
         .into_iter()
-        .map(|m| {
+        .filter_map(|m| {
             let current = m == g.minutes_per_day;
-            // Dòng của mục tiêu hiện hành dùng đúng suất đã lưu và nhịp của ngày, nên trùng ngày dự kiến.
-            let (planned, per_day) = if current {
-                (quota.planned_by_kind(), pace.per_day)
+            let (planned, last) = if current {
+                (plan.input.new_per_day, plan.sched.clone())
             } else {
-                let b = budget_cards(
-                    m,
-                    params.reading_on,
-                    params.spc,
-                    quota.due_reviews,
-                    intro_per_card(params.intro, params.on, params.mix),
-                );
-                let planned = split_cards(b.cards, params.on, params.mix);
-                let items: i64 = planned.iter().sum();
-                (planned, items.max(1) as f64 * adherence)
+                others.get(&m)?.clone()
             };
-            let sched = Schedule::new(counts, plan.rooms, planned, per_day);
-            let remaining: usize = counts.iter().sum();
             let intro_done = if remaining == 0 {
                 Some(today)
-            } else if per_day <= 0.0 || sched.unscheduled().iter().any(|n| *n > 0) {
+            } else if (0..3).any(|k| counts[k] > 0 && planned[k] <= 0)
+                || last.unscheduled().iter().any(|n| *n > 0)
+            {
                 None
             } else {
-                Some(today + Duration::days(sched.last().unwrap_or(0)))
+                last.last().map(|d| today + Duration::days(d))
             };
             let date = intro_done.map(|d| d + Duration::days(SOLID_LAG_DAYS));
-            SimOption {
+            Some(SimOption {
                 minutes: m,
                 words: planned[0],
                 grammar: planned[1],
                 kanji: planned[2],
-                per_day: (per_day * 10.0).round() / 10.0,
+                per_day: planned.iter().sum::<i64>() as f64,
                 intro_done,
                 date,
                 slack_days: g.exam_date.zip(date).map(|(exam, d)| (exam - d).num_days()),
                 current,
-            }
+            })
         })
         .collect();
     Simulator {
@@ -1579,13 +1579,11 @@ pub fn version_count(conn: &Connection) -> Result<i64> {
 
 fn item_text(conn: &Connection, id: i64) -> Result<String> {
     let key = content::item_key(conn, id)?.unwrap_or_default();
-    Ok(
-        if content::item_kind(conn, id)?.as_deref() == Some(KIND_WORD) {
-            content::split_word_key(&key).0
-        } else {
-            key
-        },
-    )
+    Ok(match content::item_kind(conn, id)?.as_deref() {
+        Some(KIND_WORD) => content::split_word_key(&key).0,
+        Some(content::KIND_GRAMMAR) => content::grammar::display_pattern_of(conn, id, &key)?,
+        _ => key,
+    })
 }
 
 /// Lập (lại) lộ trình theo mục tiêu hiện hành và lưu một bản mới kèm lý do. Bản trước vẫn giữ.
@@ -1602,8 +1600,9 @@ pub fn save_version(
     let quota = daily_quota(conn, now, today)?;
     let ctx = Context::load(conn, &g)?;
     let pace = pace(conn, &g, &quota, today)?;
-    let plan = Plan::load(conn, &ctx, &quota, &pace, today)?;
-    let eta = eta(&g, &plan.pool, &plan.sched, &pace, today);
+    let basis = forecast::Basis::from_ctx(conn, g.clone(), &ctx, now)?;
+    let plan = Plan::load(conn, &ctx, &quota, &basis, today)?;
+    let eta = eta(&g, &plan, &pace, today);
     let stages = build_stages(&plan, &ctx, today);
     let next = next_items(&ctx, &quota, plan.rooms, today);
     let snap = Snapshot {
@@ -1801,6 +1800,8 @@ pub struct Roadmap {
     pub blocked: Vec<Blocked>,
     pub versions: Vec<VersionView>,
     pub grammar_available: bool,
+    /// Living Roadmap: ngày dự kiến đổi đáng kể so với ảnh chụp cùng giả định trước hôm nay.
+    pub forecast_change: Option<living::ForecastChange>,
 }
 
 /// Màn hình lộ trình; `None` khi chưa có mục tiêu hoặc lộ trình chưa chốt (khảo sát còn dở).
@@ -1834,10 +1835,24 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
     };
     let quota = daily_quota(conn, now, today)?;
     let ctx = Context::load(conn, &g)?;
-    let params = quota_params(conn, &g)?;
     let pace = pace(conn, &g, &quota, today)?;
-    let plan = Plan::load(conn, &ctx, &quota, &pace, today)?;
-    let eta = eta(&g, &plan.pool, &plan.sched, &pace, today);
+    let basis = forecast::Basis::from_ctx(conn, g.clone(), &ctx, now)?;
+    let plan = Plan::load(conn, &ctx, &quota, &basis, today)?;
+    let eta = eta(&g, &plan, &pace, today);
+    // Living Roadmap: ảnh chụp dự báo của ngày (không mô phỏng lại, dùng kết quả vừa tính).
+    if let Err(e) = living::record_from(
+        conn,
+        &g,
+        &plan,
+        &basis,
+        eta.date,
+        quota.planned_items(),
+        now,
+        today,
+    ) {
+        tracing::warn!("không ghi được ảnh chụp dự báo: {e:#}");
+    }
+    let forecast_change = living::change(conn, today)?;
     let views = stage_views(conn, &ctx, &snap.stages, &plan, today)?;
     for v in views
         .iter()
@@ -1857,7 +1872,7 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
     }
     let path = path::build(conn, &ctx, &plan, pace.per_day, today, now)?;
     let ms = milestone(&path, today);
-    let simulator = simulator(&g, &params, &quota, &pace, &plan, today);
+    let simulator = simulator(&g, &basis, &plan, today);
     // Ngày dự kiến học từng bài: mục còn chỗ hôm nay của đúng loại đó, rồi theo suất mỗi ngày của loại.
     let next: Vec<NextItem> = next_items(&ctx, &quota, plan.rooms, today)
         .into_iter()
@@ -1924,6 +1939,7 @@ pub fn roadmap(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
         blocked,
         versions: versions(conn)?,
         grammar_available,
+        forecast_change,
         goal: g,
     }))
 }
@@ -2052,49 +2068,25 @@ mod tests {
         assert_eq!(split_cards(30, [true; 3], Some([0, 0, 0])), [9, 6, 5]);
     }
 
+    /// Lịch lấy từ dãy «đã học tích lũy» của mô phỏng: mục thứ j của loại học vào ngày đầu tiên dãy
+    /// vượt j.
     #[test]
-    fn a_kinds_days_follow_its_room_today_then_its_own_rate() {
-        // 3 mục chỗ hôm nay, sau đó 2 mục mỗi ngày.
-        let days: Vec<_> = (0..8).map(|j| day_of(j, 3, 2.0)).collect();
-        assert_eq!(
-            days,
-            [0, 0, 0, 1, 1, 2, 2, 3].map(Some).to_vec(),
-            "mục thứ 4 và 5 ngày mai"
-        );
-        // Không có nhịp: chỉ các mục có chỗ hôm nay có ngày.
-        assert_eq!(day_of(2, 3, 0.0), Some(0));
-        assert_eq!(day_of(3, 3, 0.0), None);
-    }
-
-    /// Ngày học hết là ngày của mục cuối: bằng công thức «còn lại chia nhịp» của loại chậm nhất.
-    #[test]
-    fn schedule_ends_on_the_slowest_kinds_last_item() {
-        let planned = [4, 3, 3];
-        let counts = [100usize, 20, 30];
-        let rooms = [1, 0, 2];
-        let s = Schedule::new(counts, rooms, planned, 10.0);
-        let rates = kind_rates(planned, 10.0);
-        let slowest = (0..3)
-            .map(|k| ((counts[k] as i64 - rooms[k]).max(0) as f64 / rates[k]).ceil() as i64)
-            .max()
-            .unwrap();
-        assert_eq!(s.last(), Some(slowest));
+    fn a_schedule_follows_the_simulated_introductions() {
+        let introduced = [[2, 1, 0], [2, 1, 0], [4, 2, 1], [5, 3, 1]];
+        let s = Schedule::from_run([5, 3, 1], &introduced);
+        assert_eq!(s.days[0], [0, 0, 2, 2, 3].map(Some).to_vec());
+        assert_eq!(s.days[1], [0, 2, 3].map(Some).to_vec());
+        assert_eq!(s.days[2], vec![Some(2)]);
+        assert_eq!(s.last(), Some(3));
         assert_eq!(s.unscheduled(), [0, 0, 0]);
-        // Nhịp thật chậm hơn kế hoạch thì lịch dài ra.
-        let slow = Schedule::new(counts, rooms, planned, 5.0);
-        assert!(slow.last() > s.last());
-    }
-
-    #[test]
-    fn a_kind_without_a_rate_leaves_its_items_unscheduled() {
-        let s = Schedule::new([5, 4, 0], [1, 0, 0], [3, 0, 0], 3.0);
-        assert_eq!(s.unscheduled(), [0, 4, 0]);
-        assert_eq!(s.last(), Some(2));
+        // Mô phỏng chưa học tới thì mục không có ngày.
+        let short = Schedule::from_run([6, 3, 1], &introduced);
+        assert_eq!(short.unscheduled(), [1, 0, 0]);
     }
 
     #[test]
     fn nothing_to_learn_has_no_last_day() {
-        let s = Schedule::new([0, 0, 0], [0, 0, 0], [4, 3, 3], 10.0);
+        let s = Schedule::from_run([0, 0, 0], &[[0, 0, 0]]);
         assert_eq!(s.last(), None);
     }
 }

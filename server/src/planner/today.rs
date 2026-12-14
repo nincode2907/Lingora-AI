@@ -280,6 +280,9 @@ pub struct Today {
     pub focus: Vec<super::classroom::TodayFocus>,
     pub quota: roadmap::DailyQuota,
     pub warnings: Vec<String>,
+    /// Living Roadmap: một câu khi ngày dự kiến đạt mục tiêu đổi đáng kể so với ảnh chụp trước (code
+    /// tính, không quy nguyên nhân). `None` khi không đổi đáng kể.
+    pub forecast_change: Option<roadmap::living::ForecastChange>,
 }
 
 fn minutes(ms: i64) -> i64 {
@@ -627,7 +630,7 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
         levels.goal
     };
     let new_items = items_by_kind(conn, &w.new_item_ids)?;
-    let focus = day_plans.focus(&w.new_item_ids);
+    let focus = day_plans.focus(conn, &w.new_item_ids)?;
     let studied_minutes =
         crate::motivation::time::minutes_of(crate::motivation::time::seconds_on(conn, today)?);
     let scored = picks_on(conn, today)?;
@@ -660,7 +663,13 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
     let why = why(conn, &picks, &scored, &w)?;
     let n_scored = scored.iter().filter(|p| p.score.is_some()).count() as i64;
     let goal_minutes = g.as_ref().map(|g| g.minutes_per_day);
+    // Ảnh chụp dự báo của ngày: chỉ tính lại khi có lượt trả lời mới kể từ lần chụp trước.
+    if let Err(e) = roadmap::living::refresh(conn, now, today) {
+        tracing::warn!("không chụp được dự báo của ngày: {e:#}");
+    }
+    let forecast_change = roadmap::living::change(conn, today)?;
     Ok(Today {
+        forecast_change,
         day: today,
         has_goal: g.is_some(),
         survey_pending: g.is_some() && !roadmap::finalized(conn)?,

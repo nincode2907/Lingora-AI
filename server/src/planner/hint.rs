@@ -33,6 +33,9 @@ pub struct Cue {
     pub place: Option<usize>,
     /// Ghép cặp: cặp cho sẵn (vế trái, vế phải).
     pub pair: Option<(String, String)>,
+    /// Gợi ý lộ một phần đáp án cần nhớ (âm đầu, chữ đầu, mảnh đầu câu, cặp ghép sẵn). Câu đúng sau
+    /// gợi ý này chấm «Quên» (`assessment::grade_with_hints`).
+    pub reveals: bool,
 }
 
 impl Cue {
@@ -43,6 +46,7 @@ impl Cue {
             eliminate: None,
             place: None,
             pair: None,
+            reveals: false,
         }
     }
 
@@ -52,6 +56,19 @@ impl Cue {
             ..Self::stored(text)
         }
     }
+
+    /// Gợi ý cấu trúc lộ một phần đáp án.
+    fn revealing(text: String) -> Self {
+        Self {
+            reveals: true,
+            ..Self::structure(text)
+        }
+    }
+}
+
+/// Trong `steps` gợi ý đầu có gợi ý nào lộ một phần đáp án không.
+pub fn revealed(cues: &[Cue], steps: usize) -> bool {
+    cues.iter().take(steps).any(|c| c.reveals)
 }
 
 /// Gợi ý ở một bước, như giao diện nhận.
@@ -66,6 +83,8 @@ pub struct Hint {
     pub place: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pair: Option<(String, String)>,
+    /// Gợi ý này lộ một phần đáp án: câu đúng sau đó chấm «Quên» (giao diện báo trước).
+    pub reveals: bool,
     /// Còn gợi ý ở bước sau không.
     pub has_more: bool,
 }
@@ -101,21 +120,21 @@ fn grammar_cues(row: &exercise::ExerciseRow, seed: u64) -> Vec<Cue> {
             if let Some(first) = c.answers.first() {
                 let n = first.chars().count();
                 let head: String = first.chars().take(1).collect();
-                out.push(Cue::structure(format!(
+                out.push(Cue::revealing(format!(
                     "Đáp án mẫu có {n} chữ, bắt đầu bằng 「{head}」."
                 )));
             }
         }
         Payload::Ordering(o) => {
             if let Some(first) = o.pieces.first() {
-                let mut cue = Cue::structure(format!("Mảnh đầu câu đã đặt sẵn: 「{first}」."));
+                let mut cue = Cue::revealing(format!("Mảnh đầu câu đã đặt sẵn: 「{first}」."));
                 cue.place = Some(0);
                 out.push(cue);
             }
         }
         Payload::Matching(m) => {
             if let Some(p) = pick(&m.pairs, seed) {
-                let mut cue = Cue::structure(format!(
+                let mut cue = Cue::revealing(format!(
                     "Một cặp đã ghép sẵn: 「{}」 đi với 「{}」.",
                     p.left, p.right
                 ));
@@ -136,7 +155,7 @@ fn grammar_cues(row: &exercise::ExerciseRow, seed: u64) -> Vec<Cue> {
             if let Some(first) = c.answers.first() {
                 let n = first.chars().count();
                 let head: String = first.chars().take(1).collect();
-                out.push(Cue::structure(format!(
+                out.push(Cue::revealing(format!(
                     "Dạng đã chia có {n} chữ, bắt đầu bằng 「{head}」."
                 )));
             }
@@ -213,7 +232,7 @@ pub fn cues(
         assessment::EXERCISE_KANA_INPUT => {
             let n = word.reading.chars().count();
             if let Some(first) = word.reading.chars().next() {
-                out.push(Cue::structure(format!(
+                out.push(Cue::revealing(format!(
                     "Cách đọc có {n} âm kana, bắt đầu bằng 「{first}」."
                 )));
             }
@@ -243,6 +262,7 @@ pub fn hint(
         eliminate: cue.eliminate,
         place: cue.place,
         pair: cue.pair,
+        reveals: cue.reveals,
         has_more: step < all.len(),
     }))
 }

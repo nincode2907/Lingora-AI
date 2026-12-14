@@ -180,7 +180,14 @@ pub struct SimInput {
     pub intro_ms: [i64; 3],
     pub days_per_week: i64,
     pub recall: f64,
+    /// Mục mới của hôm nay (ngày 0): phần suất hôm nay còn trống, vì bộ xếp đã giao một phần trong
+    /// ngày. `None`: như mọi ngày học khác.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_day_new: Option<[i64; 3]>,
 }
+
+/// Tầm xa nhất của mô phỏng tới lúc học hết phạm vi (ngày hoàn thành của Lộ trình).
+pub const MAX_PLAN_DAYS: i64 = 3650;
 
 /// Kết quả một lần mô phỏng. Tách nhu cầu (phút cần) khỏi khả năng xử lý (phút đã làm, không quá
 /// ngân sách): thẻ đến hạn không kịp ôn trong ngân sách là tồn đọng, chuyển sang ngày học sau.
@@ -213,6 +220,22 @@ pub struct SimRun {
 /// là tồn đọng, dồn sang ngày học sau (ôn trễ thì xác suất nhớ giảm theo đường cong quên). Mục mới
 /// chỉ lấy phần ngân sách còn lại sau thẻ ôn và bài đọc.
 pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) -> SimRun {
+    run_sim(existing, input, start, false)
+}
+
+/// Như [`simulate`] nhưng dừng ngay sau ngày học xong mục mới cuối cùng trong phạm vi (các dãy chỉ
+/// dài tới ngày đó). Dùng cho ngày hoàn thành và lịch từng mục của Lộ trình: cùng lõi, cùng giả định
+/// với dự báo tích lũy, chỉ khác tầm.
+pub fn simulate_until_done(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) -> SimRun {
+    run_sim(existing, input, start, true)
+}
+
+fn run_sim(
+    existing: &[SimCard],
+    input: &SimInput,
+    start: DateTime<Utc>,
+    stop_when_done: bool,
+) -> SimRun {
     let h = input.horizon_days.max(1) as usize;
     let day_of = |t: DateTime<Utc>| -> i64 { (t - start).num_seconds().div_euclid(86_400) };
     let mut rng = Rng(SEED);
@@ -284,11 +307,12 @@ pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) ->
         let cost = |k: usize| {
             (CARDS_PER_ITEM[k] * ANSWERS_PER_NEW_CARD) as f64 * spc + input.intro_ms[k] as f64
         };
-        let want: [i64; 3] = std::array::from_fn(|k| {
-            input.new_per_day[k]
-                .min(input.remaining[k] - total[k])
-                .max(0)
-        });
+        let per_day = match (d, input.first_day_new) {
+            (0, Some(first)) => first,
+            _ => input.new_per_day,
+        };
+        let want: [i64; 3] =
+            std::array::from_fn(|k| per_day[k].min(input.remaining[k] - total[k]).max(0));
         let want_ms: f64 = (0..3).map(|k| want[k] as f64 * cost(k)).sum();
         let take: [i64; 3] = if want_ms <= room_ms || want_ms == 0.0 {
             want
@@ -321,6 +345,14 @@ pub fn simulate(existing: &[SimCard], input: &SimInput, start: DateTime<Utc>) ->
         out.introduced.push(total);
         if out.done_day.is_none() && all_left > 0 && total.iter().sum::<i64>() >= all_left {
             out.done_day = Some(d as i64);
+            if stop_when_done {
+                for v in [&mut out.minutes, &mut out.new_minutes, &mut out.required] {
+                    v.truncate(d + 1);
+                }
+                out.reviews.truncate(d + 1);
+                out.backlog.truncate(d + 1);
+                break;
+            }
         }
     }
     out
@@ -457,6 +489,8 @@ pub struct Basis {
     pub start: DateTime<Utc>,
     /// Thời gian giới thiệu một mục mới theo loại (đo thật hoặc giả định ban đầu).
     pub intro: memory::IntroCost,
+    /// Mục mới còn chỗ hôm nay theo suất của ngày (bộ xếp đã giao phần còn lại).
+    pub first_day: [i64; 3],
     existing: Vec<SimCard>,
     dues: Vec<DateTime<Utc>>,
 }
@@ -466,12 +500,25 @@ impl Basis {
         let Some(g) = goal::current_goal(conn)? else {
             return Ok(None);
         };
-        let params = quota_params(conn, &g)?;
         let ctx = Context::load(conn, &g)?;
-        let counts = Pool::load(&ctx).counts();
+        Ok(Some(Self::from_ctx(conn, g, &ctx, now)?))
+    }
+
+    /// Như [`Basis::load`] với bộ xếp đã dựng (Lộ trình dựng sẵn, khỏi dựng lại).
+    pub(crate) fn from_ctx(
+        conn: &Connection,
+        g: Goal,
+        ctx: &Context,
+        now: DateTime<Utc>,
+    ) -> Result<Basis> {
+        let params = quota_params(conn, &g)?;
+        let counts = Pool::load(ctx).counts();
+        let today = local_day(now);
+        let quota = super::daily_quota(conn, now, today)?;
+        let first_day = super::today_rooms(conn, &quota, today)?;
         let cards = live_cards(conn, now)?;
         let recall = recall_rate(conn, now)?;
-        Ok(Some(Basis {
+        Ok(Basis {
             confidence: confidence(
                 &recall,
                 study_day_count(conn, now)?,
@@ -486,10 +533,11 @@ impl Basis {
             days_per_week: observed_days_per_week(conn, now)?,
             start: day_start_utc(local_day(now)),
             intro: memory::intro_cost(conn)?,
+            first_day,
             existing: cards.iter().map(|c| SimCard::from_row(c, now)).collect(),
             dues: cards.iter().map(|c| c.due).collect(),
             goal: g,
-        }))
+        })
     }
 
     /// Mục mới mỗi ngày theo cách tính suất của lộ trình cho `minutes` phút (ngân sách bền vững,
@@ -531,11 +579,27 @@ impl Basis {
             intro_ms: self.intro.ms,
             days_per_week,
             recall,
+            first_day_new: Some(self.first_day),
         }
     }
 
     pub fn run(&self, input: &SimInput) -> SimRun {
         simulate(&self.existing, input, self.start)
+    }
+
+    /// Lịch tới lúc học hết phạm vi với `minutes` phút mỗi ngày học (suất bền vững, nhịp ngày học
+    /// thật, tỉ lệ nhớ của sếp): cùng đầu vào với dự báo tích lũy, chỉ khác tầm. Đây là bộ tính duy
+    /// nhất của ngày hoàn thành, chặng và chương trên Lộ trình (nhanxet 14/12/2026, Forecast Engine).
+    pub fn plan_run(&self, minutes: i64) -> (SimInput, SimRun) {
+        let input = self.input(
+            minutes,
+            self.plan_for(minutes),
+            self.days_per_week,
+            self.recall.rate,
+            MAX_PLAN_DAYS,
+        );
+        let run = simulate_until_done(&self.existing, &input, self.start);
+        (input, run)
     }
 }
 
@@ -1058,7 +1122,44 @@ mod tests {
             intro_ms: [0; 3],
             days_per_week: 7,
             recall,
+            first_day_new: None,
         }
+    }
+
+    /// Forecast Engine: ngày học hết phạm vi lấy từ cùng mô phỏng với dự báo tích lũy, nên tải ôn đang
+    /// có làm ngày hoàn thành lùi lại (bộ tính theo suất cũ không thấy tải ôn).
+    #[test]
+    fn the_completion_day_comes_from_the_same_simulation_and_sees_review_load() {
+        let s = start();
+        let mut inp = input([10, 0, 0], 20, 0.9, MAX_PLAN_DAYS);
+        inp.remaining = [200, 0, 0];
+        let light = simulate_until_done(&[], &inp, s);
+        let done = light.done_day.expect("học hết trong tầm");
+        assert_eq!(
+            light.introduced.len() as i64,
+            done + 1,
+            "dừng ngay sau ngày học xong"
+        );
+        assert_eq!(light.reviews.len(), light.introduced.len());
+        // Cùng đầu vào, tầm một năm: cùng ngày học xong (một bộ tính cho cả hai con số).
+        let mut year = inp.clone();
+        year.horizon_days = 365;
+        assert_eq!(simulate(&[], &year, s).done_day, Some(done));
+        // 400 thẻ cũ đến hạn chiếm thời gian: học xong muộn hơn.
+        let cards: Vec<SimCard> = (0..400)
+            .map(|_| {
+                let mut c = SimCard::fresh(s - Duration::days(3));
+                c.review(true, s - Duration::days(3));
+                c
+            })
+            .collect();
+        let heavy = simulate_until_done(&cards, &inp, s);
+        assert!(heavy.done_day.expect("vẫn học hết") > done);
+        // Suất của hôm nay chỉ là phần còn trống.
+        inp.first_day_new = Some([3, 0, 0]);
+        let today = simulate_until_done(&[], &inp, s);
+        assert_eq!(today.introduced[0], [3, 0, 0]);
+        assert_eq!(today.introduced[1], [13, 0, 0]);
     }
 
     #[test]

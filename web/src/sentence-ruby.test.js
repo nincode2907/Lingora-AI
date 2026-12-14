@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rubySegments, readingLine, kataToHira } from './sentence-ruby.js';
+import { rubySegments, readingLine, kataToHira, supportLines, markSupport } from './sentence-ruby.js';
 
 const tok = (surface, reading) => ({ surface, base: surface, reading, content: true, item_id: null });
 
@@ -32,4 +32,28 @@ test('không có cách đọc đã lưu thì không hiện gì thêm', () => {
   assert.equal(readingLine({ text: 'いぬです。', reading: 'いぬです。' }), null, 'câu toàn kana không lặp lại');
   assert.equal(rubySegments({ text: 'いぬです。', tokens: [tok('いぬ', 'イヌ'), tok('です', 'デス'), tok('。', '')] }), null);
   assert.equal(kataToHira('ガクセイ'), 'がくせい');
+});
+
+test('từ hỗ trợ: dạng từ điển, cách đọc khi khác chữ, nghĩa và nguồn', () => {
+  const lines = supportLines([
+    { surface: '週末', item_id: 1, written: '週末', reading: 'しゅうまつ', meaning: { value: 'cuối tuần', origin: 'ai' } },
+    { surface: '出かけ', item_id: 2, written: '出かける', reading: 'でかける', meaning: { value: 'to go out', origin: 'en' } },
+    { surface: 'とても', item_id: 3, written: 'とても', reading: 'とても', meaning: { value: 'rất', origin: 'manual' } },
+    { surface: '雨', written: '雨', reading: '' },
+    { surface: 'スーパー', item_id: null, written: 'スーパー', reading: 'スーパー', meaning: { value: 'supermarket', origin: 'jmdict' } },
+  ]);
+  assert.deepEqual(
+    lines.map((l) => [l.text, l.reading, l.meaning, l.note]),
+    [
+      ['週末', 'しゅうまつ', 'cuối tuần', 'AI điền'],
+      ['出かける', 'でかける', 'to go out', 'tiếng Anh, tạm'],
+      ['とても', '', 'rất', ''],
+      ['雨', '', '', 'chưa có trong kho'],
+      ['スーパー', '', 'supermarket', 'ngoài danh sách học, nghĩa JMdict tiếng Anh'],
+    ],
+  );
+  assert.deepEqual(supportLines(null), []);
+  const segs = markSupport([{ text: '週末', rt: 'しゅうまつ' }, { text: 'に' }], [{ surface: '週末', written: '週末' }]);
+  assert.equal(segs[0].support, true);
+  assert.equal(segs[1].support, undefined);
 });

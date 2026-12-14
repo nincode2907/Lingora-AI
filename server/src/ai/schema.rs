@@ -30,6 +30,8 @@ pub const KIND_GRAMMAR_CONTRAST: &str = "grammar_contrast";
 pub const KIND_GRAMMAR_REEXPLAIN: &str = "grammar_reexplain";
 /// Dịch nhanh theo lô nghĩa ngắn và ghi chú trong ngoặc của mẫu ngữ pháp (khuôn ở `ai/gloss.rs`).
 pub const KIND_GRAMMAR_GLOSS: &str = "grammar_gloss";
+/// Dịch nhanh theo lô nghĩa ngắn tiếng Việt của từ chỉ có nghĩa tiếng Anh (khuôn ở `ai/word_gloss.rs`).
+pub const KIND_WORD_GLOSS: &str = "word_gloss";
 /// Mốc 4: rút từ và mẫu ngữ pháp từ một đoạn tài liệu.
 pub const KIND_DOC_EXTRACT: &str = "doc_extract";
 /// Mốc 4: nghĩa, ví dụ (và bài tập với mẫu ngữ pháp) cho mục lấy từ tài liệu, dựa vào tài liệu.
@@ -73,6 +75,7 @@ pub const MISTAKE_ANALYSIS_VERSION: i64 = 1;
 pub const GRAMMAR_CONTRAST_VERSION: i64 = 1;
 pub const GRAMMAR_REEXPLAIN_VERSION: i64 = 1;
 pub const GRAMMAR_GLOSS_VERSION: i64 = 1;
+pub const WORD_GLOSS_VERSION: i64 = 1;
 pub const DOC_EXTRACT_VERSION: i64 = 1;
 pub const DOC_ITEM_ENRICH_VERSION: i64 = 1;
 /// v2 (Coach đợt 6): đoạn văn trả theo từng câu (bản dịch, từ để tra) và câu dẫn chứng của từng câu hỏi.
@@ -93,7 +96,7 @@ pub const GRAMMAR_GROUP_VERSION: i64 = 1;
 pub const UNIT_PLAN_VERSION: i64 = super::unit_plan_schema::UNIT_PLAN_VERSION;
 
 /// Mọi loại việc AI (theo thứ tự các mốc). Thêm loại mới thì thêm cả ở [`version_of`].
-pub const ALL_KINDS: [&str; 25] = [
+pub const ALL_KINDS: [&str; 26] = [
     KIND_WORD_ENRICH,
     KIND_KANJI_ENRICH,
     KIND_TOPIC_TAG,
@@ -119,6 +122,7 @@ pub const ALL_KINDS: [&str; 25] = [
     KIND_GRAMMAR_LESSON,
     KIND_GRAMMAR_GROUP,
     KIND_UNIT_PLAN,
+    KIND_WORD_GLOSS,
 ];
 
 /// Phiên bản khuôn hiện hành của một loại việc.
@@ -133,6 +137,7 @@ pub fn version_of(kind: &str) -> Option<i64> {
         KIND_GRAMMAR_CONTRAST => Some(GRAMMAR_CONTRAST_VERSION),
         KIND_GRAMMAR_REEXPLAIN => Some(GRAMMAR_REEXPLAIN_VERSION),
         KIND_GRAMMAR_GLOSS => Some(GRAMMAR_GLOSS_VERSION),
+        KIND_WORD_GLOSS => Some(WORD_GLOSS_VERSION),
         KIND_DOC_EXTRACT => Some(DOC_EXTRACT_VERSION),
         KIND_DOC_ITEM_ENRICH => Some(DOC_ITEM_ENRICH_VERSION),
         KIND_READING_PASSAGE => Some(READING_PASSAGE_VERSION),
@@ -628,6 +633,10 @@ pub struct GrammarExercisesInput {
     pub meaning_en: String,
     /// Vài mẫu cùng cấp (gợi ý phương án nhiễu).
     pub similar: Vec<String>,
+    /// Bài của mẫu này đã bị gỡ vì sai đề (sếp báo hoặc cổng kiểm chất lượng): «đề — lý do». AI không
+    /// soạn lại kiểu bài đó (vòng Repair & Regression của Content Quality Gate).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub avoid: Vec<String>,
 }
 
 /// Đầu vào phân tích một câu sai.
@@ -766,13 +775,10 @@ pub fn validate_grammar_exercises(value: Value) -> Result<Vec<Payload>, String> 
     let mut kinds = HashSet::new();
     for (i, p) in raw.exercises.iter().enumerate() {
         exercise::validate_payload(p).map_err(|e| format!("bài {}: {e}", i + 1))?;
-        // Tầng kiểm kiến thức: câu chọn đáp án không được có hai đáp án cùng đúng ngữ pháp.
-        if let Payload::Choice(c) = p {
-            if let Some(why) =
-                super::knowledge_check::ambiguous_choice(&c.stem, &c.correct, &c.distractors)
-            {
-                return Err(format!("bài {}: {why}", i + 1));
-            }
+        // Content Quality Gate (tầng ngữ nghĩa bằng code): bài chỉ nhận một đáp án thì không được có
+        // hai đáp án cùng đúng; bài sửa câu sai phải có lỗi thật.
+        if let Some(why) = super::knowledge_check::ambiguous_exercise(p) {
+            return Err(format!("bài {}: {why}", i + 1));
         }
         kinds.insert(p.kind());
     }
@@ -892,6 +898,9 @@ pub fn validate_contrast(input: &ContrastInput, value: Value) -> Result<Contrast
             ));
         }
         exercise::validate_payload(&e.exercise).map_err(|m| format!("bài {}: {m}", i + 1))?;
+        if let Some(why) = super::knowledge_check::ambiguous_exercise(&e.exercise) {
+            return Err(format!("bài {}: {why}", i + 1));
+        }
         about.insert(e.about_id);
         out.push(ContrastExercise {
             about_id: e.about_id,
@@ -1213,6 +1222,9 @@ pub fn validate_doc_item(input: &DocItemInput, value: Value) -> Result<DocItemRe
         }
         for (i, p) in raw.exercises.iter().enumerate() {
             exercise::validate_payload(p).map_err(|e| format!("bài {}: {e}", i + 1))?;
+            if let Some(why) = super::knowledge_check::ambiguous_exercise(p) {
+                return Err(format!("bài {}: {why}", i + 1));
+            }
         }
         return Ok(DocItemResult::Grammar {
             meanings_vi,

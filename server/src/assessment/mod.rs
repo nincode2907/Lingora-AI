@@ -99,10 +99,14 @@ pub fn grade_for(correct: bool) -> Grade {
 /// Mức FSRS của một câu tự chấm khi có thể đã dùng gợi ý:
 /// - xem đáp án: «Quên», dù có gõ gì;
 /// - sai: «Quên»;
-/// - đúng sau một hay hai gợi ý: «Khó» (không bao giờ «Được» hay «Dễ», vì chưa nhớ được một mình);
+/// - đúng nhưng đã mở gợi ý lộ một phần đáp án (âm đầu, chữ đầu, mảnh đầu câu, cặp ghép sẵn):
+///   «Quên», vì FSRS coi «Khó» là một lần nhớ thành công, mà đáp án cần nhớ đã bị lộ (nhanxet
+///   14/12/2026, FSRS Rating Policy);
+/// - đúng sau gợi ý không lộ đáp án (âm Hán Việt, gợi ý nghĩa, loại một phương án): «Khó» (không
+///   bao giờ «Được» hay «Dễ», vì chưa nhớ được một mình);
 /// - đúng, không gợi ý: «Được».
 pub fn grade_with_hints(correct: bool, hints: &memory::HintUse) -> Grade {
-    if hints.gave_up || !correct {
+    if hints.gave_up || !correct || hints.revealed {
         Grade::Again
     } else if hints.steps > 0 {
         Grade::Hard
@@ -535,15 +539,21 @@ mod tests {
         let none = HintUse::default();
         let one = HintUse {
             steps: 1,
-            gave_up: false,
+            ..HintUse::default()
         };
         let two = HintUse {
             steps: 2,
-            gave_up: false,
+            ..HintUse::default()
         };
         let gave_up = HintUse {
             steps: 2,
             gave_up: true,
+            revealed: false,
+        };
+        let revealed = HintUse {
+            steps: 2,
+            gave_up: false,
+            revealed: true,
         };
         assert_eq!(grade_with_hints(true, &none), Grade::Good);
         assert_eq!(grade_with_hints(true, &one), Grade::Hard);
@@ -552,6 +562,8 @@ mod tests {
         assert_eq!(grade_with_hints(false, &two), Grade::Again);
         // Xem đáp án luôn là «Quên», kể cả khi (sai quy ước) câu được báo đúng.
         assert_eq!(grade_with_hints(true, &gave_up), Grade::Again);
+        // Gợi ý đã lộ một phần đáp án: đúng cũng chưa phải tự nhớ.
+        assert_eq!(grade_with_hints(true, &revealed), Grade::Again);
     }
 
     #[test]

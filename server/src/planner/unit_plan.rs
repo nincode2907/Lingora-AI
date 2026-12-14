@@ -533,7 +533,7 @@ fn prior_items(
     let mut states = skill_states(conn, &ids, now)?;
     let mut out = Vec::new();
     for id in ids {
-        let Some(l) = content::item_label(conn, id)? else {
+        let Some(l) = content::item_label_raw(conn, id)? else {
             continue;
         };
         let skills = states.remove(&id).unwrap_or_default();
@@ -559,7 +559,7 @@ pub fn build_input(
 ) -> Result<UnitPlanInput> {
     let mut items = Vec::new();
     for id in &unit.item_ids {
-        let Some(l) = content::item_label(conn, *id)? else {
+        let Some(l) = content::item_label_raw(conn, *id)? else {
             continue;
         };
         items.push(PlanItemIn {
@@ -678,15 +678,44 @@ pub fn on_job_done(
     model: Option<&str>,
     now: DateTime<Utc>,
 ) -> Result<StoredPlan> {
+    let mut plan = plan.clone();
+    check_support(conn, &mut plan)?;
     save_ai(
         conn,
         &input.unit_key,
         input.goal_id,
         Some(job_id),
         model,
-        plan,
+        &plan,
         now,
     )
+}
+
+/// Knowledge-aware Content: câu neo có nhiều từ sếp chưa học hơn giới hạn (ngoài mục của câu) thì bỏ
+/// câu khỏi điểm giảng (câu vẫn giữ cho bước luyện) và ghi lý do. Câu trong giới hạn được giao diện chú
+/// thích từ hỗ trợ khi hiện.
+pub fn check_support(conn: &Connection, plan: &mut UnitPlan) -> Result<()> {
+    let scope = super::scope::Scope::load(conn)?;
+    for a in &plan.anchors {
+        let support = super::scope::in_text(conn, &scope, &a.ja, &a.uses)?;
+        let Some(why) = super::scope::over_limit(&a.ja, &support) else {
+            continue;
+        };
+        let mut detached = false;
+        for p in &mut plan.teaching_points {
+            if p.anchor.as_deref() == Some(a.key.as_str()) {
+                p.anchor = None;
+                detached = true;
+            }
+        }
+        if detached {
+            plan.dropped.push(ups::Dropped {
+                field: "teaching_points".into(),
+                reason: format!("{why}, bỏ câu “{}” khỏi điểm giảng", a.key),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Kế hoạch của các Unit thuộc mục tiêu hiện tại, cho màn quản trị AI và bước xem bằng mắt: Unit,

@@ -8,7 +8,8 @@
    */
   import { bridgeOf, introOf, KIND_LABELS } from '../lesson-intro.js';
   import { inWordReading, highlightLiteral } from '../study-extras.js';
-  import { rubySegments, readingLine } from '../sentence-ruby.js';
+  import { rubySegments, readingLine, markSupport } from '../sentence-ruby.js';
+  import SupportWords from './SupportWords.svelte';
   import LessonBlock from './LessonBlock.svelte';
 
   let { intro, onnext = () => {}, onskip = () => {} } = $props();
@@ -18,7 +19,7 @@
   // C3 · Kết nối kiến thức: điểm giảng của kế hoạch dạy (bản đã chốt của ngày), nối mục mới với mục khác.
   const bridge = $derived(bridgeOf(card));
   const last = $derived(intro.index + 1 >= intro.total);
-  const ruby = $derived(rubySegments(it?.example ?? null));
+  const ruby = $derived(markSupport(rubySegments(it?.example ?? null), it?.example?.support));
   const exReading = $derived(ruby ? null : readingLine(it?.example ?? null));
 
   function onKey(e) {
@@ -36,15 +37,21 @@
 {#snippet connection()}
   {#if bridge}
     <section class="panel bridge" data-testid="intro-bridge" aria-label="Kết nối kiến thức">
-      <p class="eyebrow">Kết nối kiến thức</p>
+      <p class="eyebrow">Kết nối kiến thức · {bridge.layoutLabel}</p>
       <h2 class="bridge-title">{bridge.title}</h2>
-      <ol class="bridge-items">
+      <!-- Mỗi loại quan hệ một cách vẽ (máy chủ chọn `layout`): cùng chữ Hán là danh sách dưới chữ chung,
+           đối chiếu là hai cột, kết hợp ngữ pháp nối bằng «+», cùng ngữ cảnh là các ô rời, không mũi tên. -->
+      {#if bridge.layout === 'same_kanji' && bridge.shared}
+        <p class="shared"><span class="ja shared-k">{bridge.shared}</span><span class="muted small">có trong cả {bridge.items.length} từ</span></p>
+      {/if}
+      <ol class="bridge-items {bridge.layout}">
         {#each bridge.items as b, i (b.id)}
-          {#if i > 0}<li class="arrow" aria-hidden="true">→</li>{/if}
+          {#if i > 0 && bridge.layout === 'grammar'}<li class="joint" aria-hidden="true">+</li>{/if}
           <li class="bridge-item" class:current={b.current}>
             <span class="ja b-text">{b.text}</span>
             {#if b.reading}<span class="ja muted small">{b.reading}</span>{/if}
             {#if b.meaning}<span class="small">{b.meaning}</span>{/if}
+            {#if b.current}<span class="tag-new small">Học hôm nay</span>{/if}
           </li>
         {/each}
       </ol>
@@ -53,6 +60,7 @@
           <p class="ja sentence">{bridge.anchor.ja}</p>
           {#if bridge.anchor.kana}<p class="ja muted small">{bridge.anchor.kana}</p>{/if}
           <p class="small">{bridge.anchor.vi}</p>
+          <SupportWords words={bridge.anchor.support} />
         </div>
       {/if}
       <p class="bridge-note">{bridge.text}</p>
@@ -74,7 +82,14 @@
           {#if it.reading}<p class="ja reading">{it.reading}</p>{/if}
           {#if it.hanViet}<p class="hv">{it.hanViet}</p>{/if}
           {#if it.meaning}
-            <p class="meaning">{it.meaning.text}{#if it.meaning.provisional} <span class="muted small">(tiếng Anh, tạm)</span>{/if}</p>
+            <!-- Người mới học: nghĩa chính trước, nghĩa khác gập lại (あまり không liệt kê cả “đồ ăn thừa”). -->
+            <p class="meaning">{it.meaning.main}{#if it.meaning.provisional} <span class="muted small">(tiếng Anh, tạm)</span>{/if}</p>
+            {#if it.meaning.more?.length}
+              <details class="more-m">
+                <summary class="muted small">Nghĩa khác ({it.meaning.more.length})</summary>
+                <p class="small">{it.meaning.more.join('; ')}</p>
+              </details>
+            {/if}
           {/if}
         </div>
         {@render connection()}
@@ -83,13 +98,14 @@
             <p class="eyebrow">Trong câu</p>
             <div class="ja sentence">
               {#if ruby}
-                {#each ruby as seg, i (i)}{#if seg.rt}<ruby>{seg.text}<rt>{seg.rt}</rt></ruby>{:else}{seg.text}{/if}{/each}
+                {#each ruby as seg, i (i)}{#if seg.rt}<ruby class:sup={seg.support}>{seg.text}<rt>{seg.rt}</rt></ruby>{:else}<span class:sup={seg.support}>{seg.text}</span>{/if}{/each}
               {:else}
                 {it.example.text}
               {/if}
             </div>
             {#if exReading}<div class="ja muted small">{exReading}</div>{/if}
             {#if it.example.translation_vi?.value}<div class="muted small">{it.example.translation_vi.value}</div>{/if}
+            <SupportWords words={it.example.support} />
           </div>
         {/if}
       {:else if it.kind === 'kanji'}
@@ -115,6 +131,7 @@
                   <span class="ja w">{#each highlightLiteral(w.written, it.head) as part, i (i)}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
                   {#if w.reading}<span class="ja muted small">{w.reading}</span>{/if}
                   {#if w.meaning}<span class="small">{w.meaning}</span>{/if}
+                  {#if w.learning}<span class="tag-new small">Sếp đã học</span>{/if}
                   {#if inWordReading(w)}
                     <span class="muted small">chữ {it.head} đọc <span class="ja">{inWordReading(w)}</span></span>
                   {:else if w.reading}
@@ -157,6 +174,11 @@
 {/if}
 
 <style>
+  /* Từ hỗ trợ chưa học trong câu: gạch chân chấm, chú thích ngay dưới câu. */
+  .sup {
+    text-decoration: underline dotted var(--warn, #c98a1b);
+    text-underline-offset: 4px;
+  }
   .intro {
     display: grid;
     gap: 14px;
@@ -279,11 +301,65 @@
     margin: 0;
     padding: 0;
     display: flex;
+    flex-wrap: wrap;
     align-items: stretch;
     gap: 6px;
   }
+  /* Cùng chữ Hán: mỗi từ một hàng dưới chữ chung (không chia chữ xuống nhiều dòng trong ô hẹp). */
+  .bridge-items.same_kanji {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .bridge-items.same_kanji .bridge-item {
+    grid-template-columns: auto auto 1fr;
+    align-items: baseline;
+    justify-items: start;
+    text-align: left;
+    column-gap: 10px;
+  }
+  /* Đối chiếu: các cột ngang hàng. */
+  .bridge-items.contrast .bridge-item {
+    flex: 1 1 120px;
+  }
+  .shared {
+    margin: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .shared-k {
+    font-size: 2rem;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--theme-ink);
+  }
+  .joint {
+    align-self: center;
+    color: var(--muted);
+    font-weight: 700;
+  }
+  .tag-new {
+    justify-self: start;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--theme-soft);
+    color: var(--theme-ink);
+    font-weight: 600;
+  }
+  .bridge-items:not(.same_kanji) .tag-new {
+    justify-self: center;
+  }
+  .more-m {
+    margin-top: 2px;
+  }
+  .more-m summary {
+    cursor: pointer;
+  }
+  .more-m p {
+    margin: 4px 0 0;
+  }
   .bridge-item {
-    flex: 1 1 0;
+    flex: 1 1 96px;
     min-width: 0;
     display: grid;
     gap: 2px;
@@ -310,13 +386,10 @@
     overflow: hidden;
     overflow-wrap: anywhere;
   }
+  /* Từ tiếng Nhật không bẻ giữa chừng (アパート, 出かける từng bị chia nhiều dòng). */
   .b-text {
-    overflow-wrap: anywhere;
-  }
-  .arrow {
-    align-self: center;
-    color: var(--muted);
-    font-size: var(--fs-lg);
+    word-break: keep-all;
+    white-space: nowrap;
   }
   .bridge-anchor {
     display: grid;

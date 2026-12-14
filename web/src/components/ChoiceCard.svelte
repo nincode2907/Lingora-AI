@@ -16,11 +16,17 @@
   // Phương án đã loại bằng gợi ý.
   const eliminated = $derived(new Set((ladder?.shown ?? []).map((h) => h.eliminate).filter(Boolean)));
 
-  const word = $derived(card.word);
+  // Thẻ kanji cũng có câu «chọn nghĩa» (máy chủ dựng từ nghĩa tiếng Việt đã lưu của chữ).
+  const kanji = $derived(card.kanji ?? null);
+  const word = $derived(
+    card.word ?? { written: kanji?.literal ?? '', reading: kanji?.literal ?? '', jlpt_level: kanji?.jlpt_level ?? null },
+  );
   const kanaOnly = $derived(word.written === word.reading);
   const long = $derived([...word.written].length > 4);
   // Ghi chú đã lưu của từ (cảnh báo Hán Việt dễ nhầm): chỉ hiện khi trả lời sai và thật sự có nội dung.
   const note = $derived(word.han_viet_warning?.value ? word.han_viet_warning : null);
+  // Nghĩa tiếng Việt của chữ Hán do AI soạn thì ghi nguồn sau khi trả lời.
+  const kanjiAi = $derived(kanji?.meanings_vi?.origin === 'ai');
   // Tô đúng/sai từng phương án; sai mà không phương án nào khớp đáp án thì `missing` hiện thành dòng riêng.
   const marked = $derived(markChoices(card.exercise.options, feedback));
 </script>
@@ -34,7 +40,7 @@
   <div class="front">
     {#if !kanaOnly}<div class="reading ja">{word.reading}</div>{/if}
     <div class="written ja" class:long>{word.written}</div>
-    <p class="muted">Từ này nghĩa là gì?</p>
+    <p class="muted">{kanji ? 'Chữ này nghĩa là gì?' : 'Từ này nghĩa là gì?'}</p>
   </div>
   <div class="options">
     {#each card.exercise.options as opt, i (i)}
@@ -52,6 +58,7 @@
     {/each}
   </div>
   {#if ladder}<HintLadder {ladder} />{/if}
+  {#if feedback && kanjiAi}<AiNote fields={['nghĩa tiếng Việt của chữ']} />{/if}
   <!-- Phương án đã có ✓ / ✕ nên chỉ một dòng kết quả; chỉ nhắc đáp án khi không phương án nào khớp. -->
   {#if feedback}
     {#if feedback.correct}

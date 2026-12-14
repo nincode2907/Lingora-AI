@@ -49,6 +49,7 @@ pub mod radar;
 pub mod recheck;
 pub mod review;
 pub mod roadmap;
+pub mod scope;
 pub mod score;
 pub mod strategy;
 pub mod today;
@@ -1299,6 +1300,9 @@ pub struct Exercise {
     /// Số gợi ý của thang gợi ý (0 = chỉ có «Xem đáp án»); xem [`hint`].
     #[serde(skip_serializing_if = "is_zero")]
     pub hint_steps: usize,
+    /// Đề bài: từ hỗ trợ sếp chưa học (xem [`scope`]), giao diện chú thích dưới đề.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub support: Vec<crate::content::sentence::SupportWord>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1314,6 +1318,7 @@ impl Exercise {
             data: None,
             recheck_id: None,
             hint_steps: 0,
+            support: Vec::new(),
         }
     }
 
@@ -1337,6 +1342,7 @@ impl Exercise {
             }),
             recheck_id: step.recheck_id,
             hint_steps: 0,
+            support: Vec::new(),
         }
     }
 
@@ -1355,6 +1361,7 @@ impl Exercise {
             data: Some(data),
             recheck_id,
             hint_steps: 0,
+            support: Vec::new(),
         }
     }
 }
@@ -1406,6 +1413,36 @@ pub fn exercise_for_on(conn: &Connection, card: &CardRow, today: NaiveDate) -> R
             }
             let pos = usize::try_from(seed.rem_euclid(CHOICE_OPTIONS as i64)).unwrap_or(0);
             options.insert(pos, m.value[0].clone());
+            Ok(Exercise::new(assessment::EXERCISE_CHOICE, options))
+        }
+        // Thẻ kanji: «chọn nghĩa» khi chữ có nghĩa tiếng Việt và đủ phương án nhiễu (nghĩa đầu của chữ
+        // khác, ưu tiên cùng cấp). Trước đây thẻ kanji luôn là thẻ lật tự chấm, nên trục Kanji ở màn Tiến
+        // bộ (chỉ tính câu có chấm) đứng mãi ở 0/20 (nhanxet 14/12/2026, mục 9.2).
+        Some(Skill::Kanji) => {
+            let Some(m) = content::kanji_meanings_vi(conn, card.item_id)? else {
+                return Ok(Exercise::flip());
+            };
+            let level: Option<i64> = conn.query_row(
+                "SELECT jlpt_level FROM knowledge_item WHERE id = ?1",
+                [card.item_id],
+                |r| r.get(0),
+            )?;
+            let seed = card.id.wrapping_mul(31).wrapping_add(card.reps);
+            let mut options = content::meaning_distractors_in(
+                conn,
+                content::KIND_KANJI,
+                content::FIELD_MEANINGS_VI,
+                card.item_id,
+                level,
+                &m,
+                CHOICE_OPTIONS - 1,
+                seed,
+            )?;
+            if options.len() < CHOICE_OPTIONS - 1 {
+                return Ok(Exercise::flip());
+            }
+            let pos = usize::try_from(seed.rem_euclid(CHOICE_OPTIONS as i64)).unwrap_or(0);
+            options.insert(pos, m[0].clone());
             Ok(Exercise::new(assessment::EXERCISE_CHOICE, options))
         }
         Some(Skill::Reading) => {

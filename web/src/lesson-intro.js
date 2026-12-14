@@ -4,6 +4,7 @@
 
 import { exampleOf, studyHanViet } from './study-extras.js';
 import { patternName, patternParts } from './grammar-view.js';
+import { vietSlots } from './lesson-view.js';
 
 /** Số mục giới thiệu liền một lượt trước khi luyện (chia nhỏ để không quá tải). */
 export const INTRO_BATCH = 4;
@@ -39,9 +40,9 @@ export function isNewCard(card) {
 
 function meaningText(entry) {
   const vi = entry?.meanings_vi?.value;
-  if (Array.isArray(vi) && vi.length) return { text: vi.slice(0, 3).join('; '), provisional: false };
+  if (Array.isArray(vi) && vi.length) return { text: vi.slice(0, 3).join('; '), main: vi[0], more: vi.slice(1, 4), provisional: false };
   const en = entry?.meanings ?? (entry?.meaning_en ? [entry.meaning_en] : []);
-  return en.length ? { text: en.slice(0, 3).join('; '), provisional: true } : null;
+  return en.length ? { text: en.slice(0, 3).join('; '), main: en[0], more: en.slice(1, 4), provisional: true } : null;
 }
 
 /** Tên ngắn và nghĩa ngắn của mục trên thẻ (cho giáo trình và bản tổng kết). */
@@ -134,7 +135,7 @@ export function introOf(card) {
       head: patternName(g.pattern, g.label_vi),
       meaning: m,
       lesson: card.lesson?.blocks?.length ? card.lesson : null,
-      explanation: g.explanation_vi?.value ?? '',
+      explanation: vietSlots(g.explanation_vi?.value ?? ''),
     };
   }
   return null;
@@ -218,6 +219,18 @@ export const BRIDGE_TITLE = 'Nối với điều sếp đã học';
  * Thẻ kết nối của trang giới thiệu mục mới (C3): mục khác trước, mục đang học cuối, câu ví dụ và điểm
  * giảng. Lấy từ `card.bridge` (bản kế hoạch đã chốt của ngày, máy chủ dựng); không đủ hai mục thì null.
  */
+/**
+ * Cách hiển thị thẻ kết nối theo bản chất quan hệ (máy chủ chọn `layout`, nhanxet 14/12/2026 mục 4):
+ * cùng chữ Hán, đối chiếu, kết hợp ngữ pháp, cùng ngữ cảnh. Không dùng mũi tên cho mọi loại, vì mũi tên
+ * khiến các mục trông như sinh ra từ nhau.
+ */
+export const BRIDGE_LAYOUTS = {
+  same_kanji: 'Cùng chữ Hán',
+  contrast: 'Đối chiếu',
+  grammar: 'Kết hợp ngữ pháp',
+  context: 'Cùng ngữ cảnh',
+};
+
 export function bridgeOf(card) {
   const b = card?.bridge;
   if (!b || (b.items ?? []).length < 2) return null;
@@ -230,9 +243,13 @@ export function bridgeOf(card) {
   }));
   const a = b.anchor;
   const hasKanji = (t) => /[\u4e00-\u9fff]/.test(t ?? '');
+  const layout = BRIDGE_LAYOUTS[b.layout] ? b.layout : 'context';
   return {
     title: b.title || BRIDGE_TITLE,
     text: b.text,
+    layout,
+    layoutLabel: BRIDGE_LAYOUTS[layout],
+    shared: layout === 'same_kanji' ? (b.shared ?? '') : '',
     items,
     anchor: a ? { ja: a.ja, kana: hasKanji(a.ja) ? a.kana : '', vi: a.vi, aiFilled: Boolean(a.ai_filled) } : null,
   };

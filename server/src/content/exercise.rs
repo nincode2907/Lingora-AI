@@ -6,6 +6,7 @@
 //! Bảng: `exercise`, `exercise_answer` (đáp án hợp lệ thêm bằng nút «tính là đúng»).
 
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -584,6 +585,83 @@ pub fn retire_ai_exercises(
            AND NOT EXISTS (SELECT 1 FROM exercise_answer a WHERE a.exercise_id = exercise.id)",
         params![item_id, purpose, contrast_with, now],
     )?)
+}
+
+/// Nguồn của một vấn đề bài tập (`exercise_issue.source`): sếp báo, hoặc cổng kiểm chất lượng rà lại.
+pub const ISSUE_LEARNER: &str = "learner";
+pub const ISSUE_GATE: &str = "gate";
+
+/// Gỡ một bài có vấn đề (đặt `retired_at`; lượt cũ vẫn trỏ tới) và ghi một dòng `exercise_issue`
+/// (trạng thái `confirmed`). Bài đã gỡ rồi vẫn ghi thêm dòng vấn đề (báo lần hai không lỗi). Trả id
+/// dòng vấn đề.
+pub fn retire_with_issue(
+    conn: &Connection,
+    exercise_id: i64,
+    log_id: Option<i64>,
+    source: &str,
+    reason: &str,
+    now: DateTime<Utc>,
+) -> Result<i64> {
+    let at = crate::db::ts(now);
+    conn.execute(
+        "UPDATE exercise SET retired_at = ?2 WHERE id = ?1 AND retired_at IS NULL",
+        params![exercise_id, at],
+    )?;
+    conn.execute(
+        "INSERT INTO exercise_issue (exercise_id, log_id, source, reason, status, created_at)
+         VALUES (?1, ?2, ?3, ?4, 'confirmed', ?5)",
+        params![exercise_id, log_id, source, reason, at],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Bài AI soạn còn dùng (mọi mục, mọi mục đích), theo id. Dùng để rà lại bằng cổng kiểm chất lượng.
+pub fn active_ai_exercises(conn: &Connection) -> Result<Vec<ExerciseRow>> {
+    collect(
+        conn,
+        &format!(
+            "SELECT {COLUMNS} FROM exercise WHERE origin = 'ai' AND retired_at IS NULL ORDER BY id"
+        ),
+        &[],
+    )
+}
+
+/// Bài của mục `item_id` đã bị gỡ vì vấn đề đã xác nhận: (đề như người học thấy, lý do), mới trước,
+/// tối đa `limit` bài. Đưa vào lời nhắc soạn lại để AI không soạn lại kiểu bài đó.
+pub fn confirmed_issues(
+    conn: &Connection,
+    item_id: i64,
+    limit: usize,
+) -> Result<Vec<(ExerciseRow, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT i.exercise_id, i.reason FROM exercise_issue i JOIN exercise e ON e.id = i.exercise_id
+         WHERE e.item_id = ?1 AND i.status = 'confirmed' ORDER BY i.id DESC",
+    )?;
+    let rows: Vec<(i64, String)> = stmt
+        .query_map([item_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut out: Vec<(ExerciseRow, String)> = Vec::new();
+    for (id, reason) in rows {
+        if out.iter().any(|(r, _)| r.id == id) {
+            continue;
+        }
+        if let Some(row) = exercise(conn, id)? {
+            out.push((row, reason));
+        }
+        if out.len() >= limit {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Khoá đề (`prompt_key`) của các bài mục `item_id` đã bị gỡ vì vấn đề đã xác nhận: bài soạn lại trùng
+/// đề thì không lưu.
+pub fn issue_keys(conn: &Connection, item_id: i64) -> Result<Vec<String>> {
+    Ok(confirmed_issues(conn, item_id, usize::MAX)?
+        .into_iter()
+        .map(|(r, _)| r.payload.prompt_key())
+        .collect())
 }
 
 pub fn exercise(conn: &Connection, id: i64) -> Result<Option<ExerciseRow>> {

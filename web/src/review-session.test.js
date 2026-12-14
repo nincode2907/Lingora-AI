@@ -1,7 +1,7 @@
 // Kiểm logic lượt ôn (chạy: `npm test` trong web/). Dùng `node:test` có sẵn, không cần gói thêm.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ReviewSession, exerciseType } from './review-session.js';
+import { ReviewSession, exerciseType, canMarkGuessed } from './review-session.js';
 
 function card(cardId, itemId, skill = 'meaning') {
   return { card_id: cardId, item_id: itemId, skill, word: { written: `w${itemId}`, reading: `r${itemId}` } };
@@ -411,4 +411,16 @@ test('máy chủ không gửi danh sách đáp án thì expectedList là null', 
   await s.load();
   await s.choose('から');
   assert.equal(s.feedback.expectedList, null);
+});
+
+test('«Em đoán thôi» chỉ cho câu máy chấm đúng, còn được tính là nhớ', () => {
+  const fb = { correct: true, gaveUp: false, logId: 7, exerciseType: 'choice', rating: 'good' };
+  assert.equal(canMarkGuessed(fb), true);
+  assert.equal(canMarkGuessed({ ...fb, rating: 'hard' }), true);
+  assert.equal(canMarkGuessed({ ...fb, correct: false }), false);
+  assert.equal(canMarkGuessed({ ...fb, rating: 'again' }), false, 'gợi ý lộ đáp án: đã là «Quên»');
+  assert.equal(canMarkGuessed({ ...fb, guessed: true }), false);
+  assert.equal(canMarkGuessed({ ...fb, exerciseType: 'flip' }), false);
+  assert.equal(canMarkGuessed({ ...fb, logId: null }), false);
+  assert.equal(canMarkGuessed(null), false);
 });

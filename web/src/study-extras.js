@@ -49,8 +49,24 @@ export function reteachOf(card, feedback) {
   if (!feedback || card?.mode !== 'intervene') return null;
   const iv = card.intervene ?? {};
   const note = iv.note ?? '';
-  const alternate = iv.method === 'alternate';
-  const title = alternate ? 'Em giảng theo cách khác' : 'Em giảng lại';
+  // Phân nhánh theo kết quả (nhanxet 14/12/2026, mục 7): tự trả lời đúng thì ghi nhận, không giảng lại
+  // điều sếp vừa làm đúng; đúng nhờ gợi ý thì củng cố ngắn; sai hay xem đáp án mới giảng lại chi tiết.
+  const head = card.word?.written ?? card.kanji?.literal ?? '';
+  // «Em đoán thôi» hay gợi ý đã lộ đáp án: chưa phải tự nhớ, giảng lại như câu sai.
+  const remembered = Boolean(feedback.correct && !feedback.gaveUp && !feedback.guessed && !feedback.hintRevealed);
+  if (remembered && !(feedback.hintsUsed > 0)) {
+    return {
+      kind: 'affirm',
+      note,
+      title: 'Lần này sếp đã tự nhớ được',
+      text: head
+        ? `Trước đây sếp gặp khó với ${head}, lần này sếp trả lời đúng mà không cần gợi ý. Em sẽ đối chiếu ở lần ôn sau, khi đủ khoảng nghỉ, rồi mới coi là đã vững.`
+        : 'Lần này sếp trả lời đúng mà không cần gợi ý. Em sẽ đối chiếu ở lần ôn sau, khi đủ khoảng nghỉ, rồi mới coi là đã vững.',
+    };
+  }
+  const brief = remembered;
+  const alternate = !brief && iv.method === 'alternate';
+  const title = brief ? 'Củng cố ngắn' : alternate ? 'Em giảng theo cách khác' : 'Em giảng lại';
   if (card.grammar) {
     const g = card.grammar;
     const alt = alternate ? (g.explanation_alt?.value ?? '') : '';
@@ -66,7 +82,7 @@ export function reteachOf(card, feedback) {
       head: k.literal,
       hanViet: studyHanViet(k).text,
       meaning: meaningsOf(k),
-      mnemonic: alternate ? '' : (k.mnemonic?.value ?? ''),
+      mnemonic: alternate || brief ? '' : (k.mnemonic?.value ?? ''),
       words: alternate ? (k.words ?? []).slice(0, 4) : [],
     };
   }
@@ -80,7 +96,7 @@ export function reteachOf(card, feedback) {
       head: w.written,
       reading: w.reading && w.reading !== w.written ? w.reading : '',
       meaning: meaningsOf(w),
-      example: exampleOf(card),
+      example: brief ? null : exampleOf(card),
       parts: alternate ? (iv.parts ?? []) : [],
     };
   }

@@ -64,3 +64,18 @@ test('ví dụ có tách thành phần; bài cách giảng khác hiện trước
   assert.equal(defaultLessonTab({ lesson: {} }), 'main');
   assert.equal(defaultLessonTab({}), 'none');
 });
+
+test('ký hiệu tiếng Anh trong công thức đổi sang tiếng Việt', async () => {
+  const { formulaPart, vietSlots } = await import('./lesson-view.js');
+  assert.equal(formulaPart('N'), 'Danh từ');
+  assert.equal(formulaPart('N1'), 'Danh từ 1');
+  assert.equal(formulaPart('N (địa điểm)'), 'Danh từ (địa điểm)');
+  assert.equal(formulaPart('V'), 'Động từ');
+  assert.equal(formulaPart('V di chuyển'), 'Động từ di chuyển');
+  assert.equal(formulaPart('Vます語幹'), 'Gốc động từ thể ます');
+  assert.equal(formulaPart('Vる'), 'Động từ thể từ điển');
+  assert.equal(formulaPart('を'), 'を');
+  assert.equal(formulaPart('Nも'), 'Nも');
+  assert.equal(formulaPart('N / tính từ đuôi な'), 'Danh từ / tính từ đuôi な');
+  assert.equal(vietSlots('Gắn sau danh từ: Noun + を'), 'Gắn sau danh từ: Danh từ + を');
+});

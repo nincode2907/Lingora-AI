@@ -32,6 +32,8 @@ pub const PROOF_WINDOW_DAYS: i64 = 90;
 pub const PROOF_MAX: usize = 3;
 /// Số chữ mẫu tối đa trong chi tiết một ngày.
 pub const DAY_SAMPLE: usize = 5;
+/// Số chữ Hán học lần đầu tối đa nêu trong một kỳ.
+pub const STARTED_KANJI_MAX: usize = 12;
 /// Cách nhau bao nhiêu giờ giữa hai điểm của đường «Hôm nay».
 pub const TODAY_STEP_HOURS: i64 = 2;
 
@@ -74,6 +76,14 @@ pub struct SkillScore {
     /// Số lượt tối thiểu để có số ([`SKILL_MIN_ANSWERS`]).
     pub need: i64,
     pub enough: bool,
+    /// Lượt thẻ lật tự chấm của loại mục này trong 30 ngày gần nhất: công sức đã ghi nhận, không phải
+    /// bằng chứng kiểm chứng khách quan (nhanxet 14/12/2026, mục 4). Chỉ có ở ba trục loại mục.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub self_rated: i64,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 /// Dựng một trục từ hai cửa sổ (hàm thuần, để kiểm riêng).
@@ -87,6 +97,7 @@ pub fn score(key: &str, label: &str, cur: Tally, prev: Tally) -> SkillScore {
         prev_answers: prev.total,
         need: SKILL_MIN_ANSWERS,
         enough: cur.total >= SKILL_MIN_ANSWERS,
+        self_rated: 0,
     }
 }
 
@@ -170,6 +181,20 @@ pub fn skills(conn: &Connection, today: NaiveDate) -> Result<Vec<SkillScore>> {
         .zip(t)
         .map(|((k, l), w)| score(k, l, w[0], w[1]))
         .collect();
+    // Lượt tự chấm (thẻ lật) của ba loại mục trong cửa sổ hiện tại, để «0/20» không bị hiểu là công
+    // sức học chưa được ghi nhận. Không cộng vào điểm năng lực.
+    for a in rows
+        .iter()
+        .filter(|a| a.answered_at >= cur_start && !is_checked_exercise(&a.exercise_type))
+    {
+        let axis = match kinds.get(&a.item_id).map(String::as_str) {
+            Some(KIND_WORD) => T_VOCAB,
+            Some(KIND_KANJI) => T_KANJI,
+            Some(KIND_GRAMMAR) => T_GRAMMAR,
+            _ => continue,
+        };
+        out[axis].self_rated += 1;
+    }
     out.push(score("comprehension", "Đọc hiểu", comp_cur, comp_prev));
     Ok(out)
 }
@@ -222,6 +247,13 @@ pub struct HeroPeriod {
     pub stable_start: i64,
     /// Mục mới thành ghi nhớ ổn định trong kỳ, theo loại.
     pub stabilised: ByKind,
+    /// Mục được học lần đầu trong kỳ (lượt trả lời đầu tiên nằm trong kỳ), theo loại. Khác
+    /// `stabilised`: mục mới học hôm nay chưa thể ổn định ngay, nên giao diện hiện cả hai con số để
+    /// “+0 ổn định” không bị hiểu là “hôm nay chưa học được gì”.
+    pub started: ByKind,
+    /// Chữ Hán học lần đầu trong kỳ (tối đa [`STARTED_KANJI_MAX`] chữ), để màn tổng kết ngày nêu rõ
+    /// chữ nào đã tiếp cận.
+    pub started_kanji: Vec<String>,
     pub minutes: i64,
     pub days_studied: i64,
     /// Số ngày của kỳ tính từ ngày sếp bắt đầu dùng app (kỳ 7 ngày mà mới dùng 2 ngày thì là 2), để
@@ -245,6 +277,23 @@ fn hero_period(
     let before = idx.solid_at(start);
     let after = idx.solid_at(end);
     let stabilised = ByKind::from_ids(after.difference(&before).copied(), kinds);
+    let mut started_ids: Vec<(DateTime<Utc>, i64)> = memory::first_answer_by_item(conn)?
+        .into_iter()
+        .filter(|(_, at)| *at >= start && *at < end)
+        .map(|(id, at)| (at, id))
+        .collect();
+    started_ids.sort_unstable();
+    let started = ByKind::from_ids(started_ids.iter().map(|(_, id)| *id), kinds);
+    let mut started_kanji = Vec::new();
+    for (_, id) in started_ids
+        .iter()
+        .filter(|(_, id)| kinds.get(id).map(String::as_str) == Some(KIND_KANJI))
+        .take(STARTED_KANJI_MAX)
+    {
+        if let Some(k) = content::item_key(conn, *id)? {
+            started_kanji.push(k);
+        }
+    }
     let acts = time::activity_by_day(conn, from, to)?;
     let seconds: i64 = acts.values().map(|a| a.seconds()).sum();
     let mut series = vec![SeriesPoint {
@@ -295,6 +344,8 @@ fn hero_period(
         stable_now: after.len() as i64,
         stable_start: before.len() as i64,
         stabilised,
+        started,
+        started_kanji,
         minutes: time::minutes_of(seconds),
         days_studied: acts.values().filter(|a| a.studied()).count() as i64,
         span_days,
@@ -340,10 +391,10 @@ pub fn hero(
 /// Chữ hiển thị của một mục: chữ viết của từ, chữ kanji, mẫu ngữ pháp.
 fn item_text(conn: &Connection, id: i64, kind: &str) -> Result<String> {
     let key = content::item_key(conn, id)?.unwrap_or_default();
-    Ok(if kind == KIND_WORD {
-        content::split_word_key(&key).0
-    } else {
-        key
+    Ok(match kind {
+        KIND_WORD => content::split_word_key(&key).0,
+        KIND_GRAMMAR => content::grammar::display_pattern_of(conn, id, &key)?,
+        _ => key,
     })
 }
 
