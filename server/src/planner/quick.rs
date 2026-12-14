@@ -9,23 +9,31 @@
 //!      ngày ([`roadmap::daily_quota`] trừ số từ đã xếp hôm nay, kể cả từ Quick tự xếp; hết suất thì
 //!      chỉ còn 1 mục khi gói chưa có mục mới và hôm nay chưa xếp mục mới nào). Thẻ mới đã đến hạn
 //!      sẵn (mục Hôm nay đã xếp, bài vừa thêm vào lịch) đã tính suất lúc xếp nên vào ở bước 1;
-//!   3. vẫn còn chỗ thì «ôn sớm»: thẻ đã học nhưng chưa đến hạn, độ nhớ FSRS thấp nhất trước, mỗi thẻ
-//!      gắn nhãn «Ôn sớm» trên giao diện ([`Pack::early`]).
+//!   3. vẫn còn chỗ thì lấp bằng thẻ đã học nhưng chưa đến hạn, theo mục đích (nhanxet 14/12/2026:
+//!      Quick để giữ thói quen, không lấp cho đủ 5 phút bằng mọi giá), mỗi thẻ gắn nhãn theo [`Fill`]:
+//!      a. «Củng cố»: kỹ năng còn lỗ hổng chưa khắc phục ([`weak::open_gaps`]), giai đoạn thấp trước;
+//!      b. «Phân biệt»: một cặp mẫu dễ nhầm đã học, chưa ôn trong ngày ([`contrast::filler_steps`]);
+//!      c. «Vận dụng»: thẻ «dùng trong câu» của mẫu mới học trong [`APPLY_DAYS`] ngày (câu khác lần trước);
+//!      d. «Ôn sớm»: còn lại, độ nhớ FSRS thấp nhất trước ([`Pack::early`]).
+//!      Đây là ôn sớm để củng cố, không phải kiểm chứng trí nhớ dài hạn: lượt đúng ngay sau buổi học
+//!      không làm lỗ hổng thành «đã nhớ» (xem [`weak::GapStage`], cần khoảng nghỉ).
 //! - Hết cả ba nguồn thì gói ngắn hơn cỡ ước, kèm lý do ([`Pack::short_reason`]).
 //! - Thứ tự «buổi học có đà» theo độ nhớ FSRS: dễ trước, khó giữa, nhẹ cuối.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::Connection;
+use serde::Serialize;
 
 use super::{
     contrast, contrast_front, picked_kind_on, picked_on, probe, recheck_cards, record_pick,
     record_pick_scored, roadmap, score, spread_by, undeliverable_items, unlock_recall_cards,
     PICK_DAILY, PICK_QUICK, START_LEVEL, WORD_SKILLS,
 };
+use crate::assessment::weak;
 use crate::content::{self, lesson, LANG_JA};
 use crate::memory::{self, CardRow, MAX_COUNTED_MS};
 use crate::profile;
@@ -36,6 +44,91 @@ pub const MIN_CARDS: usize = 8;
 pub const MAX_CARDS: usize = 30;
 /// Số lượt trả lời gần nhất dùng để đo thời gian mỗi câu.
 pub const RESPONSE_SAMPLE: i64 = 200;
+/// Mẫu «mới học» cho câu vận dụng: lượt đầu trong chừng này ngày.
+pub const APPLY_DAYS: i64 = 3;
+/// Số cặp đối chiếu chủ động tối đa khi lấp chỗ trống.
+pub const FILL_CONTRAST_PAIRS: usize = 1;
+
+/// Câu khi cả buổi chỉ là củng cố và ôn sớm.
+pub const FILL_NOTE: &str =
+    "Đã xong thẻ đến hạn và suất mục mới hôm nay: buổi này là củng cố và ôn sớm, \
+                             giúp nhớ chắc hơn, không làm lộ trình ngắn lại.";
+
+/// Buổi 5 phút kế tiếp sẽ gồm gì, để nút «Học thêm 5 phút» nói rõ trước khi bấm. Chỉ đọc, không xếp
+/// mục nào.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NextPreview {
+    /// Thẻ ôn đến hạn (không tính thẻ mới).
+    pub due: usize,
+    /// Mục mới còn trong suất hôm nay (đã xếp chưa học, cộng phần suất từ mới còn lại).
+    pub new_items: usize,
+    /// `review` (còn thẻ đến hạn), `new` (còn mục mới trong suất) hoặc `fill` (chỉ củng cố, ôn sớm).
+    pub kind: &'static str,
+    pub line: String,
+    /// Đã xong phần hôm nay và có lộ trình đã chốt: mời học trước bài ngày mai.
+    pub can_learn_ahead: bool,
+}
+
+/// Buổi kế tiếp sẽ gồm gì (xem [`NextPreview`]).
+pub fn preview(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<NextPreview> {
+    let hidden = undeliverable_items(conn)?;
+    let due_cards: Vec<CardRow> = memory::due_cards(conn, now)?
+        .into_iter()
+        .filter(|c| !hidden.contains(&c.item_id))
+        .collect();
+    let mut due = 0;
+    let mut scheduled: HashSet<i64> = HashSet::new();
+    for c in &due_cards {
+        if c.state == "new" && !memory::item_reviewed(conn, c.item_id)? {
+            scheduled.insert(c.item_id);
+        } else {
+            due += 1;
+        }
+    }
+    let budget = new_budget(conn, now, today, scheduled.is_empty())?;
+    let new_items = scheduled.len()
+        + if budget > 0 {
+            budget.min(new_available(conn)?)
+        } else {
+            0
+        };
+    let (kind, line) = match (due, new_items) {
+        (0, 0) => ("fill", FILL_NOTE.replace("buổi này", "buổi tiếp theo")),
+        (d, 0) => ("review", format!("Buổi tiếp theo: ôn {d} thẻ đến hạn.")),
+        (0, n) => (
+            "new",
+            format!("Buổi tiếp theo: học tới {n} mục mới còn trong suất hôm nay."),
+        ),
+        (d, n) => (
+            "review",
+            format!("Buổi tiếp theo: ôn {d} thẻ đến hạn, rồi học tới {n} mục mới còn trong suất hôm nay."),
+        ),
+    };
+    let can_learn_ahead =
+        kind == "fill" && profile::goal::current_goal(conn)?.is_some() && roadmap::finalized(conn)?;
+    Ok(NextPreview {
+        due,
+        new_items,
+        kind,
+        line,
+        can_learn_ahead,
+    })
+}
+
+/// Mục đích của một câu lấp chỗ trống (thẻ chưa đến hạn thêm vào khi đã hết thẻ đến hạn và hết suất
+/// mục mới), theo thứ tự ưu tiên.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fill {
+    /// Củng cố kỹ năng còn lỗ hổng.
+    Weak,
+    /// Luyện phân biệt hai mẫu dễ nhầm.
+    Contrast,
+    /// Vận dụng mẫu vừa học trong một câu khác.
+    Apply,
+    /// Ôn sớm khi không có hoạt động nào phù hợp hơn.
+    Early,
+}
 
 /// Thời gian mỗi câu (mili giây): trung vị của các lượt gần nhất, mỗi lượt tính tối đa 60 giây.
 /// Số buổi Lingora Quick sếp đã mở.
@@ -81,8 +174,13 @@ pub struct Pack {
     pub new_item: Option<i64>,
     /// Mọi mục mới của gói (mục chưa có thẻ nào từng được ôn), theo thứ tự thêm.
     pub new_items: Vec<i64>,
-    /// Id các thẻ «ôn sớm» (chưa đến hạn, thêm vào khi hết thẻ đến hạn và hết suất mục mới).
+    /// Id các thẻ «ôn sớm» (chưa đến hạn, thêm vào khi hết thẻ đến hạn và hết suất mục mới, không có
+    /// mục đích nào khác phù hợp hơn).
     pub early: Vec<i64>,
+    /// Mục đích của mọi thẻ lấp chỗ trống theo id thẻ (kể cả thẻ «ôn sớm»).
+    pub fill: HashMap<i64, Fill>,
+    /// Cả gói chỉ là củng cố và ôn sớm: câu nói rõ buổi này không làm lộ trình ngắn lại.
+    pub fill_note: Option<String>,
     /// Gói ngắn hơn cỡ ước: lý do (hết nội dung thật để học lúc này). Gói rỗng thì không có.
     pub short_reason: Option<String>,
     /// Thời gian mỗi câu dùng để ước cỡ gói (mili giây).
@@ -146,30 +244,31 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
             }
         }
     }
-    // Vẫn còn chỗ: ôn sớm thẻ đã học, độ nhớ thấp nhất trước.
+    // Vẫn còn chỗ: lấp bằng thẻ đã học chưa đến hạn, theo mục đích (xem [`Fill`]).
+    let mut contrast_cards = contrast_cards;
+    let mut steps = steps;
+    let mut fill: HashMap<i64, Fill> = HashMap::new();
     let mut early = Vec::new();
     if cards.len() < target {
-        let mut pool: Vec<(f64, CardRow)> = memory::learned_not_due(conn, now)?
-            .into_iter()
-            .filter(|c| {
-                !hidden.contains(&c.item_id)
-                    && !steps.contains_key(&c.id)
-                    && !cards.iter().any(|x| x.id == c.id)
-            })
-            .map(|c| (c.retrievability(now).unwrap_or(1.0), c))
+        fill_pack(
+            conn,
+            now,
+            today,
+            target,
+            &hidden,
+            &mut cards,
+            &mut steps,
+            &mut contrast_cards,
+            &mut fill,
+        )?;
+        early = cards
+            .iter()
+            .filter(|c| fill.get(&c.id) == Some(&Fill::Early))
+            .map(|c| c.id)
             .collect();
-        pool.sort_by(|a, b| {
-            a.0.partial_cmp(&b.0)
-                .unwrap_or(Ordering::Equal)
-                .then(a.1.due.cmp(&b.1.due))
-                .then(a.1.id.cmp(&b.1.id))
-        });
-        for (_, c) in pool.into_iter().take(target - cards.len()) {
-            early.push(c.id);
-            cards.push(c);
-        }
     }
-    let short_reason = short_reason(cards.len(), target);
+    let front_fill = fill.values().filter(|k| **k == Fill::Contrast).count();
+    let short_reason = short_reason(cards.len() + front_fill, target);
     let probe = if cards.is_empty() {
         None
     } else {
@@ -177,17 +276,128 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     };
     let mut ordered = contrast_cards;
     ordered.extend(arrange_by_ease(cards, now));
+    let fill_note = (!ordered.is_empty() && ordered.iter().all(|c| fill.contains_key(&c.id)))
+        .then(|| FILL_NOTE.to_string());
     Ok(Pack {
         cards: ordered,
         target,
         new_item: new_items.first().copied(),
         new_items,
         early,
+        fill,
+        fill_note,
         short_reason,
         ms_per_card,
         probe,
         contrast: steps,
     })
+}
+
+/// Lấp phần còn trống của gói bằng thẻ đã học chưa đến hạn, theo thứ tự [`Fill`]. Cặp đối chiếu đứng
+/// đầu gói như bước đối chiếu thường (thêm vào `steps`, `front`) nhưng tính vào cỡ gói.
+#[allow(clippy::too_many_arguments)]
+fn fill_pack(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+    target: usize,
+    hidden: &HashSet<i64>,
+    cards: &mut Vec<CardRow>,
+    steps: &mut HashMap<i64, contrast::Step>,
+    front: &mut Vec<CardRow>,
+    fill: &mut HashMap<i64, Fill>,
+) -> Result<()> {
+    let mut pool: Vec<(f64, CardRow)> = memory::learned_not_due(conn, now)?
+        .into_iter()
+        .filter(|c| {
+            !hidden.contains(&c.item_id)
+                && !steps.contains_key(&c.id)
+                && !cards.iter().any(|x| x.id == c.id)
+        })
+        .map(|c| (c.retrievability(now).unwrap_or(1.0), c))
+        .collect();
+    pool.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(Ordering::Equal)
+            .then(a.1.due.cmp(&b.1.due))
+            .then(a.1.id.cmp(&b.1.id))
+    });
+    let mut filled = 0usize;
+    let room = |filled: usize, cards: &Vec<CardRow>| target.saturating_sub(cards.len() + filled);
+    let take =
+        |c: &CardRow, kind: Fill, cards: &mut Vec<CardRow>, fill: &mut HashMap<i64, Fill>| {
+            fill.insert(c.id, kind);
+            cards.push(c.clone());
+        };
+    // a. Củng cố: kỹ năng còn lỗ hổng, giai đoạn thấp trước, rồi độ nhớ thấp trước.
+    let mut ids: Vec<i64> = pool.iter().map(|(_, c)| c.item_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let gaps = weak::open_gaps(conn, &ids, now)?;
+    let mut weak_cards: Vec<(weak::GapStage, usize)> = pool
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (_, c))| gaps.get(&(c.item_id, c.skill.clone())).map(|s| (*s, i)))
+        .collect();
+    weak_cards.sort();
+    for (_, i) in weak_cards {
+        if room(filled, cards) == 0 {
+            break;
+        }
+        take(&pool[i].1, Fill::Weak, cards, fill);
+    }
+    // b. Phân biệt: một cặp mẫu dễ nhầm, cần đủ chỗ cho cả hai câu.
+    if room(filled, cards) >= 2 {
+        let taken: HashSet<i64> = cards
+            .iter()
+            .chain(front.iter())
+            .map(|c| c.item_id)
+            .collect();
+        let candidates: Vec<CardRow> = pool
+            .iter()
+            .map(|(_, c)| c.clone())
+            .filter(|c| !fill.contains_key(&c.id))
+            .collect();
+        for step in contrast::filler_steps(
+            conn,
+            &candidates,
+            today,
+            hidden,
+            &taken,
+            FILL_CONTRAST_PAIRS,
+        )? {
+            if cards.iter().any(|x| x.id == step.card.id) {
+                continue;
+            }
+            fill.insert(step.card.id, Fill::Contrast);
+            front.push(step.card.clone());
+            steps.insert(step.card.id, step);
+            filled += 1;
+        }
+    }
+    let used = |c: &CardRow, fill: &HashMap<i64, Fill>| fill.contains_key(&c.id);
+    // c. Vận dụng: thẻ «dùng trong câu» của mẫu mới học.
+    let first = memory::first_answer_by_item(conn)?;
+    let recent = now - chrono::Duration::days(APPLY_DAYS);
+    for (_, c) in &pool {
+        if room(filled, cards) == 0 {
+            break;
+        }
+        let fresh = first.get(&c.item_id).is_some_and(|t| *t >= recent);
+        if c.skill == memory::Skill::Usage.as_str() && fresh && !used(c, fill) {
+            take(c, Fill::Apply, cards, fill);
+        }
+    }
+    // d. Ôn sớm: còn lại, độ nhớ thấp nhất trước.
+    for (_, c) in &pool {
+        if room(filled, cards) == 0 {
+            break;
+        }
+        if !used(c, fill) {
+            take(c, Fill::Early, cards, fill);
+        }
+    }
+    Ok(())
 }
 
 /// Số mục mới Quick còn được tự xếp: suất từ mới của ngày trừ số từ đã xếp hôm nay (lượt chọn hằng
@@ -217,6 +427,30 @@ pub fn short_reason(len: usize, target: usize) -> Option<String> {
             "Lúc này chỉ còn {len} câu: đã hết thẻ đến hạn, hết suất mục mới của hôm nay và không còn thẻ đã học để ôn sớm."
         )
     })
+}
+
+/// Số mục mới Quick còn lấy được (cùng nguồn với [`pick_new_item`], chỉ đọc): từ chưa học của bài đã
+/// soạn, rồi từ theo lộ trình (lộ trình chưa chốt thì không có), không có mục tiêu thì từ N5 kế tiếp.
+fn new_available(conn: &Connection) -> Result<usize> {
+    let touched = profile::touched_items(conn)?;
+    let retired = content::retired_items(conn)?;
+    let fresh = |id: &i64| !touched.contains(id) && !retired.contains(id);
+    let from_lessons = lesson::unscheduled_lesson_items(conn)?
+        .into_iter()
+        .filter(|id| fresh(id))
+        .count();
+    let from_order = match profile::goal::current_goal(conn)? {
+        Some(_) if !roadmap::finalized(conn)? => 0,
+        Some(g) => score::Context::load(conn, &g)?
+            .candidates(content::KIND_WORD)
+            .0
+            .len(),
+        None => content::word_candidates(conn, LANG_JA, START_LEVEL, true)?
+            .iter()
+            .filter(|w| fresh(&w.item_id))
+            .count(),
+    };
+    Ok(from_lessons + from_order)
 }
 
 /// Một mục mới cho buổi 5 phút: từ chưa học đầu tiên của bài đã soạn (chưa thêm vào lịch), không

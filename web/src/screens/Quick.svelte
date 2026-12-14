@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
-  import { QuickSession, OUTCOME_DONE, OUTCOME_MORE, quickMinutesLabel } from '../quick-session.js';
+  import { QuickSession, OUTCOME_DONE, OUTCOME_MORE, quickMinutesLabel, moreLabel } from '../quick-session.js';
   import ExerciseCard from '../components/ExerciseCard.svelte';
   import ProbeBox from '../components/ProbeBox.svelte';
   import StudyHead from '../components/StudyHead.svelte';
@@ -34,6 +34,7 @@
       target: s.target,
       msPerCard: s.msPerCard,
       shortReason: s.shortReason,
+      fillNote: s.fillNote,
       done: s.done,
       summary: s.summary,
       vsYesterday: s.vsYesterday,
@@ -59,9 +60,33 @@
 
   async function finish(outcome) {
     if (outcome === OUTCOME_MORE) startedAt = new Date().toISOString();
+    aheadMsg = '';
     const ok = await session.finish(outcome);
     if (ok && outcome === OUTCOME_MORE) probeClosed = false;
     if (ok && outcome === OUTCOME_DONE) location.hash = '#/';
+  }
+
+  // Học trước phần kế tiếp của lộ trình (chỉ hiện khi buổi tới chỉ còn củng cố), rồi vào buổi mới
+  // và giữ câu của máy chủ (đã học trước bằng bao nhiêu ngày học) ở đầu buổi đó.
+  let aheadBusy = $state(false);
+  let aheadNote = $state('');
+  let aheadMsg = $state('');
+  async function learnAhead() {
+    aheadBusy = true;
+    aheadNote = '';
+    try {
+      const r = await api.planExtra();
+      if (r.added > 0) {
+        await finish(OUTCOME_MORE);
+        aheadMsg = r.message || '';
+      } else {
+        aheadNote = r.message || 'Hiện chưa có thêm mục mới phù hợp.';
+      }
+    } catch (e) {
+      aheadNote = e.message;
+    } finally {
+      aheadBusy = false;
+    }
   }
 
   // Số câu đã trả lời (dự phòng khi chưa lấy được tổng kết của máy chủ).
@@ -142,6 +167,11 @@
   {#if view.shortReason && answered === 0}
     <p class="short muted small" data-testid="quick-short">{view.shortReason}</p>
   {/if}
+  {#if aheadMsg && answered === 0}
+    <p class="short muted small" data-testid="quick-ahead-added">{aheadMsg}</p>
+  {:else if view.fillNote && answered === 0}
+    <p class="short muted small" data-testid="quick-fill-note">{view.fillNote}</p>
+  {/if}
   <ExerciseCard {view} {session} />
 {:else if view.done}
   {#if view.total === 0}
@@ -159,11 +189,25 @@
       {/if}
       <LearnedSummary log={view.log} />
       <SessionWrap weak={view.summary?.weak ?? null} since={startedAt} />
+      {#if view.summary?.ahead?.line}
+        <p class="muted small" data-testid="quick-ahead">{view.summary.ahead.line}</p>
+      {/if}
       {#snippet actions()}
         <button class="btn primary lg block" disabled={view.busy} onclick={() => finish(OUTCOME_DONE)}>
           {view.summary?.goal_reached === false ? 'Xong buổi học' : 'Xong hôm nay'}
         </button>
-        <button class="btn block" disabled={view.busy} onclick={() => finish(OUTCOME_MORE)}>Học thêm 5 phút</button>
+        <button class="btn block" disabled={view.busy || aheadBusy} onclick={() => finish(OUTCOME_MORE)}>
+          {moreLabel(view.summary?.next)}
+        </button>
+        {#if view.summary?.next?.can_learn_ahead}
+          <button class="btn block soft" disabled={view.busy || aheadBusy} onclick={learnAhead} data-testid="quick-learn-ahead">
+            Học trước bài ngày mai
+          </button>
+        {/if}
+        {#if view.summary?.next?.line}
+          <p class="muted small next-line" data-testid="quick-next">{view.summary.next.line}</p>
+        {/if}
+        {#if aheadNote}<p class="muted small next-line" role="status">{aheadNote}</p>{/if}
       {/snippet}
     </StudyDone>
   {/if}
@@ -205,6 +249,10 @@
   }
   .short {
     margin: -4px 0 10px;
+  }
+  .next-line {
+    margin: 2px 0 0;
+    text-align: center;
   }
   .empty h1 {
     font-size: var(--fs-xl);

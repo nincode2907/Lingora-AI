@@ -97,6 +97,7 @@ pub fn build(step: &Step, anchor: Option<&Anchor>, labels: &[Label]) -> Option<P
                 l.kind == KIND_WORD && l.reading.as_deref().is_some_and(|r| r != l.text)
             })?;
             Payload::Cloze(ClozePayload {
+                assessment_intent: None,
                 stem: format!("{}（{BLANK}）", w.text),
                 hint_vi: format!("Gõ cách đọc của {} bằng kana.", w.text),
                 feedback_vi: w
@@ -210,6 +211,7 @@ pub fn build(step: &Step, anchor: Option<&Anchor>, labels: &[Label]) -> Option<P
                     hint()
                 };
                 Payload::Choice(ChoicePayload {
+                    assessment_intent: None,
                     stem,
                     hint_vi,
                     feedback_vi,
@@ -223,6 +225,7 @@ pub fn build(step: &Step, anchor: Option<&Anchor>, labels: &[Label]) -> Option<P
                     None
                 };
                 Payload::Cloze(ClozePayload {
+                    assessment_intent: None,
                     stem,
                     hint_vi: hint(),
                     feedback_vi,
@@ -254,6 +257,7 @@ pub fn build(step: &Step, anchor: Option<&Anchor>, labels: &[Label]) -> Option<P
                 return None;
             }
             Payload::Choice(ChoicePayload {
+                assessment_intent: None,
                 stem: w.text.clone(),
                 hint_vi: "Chọn nghĩa đúng.".into(),
                 feedback_vi: String::new(),

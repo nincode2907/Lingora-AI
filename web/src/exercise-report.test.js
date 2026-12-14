@@ -4,7 +4,15 @@ import { reportSummary, reasonError, MAX_REPORT_REASON } from './exercise-report
 import { canReportExercise } from './review-session.js';
 
 test('lời xác nhận chỉ nêu việc máy chủ đã làm', () => {
-  const s = reportSummary({ voided: true, rescheduled: true, replayed: 2, mistake_withdrawn: true, refill_queued: true });
+  const s = reportSummary({
+    voided: true,
+    rescheduled: true,
+    replayed: 2,
+    mistake_withdrawn: true,
+    refill_queued: true,
+    insights_invalidated: 1,
+  });
+  assert.ok(s.lines.includes('Em đã bỏ 1 nhận định dựa trên lượt này.'));
   assert.equal(s.title, 'Cảm ơn sếp đã báo, em đã xử lý bài này.');
   assert.ok(s.lines.some((l) => l.includes('tính lại 2 lượt')));
   assert.ok(s.lines.includes('Đã rút câu sai khỏi hồ sơ lỗi.'));
@@ -14,6 +22,7 @@ test('lời xác nhận chỉ nêu việc máy chủ đã làm', () => {
   assert.ok(plain.lines.includes('Đã đưa lịch ôn của thẻ về như trước câu này.'));
   assert.ok(!plain.lines.some((l) => l.includes('hồ sơ lỗi')));
   assert.ok(!plain.lines.some((l) => l.includes('bài thay thế')));
+  assert.ok(!plain.lines.some((l) => l.includes('nhận định')));
 });
 
 test('báo lần hai không nói lại là đã xử lý', () => {

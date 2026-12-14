@@ -810,6 +810,83 @@ async fn a_correct_answer_after_a_revealing_cue_is_not_self_recall() {
     );
 }
 
+/// Trả lời «Được» cho tới khi lịch giãn từ `days` ngày; trả thời điểm sau lượt cuối.
+fn grow(
+    conn: &mut Connection,
+    card: i64,
+    mut at: chrono::DateTime<Utc>,
+    days: i64,
+) -> chrono::DateTime<Utc> {
+    for _ in 0..30 {
+        let row = memory::get_card(conn, card).unwrap().unwrap();
+        if row.state != "new" && row.scheduled_days >= days {
+            return at;
+        }
+        at = at.max(row.due);
+        let a = Answer {
+            grade: Grade::Good,
+            shown_at: at,
+            response_ms: 3000,
+            exercise_type: "choice".into(),
+            session_id: None,
+        };
+        memory::answer(conn, card, &a, at).unwrap().unwrap();
+    }
+    panic!("lịch không giãn tới {days} ngày");
+}
+
+/// Lingora Quick hết thẻ đến hạn và hết suất mục mới: cặp dễ nhầm đã học thành bước «Phân biệt» (đứng
+/// đầu gói, hai câu liền nhau), mẫu mới học thành câu «Vận dụng», trước phần ôn sớm. Cặp đã ôn trong
+/// ngày thì không lặp lại.
+#[test]
+fn quick_fills_spare_room_with_a_contrast_pair_then_new_patterns_in_use() {
+    let mut conn = imported();
+    let (_, _, ca, cb, _) = pair_setup(&mut conn);
+    let tai = gid(&conn, "〜たい");
+    let ct = learn(&mut conn, tai);
+    let mut last = t0();
+    for c in [ca, cb, ct] {
+        last = last.max(grow(&mut conn, c, t0() + Duration::minutes(10), 2));
+    }
+    // Hôm sau (chưa ôn trong ngày), các thẻ chưa đến hạn.
+    let now = last + Duration::hours(26);
+    let today = planner::local_day(now);
+    assert!(
+        now - t0() <= Duration::days(planner::quick::APPLY_DAYS),
+        "{last}"
+    );
+    for c in [ca, cb, ct] {
+        assert!(memory::get_card(&conn, c).unwrap().unwrap().due > now);
+    }
+    let pack = planner::quick::build_pack(&mut conn, now, today).unwrap();
+    use planner::quick::Fill;
+    assert_eq!(pack.fill.get(&ca), Some(&Fill::Contrast), "{:?}", pack.fill);
+    assert_eq!(pack.fill.get(&cb), Some(&Fill::Contrast));
+    assert!(pack.contrast.contains_key(&ca) && pack.contrast.contains_key(&cb));
+    let pos: Vec<usize> = [ca, cb]
+        .iter()
+        .map(|c| pack.cards.iter().position(|x| x.id == *c).unwrap())
+        .collect();
+    assert_eq!(pos[0].abs_diff(pos[1]), 1, "hai câu của cặp liền nhau");
+    assert_eq!(pack.fill.get(&ct), Some(&Fill::Apply));
+    assert!(pack.early.iter().all(|e| ![ca, cb, ct].contains(e)));
+    // Đã ôn một mẫu của cặp hôm nay: gói sau trong ngày không lặp cặp.
+    let a = Answer {
+        grade: Grade::Good,
+        shown_at: now,
+        response_ms: 3000,
+        exercise_type: "choice".into(),
+        session_id: None,
+    };
+    memory::answer(&mut conn, ca, &a, now).unwrap().unwrap();
+    let again = planner::quick::build_pack(&mut conn, now + Duration::minutes(5), today).unwrap();
+    assert!(
+        again.fill.values().all(|k| *k != Fill::Contrast),
+        "{:?}",
+        again.fill
+    );
+}
+
 fn assessment_count(conn: &Connection) -> i64 {
     conn.query_row("SELECT COUNT(*) FROM mistake", [], |r| r.get(0))
         .unwrap()

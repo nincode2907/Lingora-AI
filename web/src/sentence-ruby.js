@@ -86,3 +86,42 @@ export function markSupport(segments, words) {
   if (set.size === 0) return segments;
   return segments.map((s) => (set.has(s.text) ? { ...s, support: true } : s));
 }
+
+/**
+ * Tách `text` thành các đoạn `[{ text, gloss? }]`: đoạn trùng một từ hỗ trợ mang `gloss` (một dòng của
+ * [`supportLines`]) để giao diện gạch chân và hiện chú thích ngay trên chữ khi rê chuột hay nhấn giữ.
+ * Từ dài khớp trước, các đoạn không chồng nhau. Không có từ hỗ trợ thì cả câu là một đoạn.
+ */
+export function glossSegments(text, words) {
+  const s = String(text ?? '');
+  const lines = supportLines(words).filter((l) => l.surface);
+  if (!s || lines.length === 0) return [{ text: s }];
+  const byLen = [...lines].sort((a, b) => b.surface.length - a.surface.length);
+  const taken = [];
+  for (const l of byLen) {
+    let from = 0;
+    for (;;) {
+      const at = s.indexOf(l.surface, from);
+      if (at < 0) break;
+      const end = at + l.surface.length;
+      if (!taken.some((t) => at < t.end && end > t.start)) taken.push({ start: at, end, gloss: l });
+      from = end;
+    }
+  }
+  if (taken.length === 0) return [{ text: s }];
+  taken.sort((a, b) => a.start - b.start);
+  const out = [];
+  let pos = 0;
+  for (const t of taken) {
+    if (t.start > pos) out.push({ text: s.slice(pos, t.start) });
+    out.push({ text: s.slice(t.start, t.end), gloss: t.gloss });
+    pos = t.end;
+  }
+  if (pos < s.length) out.push({ text: s.slice(pos) });
+  return out;
+}
+
+/** Chú thích của đoạn ruby trùng một từ hỗ trợ (cho câu có furigana), hoặc `null`. */
+export function glossOf(surface, words) {
+  return supportLines(words).find((l) => l.surface === surface) ?? null;
+}

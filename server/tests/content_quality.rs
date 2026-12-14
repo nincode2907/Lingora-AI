@@ -224,8 +224,14 @@ fn verbs_of_passing_through_accept_wo_for_the_route() {
 
 #[test]
 fn ai_results_with_an_ambiguous_exercise_are_rejected() {
+    let mut first = choice(
+        "雨が降っている＿＿、出かけません。",
+        "から",
+        &["まで", "より", "へ"],
+    );
+    first["assessment_intent"] = json!("target_pattern");
     let v = json!({"exercises": [
-        choice("雨が降っている＿＿、出かけません。", "から", &["まで", "より", "へ"]),
+        first,
         correction(&["いもうとは", "ごはんを", "食べます。"], 0, "いもうとが"),
         {"type": "ordering", "hint_vi": "Tôi ăn cơm.", "sentence": "私はご飯を食べます。",
          "pieces": ["私は", "ご飯を", "食べます。"]}
@@ -536,4 +542,199 @@ fn small_shifts_are_not_announced() {
     living::record(&conn, &snap("2026-12-15", "2029-03-11", 20), t0()).unwrap();
     let c = living::change(&conn, day("2026-12-15")).unwrap().unwrap();
     assert_eq!((c.direction, c.days), ("later", 4));
+}
+
+#[test]
+fn forecast_history_keeps_only_the_latest_run_of_comparable_days() {
+    let conn = db::open_in_memory().unwrap();
+    assert_eq!(living::history(&conn, day("2026-12-12")).unwrap(), None);
+    living::record(&conn, &snap("2026-12-10", "2029-06-01", 30), t0()).unwrap();
+    // Đổi số phút: điểm cũ không vào biểu đồ.
+    living::record(&conn, &snap("2026-12-11", "2029-03-10", 20), t0()).unwrap();
+    assert_eq!(
+        living::history(&conn, day("2026-12-11")).unwrap(),
+        None,
+        "một điểm thì chưa vẽ"
+    );
+    living::record(&conn, &snap("2026-12-12", "2029-03-08", 20), t0()).unwrap();
+    living::record(&conn, &snap("2026-12-14", "2029-03-04", 20), t0()).unwrap();
+    let h = living::history(&conn, day("2026-12-14")).unwrap().unwrap();
+    let dates: Vec<String> = h.points.iter().map(|p| p.date.to_string()).collect();
+    assert_eq!(dates, vec!["2026-12-11", "2026-12-12", "2026-12-14"]);
+    let shifts: Vec<i64> = h.points.iter().map(|p| p.days_earlier).collect();
+    assert_eq!(shifts, vec![0, 2, 6]);
+    assert_eq!(h.days_earlier, 6);
+    assert_eq!(h.title, "Sớm hơn 6 ngày");
+    assert!(h.summary.contains("So với ngày 11/12"), "{}", h.summary);
+    assert!(h.summary.contains("20 phút mỗi ngày"));
+    assert_eq!(h.since_change, Some(day("2026-12-11")));
+    assert!(!h.summary.contains("nhờ"), "không quy nguyên nhân");
+}
+
+#[test]
+fn assessment_intent_has_rules_per_kind_and_is_required_in_new_ai_exercises() {
+    use lingora::content::exercise::validate_payload;
+    // grammar_error chỉ cho bài sửa câu sai; bài sửa câu sai chỉ nhận grammar_error.
+    let mut c = choice(
+        "雨が降っている＿＿、出かけません。",
+        "から",
+        &["まで", "より", "へ"],
+    );
+    c["assessment_intent"] = json!("grammar_error");
+    assert!(validate_payload(&payload(c)).is_err());
+    let mut fix = correction(&["わたしは", "水が", "飲みます。"], 1, "水を");
+    fix["assessment_intent"] = json!("target_pattern");
+    assert!(validate_payload(&payload(fix.clone())).is_err());
+    fix["assessment_intent"] = json!("grammar_error");
+    fix["error_reason_vi"] = json!("飲む cần tân ngữ với を, không dùng が.");
+    assert_eq!(validate_payload(&payload(fix.clone())), Ok(()));
+    // Chọn cách diễn đạt phải có ngữ cảnh.
+    let mut bare = choice("駅で友だち＿＿会いました。", "に", &["を", "で", "が"]);
+    bare["assessment_intent"] = json!("expression_choice");
+    assert!(ambiguous_exercise(&payload(bare))
+        .unwrap()
+        .contains("ngữ cảnh"));
+    let mut asked = choice(
+        "「だれに会いましたか。」「友だち＿＿会いました。」",
+        "に",
+        &["を", "で", "が"],
+    );
+    asked["assessment_intent"] = json!("expression_choice");
+    assert_eq!(ambiguous_exercise(&payload(asked)), None);
+    // Bài AI mới soạn phải ghi mục đích, bài sửa câu sai phải ghi lý do.
+    let mut ok_choice = choice(
+        "雨が降っている＿＿、出かけません。",
+        "から",
+        &["まで", "より", "へ"],
+    );
+    ok_choice["assessment_intent"] = json!("target_pattern");
+    let ordering = json!({"type": "ordering", "hint_vi": "Tôi ăn cơm.", "sentence": "私はご飯を食べます。",
+                          "pieces": ["私は", "ご飯を", "食べます。"]});
+    let mut no_reason = fix.clone();
+    no_reason["error_reason_vi"] = json!("");
+    let err = ai::schema::validate_grammar_exercises(
+        json!({"exercises": [ok_choice.clone(), no_reason, ordering.clone()]}),
+    )
+    .unwrap_err();
+    assert!(err.contains("error_reason_vi"), "{err}");
+    let no_intent = choice(
+        "雨が降っている＿＿、出かけません。",
+        "から",
+        &["まで", "より", "へ"],
+    );
+    let err = ai::schema::validate_grammar_exercises(
+        json!({"exercises": [no_intent, fix.clone(), ordering.clone()]}),
+    )
+    .unwrap_err();
+    assert!(err.contains("assessment_intent"), "{err}");
+    let ok =
+        ai::schema::validate_grammar_exercises(json!({"exercises": [ok_choice, fix, ordering]}))
+            .unwrap();
+    assert_eq!(ok.len(), 3);
+    assert_eq!(
+        ok[1].error_reason_vi(),
+        "飲む cần tân ngữ với を, không dùng が."
+    );
+}
+
+#[test]
+fn reporting_an_answer_invalidates_coach_insights_built_on_it() {
+    use lingora::coach::store::{self, NewInsight, Provenance};
+    let mut conn = imported();
+    let kara = gid(&conn, "〜から");
+    let tai = gid(&conn, "〜たい");
+    let ex = store(
+        &conn,
+        kara,
+        choice(
+            "雨が降っている＿＿、出かけません。",
+            "から",
+            &["まで", "より", "へ"],
+        ),
+    );
+    let card = usage_card(&conn, kara);
+    let at = t0() + Duration::hours(1);
+    let out = grade(&mut conn, card, Grade::Again, at);
+    let insight = |conn: &Connection, ids: &[i64], when: DateTime<Utc>| {
+        store::insert_insight(
+            conn,
+            &NewInsight {
+                kind: "weakness",
+                text: "Sếp hay sai 〜から.",
+                evidence: &[],
+                evidence_keys: &[],
+                evidence_ids: ids,
+                event: "session",
+            },
+            &Provenance::default(),
+            &db::ts(when),
+        )
+        .unwrap()
+    };
+    let before = insight(&conn, &[kara], at - Duration::minutes(30));
+    let built_on = insight(&conn, &[kara], at + Duration::minutes(5));
+    let other = insight(&conn, &[tai], at + Duration::minutes(5));
+    let report_at = at + Duration::hours(2);
+    let r = mistake::report_exercise(&conn, out.log_id, ex, "", report_at)
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.insights_invalidated, 1);
+    let ids: Vec<i64> = store::list_insights(&conn, 20)
+        .unwrap()
+        .iter()
+        .map(|i| i.id)
+        .collect();
+    assert!(ids.contains(&before) && ids.contains(&other), "{ids:?}");
+    assert!(
+        !ids.contains(&built_on),
+        "nhận định dựa trên lượt sai đề phải hết hiệu lực"
+    );
+    let (when, why): (Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT invalidated_at, invalidated_reason FROM coach_insight WHERE id = ?1",
+            [built_on],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(when, Some(db::ts(report_at)));
+    assert!(why.unwrap().contains("sai đề"));
+    // Lời viết sau lượt đó (thẻ Coach) biết mục nào vừa bị gỡ căn cứ.
+    assert_eq!(
+        memory::voided_after(&conn, at + Duration::minutes(5)).unwrap(),
+        vec![kara]
+    );
+    assert!(
+        memory::voided_after(&conn, report_at + Duration::minutes(1))
+            .unwrap()
+            .is_empty()
+    );
+    // Báo lại lần nữa: không đổi gì thêm.
+    let again = mistake::report_exercise(&conn, out.log_id, ex, "", report_at)
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.insights_invalidated, 0);
+}
+
+#[test]
+fn japanese_options_must_not_carry_the_pattern_note() {
+    // Bài 158 thật: phương án chép cả ghi chú của tên mẫu.
+    let noted = payload(choice(
+        "「だれが来ますか。」「田中さん＿＿来ます。」",
+        "が",
+        &["は", "を", "に（destination）"],
+    ));
+    assert!(ambiguous_exercise(&noted).unwrap().contains("ghi chú"));
+    let clean = payload(choice(
+        "「だれが来ますか。」「田中さん＿＿来ます。」",
+        "が",
+        &["を", "に", "で"],
+    ));
+    assert_eq!(ambiguous_exercise(&clean), None);
+    // Phương án tiếng Việt có ngoặc (chọn nghĩa) thì không xét.
+    let meaning = payload(choice(
+        "〜から",
+        "vì (chủ quan)",
+        &["vì (khách quan)", "để", "cho đến"],
+    ));
+    assert_eq!(ambiguous_exercise(&meaning), None);
 }

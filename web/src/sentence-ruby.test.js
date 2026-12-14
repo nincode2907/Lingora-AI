@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rubySegments, readingLine, kataToHira, supportLines, markSupport } from './sentence-ruby.js';
+import { rubySegments, readingLine, kataToHira, supportLines, markSupport, glossSegments, glossOf } from './sentence-ruby.js';
 
 const tok = (surface, reading) => ({ surface, base: surface, reading, content: true, item_id: null });
 
@@ -56,4 +56,32 @@ test('từ hỗ trợ: dạng từ điển, cách đọc khi khác chữ, nghĩa
   const segs = markSupport([{ text: '週末', rt: 'しゅうまつ' }, { text: 'に' }], [{ surface: '週末', written: '週末' }]);
   assert.equal(segs[0].support, true);
   assert.equal(segs[1].support, undefined);
+});
+
+test('chú thích ngay trên chữ: tách câu theo từ hỗ trợ, từ dài khớp trước, không chồng nhau', () => {
+  const words = [
+    { surface: '犬', written: '犬', reading: 'いぬ', meaning: { value: 'chó', origin: 'ai' } },
+    { surface: '庭', written: '庭', reading: 'にわ', meaning: { value: 'khu vườn', origin: 'ai' } },
+    { surface: '庭園', written: '庭園', reading: 'ていえん', meaning: { value: 'vườn cảnh', origin: 'ai' } },
+  ];
+  const segs = glossSegments('犬は庭に、犬も庭園に＿＿います。', words);
+  assert.deepEqual(
+    segs.map((s) => [s.text, s.gloss?.meaning ?? null]),
+    [
+      ['犬', 'chó'],
+      ['は', null],
+      ['庭', 'khu vườn'],
+      ['に、', null],
+      ['犬', 'chó'],
+      ['も', null],
+      ['庭園', 'vườn cảnh'],
+      ['に＿＿います。', null],
+    ],
+  );
+  assert.equal(segs[0].gloss.reading, 'いぬ');
+  assert.equal(segs[0].gloss.note, 'AI điền');
+  assert.deepEqual(glossSegments('ねこ', []), [{ text: 'ねこ' }]);
+  assert.deepEqual(glossSegments('', words), [{ text: '' }]);
+  assert.equal(glossOf('庭', words).meaning, 'khu vườn');
+  assert.equal(glossOf('猫', words), null);
 });

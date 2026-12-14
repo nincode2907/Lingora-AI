@@ -1,4 +1,5 @@
 <script>
+  import FillBadge from './FillBadge.svelte';
   import { href } from '../router.js';
   import EditableField from './EditableField.svelte';
   import AiNote from './AiNote.svelte';
@@ -94,7 +95,7 @@
         {#if word?.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
         {#if grammar?.level}<span class="badge">N{grammar.level}</span>{/if}
         {#if card.state === 'new'}<span class="badge ok">Mới</span>{/if}
-        {#if card.early}<span class="badge warn" title="Thẻ chưa đến hạn, ôn sớm để buổi học đủ 5 phút">Ôn sớm</span>{/if}
+        <FillBadge {card} />
       </div>
 
       <!-- Vùng chữ: cùng chỗ, cùng cỡ ở mặt sau. -->

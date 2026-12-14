@@ -457,9 +457,12 @@ fn ai_layers(
         ids.iter()
             .any(|id| statuses.get(id).is_some_and(|s| !s.resolved()))
     };
+    // Lượt trả lời làm căn cứ bị vô hiệu sau lúc viết (bài sai đề): lời nói về mục đó hết hiệu lực.
+    let voided = crate::memory::voided_after(conn, b.generated_at)?;
+    let tainted = |v: &Value| ids_of(v).iter().any(|i| voided.contains(i));
     let insight = layers
         .get("insight")
-        .filter(|v| !v.is_null())
+        .filter(|v| !v.is_null() && !tainted(v))
         .and_then(|i| {
             let kind: InsightType = serde_json::from_value(i["type"].clone()).ok()?;
             // Nhận định về mục sai hết đúng khi mọi lỗ hổng nó nói tới đã được củng cố.
@@ -474,7 +477,7 @@ fn ai_layers(
         .is_none_or(|g| g == goal_id);
     let strategy = layers
         .get("strategy")
-        .filter(|v| !v.is_null())
+        .filter(|v| !v.is_null() && !tainted(v))
         .and_then(|s| {
             let kind: StrategyType = serde_json::from_value(s["type"].clone()).ok()?;
             (goal_same && strategy_holds(kind, plan, unresolved, learner))

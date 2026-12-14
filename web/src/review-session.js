@@ -596,6 +596,8 @@ export class ReviewSession {
           contrastNote: out?.contrast_note ?? '',
           // Lời phản hồi ngắn cho đúng bài vừa làm (soạn kèm bài, lưu sẵn; bài cũ có thể chưa có).
           feedbackVi: out?.feedback_vi ?? '',
+          // Bài sửa câu sai: vì sao câu gốc sai (AI ghi khi soạn; bài cũ không có).
+          errorReasonVi: out?.error_reason_vi ?? '',
           offTarget: Boolean(out?.off_target),
           // Đúng nhưng gợi ý đã lộ một phần đáp án: máy chủ chấm «Quên» (chưa tính là tự nhớ).
           hintRevealed: Boolean(out?.hint_revealed),

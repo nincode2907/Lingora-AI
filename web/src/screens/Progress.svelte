@@ -18,6 +18,7 @@
   import WeeklyReport from '../components/WeeklyReport.svelte';
   import ActivityHeatmap from '../components/ActivityHeatmap.svelte';
   import ForecastPanel from '../components/ForecastPanel.svelte';
+  import ForecastHistory from '../components/ForecastHistory.svelte';
   import { orbState } from '../coach-state.js';
   import { signed, shortDay } from '../dash-view.js';
   import { heroPeriod, sectionFlags, stageOf, coachMode, newMilestones, firstStepsList } from '../growth-view.js';
@@ -196,6 +197,7 @@
 
     <!-- Bốn chỉ số độ phủ, ghi nhớ, vận dụng, sẵn sàng thi: chuyển từ Lộ trình sang đây (nhanxet Phần 3). -->
     <ForecastPanel parts={['metrics']} />
+    <ForecastHistory />
 
     {#if flags.weekly}
       <WeeklyReport weekly={coach.weekly} />

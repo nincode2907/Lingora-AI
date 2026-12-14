@@ -561,6 +561,23 @@ fn differing_core<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
 /// Content Quality Gate, tầng ngữ nghĩa bằng code: bài có hai đáp án cùng đúng mà chỉ nhận một không.
 /// Trả lời giải thích khi mơ hồ (bài không được lưu, hoặc bị gỡ khi rà lại).
 pub fn ambiguous_exercise(p: &Payload) -> Option<String> {
+    if let Some(why) = noted_option(p) {
+        return Some(why);
+    }
+    // Chọn cách diễn đạt phù hợp: đề phải có ngữ cảnh (câu hỏi, hội thoại, câu đứng trước).
+    if p.assessment_intent() == Some(exercise::Intent::ExpressionChoice) {
+        let stem = match p {
+            Payload::Choice(c) => Some(&c.stem),
+            Payload::Cloze(c) => Some(&c.stem),
+            _ => None,
+        };
+        if let Some(stem) = stem.filter(|s| !has_context(s)) {
+            return Some(format!(
+                "câu “{stem}” là bài chọn cách diễn đạt (expression_choice) nhưng không có ngữ cảnh: thêm câu \
+                 hỏi, hội thoại hay câu đứng trước"
+            ));
+        }
+    }
     match p {
         Payload::Choice(c) => {
             if let Some(why) = ambiguous_choice(&c.stem, &c.correct, &c.distractors) {
@@ -709,6 +726,31 @@ pub fn ambiguous_exercise(p: &Payload) -> Option<String> {
         }
         _ => None,
     }
+}
+
+fn japanese_char(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{3400}'..='\u{4dbf}')
+}
+
+/// Phương án hay đáp án tiếng Nhật còn ghi chú trong ngoặc (`に（destination）`): AI chép cả tên mẫu kèm
+/// ghi chú phân biệt nghĩa từ danh sách mẫu, lộ đáp án hoặc làm phương án trông lạ. Phương án tiếng Việt
+/// (nghĩa, có thể có ngoặc) thì không xét.
+fn noted_option(p: &Payload) -> Option<String> {
+    let options: Vec<&String> = match p {
+        Payload::Choice(c) => std::iter::once(&c.correct).chain(&c.distractors).collect(),
+        Payload::Cloze(c) => c.answers.iter().collect(),
+        Payload::Correction(c) => c.answers.iter().collect(),
+        _ => return None,
+    };
+    options
+        .into_iter()
+        .find(|o| o.chars().any(japanese_char) && o.contains(['（', '(']))
+        .map(|o| {
+            format!(
+                "phương án “{o}” còn ghi chú trong ngoặc (chép từ tên mẫu): chỉ ghi phần tiếng Nhật, như ở \
+                 câu thật"
+            )
+        })
 }
 
 /// Từ để hỏi đi với が (だれが, 何が…): câu trả lời đặt thông tin mới vào chủ ngữ nên dùng が, không dùng

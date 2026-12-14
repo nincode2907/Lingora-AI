@@ -501,6 +501,7 @@ async fn practice_grammar(
             "given": verdict.given,
             "hint_vi": row.payload.hint_vi(),
             "feedback_vi": row.payload.feedback_vi(),
+            "error_reason_vi": row.payload.error_reason_vi(),
             "contrast_note": contrast_note,
             "practice": assessment::practice::summary(c, id)?,
             "in_review": memory::card_of(c, id, Skill::Usage)?.is_some(),

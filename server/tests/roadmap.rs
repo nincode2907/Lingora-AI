@@ -201,6 +201,29 @@ fn learn_more_adds_new_cards_today_and_recomputes_the_eta() {
     assert_eq!(added.status, roadmap::EXTRA_ADDED);
     assert_eq!(added.added.len() as i64, roadmap::EXTRA_BATCH);
     assert_eq!(added.by_kind, [roadmap::EXTRA_BATCH, 0, 0]);
+    // Lời báo nói rõ là học trước phần kế tiếp của lộ trình, quy ra ngày học, không hứa ngày hoàn thành.
+    assert!(
+        added.message.contains("để học trước hôm nay"),
+        "{}",
+        added.message
+    );
+    assert!(
+        added.message.contains("ngày học của lộ trình"),
+        "{}",
+        added.message
+    );
+    assert!(
+        added.message.contains("cập nhật ở lần mở app ngày mai"),
+        "{}",
+        added.message
+    );
+    let ahead = roadmap::ahead_today(&conn, now, day).unwrap().unwrap();
+    assert_eq!(ahead.items, roadmap::EXTRA_BATCH);
+    assert_eq!(ahead.per_day, before_q.planned_items());
+    assert!(ahead.line.starts_with(&format!(
+        "Hôm nay sếp đã học trước {} mục",
+        roadmap::EXTRA_BATCH
+    )));
     let after_q = roadmap::daily_quota(&conn, now, day).unwrap();
     assert_eq!(after_q.words, before_q.words + roadmap::EXTRA_BATCH);
     assert_eq!(after_q.extra, roadmap::EXTRA_BATCH);
@@ -1728,4 +1751,32 @@ async fn units_that_skip_an_item_are_rejected_and_the_path_stays_code_built() {
         .iter()
         .flat_map(|c| c.nodes.iter())
         .all(|n| n.unit.is_none()));
+}
+
+#[test]
+fn learning_ahead_is_converted_to_study_days_at_the_current_pace() {
+    assert_eq!(roadmap::ahead_of(0, 10), None);
+    assert_eq!(roadmap::ahead_of(5, 0), None);
+    let line = |items, per_day| roadmap::ahead_of(items, per_day).unwrap().line;
+    assert_eq!(
+        line(2, 10),
+        "bằng chưa tới nửa ngày học của lộ trình (nhịp 10 mục mỗi ngày)"
+    );
+    assert_eq!(
+        line(5, 10),
+        "bằng khoảng nửa ngày học của lộ trình (nhịp 10 mục mỗi ngày)"
+    );
+    assert_eq!(
+        line(10, 10),
+        "bằng khoảng 1 ngày học của lộ trình (nhịp 10 mục mỗi ngày)"
+    );
+    assert_eq!(
+        line(15, 10),
+        "bằng khoảng 1,5 ngày học của lộ trình (nhịp 10 mục mỗi ngày)"
+    );
+    assert_eq!(
+        line(21, 10),
+        "bằng khoảng 2 ngày học của lộ trình (nhịp 10 mục mỗi ngày)"
+    );
+    assert!((roadmap::ahead_of(5, 10).unwrap().days - 0.5).abs() < 1e-9);
 }

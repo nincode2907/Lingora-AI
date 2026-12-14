@@ -59,6 +59,29 @@ pub const MIN_SITUATION_DISTRACTORS: usize = 1;
 pub const MAX_SITUATION_DISTRACTORS: usize = 3;
 pub const MAX_FORM_CHARS: usize = 40;
 
+/// Mục đích kiểm tra của một câu (nhanxet 14/12/2026 mục 4): mỗi loại có yêu cầu chấm riêng. AI ghi
+/// kèm khi soạn; lý do AI ghi không tự chứng minh là đúng nhưng giúp kiểm và tìm lỗi. Bài cũ không có.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Intent {
+    /// Sửa lỗi ngữ pháp: câu gốc phải thật sự sai (chỉ dùng cho bài sửa câu sai).
+    GrammarError,
+    /// Luyện mẫu mục tiêu: có thể có cách nói khác cũng đúng, nhưng đề yêu cầu dùng mẫu này.
+    TargetPattern,
+    /// Chọn cách diễn đạt phù hợp: đề phải đủ ngữ cảnh để chỉ một đáp án hợp lệ.
+    ExpressionChoice,
+}
+
+impl Intent {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Intent::GrammarError => "grammar_error",
+            Intent::TargetPattern => "target_pattern",
+            Intent::ExpressionChoice => "expression_choice",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChoicePayload {
@@ -71,6 +94,9 @@ pub struct ChoicePayload {
     pub feedback_vi: String,
     pub correct: String,
     pub distractors: Vec<String>,
+    /// Mục đích kiểm tra ([`Intent`]); bài cũ không có.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessment_intent: Option<Intent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -88,6 +114,9 @@ pub struct ClozePayload {
     /// Cách đọc bằng kana của các đáp án (nhận cả cách viết kana).
     #[serde(default)]
     pub readings: Vec<String>,
+    /// Mục đích kiểm tra ([`Intent`]); bài cũ không có.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessment_intent: Option<Intent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -137,6 +166,12 @@ pub struct CorrectionPayload {
     pub wrong_index: usize,
     /// Các cách sửa đúng cho mảnh sai (cách đầu là cách mẫu).
     pub answers: Vec<String>,
+    /// Mục đích kiểm tra: chỉ được là [`Intent::GrammarError`]; bài cũ không có.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessment_intent: Option<Intent>,
+    /// Vì sao câu gốc sai (lỗi ngữ pháp nào), tiếng Việt; hiện sau khi trả lời. Bài cũ không có.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error_reason_vi: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -220,6 +255,24 @@ impl Payload {
         format!("{}:{}", self.kind(), norm_key(&text))
     }
 
+    /// Mục đích kiểm tra của câu (chỉ chọn đáp án, điền chỗ trống, sửa câu sai có trường này).
+    pub fn assessment_intent(&self) -> Option<Intent> {
+        match self {
+            Payload::Choice(p) => p.assessment_intent,
+            Payload::Cloze(p) => p.assessment_intent,
+            Payload::Correction(p) => p.assessment_intent,
+            _ => None,
+        }
+    }
+
+    /// Vì sao câu gốc sai (bài sửa câu sai), rỗng nếu không có.
+    pub fn error_reason_vi(&self) -> &str {
+        match self {
+            Payload::Correction(p) => &p.error_reason_vi,
+            _ => "",
+        }
+    }
+
     pub fn feedback_vi(&self) -> &str {
         match self {
             Payload::Choice(p) => &p.feedback_vi,
@@ -294,6 +347,18 @@ pub fn validate_payload(p: &Payload) -> std::result::Result<(), String> {
         if norm_key(feedback) == norm_key(p.hint_vi()) {
             return Err("phản hồi sau khi trả lời chỉ lặp lại gợi ý".into());
         }
+    }
+    match p.assessment_intent() {
+        Some(Intent::GrammarError) if p.kind() != "correction" => {
+            return Err("mục đích grammar_error chỉ dùng cho bài sửa câu sai".into());
+        }
+        Some(i) if i != Intent::GrammarError && p.kind() == "correction" => {
+            return Err(format!(
+                "bài sửa câu sai phải có mục đích grammar_error, không phải {}",
+                i.as_str()
+            ));
+        }
+        _ => {}
     }
     match p {
         Payload::Choice(c) => {
@@ -387,6 +452,9 @@ pub fn validate_payload(p: &Payload) -> std::result::Result<(), String> {
             }
         }
         Payload::Correction(c) => {
+            if !c.error_reason_vi.is_empty() {
+                check_text("lý do câu gốc sai", &c.error_reason_vi, MAX_FEEDBACK_CHARS)?;
+            }
             let n = c.pieces.len();
             if !(MIN_PIECES..=MAX_PIECES).contains(&n) {
                 return Err(format!(
@@ -986,6 +1054,7 @@ mod tests {
 
     fn cloze(stem: &str) -> Payload {
         Payload::Cloze(ClozePayload {
+            assessment_intent: None,
             stem: stem.to_string(),
             hint_vi: "Tôi đi học.".to_string(),
             feedback_vi: String::new(),
@@ -1004,6 +1073,7 @@ mod tests {
     #[test]
     fn cloze_readings_must_be_kana() {
         let mut p = ClozePayload {
+            assessment_intent: None,
             stem: "＿＿行く".to_string(),
             hint_vi: "đi".to_string(),
             feedback_vi: String::new(),
@@ -1020,6 +1090,7 @@ mod tests {
     #[test]
     fn choice_needs_three_distinct_distractors() {
         let ok = ChoicePayload {
+            assessment_intent: None,
             stem: "雨＿＿、行きません。".to_string(),
             hint_vi: "Vì mưa nên không đi.".to_string(),
             feedback_vi: String::new(),

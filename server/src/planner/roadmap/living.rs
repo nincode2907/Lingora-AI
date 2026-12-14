@@ -433,6 +433,116 @@ fn describe(
     }
 }
 
+/// Số ngày tối đa của biểu đồ lịch sử dự báo.
+pub const HISTORY_DAYS: i64 = 30;
+
+/// Một điểm của biểu đồ lịch sử dự báo.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HistoryPoint {
+    pub date: NaiveDate,
+    pub estimated_completion: NaiveDate,
+    /// Sớm hơn ngày dự kiến ở điểm đầu bao nhiêu ngày (âm: muộn hơn).
+    pub days_earlier: i64,
+}
+
+/// Lịch sử dự báo cho biểu đồ «Hành trình đến mục tiêu» (nhanxet 14/12/2026 mục 2.3): chỉ gồm các ảnh
+/// chụp hằng ngày cùng giả định chính với ảnh chụp mới nhất, liền nhau, không có lần đổi giả định ở
+/// giữa. Không đặt ra mặc định ở Hôm nay, tránh biến việc học thành cuộc đua rút ngắn ngày hoàn thành.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ForecastHistory {
+    pub points: Vec<HistoryPoint>,
+    /// Ngày dự kiến ở điểm cuối sớm hơn điểm đầu bao nhiêu ngày (âm: muộn hơn).
+    pub days_earlier: i64,
+    pub daily_minutes: i64,
+    pub title: String,
+    pub summary: String,
+    /// Giả định chính đã đổi trước điểm đầu (ngày đổi): biểu đồ bắt đầu từ đó.
+    pub since_change: Option<NaiveDate>,
+    pub caveat: String,
+}
+
+/// Lịch sử dự báo tới `today`, tối đa [`HISTORY_DAYS`] ngày. `None` khi chưa có hai ảnh chụp so được.
+pub fn history(conn: &Connection, today: NaiveDate) -> Result<Option<ForecastHistory>> {
+    let from = today - Duration::days(HISTORY_DAYS - 1);
+    let snaps: Vec<ForecastSnapshot> = daily_since(conn, from)?
+        .into_iter()
+        .filter(|s| s.snapshot_date <= today && s.estimated_completion.is_some())
+        .collect();
+    let Some(last) = snaps.last().cloned() else {
+        return Ok(None);
+    };
+    let changes: Vec<NaiveDate> = {
+        let mut stmt = conn.prepare(
+            "SELECT snapshot_date FROM forecast_snapshot WHERE kind = 'change' AND snapshot_date >= ?1
+             ORDER BY snapshot_date",
+        )?;
+        let rows = stmt.query_map([from.to_string()], |r| r.get::<_, String>(0))?;
+        rows.filter_map(|r| r.ok().and_then(|t| t.parse().ok()))
+            .collect()
+    };
+    // Đi lùi từ ảnh chụp mới nhất, dừng ở ảnh chụp khác giả định hay có lần đổi giả định ở giữa.
+    let mut kept: Vec<&ForecastSnapshot> = vec![snaps.last().expect("có ảnh chụp")];
+    let mut since_change = None;
+    for s in snaps.iter().rev().skip(1) {
+        let next = kept.last().expect("có điểm").snapshot_date;
+        let changed = changes
+            .iter()
+            .find(|d| **d > s.snapshot_date && **d <= next);
+        if !s.comparable(&last) || changed.is_some() {
+            since_change = changed.copied().or(Some(next));
+            break;
+        }
+        kept.push(s);
+    }
+    if kept.len() < 2 {
+        return Ok(None);
+    }
+    kept.reverse();
+    let base = kept[0].estimated_completion.expect("đã lọc");
+    let points: Vec<HistoryPoint> = kept
+        .iter()
+        .map(|s| {
+            let eta = s.estimated_completion.expect("đã lọc");
+            HistoryPoint {
+                date: s.snapshot_date,
+                estimated_completion: eta,
+                days_earlier: (base - eta).num_days(),
+            }
+        })
+        .collect();
+    let shift = points.last().map_or(0, |p| p.days_earlier);
+    let first = points[0].date.format("%d/%m");
+    let title = match shift {
+        0 => "Không đổi".to_string(),
+        d if d > 0 => format!("Sớm hơn {d} ngày"),
+        d => format!("Muộn hơn {} ngày", -d),
+    };
+    let summary = match shift {
+        0 => format!(
+            "Ngày dự kiến giữ nguyên so với ngày {first} (cùng mục tiêu, {} phút mỗi ngày).",
+            last.daily_minutes
+        ),
+        d => format!(
+            "So với ngày {first} (cùng mục tiêu, {} phút mỗi ngày), ngày dự kiến {} {} ngày: {} → {}.",
+            last.daily_minutes,
+            if d > 0 { "sớm hơn" } else { "muộn hơn" },
+            d.abs(),
+            base.format("%d/%m/%Y"),
+            points.last().expect("có điểm").estimated_completion.format("%d/%m/%Y")
+        ),
+    };
+    Ok(Some(ForecastHistory {
+        days_earlier: shift,
+        daily_minutes: last.daily_minutes,
+        title,
+        summary,
+        since_change,
+        caveat: "Chỉ so các ngày cùng giả định. Học đều, vừa sức quan trọng hơn rút ngắn ngày hoàn thành."
+            .to_string(),
+        points,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

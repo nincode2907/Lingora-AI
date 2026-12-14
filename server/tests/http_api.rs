@@ -572,6 +572,45 @@ async fn kana_input_falls_back_to_flip_when_meaning_hint_is_ambiguous() {
     assert_eq!(rc["exercise"]["type"], "flip");
 }
 
+/// Thẻ kỹ năng vừa mở của từ đã học (thẻ «nhớ ra từ» sau khi đã ôn nghĩa) không phải kiến thức mới:
+/// chế độ ôn, không có màn giới thiệu lại. Từ chưa từng trả lời thì vẫn là «mới».
+#[tokio::test]
+async fn a_new_skill_card_of_a_learned_word_is_not_new_knowledge() {
+    let (addr, shared, _) = start_seeded().await;
+    let (recall, fresh) = {
+        let mut c = shared.lock().unwrap();
+        let hito = common::word(&c, "人", "ひと", 5, 30, "person");
+        let other = common::word(&c, "犬", "いぬ", 5, 31, "dog");
+        let t = chrono::Utc::now() - chrono::Duration::days(3);
+        lingora::profile::start_learning(&c, hito, t).unwrap();
+        lingora::profile::start_learning(&c, other, t).unwrap();
+        let meaning = memory::ensure_card(&c, hito, memory::Skill::Meaning, t).unwrap();
+        let ans = memory::Answer {
+            grade: memory::Grade::Good,
+            shown_at: t,
+            response_ms: 3000,
+            exercise_type: "flip".into(),
+            session_id: None,
+        };
+        memory::answer(&mut c, meaning, &ans, t).unwrap().unwrap();
+        let recall = memory::ensure_card(&c, hito, memory::Skill::Recall, t).unwrap();
+        let fresh = memory::ensure_card(&c, other, memory::Skill::Meaning, t).unwrap();
+        (recall, fresh)
+    };
+    let (_, queue) = call(addr, "GET", "/api/review/queue", None).await;
+    let mode_of = |id: i64| {
+        queue["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["card_id"] == id)
+            .unwrap_or_else(|| panic!("không có thẻ {id}: {queue}"))["mode"]
+            .clone()
+    };
+    assert_eq!(mode_of(recall), "review");
+    assert_eq!(mode_of(fresh), "new");
+}
+
 /// Sếp đã sửa nghĩa tiếng Việt của `きょう` thành «hôm nay» nhưng `こんにち` còn nghĩa gốc `today`:
 /// hai gợi ý hiện khác chữ mà cùng nghĩa, nên câu «gõ cách đọc» chuyển sang thẻ lật.
 #[tokio::test]

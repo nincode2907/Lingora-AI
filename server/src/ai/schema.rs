@@ -780,6 +780,20 @@ pub fn validate_grammar_exercises(value: Value) -> Result<Vec<Payload>, String> 
         if let Some(why) = super::knowledge_check::ambiguous_exercise(p) {
             return Err(format!("bài {}: {why}", i + 1));
         }
+        // Mục đích kiểm tra (nhanxet 14/12/2026 mục 4): bắt buộc ở bài mới soạn.
+        if matches!(p.kind(), "choice" | "cloze" | "correction") && p.assessment_intent().is_none()
+        {
+            return Err(format!(
+                "bài {}: thiếu assessment_intent (grammar_error, target_pattern hay expression_choice)",
+                i + 1
+            ));
+        }
+        if p.kind() == "correction" && p.error_reason_vi().trim().is_empty() {
+            return Err(format!(
+                "bài {}: bài sửa câu sai thiếu error_reason_vi",
+                i + 1
+            ));
+        }
         kinds.insert(p.kind());
     }
     if kinds.len() < MIN_EXERCISE_KINDS {

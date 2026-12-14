@@ -455,9 +455,11 @@ fn present_card(
     } else {
         None
     };
+    // «Mới» tính theo cả mục: thẻ kỹ năng vừa mở của từ đã học (thẻ «nhớ ra từ» của 人 sau khi đã ôn
+    // nghĩa, cách đọc) là câu ôn của mục quen, không giới thiệu lại như kiến thức mới.
     let mode = if trouble.is_some() {
         "intervene"
-    } else if card.state == "new" {
+    } else if card.state == "new" && !memory::item_reviewed(c, card.item_id)? {
         "new"
     } else {
         "review"
@@ -700,6 +702,9 @@ struct AnswerResponse {
     /// Phản hồi ngắn của bài ngữ pháp vừa làm (vì sao đáp án đúng), nếu bài có.
     #[serde(skip_serializing_if = "Option::is_none")]
     feedback_vi: Option<String>,
+    /// Bài sửa câu sai: vì sao câu gốc sai (AI ghi khi soạn), nếu bài có.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_reason_vi: Option<String>,
     /// Bước đối chiếu: ghi chú đối chiếu đã lưu của hai mẫu, nếu có.
     #[serde(skip_serializing_if = "Option::is_none")]
     contrast_note: Option<String>,
@@ -1179,6 +1184,7 @@ async fn answer(
         };
         let hint_vi = text_of(&|p| p.hint_vi());
         let feedback_vi = text_of(&|p| p.feedback_vi());
+        let error_reason_vi = text_of(&|p| p.error_reason_vi());
         let contrast_note = match body.contrast_with {
             Some(p) => planner::contrast::note(&tx, card.item_id, p)?,
             None => None,
@@ -1204,6 +1210,7 @@ async fn answer(
             mistake_id,
             hint_vi,
             feedback_vi,
+            error_reason_vi,
             contrast_note,
             gave_up: body.gave_up,
             off_target: graded.off_target,
@@ -1730,6 +1737,11 @@ struct QuickStart {
     new_items: Vec<i64>,
     /// Id các thẻ «ôn sớm» (chưa đến hạn), giao diện gắn nhãn trên thẻ.
     early: Vec<i64>,
+    /// Mục đích của các thẻ lấp chỗ trống theo id thẻ: weak, contrast, apply, early.
+    fill: std::collections::HashMap<i64, planner::quick::Fill>,
+    /// Cả gói chỉ là củng cố và ôn sớm: câu nói rõ buổi này không làm lộ trình ngắn lại.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fill_note: Option<String>,
     /// Gói ngắn hơn cỡ ước: lý do (hết nội dung để học lúc này).
     #[serde(skip_serializing_if = "Option::is_none")]
     short_reason: Option<String>,
@@ -1769,6 +1781,8 @@ async fn quick_start(State(s): State<AppState>) -> Result<Json<QuickStart>, ApiE
                 new_item: pack.new_item,
                 new_items: pack.new_items,
                 early: pack.early,
+                fill: pack.fill,
+                fill_note: pack.fill_note,
                 short_reason: pack.short_reason,
                 cards,
                 probe: pack.probe,
@@ -1793,6 +1807,11 @@ struct SummaryView {
     weak: Vec<assessment::weak::WeakItem>,
     /// Hôm nay đã đạt mục tiêu ngày chưa (mức ngày được ghi sau mỗi lượt trả lời).
     goal_reached: bool,
+    /// Buổi «học thêm 5 phút» kế tiếp sẽ gồm gì (nói trước khi bấm).
+    next: planner::quick::NextPreview,
+    /// Phần lộ trình đã học trước hôm nay, quy ra ngày học (nếu có).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ahead: Option<planner::roadmap::Ahead>,
 }
 
 async fn quick_summary(
@@ -1805,11 +1824,16 @@ async fn quick_summary(
             .ok_or_else(|| ApiError::NotFound(format!("Không có buổi học {id}")))?;
         let weak =
             assessment::weak::weak_items(c, &memory::answers_of_session(c, id)?, END_WEAK_MAX)?;
-        let goal_reached = motivation::rhythm::mark_of(c, planner::local_day(now))?.goal;
+        let day = planner::local_day(now);
+        let goal_reached = motivation::rhythm::mark_of(c, day)?.goal;
+        let next = planner::quick::preview(c, now, day)?;
+        let ahead = planner::roadmap::ahead_today(c, now, day)?;
         Ok(SummaryView {
             summary,
             weak,
             goal_reached,
+            next,
+            ahead,
         })
     })
     .await

@@ -30,6 +30,7 @@
     answerPairs,
   } from '../matching.js';
   import AnswerOption from './AnswerOption.svelte';
+  import GlossText from './GlossText.svelte';
   import ResultBanner from './ResultBanner.svelte';
   import HintLadder from './HintLadder.svelte';
   import { markChoices } from '../choice-mark.js';
@@ -39,7 +40,8 @@
   // `ladder`: thang gợi ý của thẻ ôn (trang mẫu không có). Gợi ý loại phương án, đặt sẵn mảnh đầu
   // câu hay ghép sẵn một cặp thì áp vào đây. `hotkeys`: hiện phím 1–4 trên phương án (thẻ ôn có phím
   // tắt; trang mẫu nhiều bài một lúc thì không).
-  let { data, feedback = null, busy = false, onanswer, ladder = null, hotkeys = false } = $props();
+  // `support`: từ hỗ trợ sếp chưa học trong đề (máy chủ đã bỏ từ đang kiểm); chú thích ngay trên chữ.
+  let { data, feedback = null, busy = false, onanswer, ladder = null, hotkeys = false, support = [] } = $props();
 
   const BLANK = '＿＿';
   const locked = $derived(busy || !!feedback);
@@ -123,7 +125,7 @@
 
   {#if isChoice}
     <!-- Câu đối chiếu (code dựng) và câu chọn tình huống hỏi bằng tiếng Việt: không ép phông tiếng Nhật. -->
-    <p class="stem" class:ja={data.type === 'choice' && data.purpose !== 'contrast'} class:vi={data.type === 'situation'}>{data.stem}</p>
+    <p class="stem" class:ja={data.type === 'choice' && data.purpose !== 'contrast'} class:vi={data.type === 'situation'}><GlossText text={data.stem} words={support} /></p>
     <div class="options">
       {#each data.options ?? [] as opt, i (i)}
         <AnswerOption
@@ -142,7 +144,7 @@
     </div>
   {:else if data.type === 'cloze'}
     <p class="stem ja">
-      {stemParts[0]}<span class="blank" class:right={feedback?.correct} class:wrong={feedback && !feedback.correct}>{typed.trim() || BLANK}</span>{stemParts.slice(1).join(BLANK)}
+      <GlossText text={stemParts[0]} words={support} /><span class="blank" class:right={feedback?.correct} class:wrong={feedback && !feedback.correct}>{typed.trim() || BLANK}</span><GlossText text={stemParts.slice(1).join(BLANK)} words={support} />
     </p>
     <form onsubmit={submitCloze}>
       <input
@@ -202,7 +204,7 @@
           disabled={locked}
           onclick={() => (wrongPiece = wrongPiece === p.index ? null : p.index)}
         >
-          {plainQuotes(p.text)}
+          <GlossText text={p.text} words={support} />
         </button>
       {/each}
     </div>
@@ -238,7 +240,7 @@
     >
       {#each sentence as p (p.index)}
         <button type="button" class="piece ja" disabled={locked} onclick={() => (ord = unpick(ord, p.index))}>
-          {plainQuotes(p.text)}
+          <GlossText text={p.text} words={support} />
         </button>
       {:else}
         <span class="placeholder faint small">Chạm mảnh bên dưới để đặt vào đây</span>
@@ -248,7 +250,7 @@
       <div class="bank" aria-label="Các mảnh còn lại">
         {#each bank as p (p.index)}
           <button type="button" class="piece ja" disabled={locked} onclick={() => (ord = pick(ord, p.index))}>
-            {plainQuotes(p.text)}
+            <GlossText text={p.text} words={support} />
           </button>
         {/each}
       </div>
@@ -285,7 +287,7 @@
             disabled={locked}
             onclick={() => (mat = tapLeft(mat, l))}
           >
-            <span class="txt">{plainQuotes(l)}</span>
+            <span class="txt"><GlossText text={l} words={support} /></span>
             {#if l in mat.pairs}<span class="no" aria-label="cặp {pairNo[l]}">{pairNo[l]}</span>{/if}
           </button>
         {/each}

@@ -17,7 +17,7 @@
   import OverrideBar from './OverrideBar.svelte';
   import GuessBar from './GuessBar.svelte';
   import ReportBar from './ReportBar.svelte';
-  import SupportWords from './SupportWords.svelte';
+  import GlossSentence from './GlossSentence.svelte';
   import ItemMenu from './ItemMenu.svelte';
   import ScienceIndicator from './ScienceIndicator.svelte';
   import { scienceDisplay } from '../science-display.svelte.js';
@@ -225,15 +225,10 @@
         {#if example && !reteach}
           <div class="panel example reveal" data-testid="wrong-example">
             <div class="ja sentence">
-              {#if exampleRuby}
-                {#each exampleRuby as seg, i (i)}{#if seg.rt}<ruby>{seg.text}<rt>{seg.rt}</rt></ruby>{:else}{seg.text}{/if}{/each}
-              {:else}
-                {example.text}
-              {/if}
+              <GlossSentence segs={exampleRuby} text={example.text} words={example.support ?? []} />
             </div>
             {#if exampleReading}<div class="ja muted small">{exampleReading}</div>{/if}
             {#if example.translation_vi?.value}<div class="muted small">{example.translation_vi.value}</div>{/if}
-            <SupportWords words={example.support} />
           </div>
         {/if}
 

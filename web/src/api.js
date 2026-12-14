@@ -164,6 +164,7 @@ export const api = {
   knownBulk: (level, kinds = []) => request('POST', '/profile/known-bulk', { level, kinds }),
   roadmap: () => request('GET', '/roadmap'),
   roadmapForecast: () => request('GET', '/roadmap/forecast'),
+  forecastHistory: () => request('GET', '/roadmap/forecast-history'),
   roadmapSimulate: ({ minutes, words, days } = {}) => {
     const q = new URLSearchParams();
     if (minutes != null) q.set('minutes', String(minutes));

@@ -326,6 +326,7 @@
           given: out.given ?? response.choice ?? response.typed ?? '',
           type: ex.type,
           feedbackVi: out.feedback_vi ?? '',
+          errorReasonVi: out.error_reason_vi ?? '',
           offTarget: Boolean(out.off_target),
         },
       };
@@ -403,6 +404,7 @@
       />
     {/key}
     {#if tried[ex.id]}
+      {#if tried[ex.id].errorReasonVi}<p class="fb small"><strong>Chỗ sai:</strong> {tried[ex.id].errorReasonVi}</p>{/if}
       {#if tried[ex.id].feedbackVi}<p class="fb small">{tried[ex.id].feedbackVi}</p>{/if}
       <button class="btn link" onclick={() => again(ex)}>Thử lại</button>
       {#if active?.id === ex.id && nextOf(ex)}

@@ -136,7 +136,8 @@ pub fn insert_insight(
 pub fn list_insights(conn: &Connection, limit: i64) -> Result<Vec<InsightView>> {
     let mut stmt = conn.prepare(
         "SELECT id, kind, text, evidence, event, created_at, seen_at IS NULL
-         FROM coach_insight ORDER BY created_at DESC, id DESC LIMIT ?1",
+         FROM coach_insight WHERE invalidated_at IS NULL
+         ORDER BY created_at DESC, id DESC LIMIT ?1",
     )?;
     let keys = grammar::english_noted_keys(conn)?;
     let rows = stmt.query_map([limit], |r| {
@@ -166,7 +167,7 @@ pub fn mark_all_seen(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
 
 pub fn unseen_count(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row(
-        "SELECT COUNT(*) FROM coach_insight WHERE seen_at IS NULL",
+        "SELECT COUNT(*) FROM coach_insight WHERE seen_at IS NULL AND invalidated_at IS NULL",
         [],
         |r| r.get(0),
     )?)
@@ -174,10 +175,32 @@ pub fn unseen_count(conn: &Connection) -> Result<i64> {
 
 /// Chữ của các nhận định gần đây (để lời nhắc không bắt AI lặp lại và để bỏ nhận định trùng).
 pub fn recent_insight_texts(conn: &Connection, limit: i64) -> Result<Vec<String>> {
-    let mut stmt =
-        conn.prepare("SELECT text FROM coach_insight ORDER BY created_at DESC, id DESC LIMIT ?1")?;
+    let mut stmt = conn.prepare(
+        "SELECT text FROM coach_insight WHERE invalidated_at IS NULL
+             ORDER BY created_at DESC, id DESC LIMIT ?1",
+    )?;
     let rows = stmt.query_map([limit], |r| r.get::<_, String>(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Cho hết hiệu lực các nhận định viết từ lúc `answered_at` trở đi có căn cứ là mục `item_id`: lượt trả
+/// lời lúc đó vừa bị vô hiệu (bài sai đề), nên con số làm căn cứ không còn đúng. Dòng gốc giữ nguyên, ghi
+/// thời điểm và lý do. Nhận định chỉ dựa trên số tổng (không gắn mục) giữ nguyên: đó là số liệu lúc viết.
+/// Trả số nhận định vừa hết hiệu lực.
+pub fn invalidate_insights_about(
+    conn: &Connection,
+    item_id: i64,
+    answered_at: DateTime<Utc>,
+    reason: &str,
+    now: DateTime<Utc>,
+) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE coach_insight SET invalidated_at = ?3, invalidated_reason = ?4
+         WHERE invalidated_at IS NULL AND created_at >= ?2
+           AND evidence_ids IS NOT NULL
+           AND EXISTS (SELECT 1 FROM json_each(evidence_ids) WHERE value = ?1)",
+        params![item_id, db::ts(answered_at), db::ts(now), reason],
+    )?)
 }
 
 // ---------------------------------------------------------------------------------------------

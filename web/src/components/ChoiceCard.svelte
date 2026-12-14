@@ -1,4 +1,5 @@
 <script>
+  import FillBadge from './FillBadge.svelte';
   /**
    * «Chọn nghĩa»: hiện từ, sếp chọn một trong các nghĩa (máy chủ soạn phương án từ nghĩa đã lưu và
    * chấm). Có kết quả thì tô phương án đúng và phương án đã chọn.
@@ -35,7 +36,7 @@
   <div class="meta">
     <span class="badge">Chọn nghĩa</span>
     {#if word.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
-    {#if card.early}<span class="badge warn" title="Thẻ chưa đến hạn, ôn sớm để buổi học đủ 5 phút">Ôn sớm</span>{/if}
+    <FillBadge {card} />
   </div>
   <div class="front">
     {#if !kanaOnly}<div class="reading ja">{word.reading}</div>{/if}

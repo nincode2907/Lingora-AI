@@ -410,6 +410,65 @@ fn compute_quota(
     })
 }
 
+/// Phần lộ trình đã học trước (mục «học thêm» ngoài suất ngày) quy ra số ngày học theo nhịp hiện tại.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Ahead {
+    /// Số mục đã học trước.
+    pub items: i64,
+    /// Số mục mới mỗi ngày học theo kế hoạch (không tính «học thêm»).
+    pub per_day: i64,
+    /// `items / per_day`.
+    pub days: f64,
+    /// Câu cho sếp, ví dụ «bằng khoảng nửa ngày học của lộ trình (nhịp 10 mục mỗi ngày)».
+    pub line: String,
+}
+
+/// Quy `items` mục học trước ra ngày học theo nhịp `per_day` mục mỗi ngày. Chỉ là phép quy đổi: không
+/// hứa ngày hoàn thành sớm hơn (mục học trước còn phải ôn; dự báo chính thức cập nhật từ hôm sau).
+pub fn ahead_of(items: i64, per_day: i64) -> Option<Ahead> {
+    if items <= 0 || per_day <= 0 {
+        return None;
+    }
+    let days = items as f64 / per_day as f64;
+    // Làm tròn tới nửa ngày; dưới một phần tư ngày thì nói «chưa tới nửa ngày».
+    let half = (days * 2.0).round() / 2.0;
+    let amount = if days < 0.25 {
+        "chưa tới nửa ngày học".to_string()
+    } else if half <= 0.5 {
+        "khoảng nửa ngày học".to_string()
+    } else if half.fract() == 0.0 {
+        format!("khoảng {} ngày học", half as i64)
+    } else {
+        format!("khoảng {},5 ngày học", half.trunc() as i64)
+    };
+    Some(Ahead {
+        items,
+        per_day,
+        days,
+        line: format!("bằng {amount} của lộ trình (nhịp {per_day} mục mỗi ngày)"),
+    })
+}
+
+/// Phần đã học trước hôm nay (tổng các lô «học thêm» của ngày), hoặc `None`.
+pub fn ahead_today(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Result<Option<Ahead>> {
+    let items = extra_on(conn, today)?;
+    if items <= 0 {
+        return Ok(None);
+    }
+    let per_day = daily_quota(conn, now, today)?.planned_items();
+    Ok(ahead_of(items, per_day).map(|mut a| {
+        a.line = format!(
+            "Hôm nay sếp đã học trước {items} mục, {}. Ngày dự kiến sẽ cập nhật ở lần mở app ngày mai.",
+            a.line
+        );
+        a
+    }))
+}
+
 /// Số «học thêm» của ngày.
 pub fn extra_on(conn: &Connection, today: NaiveDate) -> Result<i64> {
     Ok(extra_by_kind(conn, today)?.iter().sum())
@@ -596,9 +655,16 @@ pub fn add_extra(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) ->
                 parts.push(format!("{count} {label}"));
             }
         }
+        // Mục «học thêm» là các mục kế tiếp của lộ trình, tức học trước phần của những ngày sau.
+        let ahead = ahead_of(n, quota.planned_items())
+            .map(|a| format!(" Đây là phần kế tiếp của lộ trình, {}.", a.line))
+            .unwrap_or_default();
         (
             EXTRA_ADDED,
-            format!("Đã thêm {} mới cho hôm nay.", parts.join(", ")),
+            format!(
+                "Đã thêm {} để học trước hôm nay.{ahead} Ngày dự kiến sẽ cập nhật ở lần mở app ngày mai.",
+                parts.join(", ")
+            ),
         )
     } else {
         (

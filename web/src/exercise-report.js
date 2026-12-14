@@ -6,7 +6,7 @@ export const MAX_REPORT_REASON = 300;
 
 /**
  * Các dòng xác nhận từ kết quả `POST /logs/{id}/report`:
- * `{ voided, rescheduled, replayed, mistake_withdrawn, refill_queued }`.
+ * `{ voided, rescheduled, replayed, mistake_withdrawn, refill_queued, insights_invalidated }`.
  * Trả `{ title, lines }`.
  */
 export function reportSummary(out) {
@@ -24,6 +24,9 @@ export function reportSummary(out) {
     );
   }
   if (out.mistake_withdrawn) lines.push('Đã rút câu sai khỏi hồ sơ lỗi.');
+  if (out.insights_invalidated > 0) {
+    lines.push(`Em đã bỏ ${out.insights_invalidated} nhận định dựa trên lượt này.`);
+  }
   lines.push('Đã gỡ bài này khỏi các buổi học sau.');
   if (out.refill_queued) lines.push('Em đang soạn bài thay thế ở nền.');
   lines.push('Thời gian sếp đã học vẫn được tính.');

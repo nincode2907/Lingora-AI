@@ -94,7 +94,7 @@
     extraNote = '';
     try {
       const r = await api.planExtra();
-      extraNote = r.message || (r.added > 0 ? `Đã thêm ${r.added} mục mới cho hôm nay.` : 'Hiện chưa có thêm mục mới phù hợp.');
+      extraNote = r.message || (r.added > 0 ? `Đã thêm ${r.added} mục để học trước hôm nay.` : 'Hiện chưa có thêm mục mới phù hợp.');
       const [t, s] = await Promise.allSettled([api.today(), api.summary()]);
       if (t.status === 'fulfilled') today = t.value;
       else error = t.reason.message;
@@ -349,7 +349,7 @@
           <div class="plan-foot">
             {#if hint}<span class="muted small">{hint}</span>{/if}
             {#if canExtra}
-              <button class="btn sm soft" type="button" disabled={extraBusy} onclick={learnMore}>Thêm bài mới cho hôm nay</button>
+              <button class="btn sm soft" type="button" disabled={extraBusy} onclick={learnMore}>Học trước bài ngày mai</button>
             {/if}
           </div>
         {/if}

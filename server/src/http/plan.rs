@@ -28,6 +28,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/roadmap", get(get_roadmap))
         .route("/roadmap/finalize", post(finalize_roadmap))
         .route("/roadmap/forecast", get(get_forecast))
+        .route("/roadmap/forecast-history", get(get_forecast_history))
         .route("/roadmap/simulate", get(get_simulation))
         .route("/roadmap/pace", post(apply_pace))
         .route("/today", get(get_today))
@@ -477,6 +478,20 @@ async fn reject_review(
 /// Dự báo lịch ôn 30 ngày (lịch đã biết và ba kịch bản mô phỏng), ba phương án nhịp học kèm lời so
 /// sánh của Coach (hoặc lời do app soạn), bốn chỉ số tách nhau và mô phỏng tích lũy theo nhịp hiện
 /// tại. Lời Coach chỉ được xếp việc ở nền (tối đa một việc mỗi mục tiêu mỗi tuần).
+/// Lịch sử dự báo (Living Roadmap) cho biểu đồ ở màn Tiến bộ: chụp lại hôm nay nếu cần rồi đọc.
+async fn get_forecast_history(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let now = Utc::now();
+    let day = today();
+    let out = with_db(&s, move |c| {
+        if let Err(e) = roadmap::living::refresh(c, now, day) {
+            tracing::warn!("không chụp được dự báo hôm nay: {e:#}");
+        }
+        Ok(json!({ "history": roadmap::living::history(c, day)? }))
+    })
+    .await?;
+    Ok(Json(out))
+}
+
 async fn get_forecast(State(s): State<AppState>) -> Result<Json<Value>, ApiError> {
     use roadmap::forecast;
     let now = Utc::now();

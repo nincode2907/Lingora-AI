@@ -63,7 +63,8 @@ fn choice_json() -> Value {
         "stem": "雨が降っている＿＿、出かけません。",
         "hint_vi": "Chọn từ nối chỉ lý do chủ quan của người nói.",
         "correct": "から",
-        "distractors": ["まで", "より", "へ"]
+        "distractors": ["まで", "より", "へ"],
+        "assessment_intent": "target_pattern"
     })
 }
 
@@ -73,7 +74,8 @@ fn cloze_json() -> Value {
         "stem": "私は毎日＿＿を読みます。",
         "hint_vi": "Điền danh từ: “sách” hoặc “tạp chí”.",
         "answers": ["本", "雑誌"],
-        "readings": ["ほん", "ざっし"]
+        "readings": ["ほん", "ざっし"],
+        "assessment_intent": "target_pattern"
     })
 }
 

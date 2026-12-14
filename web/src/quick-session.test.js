@@ -1,7 +1,7 @@
 // Kiểm logic buổi 5 phút (chạy: `npm test`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { QuickSession, OUTCOME_DONE, OUTCOME_MORE, markEarly, quickMinutesLabel } from './quick-session.js';
+import { QuickSession, OUTCOME_DONE, OUTCOME_MORE, markEarly, moreLabel, quickMinutesLabel } from './quick-session.js';
 
 function card(cardId, itemId, type = 'flip') {
   return { card_id: cardId, item_id: itemId, skill: 'meaning', exercise: { type }, word: { written: `w${itemId}` } };
@@ -72,6 +72,7 @@ test('mọi lượt gửi kèm session_id; hết gói thì có tổng kết, kh�
     hintVi: '',
     contrastNote: '',
     feedbackVi: '',
+    errorReasonVi: '',
     offTarget: false,
     hintRevealed: false,
     logId: null,
@@ -211,6 +212,23 @@ test('thẻ ôn sớm được gắn cờ early, thẻ khác giữ nguyên', () 
   assert.deepEqual(markEarly([card(1, 10)], undefined), [card(1, 10)]);
 });
 
+test('nhãn mục đích của câu lấp chỗ trống: củng cố, vận dụng, ôn sớm; cặp phân biệt không gắn nhãn', () => {
+  const cards = markEarly([card(1, 10), card(2, 20), card(3, 30), card(4, 40), card(5, 50)], [4], {
+    1: 'weak',
+    2: 'contrast',
+    3: 'apply',
+    4: 'early',
+  });
+  assert.equal(cards[0].fill.label, 'Củng cố');
+  assert.equal(cards[0].early, undefined);
+  assert.equal(cards[1].fill, undefined);
+  assert.equal(cards[1].fill_kind, 'contrast');
+  assert.equal(cards[2].fill.label, 'Vận dụng');
+  assert.equal(cards[3].fill.label, 'Ôn sớm');
+  assert.equal(cards[3].early, true);
+  assert.deepEqual(cards[4], card(5, 50));
+});
+
 test('buổi học giữ thời gian mỗi câu, lý do gói ngắn và cờ ôn sớm của máy chủ', async () => {
   const api = fakeApi({
     starts: [{ session_id: 3, target: 25, ms_per_card: 12000, short_reason: 'Lúc này chỉ còn 2 câu', early: [2], cards: [card(1, 10), card(2, 20)] }],
@@ -221,4 +239,11 @@ test('buổi học giữ thời gian mỗi câu, lý do gói ngắn và cờ ôn
   assert.equal(s.shortReason, 'Lúc này chỉ còn 2 câu');
   assert.equal(s.cards[1].early, true);
   assert.equal(s.cards[0].early, undefined);
+});
+
+test('nút thêm 5 phút nói «củng cố» khi buổi tới chỉ còn thẻ củng cố', () => {
+  assert.equal(moreLabel({ kind: 'fill' }), 'Củng cố thêm 5 phút');
+  assert.equal(moreLabel({ kind: 'review' }), 'Học thêm 5 phút');
+  assert.equal(moreLabel({ kind: 'new' }), 'Học thêm 5 phút');
+  assert.equal(moreLabel(undefined), 'Học thêm 5 phút');
 });

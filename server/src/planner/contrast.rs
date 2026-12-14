@@ -195,6 +195,77 @@ pub fn steps(
     Ok(out)
 }
 
+/// Bước đối chiếu chủ động cho phần lấp chỗ trống của Lingora Quick (đã hết thẻ đến hạn và hết suất
+/// mục mới): không cần lần sai trước. `candidates` là thẻ «dùng trong câu» đã học, xếp theo thứ tự ưu
+/// tiên (yếu trước); mỗi thẻ ghép với mẫu dễ nhầm đầu tiên (id nhỏ nhất) đã học. Cả hai thẻ chưa được
+/// ôn trong ngày `today` (nên một cặp không lặp lại trong ngày, không cần ghi lần hẹn), không bị ẩn,
+/// không thuộc `taken` (mục đã có trong gói) và dựng được câu hỏi cho cả hai mẫu. Không có lần hẹn để
+/// đóng (`recheck_id` rỗng).
+pub fn filler_steps(
+    conn: &Connection,
+    candidates: &[CardRow],
+    today: NaiveDate,
+    hidden: &HashSet<i64>,
+    taken: &HashSet<i64>,
+    max_pairs: usize,
+) -> Result<Vec<Step>> {
+    let fresh = |c: &CardRow| c.last_review.is_none_or(|t| super::local_day(t) < today);
+    let mut out: Vec<Step> = Vec::new();
+    let mut used: HashSet<i64> = taken.clone();
+    for card_a in candidates {
+        if out.len() / 2 >= max_pairs {
+            break;
+        }
+        let a = card_a.item_id;
+        if card_a.skill != Skill::Usage.as_str()
+            || card_a.reps == 0
+            || !fresh(card_a)
+            || hidden.contains(&a)
+            || used.contains(&a)
+        {
+            continue;
+        }
+        let mut partners = content::links_from(conn, a, LINK_CONFUSABLE)?;
+        partners.sort_unstable();
+        for b in partners {
+            if hidden.contains(&b)
+                || used.contains(&b)
+                || content::is_retired(conn, b)?
+                || profile::state_of(conn, b)?.is_some_and(|s| s.hides_from_review())
+            {
+                continue;
+            }
+            let Some(card_b) = started_card(conn, b)?.filter(|c| fresh(c)) else {
+                continue;
+            };
+            let (Some(qa), Some(qb)) = (question(conn, a, b)?, question(conn, b, a)?) else {
+                continue;
+            };
+            let (Some(ba), Some(bb)) = (grammar::brief(conn, a)?, grammar::brief(conn, b)?) else {
+                continue;
+            };
+            used.insert(a);
+            used.insert(b);
+            out.push(Step {
+                card: card_a.clone(),
+                partner_id: b,
+                partner_text: bb.pattern,
+                question: qa,
+                recheck_id: None,
+            });
+            out.push(Step {
+                card: card_b,
+                partner_id: a,
+                partner_text: ba.pattern,
+                question: qb,
+                recheck_id: None,
+            });
+            break;
+        }
+    }
+    Ok(out)
+}
+
 /// Sau một câu sai trên thẻ «dùng trong câu» của `item_id`: xếp bước đối chiếu với mẫu dễ nhầm đầu
 /// tiên (id nhỏ nhất) đã được ôn, không bị ẩn và dựng được câu hỏi cho cả hai mẫu. Trả `true` khi
 /// vừa xếp. Không làm gì khi cặp đã hẹn hoặc đã làm trong ngày.

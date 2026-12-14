@@ -383,6 +383,8 @@ fn the_three_new_exercise_kinds_validate_and_grade() {
     let conn = db::open_in_memory().unwrap();
     let item = pattern(&conn, "〜て形", 5, 1);
     let correction = Payload::Correction(CorrectionPayload {
+        assessment_intent: None,
+        error_reason_vi: String::new(),
         hint_vi: "Xem trợ từ chỉ phương tiện".into(),
         feedback_vi: String::new(),
         pieces: vec!["電車".into(), "に".into(), "行きます".into()],

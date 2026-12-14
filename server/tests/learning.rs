@@ -682,6 +682,72 @@ fn quick_pack_without_due_or_new_items_reviews_early_weakest_first() {
     assert_eq!(r, sorted, "độ nhớ thấp nhất trước");
 }
 
+/// Lấp chỗ trống theo mục đích (nhanxet 14/12/2026): kỹ năng còn lỗ hổng chưa khắc phục vào trước
+/// với nhãn «Củng cố», phần còn lại mới là «ôn sớm». Lượt đúng ngay sau lần sai chưa phải nhớ lâu.
+#[test]
+fn quick_fill_consolidates_open_gaps_before_early_reviews() {
+    let mut conn = db::open_in_memory().unwrap();
+    let mut cards = Vec::new();
+    let mut last = t0();
+    for i in 0..12 {
+        let w = common::word(
+            &conn,
+            &format!("語{i}"),
+            &format!("ご{i}"),
+            5,
+            i + 1,
+            "word",
+        );
+        profile::start_learning(&conn, w, t0()).unwrap();
+        let c = memory::ensure_card(&conn, w, Skill::Meaning, t0()).unwrap();
+        last = last.max(grow(&mut conn, c, t0() + Duration::hours(i), 30));
+        cards.push(c);
+    }
+    // Một thẻ vừa sai rồi đúng lại ngay sau đó: lỗ hổng còn mở (chưa qua khoảng nghỉ).
+    let weak = cards[7];
+    let at = last + Duration::hours(1);
+    answer(&mut conn, weak, Grade::Again, at, 4000);
+    let after = grow(&mut conn, weak, at + Duration::minutes(10), 1);
+    let now = after + Duration::minutes(1);
+    assert!(memory::due_cards(&conn, now).unwrap().is_empty());
+    let pack = quick::build_pack(&mut conn, now, day()).unwrap();
+    assert_eq!(pack.fill.get(&weak), Some(&quick::Fill::Weak));
+    assert!(
+        !pack.early.contains(&weak),
+        "thẻ củng cố không gắn nhãn ôn sớm"
+    );
+    for c in &pack.cards {
+        if c.id != weak {
+            assert_eq!(pack.fill.get(&c.id), Some(&quick::Fill::Early));
+        }
+    }
+    assert_eq!(pack.early.len(), pack.cards.len() - 1);
+    // Cả gói là củng cố và ôn sớm: nói rõ buổi này không làm lộ trình ngắn lại; buổi kế tiếp cũng vậy.
+    assert!(pack
+        .fill_note
+        .as_deref()
+        .unwrap()
+        .contains("không làm lộ trình ngắn lại"));
+    let next = quick::preview(&conn, now, day()).unwrap();
+    assert_eq!((next.kind, next.due, next.new_items), ("fill", 0, 0));
+    assert!(
+        next.line.starts_with("Đã xong thẻ đến hạn"),
+        "{}",
+        next.line
+    );
+    assert!(next.line.contains("buổi tiếp theo"), "{}", next.line);
+    assert!(
+        !next.can_learn_ahead,
+        "chưa có lộ trình thì không mời học trước"
+    );
+    // Có thẻ đến hạn: buổi kế tiếp là ôn, gói không có câu củng cố chung.
+    let later = now + Duration::days(60);
+    let next = quick::preview(&conn, later, day()).unwrap();
+    assert_eq!(next.kind, "review");
+    assert_eq!(next.due, 12);
+    assert_eq!(next.line, "Buổi tiếp theo: ôn 12 thẻ đến hạn.");
+}
+
 /// Kho gần trống: gói ngắn hơn cỡ ước và có lý do.
 #[test]
 fn quick_pack_short_when_nothing_left_has_reason() {

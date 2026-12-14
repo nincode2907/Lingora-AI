@@ -701,6 +701,20 @@ pub fn is_void(conn: &Connection, log_id: i64) -> Result<bool> {
     )?)
 }
 
+/// Mục có lượt trả lời ghi tới lúc `at` mà bị vô hiệu sau lúc đó: lời viết lúc `at` (nhận định, thẻ
+/// Coach) đã dựa trên lượt sai đề của các mục này.
+pub fn voided_after(conn: &Connection, at: DateTime<Utc>) -> Result<Vec<i64>> {
+    let at = db::ts(at);
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT c.item_id FROM review_void v
+         JOIN review_log l ON l.id = v.log_id JOIN review_card c ON c.id = l.card_id
+         WHERE l.answered_at <= ?1 AND v.created_at > ?1
+         ORDER BY c.item_id",
+    )?;
+    let rows = stmt.query_map([at], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Kết quả vô hiệu một lượt trả lời.
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoidResult {

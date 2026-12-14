@@ -368,6 +368,33 @@ pub fn gap_statuses(
     Ok(out)
 }
 
+/// Lỗ hổng chưa khắc phục theo từng (mục, kỹ năng) của các mục trong `ids`, xét toàn bộ lịch sử trả
+/// lời tới `now`: giai đoạn còn dưới [`GapStage::Retained`]. Lingora Quick dùng để chọn câu củng cố.
+pub fn open_gaps(
+    conn: &Connection,
+    ids: &[i64],
+    now: DateTime<Utc>,
+) -> Result<HashMap<(i64, String), GapStage>> {
+    let mut out = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let rows = crate::memory::answers_of_items(conn, ids)?;
+    let mut by_card: HashMap<(i64, &str), Vec<&AnswerRow>> = HashMap::new();
+    for a in rows.iter().filter(|a| a.answered_at <= now) {
+        by_card
+            .entry((a.item_id, a.skill.as_str()))
+            .or_default()
+            .push(a);
+    }
+    for ((item, skill), list) in by_card {
+        if let Some(stage) = gap_stage(&list, crate::planner::local_day).filter(|s| !s.resolved()) {
+            out.insert((item, skill.to_string()), stage);
+        }
+    }
+    Ok(out)
+}
+
 /// Giai đoạn lỗ hổng của từng mục trong `ids`, xét các lượt từ `from` tới `now`. Mỗi mục lấy giai
 /// đoạn thấp nhất trong các kỹ năng từng gặp khó; mục không gặp khó trong khoảng đó thì không có mặt.
 pub fn gap_stages(

@@ -1,4 +1,5 @@
 <script>
+  import FillBadge from './FillBadge.svelte';
   /**
    * Thẻ ôn «dùng trong câu» của một mẫu ngữ pháp: bài tập dựng sẵn (chọn đáp án, điền chỗ trống,
    * sắp xếp câu, ghép cặp), máy chủ chấm ngay không chờ AI. Chưa trả lời thì không lộ tên mẫu để
@@ -6,7 +7,6 @@
    */
   import { vietSlots } from '../lesson-view.js';
   import { href } from '../router.js';
-  import SupportWords from './SupportWords.svelte';
   import ExerciseBody from './ExerciseBody.svelte';
   import AiNote from './AiNote.svelte';
   import { aiFieldsOfGrammar } from '../ai-origin.js';
@@ -29,7 +29,7 @@
     <span class="badge">Dùng trong câu</span>
     {#if grammar?.level}<span class="badge">N{grammar.level}</span>{/if}
     {#if recheck}<span class="badge warn">Kiểm tra lại: hai mẫu dễ nhầm</span>{/if}
-    {#if card.early}<span class="badge warn" title="Thẻ chưa đến hạn, ôn sớm để buổi học đủ 5 phút">Ôn sớm</span>{/if}
+    <FillBadge {card} />
   </div>
   {#if contrast}
     <p class="contrast-head" data-testid="contrast-head">
@@ -37,9 +37,8 @@
     </p>
   {/if}
   {#key card.card_id}
-    <ExerciseBody data={card.exercise.data} {feedback} {busy} {onanswer} {ladder} {hotkeys} />
-    <!-- Từ ngoài mục tiêu trong đề không thành rào cản trả lời: chú thích từ sếp chưa học. -->
-    <SupportWords words={card.exercise.support} />
+    <!-- Từ ngoài mục tiêu trong đề không thành rào cản trả lời: chú thích ngay trên chữ (rê chuột, nhấn giữ). -->
+    <ExerciseBody data={card.exercise.data} {feedback} {busy} {onanswer} {ladder} {hotkeys} support={card.exercise.support ?? []} />
   {/key}
   <!-- Mẫu được hé lộ sau khi trả lời: một dòng gọn. Khối giải thích lớn chỉ hiện khi đã có giải thích lưu sẵn. -->
   {#if feedback && grammar}
@@ -52,6 +51,9 @@
           <span class="vi">{grammar.meaning_en} <span class="muted small">(tiếng Anh, tạm)</span></span>
         {/if}
       </div>
+      {#if feedback.errorReasonVi}
+        <p class="panel feedback-vi" data-testid="error-reason-vi"><strong>Chỗ sai:</strong> {feedback.errorReasonVi}</p>
+      {/if}
       {#if feedback.feedbackVi}
         <p class="panel feedback-vi" data-testid="feedback-vi">{feedback.feedbackVi}</p>
       {/if}

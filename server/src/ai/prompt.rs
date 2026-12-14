@@ -283,6 +283,14 @@ fn exercise_schema_text() -> String {
          câu chọn ra mẫu), và nếu có phương án dễ nhầm thì vì sao nó sai ở đây. Không chép lại hint_vi, không \
          giảng lại toàn bộ mẫu.\n"
     ));
+    t.push_str(
+        "Bài choice, cloze và correction có thêm trường \"assessment_intent\" (mục đích kiểm tra), một trong: \
+         \"grammar_error\" (sửa lỗi ngữ pháp: câu gốc phải thật sự sai; chỉ dùng và bắt buộc dùng cho correction), \
+         \"target_pattern\" (luyện mẫu mục tiêu: có thể có cách nói khác cũng đúng, nhưng đề phải nói rõ là dùng \
+         mẫu này), \"expression_choice\" (chọn cách diễn đạt phù hợp: stem phải có ngữ cảnh như câu hỏi, hội \
+         thoại hay một câu đứng trước). Bài correction có thêm \"error_reason_vi\": vì sao câu gốc sai (lỗi ngữ \
+         pháp nào), tiếng Việt, một câu ngắn.\n",
+    );
     t
 }
 

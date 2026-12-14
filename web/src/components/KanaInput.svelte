@@ -1,4 +1,5 @@
 <script>
+  import FillBadge from './FillBadge.svelte';
   /**
    * «Gõ cách đọc bằng kana»: hiện chữ viết, sếp gõ cách đọc; máy chủ chấm (katakana và khoảng trắng
    * không tính là sai). Chưa có bộ đổi romaji: cần bàn phím tiếng Nhật (kana).
@@ -29,7 +30,7 @@
   <div class="meta">
     <span class="badge">Gõ cách đọc</span>
     {#if word.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
-    {#if card.early}<span class="badge warn" title="Thẻ chưa đến hạn, ôn sớm để buổi học đủ 5 phút">Ôn sớm</span>{/if}
+    <FillBadge {card} />
   </div>
   <div class="front">
     <div class="written ja" class:long>{word.written}</div>

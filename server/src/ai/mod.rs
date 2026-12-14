@@ -423,8 +423,17 @@ pub fn grammar_exercises_input(
     let similar: Vec<String> = grammar_content::list(conn, g.level)?
         .into_iter()
         .filter(|r| r.id != id)
+        // Chỉ phần tiếng Nhật của tên mẫu (bỏ ghi chú phân biệt nghĩa như `（destination）`): danh sách
+        // này để AI lấy phương án nhiễu, và AI từng chép nguyên cả ghi chú vào phương án.
+        .map(|r| grammar_content::display_pattern(&r.pattern, None))
+        .fold(Vec::new(), |mut acc: Vec<String>, p| {
+            if !acc.contains(&p) {
+                acc.push(p);
+            }
+            acc
+        })
+        .into_iter()
         .take(SIMILAR_PATTERNS)
-        .map(|r| r.pattern)
         .collect();
     let avoid = exercise::confirmed_issues(conn, id, MAX_AVOID)?
         .into_iter()

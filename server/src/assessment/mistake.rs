@@ -369,6 +369,8 @@ pub struct ReportOutcome {
     pub mistake_withdrawn: bool,
     /// Đã xếp việc soạn lại bài luyện (mẫu còn quá ít bài).
     pub refill_queued: bool,
+    /// Số nhận định Coach dựa trên lượt đó vừa hết hiệu lực.
+    pub insights_invalidated: usize,
     /// Hạn ôn mới của thẻ.
     pub due: String,
 }
@@ -449,6 +451,24 @@ pub fn report_exercise(
         )?;
     }
     let refill_queued = ai::refill_grammar_exercises(conn, card.item_id, now)?;
+    // Nhận định Coach viết sau lượt đó mà lấy mục này làm căn cứ: hết hiệu lực (thẻ «Hôm nay» tự kiểm
+    // lúc đọc, xem `coach::brief`).
+    let insights_invalidated = if voided {
+        let answered_at: String = conn.query_row(
+            "SELECT answered_at FROM review_log WHERE id = ?1",
+            [log_id],
+            |r| r.get(0),
+        )?;
+        crate::coach::store::invalidate_insights_about(
+            conn,
+            card.item_id,
+            db::parse_ts(&answered_at)?,
+            "Lượt trả lời làm căn cứ ở bài sai đề đã bị gỡ",
+            now,
+        )?
+    } else {
+        0
+    };
     Ok(Ok(ReportOutcome {
         log_id,
         exercise_id,
@@ -458,6 +478,7 @@ pub fn report_exercise(
         replayed,
         mistake_withdrawn,
         refill_queued,
+        insights_invalidated,
         due: db::ts(due),
     }))
 }

@@ -8,8 +8,9 @@
    */
   import { bridgeOf, introOf, KIND_LABELS } from '../lesson-intro.js';
   import { inWordReading, highlightLiteral } from '../study-extras.js';
-  import { rubySegments, readingLine, markSupport } from '../sentence-ruby.js';
-  import SupportWords from './SupportWords.svelte';
+  import { rubySegments, readingLine } from '../sentence-ruby.js';
+  import GlossSentence from './GlossSentence.svelte';
+  import GlossText from './GlossText.svelte';
   import LessonBlock from './LessonBlock.svelte';
 
   let { intro, onnext = () => {}, onskip = () => {} } = $props();
@@ -19,7 +20,7 @@
   // C3 · Kết nối kiến thức: điểm giảng của kế hoạch dạy (bản đã chốt của ngày), nối mục mới với mục khác.
   const bridge = $derived(bridgeOf(card));
   const last = $derived(intro.index + 1 >= intro.total);
-  const ruby = $derived(markSupport(rubySegments(it?.example ?? null), it?.example?.support));
+  const ruby = $derived(rubySegments(it?.example ?? null));
   const exReading = $derived(ruby ? null : readingLine(it?.example ?? null));
 
   function onKey(e) {
@@ -57,10 +58,9 @@
       </ol>
       {#if bridge.anchor}
         <div class="bridge-anchor">
-          <p class="ja sentence">{bridge.anchor.ja}</p>
+          <p class="ja sentence"><GlossText text={bridge.anchor.ja} words={bridge.anchor.support ?? []} /></p>
           {#if bridge.anchor.kana}<p class="ja muted small">{bridge.anchor.kana}</p>{/if}
           <p class="small">{bridge.anchor.vi}</p>
-          <SupportWords words={bridge.anchor.support} />
         </div>
       {/if}
       <p class="bridge-note">{bridge.text}</p>
@@ -97,15 +97,10 @@
           <div class="panel">
             <p class="eyebrow">Trong câu</p>
             <div class="ja sentence">
-              {#if ruby}
-                {#each ruby as seg, i (i)}{#if seg.rt}<ruby class:sup={seg.support}>{seg.text}<rt>{seg.rt}</rt></ruby>{:else}<span class:sup={seg.support}>{seg.text}</span>{/if}{/each}
-              {:else}
-                {it.example.text}
-              {/if}
+              <GlossSentence segs={ruby} text={it.example.text} words={it.example.support ?? []} />
             </div>
             {#if exReading}<div class="ja muted small">{exReading}</div>{/if}
             {#if it.example.translation_vi?.value}<div class="muted small">{it.example.translation_vi.value}</div>{/if}
-            <SupportWords words={it.example.support} />
           </div>
         {/if}
       {:else if it.kind === 'kanji'}
@@ -174,11 +169,6 @@
 {/if}
 
 <style>
-  /* Từ hỗ trợ chưa học trong câu: gạch chân chấm, chú thích ngay dưới câu. */
-  .sup {
-    text-decoration: underline dotted var(--warn, #c98a1b);
-    text-underline-offset: 4px;
-  }
   .intro {
     display: grid;
     gap: 14px;

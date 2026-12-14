@@ -359,6 +359,7 @@ mod tests {
 
     fn cloze_row() -> ExerciseRow {
         row(Payload::Cloze(ClozePayload {
+            assessment_intent: None,
             stem: "雨＿＿行きません。".to_string(),
             hint_vi: "Vì mưa nên không đi.".to_string(),
             feedback_vi: String::new(),
@@ -381,6 +382,7 @@ mod tests {
     #[test]
     fn cloze_accepts_kana_reading_of_a_kanji_answer() {
         let r = row(Payload::Cloze(ClozePayload {
+            assessment_intent: None,
             stem: "＿＿へ行きます。".to_string(),
             hint_vi: "Đi tới trường.".to_string(),
             feedback_vi: String::new(),
@@ -464,6 +466,7 @@ mod tests {
     #[test]
     fn grade_exercise_returns_expected_and_given_and_rejects_wrong_response_kind() {
         let r = row(Payload::Choice(ChoicePayload {
+            assessment_intent: None,
             stem: "雨＿＿、行きません。".to_string(),
             hint_vi: "Vì mưa.".to_string(),
             feedback_vi: String::new(),
@@ -569,6 +572,7 @@ mod tests {
     #[test]
     fn an_alternative_answer_is_correct_but_not_evidence_for_the_pattern() {
         let mut r = row(Payload::Cloze(ClozePayload {
+            assessment_intent: None,
             stem: "あした、ともだちの家＿行きます。".into(),
             hint_vi: "Mai tôi đến nhà bạn.".into(),
             feedback_vi: String::new(),

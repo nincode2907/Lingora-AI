@@ -314,6 +314,7 @@ mod tests {
             passage_id: 1,
             position: id,
             choice: ChoicePayload {
+                assessment_intent: None,
                 stem: format!("câu {id}"),
                 hint_vi: String::new(),
                 feedback_vi: String::new(),
