@@ -19,6 +19,29 @@ test('furigana từng chữ từ thành phần đã lưu, katakana đổi sang h
   assert.equal(segs.map((x) => x.text).join(''), s.text, 'ghép lại đúng câu');
 });
 
+const base = (surface, b, reading) => ({ surface, base: b, reading, content: true, item_id: null });
+const flat = (s) => rubySegments(s)?.map((x) => (x.parts ?? [x]).map((p) => (p.rt ? `[${p.text}:${p.rt}]` : p.text)).join('')).join('|') ?? null;
+
+test('từ đã chia: furigana chỉ nằm trên chữ Hán, không lấy cách đọc dạng từ điển đặt lên cả từ', () => {
+  assert.equal(
+    flat({ text: '住所が変わりました。', reading: 'じゅうしょがかわりました。', tokens: [base('住所', '住所', 'じゅうしょ'), base('が', 'が', 'が'), base('変わり', '変わる', 'かわる'), base('ました', 'ます', 'ます'), base('。', '。', '')] }),
+    '[住所:じゅうしょ]|が|[変:か]わり|ました|。',
+  );
+});
+
+test('cách đọc của thành phần không khớp cả câu thì suy từ cách đọc cả câu', () => {
+  assert.equal(
+    flat({ text: '一つください。', reading: 'ひとつ ください。', tokens: [base('一つ', '一', 'いち'), base('ください', 'くださる', 'くださる')] }),
+    '[一:ひと]つ|ください|。',
+  );
+  assert.equal(
+    flat({ text: '先生が来ました。', reading: 'せんせいがきました。', tokens: [base('先生', '先生', 'せんせい'), base('が', 'が', 'が'), base('来ました', '来る', 'くる')] }),
+    '[先生:せんせい]|が|[来:き]ました|。',
+  );
+  // Hai cách chia đều khớp: không đoán, hiện dòng kana cả câu.
+  assert.equal(rubySegments({ text: '母は花', reading: 'ははははな', tokens: [base('母', '母', 'x'), base('は', 'は', 'は'), base('花', '花', 'x')] }), null);
+});
+
 test('thành phần không khớp câu hoặc không có thì dùng dòng kana cả câu', () => {
   const s = { text: '犬です。', reading: 'いぬです。', tokens: [tok('猫', 'ネコ')] };
   assert.equal(rubySegments(s), null);

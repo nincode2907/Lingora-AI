@@ -389,20 +389,37 @@ fn live_cards(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<memory::CardR
         .collect())
 }
 
-/// Số ngày học mỗi tuần thật: ngày có trả lời trong 28 ngày gần nhất chia 4 (ít nhất 1). Chưa đủ 28
-/// ngày dùng app thì tính trên số ngày đã dùng; chưa học ngày nào thì 7 (kế hoạch học mỗi ngày).
+/// Cửa sổ đo nhịp học thật (ngày).
+const PACE_WINDOW_DAYS: i64 = 28;
+
+/// Số ngày học mỗi tuần thật, đo trên đúng [`PACE_WINDOW_DAYS`] ngày: ngày trước lần học đầu tiên
+/// tính theo kế hoạch (học mỗi ngày), nên mới dùng app vài ngày mà nghỉ một hôm không kéo ngày dự
+/// kiến lùi cả năm. Hôm nay chưa học thì chưa tính là nghỉ: cửa sổ dừng ở hôm qua.
 pub fn observed_days_per_week(conn: &Connection, now: DateTime<Utc>) -> Result<i64> {
     let today = local_day(now);
     let Some(first) = memory::first_answer_at(conn)? else {
         return Ok(7);
     };
-    let span = ((today - local_day(first)).num_days() + 1).clamp(1, 28);
-    let from = now - Duration::days(span);
-    let days: HashSet<NaiveDate> = memory::answers_between(conn, from, now)?
-        .iter()
-        .map(|a| local_day(a.answered_at))
-        .collect();
-    Ok(((days.len() as f64 * 7.0 / span as f64).round() as i64).clamp(1, 7))
+    let days: HashSet<NaiveDate> =
+        memory::answers_between(conn, now - Duration::days(PACE_WINDOW_DAYS + 2), now)?
+            .iter()
+            .map(|a| local_day(a.answered_at))
+            .collect();
+    Ok(days_per_week(&days, local_day(first), today))
+}
+
+/// Phần tính của [`observed_days_per_week`].
+fn days_per_week(studied: &HashSet<NaiveDate>, first: NaiveDate, today: NaiveDate) -> i64 {
+    let last = if studied.contains(&today) {
+        today
+    } else {
+        today - Duration::days(1)
+    };
+    let on = (0..PACE_WINDOW_DAYS)
+        .map(|i| last - Duration::days(i))
+        .filter(|d| *d < first || studied.contains(d))
+        .count();
+    ((on as f64 * 7.0 / PACE_WINDOW_DAYS as f64).round() as i64).clamp(1, 7)
 }
 
 /// Độ tin cậy của dự báo: phân loại theo lượng dữ liệu, không phải thang thống kê.
@@ -1124,6 +1141,22 @@ mod tests {
             recall,
             first_day_new: None,
         }
+    }
+
+    /// Nhịp học thật: mới dùng app vài ngày mà nghỉ một hôm thì vẫn là 7 ngày mỗi tuần; hôm nay chưa
+    /// học thì chưa tính là nghỉ; nghỉ đều thì nhịp giảm theo.
+    #[test]
+    fn one_missed_day_does_not_drop_the_pace_of_a_new_learner() {
+        let d = |n: i64| NaiveDate::from_ymd_opt(2026, 12, 10).unwrap() + Duration::days(n);
+        let studied: HashSet<NaiveDate> = (0..5).map(d).collect();
+        // Học 10–14/12, nghỉ 15/12, sáng 16/12 chưa học.
+        assert_eq!(days_per_week(&studied, d(0), d(6)), 7);
+        // Nghỉ thêm cả tuần thì nhịp phải giảm.
+        assert!(days_per_week(&studied, d(0), d(13)) < 6);
+        // Đủ bốn tuần, học cách ngày.
+        let half: HashSet<NaiveDate> = (0..40).filter(|n| n % 2 == 0).map(d).collect();
+        assert_eq!(days_per_week(&half, d(0), d(40)), 4);
+        assert_eq!(days_per_week(&HashSet::new(), d(0), d(60)), 1);
     }
 
     /// Forecast Engine: ngày học hết phạm vi lấy từ cùng mô phỏng với dự báo tích lũy, nên tải ôn đang

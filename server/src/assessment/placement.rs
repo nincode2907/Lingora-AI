@@ -193,7 +193,7 @@ fn word_question(
         KIND_WORD,
         id,
         w.jlpt_level,
-        w.meanings_vi.as_ref().map(|m| &m.value),
+        w.vi_meanings().as_ref(),
         &w.meanings,
         seed,
         used,

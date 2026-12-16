@@ -130,7 +130,9 @@ pub enum Fill {
     Early,
 }
 
-/// Thời gian mỗi câu (mili giây): trung vị của các lượt gần nhất, mỗi lượt tính tối đa 60 giây.
+/// Thẻ vừa trả lời trong chừng này phút không dùng để lấp chỗ: hỏi lại ngay chỉ là nhớ đáp án vừa thấy.
+const FILL_REST_MINUTES: i64 = 60;
+
 /// Số buổi Lingora Quick sếp đã mở.
 pub fn session_count(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row(
@@ -140,6 +142,7 @@ pub fn session_count(conn: &Connection) -> Result<i64> {
     )?)
 }
 
+/// Thời gian mỗi câu (mili giây): trung vị của các lượt gần nhất, mỗi lượt tính tối đa 60 giây.
 pub fn seconds_per_card_ms(recent_ms: &[i64]) -> i64 {
     if recent_ms.is_empty() {
         return DEFAULT_SECONDS_PER_CARD * 1000;
@@ -249,8 +252,10 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     let mut steps = steps;
     let mut fill: HashMap<i64, Fill> = HashMap::new();
     let mut early = Vec::new();
+    let mut rested = false;
+    let due_front = contrast_cards.len();
     if cards.len() < target {
-        fill_pack(
+        rested = fill_pack(
             conn,
             now,
             today,
@@ -268,16 +273,29 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
             .collect();
     }
     let front_fill = fill.values().filter(|k| **k == Fill::Contrast).count();
-    let short_reason = short_reason(cards.len() + front_fill, target);
+    let has_due = cards.iter().any(|c| !fill.contains_key(&c.id));
+    let short_reason = short_reason(
+        cards.len() + front_fill,
+        target,
+        !new_items.is_empty(),
+        rested,
+    );
     let probe = if cards.is_empty() {
         None
     } else {
         probe::todays(conn, now, today, 1)?.into_iter().next()
     };
+    // Việc của hôm nay (đến hạn, mục mới) đứng trước, câu lấp chỗ đứng sau: buổi dừng giữa chừng thì
+    // phần cần học vẫn xong.
+    let filler_front = contrast_cards.split_off(due_front);
+    let (filler, main): (Vec<CardRow>, Vec<CardRow>) =
+        cards.into_iter().partition(|c| fill.contains_key(&c.id));
     let mut ordered = contrast_cards;
-    ordered.extend(arrange_by_ease(cards, now));
-    let fill_note = (!ordered.is_empty() && ordered.iter().all(|c| fill.contains_key(&c.id)))
-        .then(|| FILL_NOTE.to_string());
+    ordered.extend(arrange_by_ease(main, now));
+    ordered.extend(filler_front);
+    ordered.extend(arrange_by_ease(filler, now));
+    let fill_note =
+        (!ordered.is_empty() && !has_due && due_front == 0).then(|| FILL_NOTE.to_string());
     Ok(Pack {
         cards: ordered,
         target,
@@ -294,7 +312,9 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
 }
 
 /// Lấp phần còn trống của gói bằng thẻ đã học chưa đến hạn, theo thứ tự [`Fill`]. Cặp đối chiếu đứng
-/// đầu gói như bước đối chiếu thường (thêm vào `steps`, `front`) nhưng tính vào cỡ gói.
+/// đầu phần lấp chỗ (thêm vào `steps`, `front`) và tính vào cỡ gói. Thẻ vừa trả lời trong
+/// [`FILL_REST_MINUTES`] phút để dành cho lúc khác, trừ khi không còn thẻ nào khác để học. Trả `true`
+/// khi có thẻ bị để dành như vậy.
 #[allow(clippy::too_many_arguments)]
 fn fill_pack(
     conn: &Connection,
@@ -306,7 +326,7 @@ fn fill_pack(
     steps: &mut HashMap<i64, contrast::Step>,
     front: &mut Vec<CardRow>,
     fill: &mut HashMap<i64, Fill>,
-) -> Result<()> {
+) -> Result<bool> {
     let mut pool: Vec<(f64, CardRow)> = memory::learned_not_due(conn, now)?
         .into_iter()
         .filter(|c| {
@@ -316,6 +336,13 @@ fn fill_pack(
         })
         .map(|c| (c.retrievability(now).unwrap_or(1.0), c))
         .collect();
+    let rest_from = now - chrono::Duration::minutes(FILL_REST_MINUTES);
+    let just_seen = |c: &CardRow| c.last_review.is_some_and(|t| t > rest_from);
+    let total = pool.len();
+    if !cards.is_empty() || !front.is_empty() || pool.iter().any(|(_, c)| !just_seen(c)) {
+        pool.retain(|(_, c)| !just_seen(c));
+    }
+    let rested = pool.len() < total;
     pool.sort_by(|a, b| {
         a.0.partial_cmp(&b.0)
             .unwrap_or(Ordering::Equal)
@@ -397,7 +424,7 @@ fn fill_pack(
             take(c, Fill::Early, cards, fill);
         }
     }
-    Ok(())
+    Ok(rested)
 }
 
 /// Số mục mới Quick còn được tự xếp: suất từ mới của ngày trừ số từ đã xếp hôm nay (lượt chọn hằng
@@ -419,13 +446,22 @@ fn new_budget(
     })
 }
 
-/// Lý do gói ngắn hơn cỡ ước (đã lấy hết thẻ đến hạn, hết suất mục mới và hết thẻ để ôn sớm).
-/// Gói đủ cỡ hoặc rỗng (giao diện đã có màn «chưa có gì để học») thì không có.
-pub fn short_reason(len: usize, target: usize) -> Option<String> {
+/// Lý do gói ngắn hơn cỡ ước. `has_new`: gói có mục mới (nên không nói «hết suất mục mới»); `rested`:
+/// còn thẻ đã học nhưng vừa trả lời xong nên để dành. Gói đủ cỡ hoặc rỗng (giao diện đã có màn «chưa
+/// có gì để học») thì không có.
+pub fn short_reason(len: usize, target: usize, has_new: bool, rested: bool) -> Option<String> {
     (len > 0 && len < target).then(|| {
-        format!(
-            "Lúc này chỉ còn {len} câu: đã hết thẻ đến hạn, hết suất mục mới của hôm nay và không còn thẻ đã học để ôn sớm."
-        )
+        let new = if has_new {
+            "đây là mọi thẻ đến hạn và mục mới còn lại của hôm nay"
+        } else {
+            "đã hết thẻ đến hạn, hết suất mục mới của hôm nay"
+        };
+        let old = if rested {
+            "các thẻ khác sếp vừa trả lời xong, để dành cho lúc khác"
+        } else {
+            "không còn thẻ đã học để ôn sớm"
+        };
+        format!("Lúc này chỉ có {len} câu: {new}; {old}.")
     })
 }
 
@@ -582,9 +618,11 @@ mod tests {
 
     #[test]
     fn short_reason_only_when_pack_is_short_but_not_empty() {
-        assert_eq!(short_reason(0, 25), None);
-        assert_eq!(short_reason(25, 25), None);
-        let r = short_reason(3, 25).unwrap();
-        assert!(r.contains("3 câu"), "{r}");
+        assert_eq!(short_reason(0, 25, false, false), None);
+        assert_eq!(short_reason(25, 25, false, false), None);
+        let r = short_reason(3, 25, false, false).unwrap();
+        assert!(r.contains("3 câu") && r.contains("hết suất mục mới"), "{r}");
+        let r = short_reason(3, 25, true, true).unwrap();
+        assert!(!r.contains("hết suất") && r.contains("vừa trả lời"), "{r}");
     }
 }

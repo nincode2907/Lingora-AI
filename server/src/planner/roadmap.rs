@@ -419,7 +419,7 @@ pub struct Ahead {
     pub per_day: i64,
     /// `items / per_day`.
     pub days: f64,
-    /// Câu cho sếp, ví dụ «bằng khoảng nửa ngày học của lộ trình (nhịp 10 mục mỗi ngày)».
+    /// Câu cho sếp, ví dụ «bằng khoảng nửa ngày học (nhịp 10 mục mỗi ngày)».
     pub line: String,
 }
 
@@ -445,7 +445,7 @@ pub fn ahead_of(items: i64, per_day: i64) -> Option<Ahead> {
         items,
         per_day,
         days,
-        line: format!("bằng {amount} của lộ trình (nhịp {per_day} mục mỗi ngày)"),
+        line: format!("bằng {amount} (nhịp {per_day} mục mỗi ngày)"),
     })
 }
 
@@ -462,7 +462,7 @@ pub fn ahead_today(
     let per_day = daily_quota(conn, now, today)?.planned_items();
     Ok(ahead_of(items, per_day).map(|mut a| {
         a.line = format!(
-            "Hôm nay sếp đã học trước {items} mục, {}. Ngày dự kiến sẽ cập nhật ở lần mở app ngày mai.",
+            "Hôm nay sếp đã học trước {items} mục, {}. Ngày dự kiến tính lại sau khi sếp học các mục này.",
             a.line
         );
         a
@@ -589,6 +589,28 @@ fn picked_by_kind(conn: &Connection, today: NaiveDate) -> Result<[i64; 3]> {
     Ok(out)
 }
 
+/// Mục của các lô «học thêm» hôm nay: chỗ trống thường luôn được chọn trước ([`add_extra`]), nên đó là
+/// các mục chọn sau cùng của từng loại, đúng bằng số đã ghi ở `plan_extra`.
+pub fn extra_item_ids(conn: &Connection, today: NaiveDate) -> Result<HashSet<i64>> {
+    let extra = extra_by_kind(conn, today)?;
+    let mut out = HashSet::new();
+    if extra.iter().all(|n| *n <= 0) {
+        return Ok(out);
+    }
+    let picks = super::picks_on(conn, today)?;
+    for (n, kind) in extra.into_iter().zip(DAILY_KINDS) {
+        out.extend(
+            picks
+                .iter()
+                .rev()
+                .filter(|p| p.kind == *kind)
+                .take(n.max(0) as usize)
+                .map(|p| p.item_id),
+        );
+    }
+    Ok(out)
+}
+
 /// «Học thêm»: thêm tối đa [`EXTRA_BATCH`] mục mới cho hôm nay rồi chọn ngay, trong một giao dịch.
 /// Lô chia cho các loại còn ứng viên ([`allocate_extra`]); chỉ ghi vào `plan_extra` số mục thật sự
 /// chọn được, nên bấm nhiều lần khi đã hết mục không làm số thẻ mới của ngày phình ra. Lộ trình chưa
@@ -662,7 +684,7 @@ pub fn add_extra(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) ->
         (
             EXTRA_ADDED,
             format!(
-                "Đã thêm {} để học trước hôm nay.{ahead} Ngày dự kiến sẽ cập nhật ở lần mở app ngày mai.",
+                "Đã thêm {} để học trước hôm nay.{ahead} Ngày dự kiến tính lại sau khi sếp học các mục này.",
                 parts.join(", ")
             ),
         )

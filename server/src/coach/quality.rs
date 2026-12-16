@@ -129,6 +129,41 @@ pub fn lint_ai(text: &str, max_sentences: usize) -> Vec<Issue> {
     out
 }
 
+/// Đổi «hôm qua» thành «buổi gần nhất» khi ngày học gần nhất không phải hôm qua (`last_day_ago` khác
+/// 1). Câu nói chính việc hôm qua không học («Hôm qua sếp không học») thì giữ.
+pub fn fix_yesterday(text: &str, last_day_ago: Option<i64>) -> String {
+    if last_day_ago == Some(1) {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = ["hôm qua", "Hôm qua"]
+        .iter()
+        .filter_map(|w| rest.find(w))
+        .min()
+    {
+        let (before, tail) = rest.split_at(at);
+        let (word, after) = tail.split_at("hôm qua".len());
+        let clause = after.split(['.', ',', ';', '!', '?']).next().unwrap_or("");
+        out.push_str(before);
+        if ["không học", "chưa học", "nghỉ"]
+            .iter()
+            .any(|w| clause.contains(w))
+        {
+            out.push_str(word);
+        } else if before.to_lowercase().ends_with("buổi ") {
+            out.push_str("gần nhất");
+        } else if word.starts_with('H') {
+            out.push_str("Buổi gần nhất");
+        } else {
+            out.push_str("buổi gần nhất");
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Câu tiếng Việt mô tả một lỗi (để báo lại cho AI khi thử lại).
 pub fn describe(i: &Issue) -> String {
     match i {
@@ -158,6 +193,25 @@ mod tests {
         ] {
             assert_eq!(lint_ai(ok, 2), vec![], "{ok}");
         }
+    }
+
+    #[test]
+    fn yesterday_is_only_said_when_the_last_study_day_was_yesterday() {
+        let t = "Hôm qua, 拾う vẫn cần củng cố.";
+        assert_eq!(fix_yesterday(t, Some(1)), t);
+        assert_eq!(
+            fix_yesterday(t, Some(2)),
+            "Buổi gần nhất, 拾う vẫn cần củng cố."
+        );
+        assert_eq!(
+            fix_yesterday(
+                "Buổi hôm qua còn lỗi; em nối tiếp kết quả hôm qua.",
+                Some(3)
+            ),
+            "Buổi gần nhất còn lỗi; em nối tiếp kết quả buổi gần nhất."
+        );
+        let off = "Hôm qua sếp không học, hôm nay mình ôn trước.";
+        assert_eq!(fix_yesterday(off, Some(2)), off);
     }
 
     #[test]

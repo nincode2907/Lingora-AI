@@ -659,8 +659,8 @@ pub fn contrast_front(
 pub struct Summary {
     /// Mọi thẻ trong lượt học lúc này (thẻ ôn đến hạn và thẻ mới đã xếp).
     pub due_now: usize,
-    /// Chỉ thẻ ôn đến hạn (gồm thẻ lấp lỗ hổng, không gồm thẻ mới): số trên tab «Ôn tập», cùng số với
-    /// dòng «Ôn thẻ đến hạn» của kế hoạch Hôm nay.
+    /// Chỉ thẻ ôn đến hạn và thẻ lấp lỗ hổng, không gồm thẻ của mục mới: số trên tab «Ôn tập», cùng
+    /// cách đếm với kế hoạch Hôm nay ([`today::plan_counts`]).
     pub due_review: usize,
     pub new_today: i64,
     pub new_limit: i64,
@@ -678,11 +678,8 @@ pub fn summary(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Resul
         .filter(|c| !hidden.contains(&c.item_id))
         .collect();
     let due_now = due.len();
-    let gaps = profile::goal::gap_ids(conn)?;
-    let due_review = due
-        .iter()
-        .filter(|c| c.state != "new" || gaps.contains(&c.item_id))
-        .count();
+    let plan = today::plan_counts(conn, now, today)?;
+    let due_review = usize::try_from(plan.review_left + plan.gap_left).unwrap_or(0);
     let candidates = content::word_candidates(conn, LANG_JA, START_LEVEL, true)?;
     let new_available = candidates
         .iter()

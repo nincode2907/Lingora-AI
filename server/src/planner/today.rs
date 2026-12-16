@@ -185,6 +185,53 @@ fn items_by_kind(conn: &Connection, ids: &HashSet<i64>) -> Result<ItemsByKind> {
     Ok(out)
 }
 
+/// Thẻ «mới» nào thật sự là kiến thức mới của hôm nay. Thẻ kỹ năng mở thêm của mục đã học từ hôm trước
+/// (thẻ nhớ lại) tuy chưa trả lời lần nào nhưng là ôn, không phải từ mới; mục sếp bấm học trước hôm
+/// nay là bài mới dù trước đó bài dò ghi là lỗ hổng.
+struct DayKinds {
+    gaps: HashSet<i64>,
+    known: HashSet<i64>,
+}
+
+impl DayKinds {
+    fn load(conn: &Connection, today: NaiveDate) -> Result<DayKinds> {
+        let extra = roadmap::extra_item_ids(conn, today)?;
+        let start = day_start_utc(today);
+        Ok(DayKinds {
+            gaps: goal::gap_ids(conn)?
+                .into_iter()
+                .filter(|id| !extra.contains(id))
+                .collect(),
+            known: memory::first_answer_by_item(conn)?
+                .into_iter()
+                .filter(|(_, at)| *at < start)
+                .map(|(id, _)| id)
+                .collect(),
+        })
+    }
+
+    fn of(&self, item: i64, state: &str) -> CardKind {
+        if self.gaps.contains(&item) {
+            CardKind::Gap
+        } else if state != "new" {
+            CardKind::Review
+        } else if self.known.contains(&item) {
+            CardKind::Skill
+        } else {
+            CardKind::New
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CardKind {
+    Review,
+    Gap,
+    /// Kỹ năng mở thêm của mục đã học: hiện cùng khối ôn.
+    Skill,
+    New,
+}
+
 /// Phần còn lại của kế hoạch hôm nay, chỉ đọc (cho Lingora Coach): thẻ ôn đến hạn, thẻ lấp lỗ hổng,
 /// thẻ mới còn lại và số mục mới còn lại theo loại.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -206,20 +253,20 @@ pub struct PlanCounts {
 /// Kế hoạch còn lại lúc `now`. Chỉ đọc: không chọn thêm bài mới (việc đó của `GET /today`).
 pub fn plan_counts(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<PlanCounts> {
     let hidden = super::undeliverable_items(conn)?;
-    let gaps = goal::gap_ids(conn)?;
+    let kinds = DayKinds::load(conn, today)?;
     let mut out = PlanCounts::default();
     let mut new_items = HashSet::new();
     for c in memory::due_cards(conn, now)? {
         if hidden.contains(&c.item_id) {
             continue;
         }
-        if gaps.contains(&c.item_id) {
-            out.gap_left += 1;
-        } else if c.state == "new" {
-            out.new_cards_left += 1;
-            new_items.insert(c.item_id);
-        } else {
-            out.review_left += 1;
+        match kinds.of(c.item_id, &c.state) {
+            CardKind::Gap => out.gap_left += 1,
+            CardKind::New => {
+                out.new_cards_left += 1;
+                new_items.insert(c.item_id);
+            }
+            CardKind::Review | CardKind::Skill => out.review_left += 1,
         }
     }
     out.new_items = items_by_kind(conn, &new_items)?;
@@ -232,7 +279,7 @@ pub fn plan_counts(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> R
     out.studied_today = !answers.is_empty();
     out.new_cards_done = answers
         .iter()
-        .filter(|a| a.state_before == "new" && !gaps.contains(&a.item_id))
+        .filter(|a| kinds.of(a.item_id, &a.state_before) == CardKind::New)
         .map(|a| a.card_id)
         .collect::<HashSet<_>>()
         .len() as i64;
@@ -293,6 +340,10 @@ fn minutes(ms: i64) -> i64 {
 struct Work {
     review_left: i64,
     review_done: i64,
+    /// Thẻ kỹ năng mở thêm của mục đã học từ hôm trước: hiện trong khối ôn, bắt buộc để đạt mục tiêu,
+    /// nhưng không phải thẻ đến hạn nên không đổi luật giữ chuỗi.
+    skill_left: i64,
+    skill_done: i64,
     gap_left: i64,
     gap_done: i64,
     new_left: i64,
@@ -304,6 +355,13 @@ struct Work {
     reading_ready: bool,
     /// Đã chọn đủ số mục mới (từ, mẫu) của ngày, hoặc không còn ứng viên để chọn thêm.
     quota_filled: bool,
+}
+
+impl Work {
+    /// Mọi thẻ của khối ôn hôm nay (đã làm và còn lại).
+    fn review_total(&self) -> i64 {
+        self.review_left + self.review_done + self.skill_left + self.skill_done
+    }
 }
 
 /// Còn ứng viên cho từ (`words`) hoặc mẫu (`grammar`) mới không: theo lộ trình khi có mục tiêu, theo
@@ -329,8 +387,9 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
     let start = day_start_utc(today);
     let end = day_start_utc(today + Duration::days(1));
     let hidden = super::undeliverable_items(conn)?;
-    let gaps = goal::gap_ids(conn)?;
+    let kinds = DayKinds::load(conn, today)?;
     let mut review_left = 0;
+    let mut skill_left = 0;
     let mut gap_left = 0;
     let mut new_left = 0;
     let mut new_item_ids = HashSet::new();
@@ -338,29 +397,40 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
         if hidden.contains(&c.item_id) {
             continue;
         }
-        if gaps.contains(&c.item_id) {
-            gap_left += 1;
-        } else if c.state == "new" {
-            new_left += 1;
-            new_item_ids.insert(c.item_id);
-        } else {
-            review_left += 1;
+        match kinds.of(c.item_id, &c.state) {
+            CardKind::Gap => gap_left += 1,
+            CardKind::New => {
+                new_left += 1;
+                new_item_ids.insert(c.item_id);
+            }
+            CardKind::Skill => skill_left += 1,
+            CardKind::Review => review_left += 1,
         }
     }
     let answers = memory::answers_between(conn, start, end)?;
     let mut review_cards = HashSet::new();
+    let mut skill_cards = HashSet::new();
     let mut gap_cards = HashSet::new();
     let mut new_cards = HashSet::new();
     for a in &answers {
-        if gaps.contains(&a.item_id) {
-            gap_cards.insert(a.card_id);
-        } else if a.state_before == "new" {
-            new_cards.insert(a.card_id);
-            new_item_ids.insert(a.item_id);
-        } else {
-            review_cards.insert(a.card_id);
+        match kinds.of(a.item_id, &a.state_before) {
+            CardKind::Gap => {
+                gap_cards.insert(a.card_id);
+            }
+            CardKind::New => {
+                new_cards.insert(a.card_id);
+                new_item_ids.insert(a.item_id);
+            }
+            CardKind::Skill => {
+                skill_cards.insert(a.card_id);
+            }
+            CardKind::Review => {
+                review_cards.insert(a.card_id);
+            }
         }
     }
+    // Thẻ kỹ năng vừa học hôm nay rồi lặp lại trong ngày: đếm một lần.
+    review_cards.retain(|c| !skill_cards.contains(c));
     let attempts = reading_assessment::attempts_between(conn, start, end)?;
     let reading_ready = !super::document::unattempted_passages(conn)?.is_empty();
     let quota = roadmap::daily_quota(conn, now, today)?;
@@ -379,6 +449,8 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
     Ok(Work {
         review_left,
         review_done: review_cards.len() as i64,
+        skill_left,
+        skill_done: skill_cards.len() as i64,
         gap_left,
         gap_done: gap_cards.len() as i64,
         new_left,
@@ -394,8 +466,8 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
 /// Khối bắt buộc của ngày (mã khối, đã xong). Dùng chung cho thanh mục tiêu ngày và mức «đạt mục tiêu».
 fn required_blocks(w: &Work) -> Vec<(&'static str, bool)> {
     let mut out = Vec::new();
-    if w.review_left + w.review_done > 0 {
-        out.push((BLOCK_REVIEW, w.review_left == 0));
+    if w.review_total() > 0 {
+        out.push((BLOCK_REVIEW, w.review_left + w.skill_left == 0));
     }
     if w.gap_left + w.gap_done > 0 {
         out.push((BLOCK_GAPS, w.gap_left == 0));
@@ -409,7 +481,8 @@ fn required_blocks(w: &Work) -> Vec<(&'static str, bool)> {
 fn levels_of(w: &Work, quick_done: bool) -> DayLevels {
     let due_work = w.review_left + w.review_done + w.gap_left + w.gap_done > 0;
     let cleared = w.review_left == 0 && w.gap_left == 0;
-    let new_block_done = w.new_left == 0 && w.quota_filled && w.new_done > 0;
+    let new_block_done =
+        w.new_left + w.skill_left == 0 && w.quota_filled && w.new_done + w.skill_done > 0;
     let studied = if due_work {
         cleared && (w.review_done + w.gap_done) > 0
     } else {
@@ -473,6 +546,12 @@ fn why(
         out.push(format!(
             "{} thẻ ôn: lịch FSRS hẹn hôm nay, ôn đúng hạn để nhớ lâu.",
             w.review_left + w.review_done
+        ));
+    }
+    if w.skill_left + w.skill_done > 0 {
+        out.push(format!(
+            "{} thẻ hỏi thêm một kỹ năng của mục sếp đã học, không phải từ mới.",
+            w.skill_left + w.skill_done
         ));
     }
     if w.gap_left + w.gap_done > 0 {
@@ -573,9 +652,9 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
         let (title, done_count, left, mins) = match key {
             BLOCK_REVIEW => (
                 "Ôn thẻ đến hạn",
-                w.review_done,
-                w.review_left,
-                minutes(w.review_left * spc),
+                w.review_done + w.skill_done,
+                w.review_left + w.skill_left,
+                minutes((w.review_left + w.skill_left) * spc),
             ),
             BLOCK_GAPS => (
                 "Lấp lỗ hổng",
@@ -687,11 +766,7 @@ pub fn today(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -> Res
         studied_minutes,
         goal_minutes,
         goal_minutes_left: goal_minutes.map(|m| goal_minutes_left(m, studied_minutes)),
-        why_summary: why_summary(
-            w.review_left + w.review_done,
-            w.gap_left + w.gap_done,
-            n_scored,
-        ),
+        why_summary: why_summary(w.review_total(), w.gap_left + w.gap_done, n_scored),
         why,
         picks,
         focus,

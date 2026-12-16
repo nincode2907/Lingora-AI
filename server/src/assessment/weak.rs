@@ -74,6 +74,30 @@ pub fn reason_of(a: &AnswerRow) -> Option<WeakReason> {
     }
 }
 
+/// Ghi chú của mục `item` trong các lượt `rows`. Sai đúng một lần thì nói «Sai 1 lần», chưa đủ để nói
+/// «Chưa nhớ» (bấm nhầm hay lỡ tay cũng ra một lần sai); sau đó tự trả lời đúng thì nói thêm.
+fn note_in(rows: &[AnswerRow], item: i64, skill: &str, reason: WeakReason) -> String {
+    if reason != WeakReason::Wrong {
+        return note_of(reason, skill);
+    }
+    let of_item: Vec<&AnswerRow> = rows.iter().filter(|a| a.item_id == item).collect();
+    let missed =
+        |a: &AnswerRow| matches!(reason_of(a), Some(WeakReason::Wrong | WeakReason::GaveUp));
+    if of_item.iter().filter(|a| missed(a)).count() > 1 {
+        return note_of(reason, skill);
+    }
+    let s = skill_phrase(skill);
+    let after = of_item.iter().skip_while(|a| !missed(a)).skip(1);
+    if after
+        .into_iter()
+        .any(|a| a.skill == skill && reason_of(a).is_none())
+    {
+        format!("Sai 1 lần ({s}), sau đó trả lời đúng")
+    } else {
+        format!("Sai 1 lần ({s})")
+    }
+}
+
 /// (mục, kỹ năng, lý do nặng nhất) của các lượt, mục nặng trước, cùng mức thì theo thứ tự gặp.
 /// Mỗi mục chỉ giữ kỹ năng có lý do nặng nhất.
 pub fn tally(rows: &[AnswerRow]) -> Vec<(i64, String, WeakReason)> {
@@ -113,7 +137,7 @@ pub fn weak_items(conn: &Connection, rows: &[AnswerRow], limit: usize) -> Result
             reading: label.reading,
             meaning: label.meaning,
             reason,
-            note: note_of(reason, &skill),
+            note: note_in(rows, id, &skill, reason),
             skill,
         });
     }

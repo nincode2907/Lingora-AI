@@ -34,6 +34,8 @@ export function wrongExample(card, feedback) {
 function meaningsOf(entry) {
   const vi = entry?.meanings_vi?.value;
   if (Array.isArray(vi) && vi.length) return { text: vi.join('; '), provisional: false };
+  const gloss = entry?.gloss_vi?.value?.trim();
+  if (gloss) return { text: gloss, provisional: false };
   const en = entry?.meanings ?? [];
   return en.length ? { text: en.slice(0, 3).join('; '), provisional: true } : null;
 }

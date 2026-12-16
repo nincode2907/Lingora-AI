@@ -217,7 +217,7 @@ pub fn cues(
     let ex = planner::exercise_for_on(conn, card, planner::local_day(chrono::Utc::now()))?;
     match ex.kind {
         assessment::EXERCISE_CHOICE => {
-            let meanings = word.display_meanings().to_vec();
+            let meanings = word.display_meanings();
             let wrong: Vec<String> = ex
                 .options
                 .iter()

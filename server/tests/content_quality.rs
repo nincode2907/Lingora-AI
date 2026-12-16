@@ -236,7 +236,7 @@ fn ai_results_with_an_ambiguous_exercise_are_rejected() {
         {"type": "ordering", "hint_vi": "Tôi ăn cơm.", "sentence": "私はご飯を食べます。",
          "pieces": ["私は", "ご飯を", "食べます。"]}
     ]});
-    let err = ai::schema::validate_grammar_exercises(v).unwrap_err();
+    let err = ai::schema::validate_grammar_exercises("〜から（because）", v).unwrap_err();
     assert!(err.contains("bài 2"), "{err}");
 }
 
@@ -601,7 +601,7 @@ fn assessment_intent_has_rules_per_kind_and_is_required_in_new_ai_exercises() {
     );
     asked["assessment_intent"] = json!("expression_choice");
     assert_eq!(ambiguous_exercise(&payload(asked)), None);
-    // Bài AI mới soạn phải ghi mục đích, bài sửa câu sai phải ghi lý do.
+    // Bài sửa câu sai phải có lý do (hoặc lời phản hồi để dùng thay); thiếu mục đích thì code tự điền.
     let mut ok_choice = choice(
         "雨が降っている＿＿、出かけません。",
         "から",
@@ -612,7 +612,9 @@ fn assessment_intent_has_rules_per_kind_and_is_required_in_new_ai_exercises() {
                           "pieces": ["私は", "ご飯を", "食べます。"]});
     let mut no_reason = fix.clone();
     no_reason["error_reason_vi"] = json!("");
+    no_reason["feedback_vi"] = json!("");
     let err = ai::schema::validate_grammar_exercises(
+        "〜て（reason）",
         json!({"exercises": [ok_choice.clone(), no_reason, ordering.clone()]}),
     )
     .unwrap_err();
@@ -622,14 +624,20 @@ fn assessment_intent_has_rules_per_kind_and_is_required_in_new_ai_exercises() {
         "から",
         &["まで", "より", "へ"],
     );
-    let err = ai::schema::validate_grammar_exercises(
+    let filled = ai::schema::validate_grammar_exercises(
+        "〜て（reason）",
         json!({"exercises": [no_intent, fix.clone(), ordering.clone()]}),
     )
-    .unwrap_err();
-    assert!(err.contains("assessment_intent"), "{err}");
-    let ok =
-        ai::schema::validate_grammar_exercises(json!({"exercises": [ok_choice, fix, ordering]}))
-            .unwrap();
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&filled[0]).unwrap()["assessment_intent"],
+        "target_pattern"
+    );
+    let ok = ai::schema::validate_grammar_exercises(
+        "〜て（reason）",
+        json!({"exercises": [ok_choice, fix, ordering]}),
+    )
+    .unwrap();
     assert_eq!(ok.len(), 3);
     assert_eq!(
         ok[1].error_reason_vi(),

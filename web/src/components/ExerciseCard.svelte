@@ -253,7 +253,7 @@
             {#if reteach.example}
               <div class="ja sentence">
                 {#if reteachRuby}
-                  {#each reteachRuby as seg, i (i)}{#if seg.rt}<ruby>{seg.text}<rt>{seg.rt}</rt></ruby>{:else}{seg.text}{/if}{/each}
+                  {#each reteachRuby.flatMap((s) => s.parts ?? [s]) as seg, i (i)}{#if seg.rt}<ruby>{seg.text}<rt>{seg.rt}</rt></ruby>{:else}{seg.text}{/if}{/each}
                 {:else}
                   {reteach.example.text}
                 {/if}

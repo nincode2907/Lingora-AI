@@ -762,10 +762,36 @@ struct RawExercises {
     exercises: Vec<Payload>,
 }
 
+/// Điền phần AI hay bỏ sót mà code suy ra chắc được, để một trường thiếu không làm hỏng cả bộ bài:
+/// bài sửa câu sai luôn kiểm lỗi ngữ pháp, bài chọn hay điền trong bộ luyện mặc định là luyện đúng mẫu
+/// đang học; lý do sai thiếu thì lấy lời phản hồi của chính bài đó.
+fn fill_intent(p: &mut Payload) {
+    use crate::content::exercise::Intent;
+    match p {
+        Payload::Choice(c) => {
+            c.assessment_intent.get_or_insert(Intent::TargetPattern);
+        }
+        Payload::Cloze(c) => {
+            c.assessment_intent.get_or_insert(Intent::TargetPattern);
+        }
+        Payload::Correction(c) => {
+            c.assessment_intent.get_or_insert(Intent::GrammarError);
+            if c.error_reason_vi.trim().is_empty() {
+                c.error_reason_vi = c.feedback_vi.clone();
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Kiểm danh sách bài tập của một mẫu: từng bài đúng khuôn, tối thiểu [`MIN_EXERCISE_KINDS`] dạng
-/// khác nhau. Một bài sai khuôn thì bỏ cả kết quả (không lưu nửa vời).
-pub fn validate_grammar_exercises(value: Value) -> Result<Vec<Payload>, String> {
-    let raw: RawExercises = serde_json::from_value(value).map_err(|e| format!("sai khuôn: {e}"))?;
+/// khác nhau. Một bài sai khuôn thì bỏ cả kết quả (không lưu nửa vời). Bài đúng khuôn mà cổng kiểm chất
+/// lượng chặn (hai đáp án cùng đúng, câu không tự nhiên, hỏi lệch mẫu `pattern`) thì chỉ bỏ bài đó, giữ
+/// các bài tốt; còn lại không đủ số bài hay số dạng thì mới bỏ cả kết quả để soạn lại.
+pub fn validate_grammar_exercises(pattern: &str, value: Value) -> Result<Vec<Payload>, String> {
+    let mut raw: RawExercises =
+        serde_json::from_value(value).map_err(|e| format!("sai khuôn: {e}"))?;
+    raw.exercises.iter_mut().for_each(fill_intent);
     if raw.exercises.len() < MIN_EXERCISES || raw.exercises.len() > MAX_EXERCISES {
         return Err(format!(
             "cần {MIN_EXERCISES}–{MAX_EXERCISES} bài, có {}",
@@ -773,20 +799,17 @@ pub fn validate_grammar_exercises(value: Value) -> Result<Vec<Payload>, String> 
         ));
     }
     let mut kinds = HashSet::new();
-    for (i, p) in raw.exercises.iter().enumerate() {
-        exercise::validate_payload(p).map_err(|e| format!("bài {}: {e}", i + 1))?;
+    let mut good = Vec::new();
+    let mut blocked = Vec::new();
+    for (i, p) in raw.exercises.into_iter().enumerate() {
+        exercise::validate_payload(&p).map_err(|e| format!("bài {}: {e}", i + 1))?;
         // Content Quality Gate (tầng ngữ nghĩa bằng code): bài chỉ nhận một đáp án thì không được có
-        // hai đáp án cùng đúng; bài sửa câu sai phải có lỗi thật.
-        if let Some(why) = super::knowledge_check::ambiguous_exercise(p) {
-            return Err(format!("bài {}: {why}", i + 1));
-        }
-        // Mục đích kiểm tra (nhanxet 14/12/2026 mục 4): bắt buộc ở bài mới soạn.
-        if matches!(p.kind(), "choice" | "cloze" | "correction") && p.assessment_intent().is_none()
+        // hai đáp án cùng đúng; bài sửa câu sai phải có lỗi thật; chỗ trống phải hỏi đúng mẫu.
+        if let Some(why) = super::knowledge_check::ambiguous_exercise(&p)
+            .or_else(|| super::exercise_gate::off_target(pattern, &p))
         {
-            return Err(format!(
-                "bài {}: thiếu assessment_intent (grammar_error, target_pattern hay expression_choice)",
-                i + 1
-            ));
+            blocked.push(format!("bài {}: {why}", i + 1));
+            continue;
         }
         if p.kind() == "correction" && p.error_reason_vi().trim().is_empty() {
             return Err(format!(
@@ -795,6 +818,10 @@ pub fn validate_grammar_exercises(value: Value) -> Result<Vec<Payload>, String> 
             ));
         }
         kinds.insert(p.kind());
+        good.push(p);
+    }
+    if !blocked.is_empty() && (good.len() < MIN_EXERCISES || kinds.len() < MIN_EXERCISE_KINDS) {
+        return Err(blocked.join("; "));
     }
     if kinds.len() < MIN_EXERCISE_KINDS {
         return Err(format!(
@@ -802,7 +829,7 @@ pub fn validate_grammar_exercises(value: Value) -> Result<Vec<Payload>, String> 
             kinds.len()
         ));
     }
-    Ok(raw.exercises)
+    Ok(good)
 }
 
 #[derive(Debug, Clone, Deserialize)]

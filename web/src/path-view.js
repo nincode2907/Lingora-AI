@@ -165,6 +165,13 @@ export function simVerdict(option) {
   return { tone: 'late', text: `Dự kiến chậm ${daysLabel(-s)}` };
 }
 
+/** Vì sao dự báo chưa chắc: theo đúng số ngày đã học, chưa học ngày nào thì không nói «mới học vài ngày». */
+function earlyReason(days) {
+  if (days === 0) return 'Mình chưa học buổi nào';
+  if (days > 0 && days < 14) return `Mình mới học được ${days} ngày`;
+  return 'Số lượt ôn đã ghi còn ít';
+}
+
 /**
  * Thẻ chiến lược ở đầu màn Lộ trình: ngày thi, ngày dự kiến hoàn thành và một câu nhận định do app soạn
  * từ số liệu (không gọi AI). `null` khi mục tiêu không có ngày thi.
@@ -198,7 +205,7 @@ export function strategyCard(roadmap) {
   if (late) {
     remark = `Nhịp này dự kiến chưa đủ để học và củng cố xong ${what} trước ngày thi.`;
     remark += early
-      ? ' Mình mới học được vài ngày nên em muốn có thêm dữ liệu trước khi khuyên đổi nhịp.'
+      ? ` ${earlyReason(roadmap.confidence?.study_days)} nên em muốn có thêm dữ liệu trước khi khuyên đổi nhịp.`
       : ' Sếp xem các phương án nhịp học bên dưới trước khi quyết định.';
   } else {
     remark = `Với nhịp hiện tại, ${what} dự kiến học và củng cố xong trước ngày thi. Sếp chỉ cần giữ nhịp.`;

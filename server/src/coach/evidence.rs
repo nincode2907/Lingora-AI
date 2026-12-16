@@ -506,7 +506,7 @@ pub fn short_day(d: NaiveDate) -> String {
     d.format("%d/%m").to_string()
 }
 
-/// Một mục cần củng cố viết gọn: «以上 (いじょう): chưa nhớ nghĩa».
+/// Một mục cần củng cố viết gọn: «以上 (いじょう): chưa nhớ nghĩa», «拾う (ひろう): sai 1 lần (nghĩa)».
 pub fn weak_line(w: &WeakItem) -> String {
     let head = match &w.reading {
         Some(r) => format!("{} ({r})", w.text),
@@ -831,6 +831,14 @@ pub struct Gathered {
     pub facts: Vec<Fact>,
     /// Tổng số lượt trả lời đã ghi (để biết «bao nhiêu lượt mới từ lần Coach xem gần nhất»).
     pub total_logs: i64,
+}
+
+impl Gathered {
+    /// Ngày học gần nhất trước hôm nay cách hôm nay mấy ngày (1 là hôm qua); `None` khi chưa có.
+    pub fn last_day_ago(&self, today: NaiveDate) -> Option<i64> {
+        let l = self.extras.last_day.as_ref()?;
+        Some((today - l.day).num_days()).filter(|n| *n > 0)
+    }
 }
 
 /// Lượt trả lời trong 14 ngày kết thúc ở `end` (ngày địa phương), kèm loại mục.

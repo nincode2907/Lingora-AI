@@ -342,7 +342,22 @@ pub fn grammar_exercises(input: &GrammarExercisesInput) -> String {
          đường đi qua (空を飛ぶ, 橋を渡る) nên cũng đúng: không để を làm phương án nhiễu cho へ hay に ở đó, \
          và câu điền thì ghi cả を.\n\
          - Bài sửa câu hay câu điền mà đáp án là は hoặc が, câu lại không có ngữ cảnh: ghi cả trợ từ còn lại \
-         vào answers (ví dụ sửa わたしを thành わたしは thì answers gồm cả わたしが).\n"
+         vào answers (ví dụ sửa わたしを thành わたしは thì answers gồm cả わたしが).\n\
+         - Từ chỉ thời gian như 朝, 毎朝, 毎日, きのう, 今日, あした, 来週 dùng trực tiếp, không kèm に; に chỉ đi \
+         với giờ, thứ, ngày tháng (7時に, 日曜日に).\n\
+         - Mẫu là một trợ từ thì chỗ trống ở choice và cloze phải là chính trợ từ đó, không hỏi từ khác \
+         trong câu.\n\
+         - Sau giờ giấc, に và から thường cùng đúng (9時に／9時から): muốn hỏi から thì câu phải có まで. は cũng \
+         đúng ở chỗ của の方が (りんごはバナナより…): không để は làm phương án nhiễu.\n\
+         - や và と khi liệt kê thường cùng đúng: không để と làm phương án nhiễu cho や (hoặc thêm など vào \
+         câu), không soạn bài sửa câu đổi giữa hai từ này. AはB＿＿… thì điền より, không phải の方が. 一週間に三回 \
+         và 一週間で三回 đều đúng. Không soạn bài sửa câu mà câu gốc vẫn đúng với nghĩa khác (学校へ帰る／学校から\
+         帰る), hay cách sửa chỉ thay danh từ. に của tần suất đứng sau khoảng thời gian (一日に二回), không đứng \
+         sau số lần.\n\
+         - Không đặt đáp án ở quá khứ trong câu nói thói quen (毎朝, 毎日, いつも) khi không có mốc quá khứ. \
+         Không điền は, が, を ngay sau も. 速い (tốc độ) và 早い (sớm) khác nghĩa, không cùng là đáp án.\n\
+         - Bài matching: mỗi vế trái chỉ hợp đúng một vế phải; không ghép với số lần hay số lượng trần \
+         (一週間に – 三回).\n"
     ));
     if !input.avoid.is_empty() {
         out.push_str(
@@ -867,6 +882,8 @@ liệu chưa nói.\n\
 - Tuyệt đối không nhắc tới chủ đề trong mục “Chưa đủ dữ liệu”: không nhận định gì về chúng.\n\
 - Mọi nhận định, thẻ, tổng kết phải kèm `evidence_keys`: mảng 1–5 mã sự kiện (chỉ dùng mã có trong \
 “Số liệu”) làm căn cứ. App tự gắn con số vào căn cứ, bạn không viết số vào đó.\n\
+- Số liệu ghi “sai 1 lần” thì chỉ được nói là sai một lần (bằng chữ), không nói “chưa nhớ”, “còn yếu”: \
+một lần sai có thể là lỡ tay.\n\
 - Bạn chỉ đề xuất, không tự đổi lịch ôn, không sửa dữ liệu học; mọi thay đổi chiến lược do sếp duyệt.\n\
 - Không viết lại các nhận định đã có ở mục “Nhận định gần đây”.",
     "\n- ",
@@ -940,7 +957,9 @@ pub fn coach_session(input: &SessionInput) -> String {
     out.push_str(&format!(
         "\n\nDịp này: {when}. Hãy viết thẻ “Hôm nay” cho phần còn lại của hôm nay (nhận định về buổi vừa \
          xong và chiến lược tiếp theo), tối đa 3 nhận định mới và diễn đạt lại trí nhớ.\n\
+         {}\n\
          Mục tiêu: {}. Phút mỗi ngày: {}. Thẻ đang đến hạn: {}. Đang nghỉ: {}.\n",
+        last_day_text(input.last_day_ago),
         input.goal.as_deref().unwrap_or("chưa đặt"),
         input
             .minutes_per_day
@@ -983,6 +1002,18 @@ pub fn coach_session(input: &SessionInput) -> String {
     out
 }
 
+/// Câu nói rõ buổi học gần nhất là khi nào, để Coach không gọi nhầm là «hôm qua».
+fn last_day_text(ago: Option<i64>) -> String {
+    match ago {
+        Some(1) => "Buổi học gần nhất là hôm qua nên được nói “hôm qua”.".into(),
+        Some(n) => format!(
+            "Buổi học gần nhất cách hôm nay {n} ngày, hôm qua sếp không học: gọi là “buổi gần nhất”, \
+             không nói “hôm qua”, không trách."
+        ),
+        None => "Chưa có buổi học nào trước hôm nay: không nói “hôm qua”.".into(),
+    }
+}
+
 /// Coach chào đầu ngày: nối buổi trước với kế hoạch hôm nay (code đã tính), nói quyết định và lý do.
 pub fn coach_daily(input: &DailyInput) -> String {
     let p = &input.plan;
@@ -991,7 +1022,7 @@ pub fn coach_daily(input: &DailyInput) -> String {
     out.push_str(&format!(
         "\n\nDịp này: sếp vừa mở app lần đầu trong ngày {} ({}). Hãy viết thẻ “Hôm nay”: một nhận định nối \
          buổi học gần nhất với hôm nay (nếu có loại phù hợp) và chiến lược của hôm nay kèm lý do. Thẻ chỉ \
-         dùng trong hôm nay nên được nói “hôm qua”, “hôm nay”.\n\
+         dùng trong hôm nay nên được nói “hôm nay”. {}\n\
          Mục tiêu: {}. Phút mỗi ngày: {}. Chiến lược đang theo: {}. Đang nghỉ: {}.\n\
          Kế hoạch hôm nay (app đã tính): {} thẻ ôn đến hạn, {} thẻ lấp lỗ hổng, {} thẻ mới gồm {} từ, {} chữ, \
          {} mẫu; {}.\n\
@@ -1001,6 +1032,7 @@ pub fn coach_daily(input: &DailyInput) -> String {
         input
             .day_number
             .map_or("chưa rõ ngày thứ mấy".to_string(), |n| format!("ngày thứ {n} từ khi bắt đầu")),
+        last_day_text(input.last_day_ago),
         input.goal.as_deref().unwrap_or("chưa đặt"),
         input
             .minutes_per_day

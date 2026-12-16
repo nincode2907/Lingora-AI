@@ -858,7 +858,7 @@ fn choice_meanings(c: &Connection, card: &memory::CardRow) -> Result<Vec<String>
     }
     let word = content::word_view(c, card.item_id)?
         .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
-    Ok(word.display_meanings().to_vec())
+    Ok(word.display_meanings())
 }
 
 /// «Xem đáp án»: câu bị chấm sai, đáp án đúng lấy từ dữ liệu đã lưu như lúc chấm thường.

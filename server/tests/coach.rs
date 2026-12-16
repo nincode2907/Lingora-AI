@@ -1235,12 +1235,8 @@ async fn rule_brief_covers_due_cards_and_breaks_and_offline_vs_ready() {
         );
         let now = Utc::now();
         for id in [
-            content::item_id(&c, "ja", "word", "先生|せんせい")
-                .unwrap()
-                .unwrap(),
-            content::item_id(&c, "ja", "word", "私|わたし")
-                .unwrap()
-                .unwrap(),
+            common::word(&c, "窓", "まど", 5, 90, "window"),
+            common::word(&c, "机", "つくえ", 5, 91, "desk"),
         ] {
             for s in [Skill::Meaning, Skill::Reading] {
                 // Thẻ mới đến hạn ngay.
@@ -1263,15 +1259,14 @@ async fn rule_brief_covers_due_cards_and_breaks_and_offline_vs_ready() {
     );
     assert_eq!(
         b["layers"]["live"]["text"],
-        "Còn 2 thẻ mới (2 từ). Mình vào bài học hôm nay nhé, em giới thiệu từng mục trước khi hỏi."
+        "Còn 4 thẻ mới (2 từ). Mình vào bài học hôm nay nhé, em giới thiệu từng mục trước khi hỏi."
     );
     assert_eq!(b["layers"]["live"]["source"], "code");
     assert_eq!(b["evidence"][0]["label"], "Ngày dùng Lingora");
     assert_eq!(b["evidence"][0]["value"], "ngày 5");
     assert_eq!(b["evidence"][1]["label"], "Thẻ đến hạn");
     assert_eq!(b["evidence"][1]["value"], "0");
-    // 先生, 私 đã có thẻ nghĩa từ 4 ngày trước: chỉ thẻ cách đọc là mới.
-    assert_eq!(b["evidence"][2]["value"], "2 thẻ · 2 từ");
+    assert_eq!(b["evidence"][2]["value"], "4 thẻ · 2 từ");
     assert_eq!(b["state"], "offline");
 
     // Đã nối codex-server mà chưa có thẻ AI: cùng thẻ do code viết nhưng trạng thái sẵn sàng.
@@ -1673,7 +1668,7 @@ async fn day_two_brief_links_yesterday_and_never_calls_the_rhythm_thin() {
     assert_eq!(items.len(), 1, "{b}");
     assert_eq!(items[0]["text"], "学生");
     assert_eq!(items[0]["reason"], "wrong");
-    assert_eq!(items[0]["note"], "Chưa nhớ nghĩa");
+    assert_eq!(items[0]["note"], "Sai 1 lần (nghĩa)");
     assert_eq!(b["followup"]["when"], "hôm qua");
 
     // Số liệu gửi AI: ngày thứ hai, «số ngày học» chưa đủ để nhận định, độ đều đặn nằm trong danh
@@ -1753,6 +1748,28 @@ const LEARN_NEW: (&str, &str) = (
     "learn_new",
     "Sáng nay lịch ôn nhẹ, nên chúng ta có thể dành nhiều thời gian hơn cho kiến thức mới.",
 );
+
+/// Sai đúng một lần mà AI viết «chưa nhớ»: nói quá số liệu, không lưu.
+#[tokio::test]
+async fn one_slip_must_not_be_called_not_remembered() {
+    let w = day_two_world();
+    let db = Arc::new(Mutex::new(w.conn));
+    let now = Utc::now();
+    queue_daily(&db, now);
+    let fake = enabled_fake(|_| {
+        daily_reply(
+            json!({"type": "recent_mistakes",
+                   "text": "Buổi trước sếp còn chưa nhớ nghĩa của 学生.",
+                   "evidence_keys": ["last_day"]}),
+            LEARN_NEW,
+        )
+    });
+    let out = ai::run_once(&db, &fake, now).await.unwrap().unwrap();
+    match out {
+        RunOutcome::Failed { error, .. } => assert!(error.contains("sai một lần"), "{error}"),
+        other => panic!("{other:?}"),
+    }
+}
 
 /// Xếp việc chào ngày mới của hôm nay.
 fn queue_daily(db: &Arc<Mutex<Connection>>, now: DateTime<Utc>) {
@@ -1889,7 +1906,7 @@ async fn mistake_layers_expire_once_the_gap_is_consolidated() {
     let fake = enabled_fake(|_| {
         daily_reply(
             json!({"type": "recent_mistakes",
-                   "text": "Buổi trước sếp còn chưa nhớ nghĩa của 学生.",
+                   "text": "Buổi trước sếp trả lời sai nghĩa của 学生 một lần.",
                    "evidence_keys": ["last_day"]}),
             (
                 "consolidate_first",

@@ -49,6 +49,15 @@ test('hero: đã đạt mục tiêu thì nói đủ rồi', () => {
   assert.equal(h.primary.label, 'Học thêm 5 phút');
 });
 
+test('hero: xong phần bắt buộc mà chưa đủ số phút thì không nói «đã đủ»', () => {
+  const t = day({ levels: { rhythm: true, goal: true }, blocks: [], studied_minutes: 4, goal_minutes: 30, goal_minutes_left: 26 });
+  const h = heroOf(t, goal);
+  assert.equal(h.title, 'Đã xong phần chính hôm nay.');
+  assert.match(h.sub, /Đã học 4\/30 phút/);
+  const full = heroOf({ ...t, studied_minutes: 31, goal_minutes_left: 0 }, goal);
+  assert.equal(full.title, 'Hôm nay đã đủ.');
+});
+
 test('hero: đạt mục tiêu rồi mà thẻ đến hạn mới phát sinh thì chưa nói đủ', () => {
   const t = day({
     levels: { rhythm: true, goal: true },

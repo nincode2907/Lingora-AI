@@ -32,6 +32,7 @@ use serde_json::{json, Value};
 
 use super::eligibility::{strategy_holds, InsightType, StrategyType};
 use super::evidence::{self, new_items_text, short_day, Gathered, LastDay};
+use super::quality;
 use super::state::{self, LearnerState};
 use super::store::{self, StoredBrief};
 use super::{EvidenceItem, BRIEF_FRESH_HOURS, MIN_TOTAL_ANSWERS};
@@ -434,9 +435,18 @@ fn ai_layers(
     plan: &PlanCounts,
     learner: &LearnerState,
     goal_id: Option<i64>,
+    last_day_ago: Option<i64>,
     now: DateTime<Utc>,
 ) -> Result<AiLayers> {
     let empty = Value::Null;
+    let view = |v: &Value, at: &str| {
+        let mut out = stored_layer_view(v, at);
+        // Thẻ soạn trước khi có luật «hôm qua» cũng phải nói đúng ngày.
+        if let Some(t) = v["text"].as_str() {
+            out["text"] = json!(quality::fix_yesterday(t, last_day_ago));
+        }
+        out
+    };
     let layers = b.layers.as_ref().unwrap_or(&empty);
     let generated_at = db_ts(b.generated_at);
     let ids_of = |v: &Value| -> Vec<i64> {
@@ -467,7 +477,7 @@ fn ai_layers(
             let kind: InsightType = serde_json::from_value(i["type"].clone()).ok()?;
             // Nhận định về mục sai hết đúng khi mọi lỗ hổng nó nói tới đã được củng cố.
             let valid = kind != InsightType::RecentMistakes || ids_of(i).is_empty() || unresolved;
-            valid.then(|| stored_layer_view(i, &generated_at))
+            valid.then(|| view(i, &generated_at))
         });
     // Mục tiêu đã đổi sau lúc xếp việc: chiến lược dựa trên mục tiêu cũ.
     let goal_same = b
@@ -481,10 +491,12 @@ fn ai_layers(
         .and_then(|s| {
             let kind: StrategyType = serde_json::from_value(s["type"].clone()).ok()?;
             (goal_same && strategy_holds(kind, plan, unresolved, learner))
-                .then(|| stored_layer_view(s, &generated_at))
+                .then(|| view(s, &generated_at))
         });
     Ok(AiLayers {
-        title: strategy.is_some().then(|| b.title.clone()),
+        title: strategy
+            .is_some()
+            .then(|| quality::fix_yesterday(&b.title, last_day_ago)),
         insight,
         strategy,
     })
@@ -561,7 +573,15 @@ pub fn brief(
             && now - b.generated_at <= Duration::hours(BRIEF_FRESH_HOURS)
     });
     let ai = match &stored {
-        Some(b) => Some(ai_layers(conn, b, &plan, &learner, goal_id, now)?),
+        Some(b) => Some(ai_layers(
+            conn,
+            b,
+            &plan,
+            &learner,
+            goal_id,
+            g.last_day_ago(today),
+            now,
+        )?),
         None => None,
     };
     let ai_used = ai

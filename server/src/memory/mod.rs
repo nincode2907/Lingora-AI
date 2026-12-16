@@ -226,6 +226,14 @@ pub fn learned_not_due(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<Card
     Ok(out)
 }
 
+/// Mục đang có thẻ mới chờ học (đã vào lịch, chưa trả lời lần nào), để AI soạn nội dung cho chúng trước.
+pub fn items_with_new_cards(conn: &Connection) -> Result<Vec<i64>> {
+    let mut stmt =
+        conn.prepare_cached("SELECT DISTINCT item_id FROM review_card WHERE state = 'new'")?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Mọi thẻ đã học (không còn là thẻ mới), cho dự báo lịch ôn.
 pub fn scheduled_cards(conn: &Connection) -> Result<Vec<CardRow>> {
     let mut stmt = conn.prepare(&format!(

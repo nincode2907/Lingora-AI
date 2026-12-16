@@ -259,7 +259,9 @@ async fn ai_writes_explanation_prerequisites_and_three_or_more_exercise_kinds() 
     assert_eq!(pre[0].origin, "ai");
 
     let rows = exercise::practice_exercises(&c, kara).unwrap();
-    assert_eq!(rows.len(), 4);
+    // Câu điền hỏi danh từ (本) chứ không hỏi から: cổng kiểm bỏ riêng bài đó, giữ ba bài còn lại.
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r.payload.kind() != "cloze"));
     let mut kinds: Vec<&str> = rows.iter().map(|r| r.payload.kind()).collect();
     kinds.sort();
     kinds.dedup();

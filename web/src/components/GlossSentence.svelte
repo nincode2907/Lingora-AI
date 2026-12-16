@@ -10,13 +10,17 @@
   let { segs = null, text = '', words = [] } = $props();
 </script>
 
+{#snippet ruby(seg)}
+  {#each seg.parts ?? [seg] as p, j (j)}{#if p.rt}<ruby>{p.text}<rt>{p.rt}</rt></ruby>{:else}{p.text}{/if}{/each}
+{/snippet}
+
 {#if segs}
   {#each segs as seg, i (i)}
     {@const g = glossOf(seg.text, words)}
     {#if g}
-      <Gloss gloss={g}>{#if seg.rt}<ruby>{seg.text}<rt>{seg.rt}</rt></ruby>{:else}{seg.text}{/if}</Gloss>
-    {:else if seg.rt}
-      <ruby>{seg.text}<rt>{seg.rt}</rt></ruby>
+      <Gloss gloss={g}>{@render ruby(seg)}</Gloss>
+    {:else if seg.rt || seg.parts}
+      {@render ruby(seg)}
     {:else}
       <GlossText text={seg.text} {words} />
     {/if}

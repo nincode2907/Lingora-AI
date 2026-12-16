@@ -92,6 +92,18 @@ export function heroOf(today, goal) {
     };
   }
   if (planDone && levels.goal) {
+    // Xong mọi việc bắt buộc nhưng chưa đủ số phút đã đặt: không nói «đã đủ» cạnh dòng «Đã học 4/30 phút».
+    const line = studyLine(today);
+    if (line && line.pct != null && line.pct < 1) {
+      return {
+        key: 'goal',
+        title: 'Đã xong phần chính hôm nay.',
+        sub: `${line.text}. Sếp muốn học thêm thì tiếp tục, dừng ở đây cũng được.`,
+        primary: { label: 'Học thêm 5 phút', href: '#/quick' },
+        secondary: null,
+        meta: '',
+      };
+    }
     return {
       key: 'goal',
       title: 'Hôm nay đã đủ.',

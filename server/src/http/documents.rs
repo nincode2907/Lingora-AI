@@ -361,7 +361,7 @@ fn candidate_view(
         .transpose()?
         .flatten()
     {
-        meanings = w.display_meanings().to_vec();
+        meanings = w.display_meanings();
         level = w.jlpt_level;
         examples = w
             .examples

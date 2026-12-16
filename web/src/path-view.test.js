@@ -180,6 +180,9 @@ test('thẻ chiến lược: muộn hơn ngày thi, dữ liệu ban đầu thì 
   assert.match(c.remark, /có thêm dữ liệu/);
   assert.equal(c.confidence, 'Dữ liệu ban đầu');
 
+  const at = (study_days) => strategyCard({ ...base, confidence: { level: 'initial', study_days } }).remark;
+  assert.match(at(0), /chưa học buổi nào/);
+  assert.match(at(5), /mới học được 5 ngày/);
   const p = strategyCard({ ...base, confidence: { level: 'personal', label: 'Dự báo cá nhân hoá' } });
   assert.doesNotMatch(p.remark, /có thêm dữ liệu/);
 

@@ -502,7 +502,7 @@ fn after_blank(stem: &str) -> &str {
 }
 
 /// Chỗ trống đứng sau một từ chỉ thời điểm (７時＿＿, 日曜日＿＿): に ở đây chỉ thời điểm, へ sai thật.
-fn after_time_word(stem: &str) -> bool {
+pub(super) fn after_time_word(stem: &str) -> bool {
     let before = stem.split(exercise::BLANK).next().unwrap_or("").trim_end();
     before.ends_with(|c: char| c.is_ascii_digit() || ('０'..='９').contains(&c))
         || ["時", "分", "日", "曜", "月", "年", "ごろ"]
@@ -540,7 +540,7 @@ fn interchangeable(x: &str, text: &str, with_cause: bool) -> Option<&'static str
 }
 
 /// Phần khác nhau của hai chuỗi sau khi bỏ phần đầu và phần cuối giống nhau.
-fn differing_core<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
+pub(super) fn differing_core<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
     let pre: usize = a
         .char_indices()
         .zip(b.chars())
@@ -561,7 +561,7 @@ fn differing_core<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
 /// Content Quality Gate, tầng ngữ nghĩa bằng code: bài có hai đáp án cùng đúng mà chỉ nhận một không.
 /// Trả lời giải thích khi mơ hồ (bài không được lưu, hoặc bị gỡ khi rà lại).
 pub fn ambiguous_exercise(p: &Payload) -> Option<String> {
-    if let Some(why) = noted_option(p) {
+    if let Some(why) = noted_option(p).or_else(|| super::exercise_gate::flaw(p)) {
         return Some(why);
     }
     // Chọn cách diễn đạt phù hợp: đề phải có ngữ cảnh (câu hỏi, hội thoại, câu đứng trước).
@@ -791,7 +791,19 @@ pub fn sweep_stored(conn: &Connection, now: DateTime<Utc>) -> Result<Sweep> {
         if !row.extra_answers.is_empty() {
             continue;
         }
-        if let Some(why) = ambiguous_exercise(&row.payload) {
+        // Bài luyện của mẫu (không phải bài phân biệt hai mẫu) còn phải hỏi đúng mẫu đó.
+        let off_target = || -> Result<Option<String>> {
+            if row.purpose != exercise::PURPOSE_PRACTICE || row.contrast_with.is_some() {
+                return Ok(None);
+            }
+            let key = crate::content::item_key(conn, row.item_id)?.unwrap_or_default();
+            Ok(super::exercise_gate::off_target(&key, &row.payload))
+        };
+        let why = match ambiguous_exercise(&row.payload) {
+            Some(w) => Some(w),
+            None => off_target()?,
+        };
+        if let Some(why) = why {
             exercise::retire_with_issue(conn, row.id, None, exercise::ISSUE_GATE, &why, now)?;
             out.retired.push((row.id, row.item_id));
         }

@@ -73,6 +73,9 @@ pub struct SessionInput {
     pub minutes_per_day: Option<i64>,
     pub due_now: i64,
     pub break_days: Option<i64>,
+    /// Ngày học gần nhất trước hôm nay cách hôm nay mấy ngày (1 là hôm qua).
+    #[serde(default)]
+    pub last_day_ago: Option<i64>,
     pub basis: Basis,
     pub candidates: Vec<Candidate>,
     /// Nhận định gần đây, để không lặp lại.
@@ -105,6 +108,9 @@ pub struct DailyInput {
     pub minutes_per_day: Option<i64>,
     pub plan: crate::planner::today::PlanCounts,
     pub break_days: Option<i64>,
+    /// Ngày học gần nhất trước hôm nay cách hôm nay mấy ngày (1 là hôm qua).
+    #[serde(default)]
+    pub last_day_ago: Option<i64>,
     pub basis: Basis,
     pub recent_insights: Vec<String>,
     /// Chiến lược hiện tại trong trí nhớ của Coach, nếu có.
@@ -466,7 +472,24 @@ fn parse_type<T: serde::de::DeserializeOwned>(code: &str) -> Option<T> {
 }
 
 /// Kiểm thẻ «Hôm nay» v2 theo cổng dữ liệu `el`.
-fn check_brief(raw: BriefOut, basis: &Basis, el: &Eligibility) -> Result<BriefOut, String> {
+fn check_brief(
+    raw: BriefOut,
+    basis: &Basis,
+    el: &Eligibility,
+    last_day_ago: Option<i64>,
+) -> Result<BriefOut, String> {
+    // «Hôm qua» chỉ đúng khi ngày học gần nhất là hôm qua; sai thì code sửa, không tốn lượt AI.
+    let raw = BriefOut {
+        title: quality::fix_yesterday(&raw.title, last_day_ago),
+        insight: raw.insight.map(|i| LayerOut {
+            text: quality::fix_yesterday(&i.text, last_day_ago),
+            ..i
+        }),
+        strategy: LayerOut {
+            text: quality::fix_yesterday(&raw.strategy.text, last_day_ago),
+            ..raw.strategy
+        },
+    };
     let title = check_text(&raw.title, "brief.title", TITLE, basis)?;
     check_quality(&title, "brief.title", 1, true)?;
     let insight = match raw.insight {
@@ -489,6 +512,16 @@ fn check_brief(raw: BriefOut, basis: &Basis, el: &Eligibility) -> Result<BriefOu
                     "nhận định loại “{}” không được dựa vào sự kiện “{k}”",
                     i.kind
                 ));
+            }
+            let forgot = |t: &str| t.to_lowercase().contains("chưa nhớ");
+            let known = keys.iter().any(|k| {
+                k == "repeat_wrong" || basis.facts.iter().any(|f| f.key == *k && forgot(&f.value))
+            });
+            if kind == InsightType::RecentMistakes && forgot(&text) && !known {
+                return Err(
+                    "nói “chưa nhớ” trong khi số liệu chỉ ghi sai một lần: nói đúng là sai một lần"
+                        .into(),
+                );
             }
             Some(LayerOut {
                 kind: i.kind,
@@ -530,7 +563,7 @@ pub fn validate_session(input: &SessionInput, value: Value) -> Result<SessionRes
     let raw: SessionResult = parse(value, "coach_session v2")?;
     let basis = &input.basis;
     Ok(SessionResult {
-        brief: check_brief(raw.brief, basis, &input.eligibility)?,
+        brief: check_brief(raw.brief, basis, &input.eligibility, input.last_day_ago)?,
         insights: check_insights(
             raw.insights,
             MAX_INSIGHTS_PER_JOB,
@@ -545,7 +578,12 @@ pub fn validate_session(input: &SessionInput, value: Value) -> Result<SessionRes
 pub fn validate_daily(input: &DailyInput, value: Value) -> Result<DailyResult, String> {
     let raw: DailyResult = parse(value, "coach_daily v2")?;
     Ok(DailyResult {
-        brief: check_brief(raw.brief, &input.basis, &input.eligibility)?,
+        brief: check_brief(
+            raw.brief,
+            &input.basis,
+            &input.eligibility,
+            input.last_day_ago,
+        )?,
     })
 }
 
@@ -715,6 +753,7 @@ mod tests {
             minutes_per_day: Some(20),
             due_now: 12,
             break_days: None,
+            last_day_ago: Some(1),
             basis: basis(),
             candidates: vec![Candidate {
                 id: "weakness:acc_grammar".into(),

@@ -33,7 +33,9 @@
   const grammarVi = $derived(grammar?.meanings_vi?.value?.length ? grammar.meanings_vi : null);
   const kanaOnly = $derived(word ? word.written === word.reading : false);
   const vi = $derived(word?.meanings_vi?.value?.length ? word.meanings_vi : null);
-  const meanings = $derived(vi ? vi.value : (word?.meanings ?? []));
+  // Chưa có nghĩa soạn đủ: nghĩa dịch nhanh tiếng Việt, không có nữa mới tới nghĩa tiếng Anh tạm.
+  const glossVi = $derived(vi ? '' : (word?.gloss_vi?.value?.trim() ?? ''));
+  const meanings = $derived(vi ? vi.value : glossVi ? [glossVi] : (word?.meanings ?? []));
   const kanjiVi = $derived(kanji?.meanings_vi?.value?.length ? kanji.meanings_vi : null);
   const warning = $derived(word?.han_viet_warning?.value ? word.han_viet_warning : null);
   const example = $derived(word?.examples?.[0] ?? null);
@@ -237,21 +239,16 @@
               list
               value={vi?.value ?? []}
               origin={vi?.origin ?? ''}
-              placeholder="Chưa có"
+              placeholder={meanings.slice(0, 3).join('; ') || 'Chưa có'}
               quiet
               onsaved={onmeaningsaved}
             />
           </div>
           {#if !vi && card.skill !== 'recall'}
-            {#if word.meanings.length}
-              <div class="detail">
-                <div class="label muted small">Nghĩa tiếng Anh (JMdict, tạm)</div>
-                <ol class="meanings">
-                  {#each word.meanings as m, i (i)}
-                    <li>{m}</li>
-                  {/each}
-                </ol>
-              </div>
+            {#if glossVi}
+              <p class="muted small">Nghĩa ngắn do AI dịch.</p>
+            {:else if word.meanings.length > 0}
+              <p class="muted small">Nghĩa tiếng Anh (JMdict), dùng tạm khi chưa có nghĩa tiếng Việt.</p>
             {:else}
               <p class="muted">Chưa có nghĩa trong dữ liệu.</p>
             {/if}
@@ -261,7 +258,7 @@
             <div class="example">
               <div class="ja sentence">
                 {#if exampleRuby}
-                  {#each exampleRuby as seg, i (i)}{#if seg.rt}<ruby>{seg.text}<rt>{seg.rt}</rt></ruby>{:else}{seg.text}{/if}{/each}
+                  {#each exampleRuby.flatMap((s) => s.parts ?? [s]) as seg, i (i)}{#if seg.rt}<ruby>{seg.text}<rt>{seg.rt}</rt></ruby>{:else}{seg.text}{/if}{/each}
                 {:else}
                   {example.text}
                 {/if}
@@ -561,10 +558,6 @@
   }
   .example .ja {
     font-size: var(--fs-lg);
-  }
-  .meanings {
-    margin: 4px 0 0;
-    padding-left: 22px;
   }
   .label {
     margin-bottom: 2px;

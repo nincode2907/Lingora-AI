@@ -1005,12 +1005,18 @@ pub struct WordView {
 }
 
 impl WordView {
-    /// Nghĩa để hỏi và chấm: tiếng Việt nếu có, không thì nghĩa tiếng Anh tạm.
-    pub fn display_meanings(&self) -> &[String] {
-        match &self.meanings_vi {
-            Some(m) if !m.value.is_empty() => &m.value,
-            _ => &self.meanings,
+    /// Nghĩa tiếng Việt của từ: bản soạn đủ, không thì nghĩa dịch nhanh (`gloss_vi`).
+    pub fn vi_meanings(&self) -> Option<Vec<String>> {
+        match (&self.meanings_vi, &self.gloss_vi) {
+            (Some(m), _) if !m.value.is_empty() => Some(m.value.clone()),
+            (_, Some(g)) => Some(meaning_values(&g.value)).filter(|l| !l.is_empty()),
+            _ => None,
         }
+    }
+
+    /// Nghĩa để hỏi và chấm: tiếng Việt nếu có, không thì nghĩa tiếng Anh tạm.
+    pub fn display_meanings(&self) -> Vec<String> {
+        self.vi_meanings().unwrap_or_else(|| self.meanings.clone())
     }
 
     pub fn has_kanji(&self) -> bool {
@@ -1534,6 +1540,41 @@ pub fn meaning_distractors_in(
     )
 }
 
+/// Các nghĩa trong giá trị đã lưu của một trường nghĩa: danh sách JSON (`meanings_vi`, `meanings_en`)
+/// hoặc chữ thường ngăn bằng dấu chấm phẩy (`gloss_vi`).
+fn meaning_values(raw: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<String>>(raw)
+        .unwrap_or_else(|_| raw.split(';').map(str::to_string).collect())
+        .into_iter()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect()
+}
+
+/// Điều kiện SQL chọn trường nghĩa `?n` của `item_field f`. Hỏi bằng tiếng Việt thì từ chưa có
+/// `meanings_vi` góp bằng nghĩa dịch nhanh `gloss_vi`.
+fn meaning_field_sql(n: usize) -> String {
+    format!(
+        "(f.field = ?{n} OR (?{n} = 'meanings_vi' AND f.field = 'gloss_vi' AND k.kind = 'word'
+            AND NOT EXISTS (SELECT 1 FROM item_field m WHERE m.item_id = f.item_id
+                              AND m.field = 'meanings_vi' AND TRIM(m.value) NOT IN ('', '[]'))))"
+    )
+}
+
+/// Từ cấp `level` chưa có nghĩa tiếng Việt nào (kể cả nghĩa dịch nhanh), theo thứ tự học.
+pub fn words_without_vi(conn: &Connection, lang: &str, level: i64) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT k.id FROM knowledge_item k
+         WHERE k.lang = ?1 AND k.kind = 'word' AND k.jlpt_level = ?2 AND k.retired_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM item_field f WHERE f.item_id = k.id
+                             AND f.field IN ('meanings_vi', 'gloss_vi')
+                             AND TRIM(f.value) NOT IN ('', '[]'))
+         ORDER BY k.sort_rank IS NULL, k.sort_rank, k.id",
+    )?;
+    let rows = stmt.query_map(params![lang, level], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Chuẩn hoá một nghĩa để so trùng (bỏ khoảng trắng hai đầu, chữ thường).
 pub fn norm_meaning(m: &str) -> String {
     m.trim().to_lowercase()
@@ -1555,12 +1596,13 @@ pub fn meaning_distractors_avoiding(
     count: usize,
     seed: i64,
 ) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare_cached(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT f.value FROM item_field f JOIN knowledge_item k ON k.id = f.item_id
-         WHERE f.field = ?4 AND k.kind = ?5 AND k.id != ?1 AND k.retired_at IS NULL
+         WHERE {} AND k.kind = ?5 AND k.id != ?1 AND k.retired_at IS NULL
          ORDER BY (k.jlpt_level IS ?2) DESC, ((k.id * 2654435761 + ?3) % 1000003), k.id
          LIMIT 120",
-    )?;
+        meaning_field_sql(4)
+    ))?;
     let rows = stmt.query_map(
         params![item_id, level, seed.rem_euclid(1_000_003), field, kind],
         |r| r.get::<_, String>(0),
@@ -1570,12 +1612,7 @@ pub fn meaning_distractors_avoiding(
     let mut fresh = Vec::new();
     let mut reused = Vec::new();
     for row in rows {
-        let list: Vec<String> = serde_json::from_str(&row?).unwrap_or_default();
-        let Some(first) = list
-            .into_iter()
-            .map(|m| m.trim().to_string())
-            .find(|m| !m.is_empty())
-        else {
+        let Some(first) = meaning_values(&row?).into_iter().next() else {
             continue;
         };
         let norm = norm_meaning(&first);
@@ -1609,11 +1646,12 @@ pub fn meaning_pool_has(
     exclude: &[String],
     need: usize,
 ) -> Result<bool> {
-    let mut stmt = conn.prepare_cached(
+    let mut stmt = conn.prepare_cached(&format!(
         "SELECT f.value FROM item_field f JOIN knowledge_item k ON k.id = f.item_id
-         WHERE f.field = ?1 AND k.kind = ?2 AND k.id != ?3 AND k.retired_at IS NULL
+         WHERE {} AND k.kind = ?2 AND k.id != ?3 AND k.retired_at IS NULL
            AND (?4 IS NULL OR k.jlpt_level IS ?4)",
-    )?;
+        meaning_field_sql(1)
+    ))?;
     let rows = stmt.query_map(params![field, kind, item_id, level], |r| {
         r.get::<_, String>(0)
     })?;

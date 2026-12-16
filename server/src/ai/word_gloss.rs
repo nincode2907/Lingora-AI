@@ -298,6 +298,32 @@ pub fn enqueue_ids(conn: &Connection, ids: &[i64], now: DateTime<Utc>) -> Result
     Ok(queued)
 }
 
+/// Cấp dịch sẵn nghĩa ngắn cho cả cấp: bài dò và bài đầu của người mới lấy từ ở đây, không để hiện
+/// tiếng Anh trong lúc chờ AI soạn từng từ.
+const BASIC_LEVELS: [i64; 2] = [5, 4];
+
+/// Xếp một lô từ N5 rồi N4 chưa có nghĩa tiếng Việt. Chỉ gọi khi hàng đợi AI đã rảnh, và chỉ khi
+/// không còn việc dịch nhanh nào đang mở, nên luôn đứng sau mọi việc khác. Từ nằm trong lô đã lỗi thì
+/// không xếp lại. Trả số từ đã xếp.
+pub fn enqueue_basics(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
+    let (cov, open) = covered(conn)?;
+    if open > 0 {
+        return Ok(0);
+    }
+    for level in BASIC_LEVELS {
+        let ids: Vec<i64> = content::words_without_vi(conn, content::LANG_JA, level)?
+            .into_iter()
+            .filter(|id| !cov.contains(id))
+            .take(BATCH)
+            .collect();
+        let queued = enqueue_ids(conn, &ids, now)?;
+        if queued > 0 {
+            return Ok(queued);
+        }
+    }
+    Ok(0)
+}
+
 /// Như [`enqueue_ids`] nhưng chỉ ghi log khi lỗi (phần thêm của một GET, không làm hỏng trang).
 pub fn enqueue_best_effort(conn: &Connection, ids: &[i64], now: DateTime<Utc>) -> usize {
     enqueue_ids(conn, ids, now).unwrap_or_else(|e| {

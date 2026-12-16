@@ -15,6 +15,7 @@ pub mod chat_prompt;
 pub mod chat_schema;
 pub mod client;
 pub mod coach_schema;
+pub mod exercise_gate;
 pub mod gloss;
 pub mod group_tag;
 pub mod knowledge_check;
@@ -1418,17 +1419,23 @@ struct Claimed {
     choice: settings::ModelChoice,
 }
 
-/// Nhận việc chờ sớm nhất đã tới lượt; đánh dấu đang chạy, xoá lỗi của lần gọi trước (để không hiện
+/// Nhận việc chờ tới lượt: chat với Coach trước, rồi nội dung của mục sắp học và lời Coach, rồi các
+/// việc khác theo thứ tự xếp; đánh dấu đang chạy, xoá lỗi của lần gọi trước (để không hiện
 /// lỗi cũ cạnh model, effort mới), tăng số lần thử và ghi model, effort
 /// sẽ dùng (đọc cài đặt lúc này, nên đổi cài đặt có hiệu lực ngay với việc kế tiếp).
 fn claim_next(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Claimed>> {
     let now = db::ts(now);
+    let soon = serde_json::to_string(&crate::memory::items_with_new_cards(conn)?)?;
     let job = conn
         .query_row(
             "SELECT id, kind, schema_version, input_key, input, attempts, error FROM ai_job
              WHERE status = 'pending' AND next_try_at <= ?1
-             ORDER BY (kind LIKE 'coach_chat_%') DESC, next_try_at, id LIMIT 1",
-            [&now],
+             ORDER BY (kind LIKE 'coach_chat_%') DESC,
+                      (kind LIKE 'coach_%' OR (input_key LIKE 'item:%'
+                         AND CAST(substr(input_key, 6) AS INTEGER) IN
+                             (SELECT value FROM json_each(?2)))) DESC,
+                      next_try_at, id LIMIT 1",
+            params![&now, &soon],
             |r| {
                 Ok(Claimed {
                     id: r.get(0)?,
@@ -1516,7 +1523,10 @@ pub fn check_shape(kind: &str, input: &str, text: &str) -> Result<Value, String>
             &parse_input(input)?,
             value,
         )?),
-        KIND_GRAMMAR_EXERCISES => out(schema::validate_grammar_exercises(value)?),
+        KIND_GRAMMAR_EXERCISES => {
+            let i: GrammarExercisesInput = parse_input(input)?;
+            out(schema::validate_grammar_exercises(&i.pattern, value)?)
+        }
         KIND_MISTAKE_ANALYSIS => out(schema::validate_mistake(&parse_input(input)?, value)?),
         KIND_GRAMMAR_CONTRAST => out(schema::validate_contrast(&parse_input(input)?, value)?),
         KIND_GRAMMAR_REEXPLAIN => out(schema::validate_reexplain(&parse_input(input)?, value)?),
@@ -1706,7 +1716,7 @@ fn apply_result(
             if content::item_kind(conn, input.item_id)?.as_deref() != Some(content::KIND_GRAMMAR) {
                 return Ok(Err(format!("không còn mẫu ngữ pháp {}", input.item_id)));
             }
-            let payloads = match schema::validate_grammar_exercises(value) {
+            let payloads = match schema::validate_grammar_exercises(&input.pattern, value) {
                 Ok(p) => p,
                 Err(e) => return Ok(Err(e)),
             };
@@ -2437,6 +2447,16 @@ pub async fn run_once(
     Ok(Some(out))
 }
 
+/// Xếp một lô dịch soạn sẵn ([`word_gloss::enqueue_basics`]). `true` khi vừa xếp được.
+async fn pretranslate(db: &Arc<Mutex<Connection>>) -> Result<bool> {
+    let db = db.clone();
+    tokio::task::spawn_blocking(move || {
+        let guard = lock(&db)?;
+        Ok(word_gloss::enqueue_basics(&guard, Utc::now())? > 0)
+    })
+    .await?
+}
+
 /// Tác vụ nền: chạy lần lượt các việc tới lượt; hết việc thì ngủ tới khi có việc mới hoặc sau
 /// [`IDLE_POLL`].
 pub fn spawn_worker(
@@ -2448,7 +2468,12 @@ pub fn spawn_worker(
         loop {
             match run_once(&db, client.as_ref(), Utc::now()).await {
                 Ok(Some(_)) => continue,
-                Ok(None) => {}
+                // Hết việc: tranh thủ dịch nhanh nghĩa từ của cấp cơ bản, mỗi lần một lô.
+                Ok(None) => match pretranslate(&db).await {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(e) => tracing::warn!("không xếp được lô dịch nghĩa soạn sẵn: {e:#}"),
+                },
                 Err(e) => tracing::error!("tác vụ AI nền lỗi: {e:#}"),
             }
             tokio::select! {

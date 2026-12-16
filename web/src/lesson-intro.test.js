@@ -211,3 +211,9 @@ test('mục tiêu hôm nay lấy từ điểm giảng máy chủ chọn, không 
   const c = curriculumOf({ picks: [{ item_id: 1, kind: 'word', text: '見せる', meaning: 'cho xem' }], focus: [] });
   assert.equal(c.focus, null);
 });
+
+test('từ chưa soạn xong: dùng nghĩa dịch nhanh tiếng Việt, không hiện tiếng Anh', () => {
+  const it = introOf({ item_id: 9, mode: 'new', word: { written: '大切', reading: 'たいせつ', meanings: ['important'], gloss_vi: { value: 'quan trọng', origin: 'ai' } } });
+  assert.equal(it.meaning.main, 'quan trọng');
+  assert.equal(it.meaning.provisional, false);
+});

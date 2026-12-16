@@ -708,7 +708,10 @@ fn quick_fill_consolidates_open_gaps_before_early_reviews() {
     let at = last + Duration::hours(1);
     answer(&mut conn, weak, Grade::Again, at, 4000);
     let after = grow(&mut conn, weak, at + Duration::minutes(10), 1);
-    let now = after + Duration::minutes(1);
+    // Vừa trả lời xong thì chưa hỏi lại: hỏi ngay chỉ là nhớ đáp án vừa thấy.
+    let pack = quick::build_pack(&mut conn, after + Duration::minutes(1), day()).unwrap();
+    assert!(pack.cards.iter().all(|c| c.id != weak));
+    let now = after + Duration::minutes(90);
     assert!(memory::due_cards(&conn, now).unwrap().is_empty());
     let pack = quick::build_pack(&mut conn, now, day()).unwrap();
     assert_eq!(pack.fill.get(&weak), Some(&quick::Fill::Weak));
@@ -1018,4 +1021,44 @@ fn upgrading_a_milestone_1_store_keeps_everything() {
     assert!(content::item_id(&conn, LANG_JA, KIND_WORD, "学生|がくせい")
         .unwrap()
         .is_some());
+}
+
+/// Thẻ kỹ năng mở thêm của từ đã học từ hôm trước là ôn, không phải «từ mới» (16/12/2026: Hôm nay ghi
+/// 10 từ mới trong khi chỉ có 6). Từ học lần đầu hôm nay thì vẫn là mới cả khi còn thẻ kỹ năng thứ hai.
+#[test]
+fn a_new_skill_card_of_a_learned_word_is_not_counted_as_a_new_word() {
+    let mut conn = db::open_in_memory().unwrap();
+    let s = seed(&conn);
+    profile::start_learning(&conn, s.gakusei, t0()).unwrap();
+    let c = memory::ensure_card(&conn, s.gakusei, Skill::Meaning, t0()).unwrap();
+    answer(&mut conn, c, Grade::Easy, t0(), 3000);
+    let now = t0() + Duration::days(1);
+    let today = planner::local_day(now);
+    let recall = memory::ensure_card(&conn, s.gakusei, Skill::Recall, now).unwrap();
+    for sk in planner::WORD_SKILLS {
+        memory::ensure_card(&conn, s.sensei, sk, now).unwrap();
+    }
+    profile::start_learning(&conn, s.sensei, now).unwrap();
+    let p = planner::today::plan_counts(&conn, now, today).unwrap();
+    assert_eq!((p.new_items.words, p.new_cards_left), (1, 2));
+    assert_eq!(p.review_left, 1, "thẻ nhớ lại nằm trong khối ôn");
+    let sum = planner::summary(&conn, now, today).unwrap();
+    assert_eq!(sum.due_review, 1, "số trên tab Ôn tập cùng cách đếm");
+    let t = planner::today::today(&mut conn, now, today).unwrap();
+    assert_eq!(t.new_items.words, 1);
+    let block = |key: &str| t.blocks.iter().find(|b| b.key == key).unwrap().total;
+    assert_eq!((block("review"), block("new")), (1, 2));
+    // Học một thẻ của từ mới: vẫn đếm là mục mới của hôm nay.
+    let first = memory::card_of(&conn, s.sensei, Skill::Meaning)
+        .unwrap()
+        .unwrap();
+    answer(&mut conn, first.id, Grade::Good, now, 3000);
+    answer(&mut conn, recall, Grade::Good, now, 3000);
+    let t = planner::today::today(&mut conn, now + Duration::minutes(1), today).unwrap();
+    assert_eq!(t.new_items.words, 1);
+    let p = planner::today::plan_counts(&conn, now + Duration::minutes(1), today).unwrap();
+    assert_eq!(
+        p.new_cards_done, 1,
+        "thẻ nhớ lại không tính là thẻ mới đã học"
+    );
 }

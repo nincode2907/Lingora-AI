@@ -41,6 +41,9 @@ export function isNewCard(card) {
 function meaningText(entry) {
   const vi = entry?.meanings_vi?.value;
   if (Array.isArray(vi) && vi.length) return { text: vi.slice(0, 3).join('; '), main: vi[0], more: vi.slice(1, 4), provisional: false };
+  // Từ chưa soạn xong: nghĩa dịch nhanh tiếng Việt trước, tiếng Anh sau cùng.
+  const gloss = entry?.written ? entry?.gloss_vi?.value?.trim() : '';
+  if (gloss) return { text: gloss, main: gloss, more: [], provisional: false };
   const en = entry?.meanings ?? (entry?.meaning_en ? [entry.meaning_en] : []);
   return en.length ? { text: en.slice(0, 3).join('; '), main: en[0], more: en.slice(1, 4), provisional: true } : null;
 }
