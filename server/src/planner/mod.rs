@@ -598,7 +598,7 @@ pub fn review_queue(
     // Không giao thẻ mới của mẫu còn thiếu mẫu cần biết trước (kiểm lại mỗi lần, vì liên kết có thể
     // vừa được AI thêm) hay của mục mục tiêu hiện hành không còn học.
     let hidden = undeliverable_items(conn)?;
-    let due: Vec<CardRow> = memory::due_cards(conn, now)?
+    let due: Vec<CardRow> = memory::due_today(conn, now)?
         .into_iter()
         .filter(|c| !hidden.contains(&c.item_id))
         .collect();
@@ -619,7 +619,7 @@ pub fn review_queue(
     cards.truncate(limit);
     let next_due = memory::upcoming_cards(conn, now, 500)?
         .into_iter()
-        .find(|c| !hidden.contains(&c.item_id))
+        .find(|c| !hidden.contains(&c.item_id) && !c.gathered(now))
         .map(|c| c.due);
     let probes = if cards.is_empty() {
         Vec::new()
@@ -673,7 +673,7 @@ pub struct Summary {
 pub fn summary(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Summary> {
     let hidden = undeliverable_items(conn)?;
     let touched = profile::touched_items(conn)?;
-    let due: Vec<_> = memory::due_cards(conn, now)?
+    let due: Vec<_> = memory::due_today(conn, now)?
         .into_iter()
         .filter(|c| !hidden.contains(&c.item_id))
         .collect();

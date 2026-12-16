@@ -24,7 +24,13 @@ pub struct Scheduled {
 pub fn schedule(stored: &CardRow, grade: Grade, now: DateTime<Utc>) -> Result<Scheduled> {
     let fsrs = FSRS::new(Parameters::default());
     let rating = to_rating(grade);
-    let record_log = fsrs.repeat(to_fsrs(stored, now), now);
+    let mut card = to_fsrs(stored, now);
+    // `rs-fsrs` đếm ngày đã qua bằng số lần đủ 24 giờ: thẻ hẹn 1 ngày ôn sau 23 giờ thành «0 ngày»,
+    // độ ổn định không tăng và thẻ bị hỏi lại mỗi ngày. Thẻ gom lên đầu ngày được tính như ôn đúng hạn.
+    if stored.gathered(now) {
+        card.last_review -= stored.due - now;
+    }
+    let record_log = fsrs.repeat(card, now);
     let next: Card = record_log
         .get(&rating)
         .map(|info| info.card.clone())

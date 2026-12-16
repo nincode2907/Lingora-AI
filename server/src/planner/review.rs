@@ -57,7 +57,7 @@ fn build_input(
     let quota = roadmap::daily_quota(conn, now, today)?;
     let (more, done) = motivation::quick_outcomes_between(conn, week, week + Duration::days(6))?;
     let hidden = super::undeliverable_items(conn)?;
-    let backlog = memory::due_cards(conn, now)?
+    let backlog = memory::due_today(conn, now)?
         .iter()
         .filter(|c| !hidden.contains(&c.item_id))
         .count() as i64;

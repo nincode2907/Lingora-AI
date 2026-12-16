@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { modeOf, wrongExample, reteachOf, highlightLiteral, studyHanViet, inWordReading, sessionInsight } from './study-extras.js';
+import { modeOf, wrongExample, reteachOf, highlightLiteral, studyHanViet, inWordReading, sessionInsight, nextDueText } from './study-extras.js';
 
 const ex = { text: '学生です。', translation_vi: { value: 'Là học sinh.' } };
 const wordCard = (extra = {}) => ({
@@ -129,4 +129,12 @@ test('nhận xét của Coach cho buổi vừa xong: sự kiện sau buổi họ
   assert.equal(sessionInsight({ items: items.slice(2) }, since), null);
   assert.equal(sessionInsight({ items }, ''), null);
   assert.equal(sessionInsight(null, since), null);
+});
+
+test('lượt ôn kế tiếp: hôm nay nói giờ, ngày khác chỉ nói ngày', () => {
+  const now = new Date(2026, 11, 16, 8, 0);
+  const at = (d, h, m) => new Date(2026, 11, d, h, m).toISOString();
+  assert.equal(nextDueText(at(16, 8, 5), now), 'Thẻ kế tiếp quay lại lúc 08:05 hôm nay.');
+  assert.equal(nextDueText(at(17, 14, 5), now), 'Lượt ôn kế tiếp: ngày mai (17/12).');
+  assert.equal(nextDueText(at(20, 1, 0), now), 'Lượt ôn kế tiếp: ngày 20/12.');
 });

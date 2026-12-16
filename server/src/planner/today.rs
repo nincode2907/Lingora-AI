@@ -256,7 +256,7 @@ pub fn plan_counts(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> R
     let kinds = DayKinds::load(conn, today)?;
     let mut out = PlanCounts::default();
     let mut new_items = HashSet::new();
-    for c in memory::due_cards(conn, now)? {
+    for c in memory::due_today(conn, now)? {
         if hidden.contains(&c.item_id) {
             continue;
         }
@@ -393,7 +393,7 @@ fn work(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<Work>
     let mut gap_left = 0;
     let mut new_left = 0;
     let mut new_item_ids = HashSet::new();
-    for c in memory::due_cards(conn, now)? {
+    for c in memory::due_today(conn, now)? {
         if hidden.contains(&c.item_id) {
             continue;
         }

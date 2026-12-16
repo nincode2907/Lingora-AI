@@ -897,7 +897,7 @@ fn item_label(conn: &Connection, id: i64) -> Result<String> {
 /// Thẻ đến hạn mà sếp thấy được (không tính mục đã «biết», «bỏ», tạm gác).
 pub fn due_now(conn: &Connection, now: DateTime<Utc>) -> Result<i64> {
     let hidden = planner::undeliverable_items(conn)?;
-    Ok(memory::due_cards(conn, now)?
+    Ok(memory::due_today(conn, now)?
         .iter()
         .filter(|c| !hidden.contains(&c.item_id))
         .count() as i64)

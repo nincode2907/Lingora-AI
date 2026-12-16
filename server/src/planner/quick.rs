@@ -72,7 +72,7 @@ pub struct NextPreview {
 /// Buổi kế tiếp sẽ gồm gì (xem [`NextPreview`]).
 pub fn preview(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) -> Result<NextPreview> {
     let hidden = undeliverable_items(conn)?;
-    let due_cards: Vec<CardRow> = memory::due_cards(conn, now)?
+    let due_cards: Vec<CardRow> = memory::due_today(conn, now)?
         .into_iter()
         .filter(|c| !hidden.contains(&c.item_id))
         .collect();
@@ -210,7 +210,7 @@ pub fn build_pack(conn: &mut Connection, now: DateTime<Utc>, today: NaiveDate) -
     let (steps, contrast_cards) = contrast_front(conn, today, &hidden)?;
     cards.retain(|c| !steps.contains_key(&c.id));
     cards.truncate(target);
-    for c in memory::due_cards(conn, now)? {
+    for c in memory::due_today(conn, now)? {
         if cards.len() >= target {
             break;
         }

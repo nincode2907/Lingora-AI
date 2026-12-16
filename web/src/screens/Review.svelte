@@ -13,6 +13,7 @@
   import GuidedPractice from '../components/GuidedPractice.svelte';
   import LearnedSummary from '../components/LearnedSummary.svelte';
   import { stageLabel } from '../lesson-intro.js';
+  import { nextDueText } from '../study-extras.js';
 
   // Logic của lượt ôn nằm ở review-session.js (có test); màn hình chỉ hiển thị bản chụp trạng thái.
   function snapshot(s) {
@@ -47,11 +48,6 @@
   // Tiến độ lượt: thẻ chấm bằng máy chủ đã tính vào «đã ôn» khi còn hiện kết quả, nên trừ ra khi đếm thẻ còn lại.
   const remaining = $derived(Math.max(0, view.cards.length - (view.feedback ? 1 : 0)));
   const total = $derived(view.reviewed + remaining);
-
-  function formatTime(iso) {
-    const d = new Date(iso);
-    return d.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
-  }
 
   onMount(() => session.load());
   // Đồng hồ trang giới thiệu chỉ chạy khi app đang hiện (C1).
@@ -161,7 +157,7 @@
       {#if vsYesterday}<p class="muted" data-testid="vs-yesterday">{vsYesterday.text}</p>{/if}
     {/if}
     {#if view.nextDue}
-      <p class="muted">Thẻ kế tiếp đến hạn lúc {formatTime(view.nextDue)}.</p>
+      <p class="muted">{nextDueText(view.nextDue)}</p>
     {:else}
       <p class="muted">Chưa có thẻ nào hẹn ôn lại.</p>
     {/if}

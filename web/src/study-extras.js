@@ -15,6 +15,20 @@ export function modeOf(card) {
   return key && MODE_LABELS[key] ? { key, label: MODE_LABELS[key] } : null;
 }
 
+/**
+ * Lúc nào có lượt ôn kế tiếp. Thẻ hẹn trong một ngày được gom từ đầu ngày, nên với ngày khác chỉ nói
+ * ngày; giờ chỉ nói khi thẻ quay lại ngay trong hôm nay.
+ */
+export function nextDueText(iso, now = new Date()) {
+  const d = new Date(iso);
+  const midnight = (t) => new Date(t.getFullYear(), t.getMonth(), t.getDate());
+  const days = Math.round((midnight(d) - midnight(now)) / 86400000);
+  const two = (n) => String(n).padStart(2, '0');
+  if (days <= 0) return `Thẻ kế tiếp quay lại lúc ${two(d.getHours())}:${two(d.getMinutes())} hôm nay.`;
+  const date = `${two(d.getDate())}/${two(d.getMonth() + 1)}`;
+  return days === 1 ? `Lượt ôn kế tiếp: ngày mai (${date}).` : `Lượt ôn kế tiếp: ngày ${date}.`;
+}
+
 /** Câu ví dụ đã lưu của từ (câu đầu tiên), hoặc null. */
 export function exampleOf(card) {
   const ex = card?.word?.examples?.[0];

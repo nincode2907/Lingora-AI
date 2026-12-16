@@ -235,7 +235,7 @@ pub(super) fn record_from(
         daily_minutes: g.minutes_per_day,
         study_days_per_week: basis.days_per_week,
         remaining_items: (rw + rg + rk) as i64,
-        review_backlog: memory::due_cards(conn, now)?.len() as i64,
+        review_backlog: memory::due_today(conn, now)?.len() as i64,
         estimated_completion: est,
         confidence_level: basis.confidence.level.to_string(),
         input_hash: String::new(),

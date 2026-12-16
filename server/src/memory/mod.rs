@@ -12,11 +12,12 @@ pub use scheduler::SimCard;
 use std::collections::HashSet;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::db;
+use crate::planner::{day_start_utc, local_day};
 
 /// Mức «vững»: lịch ôn của thẻ đã giãn tới khoảng 1 tuần (xem `docs/architecture.md`).
 pub const SOLID_DAYS: i64 = 7;
@@ -129,7 +130,24 @@ impl CardRow {
     pub fn retrievability(&self, now: DateTime<Utc>) -> Option<f64> {
         scheduler::retrievability(self, now)
     }
+
+    /// Thẻ được gom lên đầu ngày: hẹn ôn trong hôm nay nhưng chưa tới giờ. Chỉ thẻ đã vào lịch theo
+    /// ngày và đã nghỉ từ [`GATHER_REST_HOURS`] giờ; bước học trong ngày (5–10 phút) và thẻ vừa trả
+    /// lời hôm nay giữ đúng giờ hẹn.
+    pub fn gathered(&self, now: DateTime<Utc>) -> bool {
+        let today = local_day(now);
+        self.state == "review"
+            && self.due > now
+            && local_day(self.due) == today
+            && self.last_review.is_some_and(|t| {
+                local_day(t) < today && now - t >= Duration::hours(GATHER_REST_HOURS)
+            })
+    }
 }
+
+/// Thẻ vừa ôn khuya chưa được gom ngay sau nửa đêm: phải nghỉ đủ để một lần nhớ được tính là cách
+/// nhau thật.
+pub const GATHER_REST_HOURS: i64 = crate::assessment::weak::RETENTION_MIN_HOURS;
 
 /// Tạo thẻ cho một kỹ năng của mục nếu chưa có; thẻ mới đến hạn ngay. Thẻ đã có thì giữ nguyên
 /// (không đổi lịch). Trả `true` khi vừa tạo thẻ mới.
@@ -197,6 +215,15 @@ pub fn due_cards(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<CardRow>> 
         out.push(row?);
     }
     Ok(out)
+}
+
+/// Thẻ cần ôn hôm nay: thẻ đã đến hạn và thẻ hẹn muộn hơn trong ngày được gom lên (xem
+/// [`CardRow::gathered`]), hạn sớm trước. Ôn một lần buổi sáng là xong phần ôn của ngày.
+pub fn due_today(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<CardRow>> {
+    let end = day_start_utc(local_day(now) + Duration::days(1));
+    let mut cards = due_cards(conn, end)?;
+    cards.retain(|c| c.due <= now || c.gathered(now));
+    Ok(cards)
 }
 
 /// Các thẻ chưa đến hạn, hạn sớm trước (tối đa `limit`).
@@ -1752,5 +1779,101 @@ mod tests {
         let row = get_card(&conn, card).unwrap().unwrap();
         assert!(row.scheduled_days >= SOLID_DAYS, "{}", row.scheduled_days);
         assert!(row.is_solid());
+    }
+
+    /// Thẻ trong lịch ôn: ôn lần cuối lúc `last`, hẹn lại sau `days` ngày.
+    fn scheduled(conn: &Connection, item: i64, last: DateTime<Utc>, days: i64) -> i64 {
+        let id = ensure_card(conn, item, Skill::Meaning, last).unwrap();
+        conn.execute(
+            "UPDATE review_card SET due = ?2, stability = ?3, difficulty = 5.0, scheduled_days = ?3,
+                 reps = 2, state = 'review', last_review = ?4 WHERE id = ?1",
+            params![id, db::ts(last + Duration::days(days)), days, db::ts(last)],
+        )
+        .unwrap();
+        id
+    }
+
+    /// Giờ `h` (địa phương) của ngày thứ `d` kể từ ngày gốc.
+    fn local(d: i64, h: i64) -> DateTime<Utc> {
+        day_start_utc(local_day(t0()) + Duration::days(d)) + Duration::hours(h)
+    }
+
+    #[test]
+    fn cards_due_later_today_are_gathered_in_the_morning() {
+        let (conn, item) = setup();
+        let id = scheduled(&conn, item, local(0, 20), 3);
+        assert!(
+            due_today(&conn, local(2, 23)).unwrap().is_empty(),
+            "ngày trước chưa tới lượt"
+        );
+        let morning = local(3, 7);
+        assert!(due_cards(&conn, morning).unwrap().is_empty());
+        let got: Vec<i64> = due_today(&conn, morning)
+            .unwrap()
+            .iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(got, [id]);
+    }
+
+    #[test]
+    fn same_day_steps_and_late_night_reviews_are_not_gathered() {
+        let (mut conn, item) = setup();
+        // Bước học trong ngày giữ đúng giờ hẹn.
+        let id = ensure_card(&conn, item, Skill::Reading, local(0, 8)).unwrap();
+        let at = local(0, 8);
+        let out = answer(&mut conn, id, &ans(Grade::Good, at), at)
+            .unwrap()
+            .unwrap();
+        assert!(out.due > at && local_day(out.due) == local_day(at));
+        assert!(due_today(&conn, at).unwrap().is_empty());
+        assert_eq!(due_today(&conn, out.due).unwrap().len(), 1);
+        let (conn, item) = setup();
+        // Ôn lúc 23 giờ, hẹn 1 ngày: chưa hỏi lại ngay sau nửa đêm, đủ giờ nghỉ thì gom.
+        scheduled(&conn, item, local(0, 23), 1);
+        assert!(due_today(&conn, local(1, 1)).unwrap().is_empty());
+        assert_eq!(due_today(&conn, local(1, 7)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_gathered_review_counts_as_on_time() {
+        for (days, hour) in [(1, 7), (1, 19), (4, 7)] {
+            let (mut early, item) = setup();
+            let a = scheduled(&early, item, local(0, 20), days);
+            let (mut on_time, item2) = setup();
+            let b = scheduled(&on_time, item2, local(0, 20), days);
+            let now = local(days, hour);
+            let x = answer(&mut early, a, &ans(Grade::Good, now), now)
+                .unwrap()
+                .unwrap();
+            let due = local(days, 20);
+            let y = answer(&mut on_time, b, &ans(Grade::Good, due), due)
+                .unwrap()
+                .unwrap();
+            assert_eq!(x.scheduled_days, y.scheduled_days);
+            let (x, y) = (
+                get_card(&early, a).unwrap().unwrap(),
+                get_card(&on_time, b).unwrap().unwrap(),
+            );
+            assert!((x.stability - y.stability).abs() < 1e-9);
+            assert!(x.stability > days as f64, "độ ổn định phải tăng");
+            assert_eq!(x.last_review, Some(now), "giờ ôn thật giữ nguyên");
+        }
+    }
+
+    #[test]
+    fn reviewing_a_bit_earlier_each_day_still_spreads_the_card() {
+        let (mut conn, item) = setup();
+        let id = scheduled(&conn, item, local(0, 20), 1);
+        let mut day = 1;
+        for i in 0..4 {
+            let now = local(day, 18 - 2 * i);
+            assert_eq!(due_today(&conn, now).unwrap().len(), 1, "lượt {i}");
+            let out = answer(&mut conn, id, &ans(Grade::Good, now), now)
+                .unwrap()
+                .unwrap();
+            day += out.scheduled_days;
+        }
+        assert!(get_card(&conn, id).unwrap().unwrap().scheduled_days > 7);
     }
 }

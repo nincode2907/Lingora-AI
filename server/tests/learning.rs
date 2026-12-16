@@ -1062,3 +1062,47 @@ fn a_new_skill_card_of_a_learned_word_is_not_counted_as_a_new_word() {
         "thẻ nhớ lại không tính là thẻ mới đã học"
     );
 }
+
+/// Thẻ hẹn chiều nay: buổi sáng đã nằm trong hàng ôn, gói Quick, kế hoạch hôm nay và số của Coach,
+/// không bị coi là «ôn sớm»; ôn xong thì phần ôn của ngày hết hẳn.
+#[test]
+fn cards_due_later_today_count_everywhere_from_the_morning() {
+    let mut conn = db::open_in_memory().unwrap();
+    let s = seed(&conn);
+    let today = planner::local_day(t0()) + Duration::days(5);
+    let start = planner::day_start_utc(today);
+    let morning = start + Duration::hours(7);
+    let mut cards = Vec::new();
+    for w in [s.gakusei, s.sensei, s.hon] {
+        profile::start_learning(&conn, w, t0()).unwrap();
+        let c = memory::ensure_card(&conn, w, Skill::Meaning, t0()).unwrap();
+        conn.execute(
+            "UPDATE review_card SET state = 'review', stability = 3, difficulty = 5, reps = 2,
+                 scheduled_days = 3, due = ?2, last_review = ?3 WHERE id = ?1",
+            rusqlite::params![
+                c,
+                db::ts(start + Duration::hours(15)),
+                db::ts(start + Duration::hours(15) - Duration::days(3))
+            ],
+        )
+        .unwrap();
+        cards.push(c);
+    }
+    let plan = planner::today::plan_counts(&conn, morning, today).unwrap();
+    assert_eq!(plan.review_left, 3);
+    assert!(lingora::coach::evidence::due_now(&conn, morning).unwrap() >= 3);
+    let pack = quick::build_pack(&mut conn, morning, today).unwrap();
+    for c in &cards {
+        assert!(pack.cards.iter().any(|x| x.id == *c));
+        assert!(!pack.early.contains(c) && !pack.fill.contains_key(c));
+    }
+    let queue = planner::review_queue(&mut conn, morning, today, 100).unwrap();
+    assert!(cards.iter().all(|c| queue.cards.iter().any(|x| x.id == *c)));
+    for c in cards {
+        answer(&mut conn, c, Grade::Good, morning, 4000);
+    }
+    for at in [morning, start + Duration::hours(16)] {
+        let plan = planner::today::plan_counts(&conn, at, today).unwrap();
+        assert_eq!(plan.review_left, 0, "ôn một lần là xong cả ngày");
+    }
+}
