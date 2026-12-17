@@ -71,7 +71,8 @@ pub const KANJI_ENRICH_VERSION: i64 = 1;
 pub const TOPIC_TAG_VERSION: i64 = 1;
 pub const GRAMMAR_ENRICH_VERSION: i64 = 1;
 pub const GRAMMAR_EXERCISES_VERSION: i64 = 1;
-pub const MISTAKE_ANALYSIS_VERSION: i64 = 1;
+/// v2: gọi «sếp», nói vì sao sai và một điểm để nhớ (16/12/2026).
+pub const MISTAKE_ANALYSIS_VERSION: i64 = 2;
 pub const GRAMMAR_CONTRAST_VERSION: i64 = 1;
 pub const GRAMMAR_REEXPLAIN_VERSION: i64 = 1;
 pub const GRAMMAR_GLOSS_VERSION: i64 = 1;
@@ -637,6 +638,10 @@ pub struct GrammarExercisesInput {
     /// soạn lại kiểu bài đó (vòng Repair & Regression của Content Quality Gate).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub avoid: Vec<String>,
+    /// Soạn thêm cho mẫu đã có bài: đề của các bài đang dùng. Có danh sách này thì bài mới được thêm vào,
+    /// không thay bài cũ, và không được trùng ý.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep: Vec<String>,
 }
 
 /// Đầu vào phân tích một câu sai.
@@ -848,6 +853,24 @@ pub struct MistakeResult {
     pub confused_pattern_id: Option<i64>,
 }
 
+/// Chữ nằm ngoài ngoặc kép “…”.
+fn outside_quotes(text: &str) -> String {
+    let mut depth = 0;
+    text.chars()
+        .filter(|c| match c {
+            '“' => {
+                depth += 1;
+                false
+            }
+            '”' => {
+                depth = 0;
+                false
+            }
+            _ => depth == 0,
+        })
+        .collect()
+}
+
 pub fn validate_mistake(input: &MistakeInput, value: Value) -> Result<MistakeResult, String> {
     let raw: RawMistake = serde_json::from_value(value).map_err(|e| format!("sai khuôn: {e}"))?;
     if !crate::assessment::is_category(&raw.category) {
@@ -862,6 +885,13 @@ pub fn validate_mistake(input: &MistakeInput, value: Value) -> Result<MistakeRes
     }
     if chars(&cause) > MAX_CAUSE_CHARS {
         return Err(format!("nguyên nhân dài quá {MAX_CAUSE_CHARS} ký tự"));
+    }
+    // Nghĩa trích trong ngoặc kép (友だち “bạn”) không phải lời xưng hô.
+    let spoken = outside_quotes(&cause);
+    if super::coach_schema::uses_wrong_address(&spoken)
+        || spoken.to_lowercase().contains("người học")
+    {
+        return Err("nguyên nhân gọi người học là “bạn” hay “người học”: phải gọi “sếp”".into());
     }
     let confusable = raw.category == crate::assessment::CATEGORY_CONFUSABLE;
     match (confusable, raw.confused_pattern_id) {
@@ -2004,5 +2034,33 @@ mod tests {
         let v1 = json!({"title": "日曜日", "translation_vi": "dịch", "questions": two_questions()});
         assert!(validate_reading(&doc_input(excerpt), v1).is_err());
         assert!(validate_reading(&doc_input(excerpt), base(good, json!([0, 1]))).is_ok());
+    }
+
+    #[test]
+    fn mistake_cause_addresses_the_learner_properly() {
+        let input = MistakeInput {
+            mistake_id: 1,
+            item_id: 1,
+            item_kind: "word".into(),
+            subject: "十日【とおか】".into(),
+            level: Some(5),
+            meaning: "ngày mồng mười".into(),
+            exercise_type: "kana_input".into(),
+            question: "Gõ cách đọc bằng kana của 十日".into(),
+            expected: "とおか".into(),
+            given: "とうか".into(),
+            candidates: vec![],
+        };
+        let v =
+            |t: &str| json!({"category": "reading", "cause_vi": t, "confused_pattern_id": null});
+        for bad in ["Bạn đã gõ とうか.", "Người học gõ sai âm dài."] {
+            assert!(validate_mistake(&input, v(bad)).is_err(), "{bad}");
+        }
+        for ok in [
+            "Sếp viết âm dài bằng う; 十日 là cách đọc riêng, âm dài viết bằng お.",
+            "Sếp nhầm với 友だち “bạn”.",
+        ] {
+            assert!(validate_mistake(&input, v(ok)).is_ok(), "{ok}");
+        }
     }
 }

@@ -353,6 +353,86 @@ fn withdraw(conn: &Connection, m: &MistakeRow) -> Result<()> {
     retract_confusable(conn, m)
 }
 
+/// Loại các lượt sai ở bài đã xác nhận có vấn đề (cổng kiểm gỡ, hoặc sếp báo ở một lượt khác): lỗi của
+/// đề, không phải của sếp. Dòng nhật ký gốc giữ, lịch ôn dựng lại, câu sai rút khỏi hồ sơ lỗi, nhận định
+/// dựa vào nó hết hiệu lực. Lượt đúng giữ nguyên. Chạy lại bao nhiêu lần cũng chỉ loại một lần. Trả số
+/// lượt vừa loại. Chạy trong giao dịch của người gọi.
+pub fn void_flawed(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
+    let mut stmt = conn.prepare(
+        "SELECT m.id, i.exercise_id, i.reason FROM mistake m
+         JOIN exercise_issue i ON i.exercise_id = m.exercise_id AND i.status = 'confirmed'
+         WHERE m.status != 'cancelled'
+           AND NOT EXISTS (SELECT 1 FROM review_void v WHERE v.log_id = m.log_id)
+         GROUP BY m.id ORDER BY m.id",
+    )?;
+    let rows: Vec<(i64, i64, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut n = 0;
+    for (id, exercise_id, reason) in rows {
+        let Some(m) = get(conn, id)? else { continue };
+        let reason = format!("Bài sai đề, đã gỡ: {reason}");
+        if let memory::VoidResult::Done { .. } =
+            memory::void_answer(conn, m.log_id, Some(exercise_id), &reason, now)?
+        {
+            n += 1;
+        }
+        withdraw(conn, &m)?;
+        invalidate_insights(conn, m.item_id, m.log_id, now)?;
+    }
+    Ok(n)
+}
+
+/// Nhận định Coach viết sau lượt `log_id` mà lấy mục này làm căn cứ: hết hiệu lực (thẻ «Hôm nay» tự
+/// kiểm lúc đọc, xem `coach::brief`).
+fn invalidate_insights(
+    conn: &Connection,
+    item_id: i64,
+    log_id: i64,
+    now: DateTime<Utc>,
+) -> Result<usize> {
+    let answered_at: String = conn.query_row(
+        "SELECT answered_at FROM review_log WHERE id = ?1",
+        [log_id],
+        |r| r.get(0),
+    )?;
+    crate::coach::store::invalidate_insights_about(
+        conn,
+        item_id,
+        db::parse_ts(&answered_at)?,
+        "Lượt trả lời làm căn cứ ở bài sai đề đã bị gỡ",
+        now,
+    )
+}
+
+/// Viết lại lời nguyên nhân của một lỗi đã phân tích (đổi lời nhắc). Không đụng nhóm lỗi và số lần sai.
+pub fn rewrite_cause(conn: &Connection, mistake_id: i64, cause: &str) -> Result<bool> {
+    Ok(conn.execute(
+        "UPDATE mistake SET cause = ?2 WHERE id = ?1 AND status = 'analyzed'",
+        params![mistake_id, cause],
+    )? > 0)
+}
+
+/// Lỗi đã phân tích còn hiệu lực (để xếp việc viết lại nguyên nhân khi khuôn đổi).
+pub fn analyzed_ids(conn: &Connection) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare("SELECT id FROM mistake WHERE status = 'analyzed' ORDER BY id")?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Nguyên nhân đã phân tích của lần sai gần nhất của mục ở kỹ năng `skill`, nếu có.
+pub fn latest_cause(conn: &Connection, item_id: i64, skill: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT m.cause FROM mistake m JOIN review_card c ON c.id = m.card_id
+             WHERE m.item_id = ?1 AND c.skill = ?2 AND m.status = 'analyzed' AND m.cause IS NOT NULL
+             ORDER BY m.id DESC LIMIT 1",
+            params![item_id, skill],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 /// Kết quả «Bài này có vấn đề?».
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReportOutcome {
@@ -450,22 +530,10 @@ pub fn report_exercise(
             now,
         )?;
     }
-    let refill_queued = ai::refill_grammar_exercises(conn, card.item_id, now)?;
-    // Nhận định Coach viết sau lượt đó mà lấy mục này làm căn cứ: hết hiệu lực (thẻ «Hôm nay» tự kiểm
-    // lúc đọc, xem `coach::brief`).
+    let refill_queued = ai::refill_grammar_exercises(conn, card.item_id, now)?
+        || ai::top_up_practice(conn, card.item_id, now)?;
     let insights_invalidated = if voided {
-        let answered_at: String = conn.query_row(
-            "SELECT answered_at FROM review_log WHERE id = ?1",
-            [log_id],
-            |r| r.get(0),
-        )?;
-        crate::coach::store::invalidate_insights_about(
-            conn,
-            card.item_id,
-            db::parse_ts(&answered_at)?,
-            "Lượt trả lời làm căn cứ ở bài sai đề đã bị gỡ",
-            now,
-        )?
+        invalidate_insights(conn, card.item_id, log_id, now)?
     } else {
         0
     };

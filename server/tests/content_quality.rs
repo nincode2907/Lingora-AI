@@ -473,7 +473,7 @@ fn snap(day: &str, eta: &str, minutes: i64) -> ForecastSnapshot {
         forecast_version: FORECAST_VERSION,
         goal_id: 1,
         daily_minutes: minutes,
-        study_days_per_week: 6,
+        study_days_per_week: 6.0,
         remaining_items: 900,
         review_backlog: 10,
         estimated_completion: Some(eta.parse().unwrap()),
@@ -745,4 +745,195 @@ fn japanese_options_must_not_carry_the_pattern_note() {
         &["vì (khách quan)", "để", "cho đến"],
     ));
     assert_eq!(ambiguous_exercise(&meaning), None);
+}
+
+/// Bài bị cổng kiểm gỡ vì sai đề sau khi sếp đã trả lời sai: lượt sai đó bị loại, lịch dựng lại, hồ sơ
+/// lỗi sạch; lượt đúng giữ nguyên; chạy lại không loại thêm.
+#[test]
+fn wrong_answers_on_a_retired_flawed_exercise_are_voided_once() {
+    let mut conn = imported();
+    let kara = gid(&conn, "〜から");
+    let ex = store(
+        &conn,
+        kara,
+        correction(&["いもうとは", "ごはんを", "食べます。"], 0, "いもうとが"),
+    );
+    let card = usage_card(&conn, kara);
+    let twin = usage_card(&conn, gid(&conn, "〜たい"));
+    let t1 = t0() + Duration::minutes(5);
+    let bad = grade(&mut conn, card, Grade::Again, t0());
+    let wrong = mistake::WrongAnswer {
+        log_id: bad.log_id,
+        card_id: card,
+        item_id: kara,
+        exercise_id: Some(ex),
+        exercise_type: "correction",
+        given: "(xem đáp án)",
+        expected: "いもうとがごはんを食べます。",
+    };
+    mistake::record_wrong(&conn, &wrong, t0()).unwrap();
+    grade(&mut conn, card, Grade::Good, t1);
+    grade(&mut conn, twin, Grade::Good, t1);
+
+    let (retired, _, voided) = ai::sweep_exercises(&conn, t0() + Duration::hours(1)).unwrap();
+    assert_eq!((retired, voided), (1, 1));
+    let (a, b) = (
+        memory::get_card(&conn, card).unwrap().unwrap(),
+        memory::get_card(&conn, twin).unwrap().unwrap(),
+    );
+    assert_eq!((a.due, a.reps, &a.state), (b.due, b.reps, &b.state));
+    assert!((a.stability - b.stability).abs() < 1e-9);
+    assert_eq!(memory::void_count(&conn).unwrap(), 1);
+    assert!(mistake::analyzed_ids(&conn).unwrap().is_empty());
+    let again = ai::sweep_exercises(&conn, t0() + Duration::hours(2)).unwrap();
+    assert_eq!((again.0, again.2), (0, 0));
+    assert_eq!(
+        memory::log_count(&conn).unwrap(),
+        3,
+        "nhật ký gốc giữ nguyên"
+    );
+}
+
+/// Viết lại lời phân tích theo khuôn mới: mỗi lỗi một việc, không đếm thêm một lần sai.
+#[test]
+fn old_mistake_causes_are_rewritten_without_counting_again() {
+    let mut conn = imported();
+    let kara = gid(&conn, "〜から");
+    let card = usage_card(&conn, kara);
+    let out = grade(&mut conn, card, Grade::Again, t0());
+    let wrong = mistake::WrongAnswer {
+        log_id: out.log_id,
+        card_id: card,
+        item_id: kara,
+        exercise_id: None,
+        exercise_type: "cloze",
+        given: "まで",
+        expected: "から",
+    };
+    mistake::record_wrong(&conn, &wrong, t0()).unwrap();
+    let id: i64 = conn
+        .query_row("SELECT id FROM mistake", [], |r| r.get(0))
+        .unwrap();
+    let old = mistake::Analysis {
+        category: "other".into(),
+        cause_vi: "Bạn đã nhầm.".into(),
+        confused_pattern_id: None,
+    };
+    mistake::apply_analysis(&conn, id, &old, t0()).unwrap();
+    // Lỗi phân tích từ khuôn cũ: chưa có việc của khuôn hiện hành.
+    conn.execute("DELETE FROM ai_job WHERE kind = 'mistake_analysis'", [])
+        .unwrap();
+    assert_eq!(ai::refresh_mistake_causes(&conn, t0()).unwrap(), 1);
+    assert_eq!(ai::refresh_mistake_causes(&conn, t0()).unwrap(), 0);
+    let errors = || -> i64 {
+        conn.query_row("SELECT SUM(count) FROM item_error", [], |r| r.get(0))
+            .unwrap()
+    };
+    let before = errors();
+    assert!(mistake::rewrite_cause(&conn, id, "Sếp lẫn から với まで.").unwrap());
+    assert_eq!(errors(), before);
+    assert_eq!(
+        mistake::latest_cause(&conn, kara, "usage")
+            .unwrap()
+            .as_deref(),
+        Some("Sếp lẫn から với まで.")
+    );
+}
+
+/// Việc Coach lỗi của ngày đã qua hoặc mục tiêu cũ được đóng lại; việc của hôm nay vẫn chờ thử lại.
+#[test]
+fn failed_coach_jobs_of_a_past_day_are_closed() {
+    let conn = imported();
+    let today = planner::local_day(t0());
+    let add = |kind: &str, key: &str, at: DateTime<Utc>| {
+        ai::enqueue(&conn, kind, key, &json!({"goal_id": 99}), at, false).unwrap();
+    };
+    add("coach_session", "session:1", t0() - Duration::days(2));
+    add("coach_session", "session:2", t0());
+    add("coach_pace", "pace:99:2026-11-30", t0());
+    conn.execute("UPDATE ai_job SET status = 'failed', error = 'x'", [])
+        .unwrap();
+    assert_eq!(ai::close_obsolete(&conn, t0(), today).unwrap(), 2);
+    let left: Vec<String> = conn
+        .prepare("SELECT input_key FROM ai_job WHERE status = 'failed'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(left, ["session:2"]);
+    assert!(ai::latest_done(&conn, "coach_pace", "pace:99:")
+        .unwrap()
+        .is_none());
+}
+
+/// Việc soạn thêm bài luyện bị lỗi, lần soạn sau cho cùng mẫu đã xong: đóng lại, không báo sếp kiểm tra.
+#[test]
+fn a_failed_top_up_replaced_by_a_later_one_is_closed() {
+    let conn = imported();
+    let today = planner::local_day(t0());
+    for key in ["item:7:more:1", "item:8:more:1", "item:7:more:2"] {
+        ai::enqueue(&conn, "grammar_exercises", key, &json!({}), t0(), false).unwrap();
+    }
+    conn.execute_batch(
+        "UPDATE ai_job SET status = 'failed', error = 'x' WHERE input_key LIKE '%:more:1';
+         UPDATE ai_job SET status = 'done' WHERE input_key = 'item:7:more:2';",
+    )
+    .unwrap();
+    assert_eq!(ai::close_obsolete(&conn, t0(), today).unwrap(), 1);
+    let left: String = conn
+        .query_row(
+            "SELECT input_key FROM ai_job WHERE status = 'failed'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, "item:8:more:1");
+}
+
+/// Mẫu đang học còn ít bài: xếp một việc soạn thêm kèm đề các bài đang dùng; mỗi lúc một việc, có trần số
+/// lần; mẫu chưa có thẻ thì không tự soạn thêm.
+#[test]
+fn studied_patterns_get_more_exercises_without_losing_the_good_ones() {
+    let conn = imported();
+    let kara = gid(&conn, "〜から");
+    let good = store(
+        &conn,
+        kara,
+        choice(
+            "雨が降っている＿＿、出かけません。",
+            "から",
+            &["まで", "より", "を"],
+        ),
+    );
+    assert_eq!(ai::top_up_all_practice(&conn, t0()).unwrap(), 0);
+    usage_card(&conn, kara);
+    assert_eq!(ai::top_up_all_practice(&conn, t0()).unwrap(), 1);
+    assert_eq!(
+        ai::top_up_all_practice(&conn, t0()).unwrap(),
+        0,
+        "đang có việc chờ"
+    );
+    let (key, input): (String, String) = conn
+        .query_row(
+            "SELECT input_key, input FROM ai_job WHERE kind = ?1",
+            [KIND_GRAMMAR_EXERCISES],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(key, format!("item:{kara}:more:1"));
+    assert!(input.contains("雨が降っている"), "{input}");
+    let prompt = ai::prompt_for(KIND_GRAMMAR_EXERCISES, &input).unwrap();
+    assert!(prompt.contains("Soạn thêm bài MỚI"));
+    for n in 2..=4 {
+        conn.execute("UPDATE ai_job SET status = 'done', result = '{}'", [])
+            .unwrap();
+        let want = usize::from(n <= 3);
+        assert_eq!(
+            ai::top_up_all_practice(&conn, t0()).unwrap(),
+            want,
+            "lần {n}"
+        );
+    }
+    assert!(!exercise::exercise(&conn, good).unwrap().unwrap().retired);
 }

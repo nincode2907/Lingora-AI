@@ -531,8 +531,14 @@ fn check_brief(
         }
     };
     let s = raw.strategy;
-    let kind: StrategyType =
-        parse_type(&s.kind).ok_or_else(|| format!("loại chiến lược lạ: {}", s.kind))?;
+    let kind: StrategyType = parse_type(&s.kind).ok_or_else(|| {
+        let allowed: Vec<&str> = el.strategies.iter().map(|s| s.code()).collect();
+        format!(
+            "loại chiến lược lạ: {} (chỉ chọn một trong: {})",
+            s.kind,
+            allowed.join(", ")
+        )
+    })?;
     if !el.allows_strategy(kind) {
         return Err(format!(
             "chiến lược “{}” ({}) không hợp với kế hoạch hôm nay",
@@ -1110,7 +1116,7 @@ mod tests {
 // ---------------------------------------------------------------------------------------------
 // `coach_pace` v1: so sánh ba phương án nhịp học bằng con số có nguồn (Grounded Numbers)
 
-pub const PACE_VERSION: i64 = 1;
+pub const PACE_VERSION: i64 = 2;
 
 /// Một con số do bộ mô phỏng tính. AI chỉ được nhắc tới nó bằng mã `{key}` trong câu chữ; code điền
 /// `value` lúc hiển thị.
@@ -1205,11 +1211,20 @@ pub fn fill_facts(text: &str, facts: &[PaceFact]) -> Result<String, String> {
 /// thể là phút, thẻ hay ngày nên không bao giờ tự đổi), câu AI viết khớp nguyên cả số và đơn vị, giá trị
 /// chỉ thuộc một mã (hai mã cùng giá trị thì không biết AI muốn nói mã nào), và đứng tách riêng (không đổi
 /// “20 phút” nằm trong “120 phút”). Số không đổi được thì phần kiểm báo đích danh để AI tự sửa.
-pub fn ground_numbers(text: &str, facts: &[PaceFact]) -> String {
+///
+/// `option`: phương án mà lời đang nói tới (“opt0”): chính phương án ở lời đánh đổi, nhịp hiện tại ở lời
+/// chung. Khi đó hai mã cùng giá trị không còn mơ hồ: lấy mã của phương án đó (“20 phút” trong lời chung
+/// là nhịp của sếp, không phải tải tháng thứ mười hai của phương án khác tình cờ cũng 20 phút).
+pub fn ground_numbers(text: &str, facts: &[PaceFact], option: Option<&str>) -> String {
+    let own = |f: &PaceFact| option.is_some_and(|o| f.key.starts_with(&format!("{o}_")));
     let mut list: Vec<&PaceFact> = facts
         .iter()
         .filter(|f| has_digit(&f.value) && has_unit(&f.value))
-        .filter(|f| facts.iter().filter(|g| g.value == f.value).count() == 1)
+        .filter(|f| {
+            let same = || facts.iter().filter(|g| g.value == f.value);
+            same().count() == 1
+                || (own(f) && same().find(|g| own(g)).is_some_and(|g| g.key == f.key))
+        })
         .collect();
     list.sort_by_key(|f| std::cmp::Reverse(f.value.chars().count()));
     let mut out = text.to_string();
@@ -1258,6 +1273,37 @@ pub fn ground_numbers(text: &str, facts: &[PaceFact]) -> String {
     out
 }
 
+/// Mã phương án viết trần trong lời (“opt1 nặng hơn”) thành số phút của phương án đó (“{opt1_minutes}”):
+/// sếp không biết “opt1” là gì, và chữ số trong mã từng bị đếm là số lạ. Mã nằm trong ngoặc nhọn giữ nguyên.
+pub fn name_options(text: &str, facts: &[PaceFact]) -> String {
+    let mut out = text.to_string();
+    for f in facts {
+        let Some(code) = f.key.strip_suffix("_minutes") else {
+            continue;
+        };
+        let mut next = String::new();
+        let mut rest = out.as_str();
+        while let Some(at) = rest.find(code) {
+            let end = at + code.len();
+            let glued = rest[end..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            let inside = rest[..at].rfind('{') > rest[..at].rfind('}');
+            next.push_str(&rest[..at]);
+            if glued || inside {
+                next.push_str(code);
+            } else {
+                next.push_str(&format!("{{{}}}", f.key));
+            }
+            rest = &rest[end..];
+        }
+        next.push_str(rest);
+        out = next;
+    }
+    out
+}
+
 /// Giá trị có đơn vị đi kèm (chữ cái hay dấu %), không chỉ là số trơn.
 fn has_unit(v: &str) -> bool {
     v.chars().any(|c| c.is_alphabetic() || c == '%')
@@ -1287,6 +1333,40 @@ fn bare_numbers(text: &str) -> Vec<String> {
     out
 }
 
+/// Lời ghép mã sai chỗ, điền số vào thì thành câu vô nghĩa: mã đã mang sẵn đơn vị mà còn viết thêm đơn
+/// vị (“{opt1_year} từ” → “1.655 từ, 285 mẫu ngữ pháp, 971 chữ Hán từ”), hoặc một mã gộp nhiều số dùng
+/// hai lần trong cùng một đoạn.
+fn check_codes_read_well(text: &str, facts: &[PaceFact]) -> Result<(), String> {
+    const UNITS: &[&str] = &["từ", "mẫu", "chữ", "kanji", "mục", "phút", "ngày", "thẻ"];
+    for f in facts {
+        let code = format!("{{{}}}", f.key);
+        let many = bare_numbers(&f.value).len() > 1;
+        if many && text.matches(&code).count() > 1 {
+            return Err(format!(
+                "mã {code} là cả cụm “{}”, chỉ dùng một lần mỗi đoạn; muốn nói riêng một loại thì dùng \
+                 mã riêng của loại đó",
+                f.value
+            ));
+        }
+        for (at, _) in text.match_indices(&code) {
+            let after = text[at + code.len()..].strip_prefix(' ').unwrap_or("");
+            let word: String = after
+                .chars()
+                .take_while(|c| c.is_alphanumeric())
+                .collect::<String>()
+                .to_lowercase();
+            let carried = f.value.split(' ').any(|w| w.trim_matches(',') == word);
+            if UNITS.contains(&word.as_str()) && (many || carried) {
+                return Err(format!(
+                    "{code} đã là “{}” (có sẵn đơn vị), không viết thêm “{word}” ngay sau mã",
+                    f.value
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Kiểm một đoạn lời của `coach_pace`: độ dài, mã số liệu hợp lệ, không có chữ số ngoài mã, câu chữ.
 fn check_pace_text(
     text: &str,
@@ -1294,10 +1374,15 @@ fn check_pace_text(
     (lo, hi): (usize, usize),
     max_sentences: usize,
     facts: &[PaceFact],
+    option: Option<&str>,
 ) -> Result<String, String> {
-    let t = ground_numbers(text.trim(), facts);
+    let t = ground_numbers(&name_options(text.trim(), facts), facts, option);
     if !(lo..=hi).contains(&chars(&t)) {
         return Err(format!("{what} cần {lo}–{hi} ký tự, có {}", chars(&t)));
+    }
+    check_codes_read_well(&t, facts).map_err(|e| format!("{what}: {e}"))?;
+    if t.contains('?') {
+        return Err(format!("{what}: là lời nhận định, không đặt câu hỏi"));
     }
     // Lời không kèm số: thay mã bằng một chữ trung tính rồi mới kiểm chữ số và câu chữ.
     let neutral = facts
@@ -1311,9 +1396,27 @@ fn check_pace_text(
     let loose = bare_numbers(&bare);
     if !loose.is_empty() {
         let example = facts.first().map_or("recall", |f| f.key.as_str());
+        // Số có thật trong số liệu: nêu luôn mã để AI thay đúng chỗ.
+        let known: Vec<String> = loose
+            .iter()
+            .filter_map(|n| {
+                let keys: Vec<String> = facts
+                    .iter()
+                    .filter(|f| bare_numbers(&f.value).contains(n))
+                    .take(4)
+                    .map(|f| format!("{{{}}}", f.key))
+                    .collect();
+                (!keys.is_empty()).then(|| format!("“{n}” có ở {}", keys.join(", ")))
+            })
+            .collect();
+        let hint = if known.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", known.join("; "))
+        };
         return Err(format!(
             "{what}: có số {} không phải số liệu của app; viết mã trong ngoặc nhọn (ví dụ {{{example}}}) \
-             thay cho số, hoặc bỏ số khỏi câu",
+             thay cho số, hoặc bỏ số khỏi câu{hint}",
             loose
                 .iter()
                 .map(|n| format!("“{n}”"))
@@ -1331,11 +1434,16 @@ fn check_pace_text(
     Ok(end_sentence(t))
 }
 
-/// Kiểm kết quả `coach_pace` v1.
+/// Kiểm kết quả `coach_pace` v2.
 pub fn validate_pace(input: &PaceInput, value: Value) -> Result<PaceResult, String> {
-    let raw: PaceResult = parse(value, "coach_pace v1")?;
+    let raw: PaceResult = parse(value, "coach_pace v2")?;
     let facts = &input.facts;
-    let summary = check_pace_text(&raw.summary, "summary", (40, 420), 3, facts)?;
+    let now = input
+        .options
+        .iter()
+        .find(|o| o.current)
+        .map(|o| o.key.as_str());
+    let summary = check_pace_text(&raw.summary, "summary", (40, 420), 3, facts, now)?;
     let mut seen = HashSet::new();
     let mut options = Vec::new();
     for o in raw.options {
@@ -1351,6 +1459,7 @@ pub fn validate_pace(input: &PaceInput, value: Value) -> Result<PaceResult, Stri
             (20, 280),
             2,
             facts,
+            Some(&o.key),
         )?;
         options.push(PaceTradeoff {
             key: o.key,
@@ -1391,7 +1500,7 @@ pub fn validate_pace(input: &PaceInput, value: Value) -> Result<PaceResult, Stri
             ));
         }
     }
-    let reason = check_pace_text(&raw.reason, "reason", (20, 320), 2, facts)?;
+    let reason = check_pace_text(&raw.reason, "reason", (20, 320), 2, facts, now)?;
     Ok(PaceResult {
         summary,
         options,
@@ -1662,7 +1771,11 @@ mod pace_tests {
         assert!(err.contains("reason") && err.contains("“118”"), "{err}");
         // Đơn vị đã nằm trong giá trị: không lặp “phút phút”.
         assert_eq!(
-            ground_numbers("cần {opt1_month12} phút mỗi ngày", &input("keep").facts),
+            ground_numbers(
+                "cần {opt1_month12} phút mỗi ngày",
+                &input("keep").facts,
+                None
+            ),
             "cần {opt1_month12} mỗi ngày"
         );
         // Số trơn không đơn vị không bao giờ tự đổi (20 có thể là phút, thẻ hay ngày); thiếu đơn vị
@@ -1672,10 +1785,67 @@ mod pace_tests {
             label: String::new(),
             value: "20".into(),
         }];
-        assert_eq!(ground_numbers("còn 20 thẻ", &bare), "còn 20 thẻ");
+        assert_eq!(ground_numbers("còn 20 thẻ", &bare, None), "còn 20 thẻ");
         assert_eq!(
-            ground_numbers("tháng cuối cần 18 mỗi ngày", &input("keep").facts),
+            ground_numbers("tháng cuối cần 18 mỗi ngày", &input("keep").facts, None),
             "tháng cuối cần 18 mỗi ngày"
+        );
+        // Hai mã cùng giá trị: mơ hồ trong lời chung, rõ ràng trong lời của chính phương án.
+        let f = |k: &str, v: &str| PaceFact {
+            key: k.into(),
+            label: String::new(),
+            value: v.into(),
+        };
+        let twins = vec![f("load_avg", "20 phút"), f("opt0_minutes", "20 phút")];
+        assert_eq!(ground_numbers("giữ 20 phút", &twins, None), "giữ 20 phút");
+        assert_eq!(
+            ground_numbers("giữ 20 phút", &twins, Some("opt0")),
+            "giữ {opt0_minutes}"
+        );
+        // Lời chung (summary, reason) hiểu theo nhịp hiện tại: “20 phút” là nhịp của sếp dù phương án
+        // khác cũng có số 20 phút. Số trơn thì báo lỗi kèm mã để AI thay đúng chỗ.
+        let mut inp = input("increase");
+        inp.facts.push(f("opt0_minutes", "20 phút"));
+        inp.facts.push(f("opt2_month12", "20 phút"));
+        let mut v = good("opt1");
+        v["reason"] = json!("Sếp nhớ tốt mà 20 phút mỗi ngày vẫn còn dư, nên có thể thử tăng.");
+        assert_eq!(
+            validate_pace(&inp, v.clone()).unwrap().reason,
+            "Sếp nhớ tốt mà {opt0_minutes} mỗi ngày vẫn còn dư, nên có thể thử tăng."
+        );
+        v["reason"] = json!("Sếp mới dùng một phần trong 20 của ngân sách nên có thể thử tăng.");
+        let err = validate_pace(&inp, v).unwrap_err();
+        assert!(
+            err.contains("“20” có ở {opt0_minutes}, {opt2_month12}"),
+            "{err}"
+        );
+        // Lời thật ngày 16/12/2026: mã cả cụm bị dùng như một con số.
+        let mut inp = input("increase");
+        inp.facts[1].value = "1.655 từ, 285 mẫu ngữ pháp, 971 chữ Hán".into();
+        for (bad, want) in [
+            (
+                "Sau một năm sếp tiếp cận {opt1_year} từ và nhiều mục kiến thức khác.",
+                "không viết thêm “từ”",
+            ),
+            (
+                "Sau một năm sếp tiếp cận {opt1_year}, tức là gần bằng {opt1_year}.",
+                "chỉ dùng một lần",
+            ),
+            (
+                "Sau một năm sếp tiếp cận {opt1_year}, sếp có muốn thử không?",
+                "không đặt câu hỏi",
+            ),
+        ] {
+            let mut v = good("opt1");
+            v["reason"] = json!(bad);
+            let err = validate_pace(&inp, v).unwrap_err();
+            assert!(err.contains(want), "{err}");
+        }
+        assert!(validate_pace(&inp, good("opt1")).is_ok());
+        // Mã phương án viết trần thành số phút; mã trong ngoặc nhọn và mã khác giữ nguyên.
+        assert_eq!(
+            name_options("opt0 nhẹ, {opt0_minutes}, opt0_year, opt9", &twins),
+            "{opt0_minutes} nhẹ, {opt0_minutes}, opt0_year, opt9"
         );
         // Cấp JLPT không phải con số.
         assert_eq!(bare_numbers("Mục tiêu N2 và {x}."), Vec::<String>::new());

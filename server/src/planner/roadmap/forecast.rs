@@ -21,7 +21,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::{
-    budget_cards, intro_per_card, quota_params, split_cards, Context, Pool, ANSWERS_PER_NEW_CARD,
+    budget_cards, intro_per_card, quota_params, split_rates, Context, Pool, ANSWERS_PER_NEW_CARD,
     CARDS_PER_ITEM,
 };
 use crate::memory::{self, SimCard};
@@ -131,9 +131,15 @@ impl Rng {
 
 /// Ngày `d` (từ 0) có phải ngày học khi học `per_week` ngày mỗi tuần (rải đều trong tuần).
 /// Hôm nay (ngày 0) luôn là ngày học.
-pub fn is_study_day(d: i64, per_week: i64) -> bool {
-    let k = per_week.clamp(1, 7);
-    (d * k).rem_euclid(7) < k
+pub fn is_study_day(d: i64, per_week: f64) -> bool {
+    // Tính theo phần tư ngày: cửa sổ đo 28 ngày cho nhịp lẻ tới 0,25 ngày mỗi tuần.
+    let k = (per_week.clamp(1.0, 7.0) * 4.0).round() as i64;
+    (d * k).rem_euclid(28) < k
+}
+
+/// Số ngày mỗi tuần viết kiểu Việt: «7», «6,75».
+pub fn days_text(days: f64) -> String {
+    days.to_string().replace('.', ",")
 }
 
 /// Câu giả định về thời gian giới thiệu mục mới: giả định ban đầu hay đã trộn bao nhiêu phần số đo
@@ -172,13 +178,20 @@ pub struct SimInput {
     pub ms_per_card: i64,
     /// Thời gian để dành cho bài đọc mỗi ngày học (mili giây).
     pub reading_ms: i64,
-    /// Mục mới mỗi ngày học [từ, mẫu, chữ Hán].
-    pub new_per_day: [i64; 3],
+    /// Mục mới mỗi ngày học [từ, mẫu, chữ Hán], có thể lẻ (0,5: hai ngày một mục).
+    pub new_per_day: [f64; 3],
+    /// Phần lẻ để lại từ suất hôm nay, giao tiếp từ ngày học sau.
+    #[serde(skip)]
+    pub carry: [f64; 3],
+    /// Loại học hết phạm vi thì thẻ của nó chia lại cho loại còn mục, như bộ xếp làm mỗi ngày. Tắt khi sếp
+    /// tự đặt số từ mỗi ngày.
+    #[serde(skip)]
+    pub reshare: bool,
     /// Mục còn chưa học trong phạm vi [từ, mẫu, chữ Hán]: học hết thì thôi.
     pub remaining: [i64; 3],
     /// Thời gian giới thiệu một mục mới theo loại (mili giây), trước các lượt trả lời của nó.
     pub intro_ms: [i64; 3],
-    pub days_per_week: i64,
+    pub days_per_week: f64,
     pub recall: f64,
     /// Mục mới của hôm nay (ngày 0): phần suất hôm nay còn trống, vì bộ xếp đã giao một phần trong
     /// ngày. `None`: như mọi ngày học khác.
@@ -230,6 +243,25 @@ pub fn simulate_until_done(existing: &[SimCard], input: &SimInput, start: DateTi
     run_sim(existing, input, start, true)
 }
 
+/// Nhịp mỗi loại sau khi đã học `total` mục: thẻ của loại đã hết trong phạm vi chia cho các loại còn
+/// mục theo tỉ lệ của chúng (xem [`SimInput::reshare`]).
+fn rates_now(input: &SimInput, total: [i64; 3]) -> [f64; 3] {
+    let rate = input.new_per_day;
+    let open: [bool; 3] = std::array::from_fn(|k| total[k] < input.remaining[k]);
+    if !input.reshare || open.iter().all(|o| *o) {
+        return rate;
+    }
+    let cards = |k: usize| rate[k] * CARDS_PER_ITEM[k] as f64;
+    let all: f64 = (0..3).map(cards).sum();
+    let left: f64 = (0..3).filter(|k| open[*k]).map(cards).sum();
+    if left <= 0.0 {
+        return rate;
+    }
+    let mut out = rate.map(|r| r * all / left);
+    out[2] = out[2].min((super::NEW_KANJI_PER_DAY as f64).max(rate[2]));
+    out
+}
+
 fn run_sim(
     existing: &[SimCard],
     input: &SimInput,
@@ -259,7 +291,10 @@ fn run_sim(
         done_day: None,
     };
     let mut total = [0i64; 3];
+    // Phần lẻ của mục mới ở những ngày thiếu giờ, để dành sang ngày thiếu giờ sau (xem chỗ dùng).
+    let mut carry = [0.0f64; 3];
     let all_left: i64 = input.remaining.iter().sum();
+    let mut phase = input.carry;
     for d in 0..h {
         let day_start = start + Duration::days(d as i64);
         let day_end = day_start + Duration::days(1);
@@ -309,7 +344,11 @@ fn run_sim(
         };
         let per_day = match (d, input.first_day_new) {
             (0, Some(first)) => first,
-            _ => input.new_per_day,
+            _ => {
+                let (n, rest) = super::deal(rates_now(input, total), phase);
+                phase = rest;
+                n
+            }
         };
         let want: [i64; 3] =
             std::array::from_fn(|k| per_day[k].min(input.remaining[k] - total[k]).max(0));
@@ -318,8 +357,26 @@ fn run_sim(
             want
         } else {
             out.squeezed_days += 1;
+            // Thiếu giờ thì bớt đều các loại. Phần lẻ cộng dồn chứ không bỏ: bỏ đi thì loại chỉ có một
+            // mục mỗi ngày (ngữ pháp) mất trắng cả ngày dù chỉ thiếu vài giây. Loại chờ lâu nhất (so
+            // với suất của nó) được trước, và chỉ học khi còn đủ giờ cho trọn mục.
             let scale = room_ms / want_ms;
-            std::array::from_fn(|k| (want[k] as f64 * scale).floor() as i64)
+            for k in 0..3 {
+                carry[k] += want[k] as f64 * scale;
+            }
+            let mut left_ms = room_ms;
+            let mut got = [0i64; 3];
+            loop {
+                let waiting = |k: usize| carry[k] / want[k].max(1) as f64;
+                let next = (0..3)
+                    .filter(|&k| got[k] < want[k] && carry[k] >= 1.0 && cost(k) <= left_ms)
+                    .max_by(|&a, &b| waiting(a).total_cmp(&waiting(b)));
+                let Some(k) = next else { break };
+                got[k] += 1;
+                carry[k] -= 1.0;
+                left_ms -= cost(k);
+            }
+            got
         };
         let intro_ms: f64 = (0..3).map(|k| (take[k] * input.intro_ms[k]) as f64).sum();
         let before_new = reviews;
@@ -395,10 +452,10 @@ const PACE_WINDOW_DAYS: i64 = 28;
 /// Số ngày học mỗi tuần thật, đo trên đúng [`PACE_WINDOW_DAYS`] ngày: ngày trước lần học đầu tiên
 /// tính theo kế hoạch (học mỗi ngày), nên mới dùng app vài ngày mà nghỉ một hôm không kéo ngày dự
 /// kiến lùi cả năm. Hôm nay chưa học thì chưa tính là nghỉ: cửa sổ dừng ở hôm qua.
-pub fn observed_days_per_week(conn: &Connection, now: DateTime<Utc>) -> Result<i64> {
+pub fn observed_days_per_week(conn: &Connection, now: DateTime<Utc>) -> Result<f64> {
     let today = local_day(now);
     let Some(first) = memory::first_answer_at(conn)? else {
-        return Ok(7);
+        return Ok(7.0);
     };
     let days: HashSet<NaiveDate> =
         memory::answers_between(conn, now - Duration::days(PACE_WINDOW_DAYS + 2), now)?
@@ -408,8 +465,9 @@ pub fn observed_days_per_week(conn: &Connection, now: DateTime<Utc>) -> Result<i
     Ok(days_per_week(&days, local_day(first), today))
 }
 
-/// Phần tính của [`observed_days_per_week`].
-fn days_per_week(studied: &HashSet<NaiveDate>, first: NaiveDate, today: NaiveDate) -> i64 {
+/// Phần tính của [`observed_days_per_week`]. Giữ phần lẻ (bước 0,25 ngày): làm tròn thành ngày chẵn thì
+/// nghỉ thêm đúng một hôm có thể đẩy ngày dự kiến đi nhiều tháng một lúc.
+fn days_per_week(studied: &HashSet<NaiveDate>, first: NaiveDate, today: NaiveDate) -> f64 {
     let last = if studied.contains(&today) {
         today
     } else {
@@ -419,7 +477,7 @@ fn days_per_week(studied: &HashSet<NaiveDate>, first: NaiveDate, today: NaiveDat
         .map(|i| last - Duration::days(i))
         .filter(|d| *d < first || studied.contains(d))
         .count();
-    ((on as f64 * 7.0 / PACE_WINDOW_DAYS as f64).round() as i64).clamp(1, 7)
+    (on as f64 * 7.0 / PACE_WINDOW_DAYS as f64).clamp(1.0, 7.0)
 }
 
 /// Độ tin cậy của dự báo: phân loại theo lượng dữ liệu, không phải thang thống kê.
@@ -502,12 +560,14 @@ pub struct Basis {
     pub on: [bool; 3],
     pub mix: Option<[i64; 3]>,
     pub remaining: [i64; 3],
-    pub days_per_week: i64,
+    pub days_per_week: f64,
     pub start: DateTime<Utc>,
     /// Thời gian giới thiệu một mục mới theo loại (đo thật hoặc giả định ban đầu).
     pub intro: memory::IntroCost,
     /// Mục mới còn chỗ hôm nay theo suất của ngày (bộ xếp đã giao phần còn lại).
     pub first_day: [i64; 3],
+    /// Phần lẻ của suất hôm nay để lại cho ngày học sau.
+    pub carry: [f64; 3],
     existing: Vec<SimCard>,
     dues: Vec<DateTime<Utc>>,
 }
@@ -551,6 +611,7 @@ impl Basis {
             start: day_start_utc(local_day(now)),
             intro: memory::intro_cost(conn)?,
             first_day,
+            carry: quota.carry,
             existing: cards.iter().map(|c| SimCard::from_row(c, now)).collect(),
             dues: cards.iter().map(|c| c.due).collect(),
             goal: g,
@@ -559,7 +620,7 @@ impl Basis {
 
     /// Mục mới mỗi ngày theo cách tính suất của lộ trình cho `minutes` phút (ngân sách bền vững,
     /// không tính thẻ ôn hôm nay).
-    pub fn plan_for(&self, minutes: i64) -> [i64; 3] {
+    pub fn plan_for(&self, minutes: i64) -> [f64; 3] {
         let b = budget_cards(
             minutes,
             self.reading_on,
@@ -567,7 +628,7 @@ impl Basis {
             0,
             intro_per_card(self.intro.ms, self.on, self.mix),
         );
-        split_cards(b.cards, self.on, self.mix)
+        split_rates(b.cards, self.on, self.mix)
     }
 
     fn reading_ms(&self, minutes: i64) -> i64 {
@@ -581,8 +642,8 @@ impl Basis {
     pub fn input(
         &self,
         minutes: i64,
-        new_per_day: [i64; 3],
-        days_per_week: i64,
+        new_per_day: [f64; 3],
+        days_per_week: f64,
         recall: f64,
         horizon: i64,
     ) -> SimInput {
@@ -592,6 +653,8 @@ impl Basis {
             ms_per_card: self.ms_per_card,
             reading_ms: self.reading_ms(minutes),
             new_per_day,
+            carry: self.carry,
+            reshare: true,
             remaining: self.remaining,
             intro_ms: self.intro.ms,
             days_per_week,
@@ -649,8 +712,8 @@ pub struct Forecast {
     pub confidence: Confidence,
     pub ms_per_card: i64,
     pub minutes_per_day: i64,
-    pub days_per_week: i64,
-    pub new_per_day: [i64; 3],
+    pub days_per_week: f64,
+    pub new_per_day: [f64; 3],
     /// Ngày đầu của dãy (hôm nay).
     pub start: NaiveDate,
     /// Lịch đã biết: thẻ đang có ngày hẹn.
@@ -810,15 +873,18 @@ pub fn simulation(b: &Basis, p: SimParams) -> Simulation {
         .clamp(5, MAX_SIM_MINUTES);
     let mut plan = b.plan_for(minutes);
     if let Some(w) = p.words {
-        plan[0] = w.clamp(0, MAX_SIM_WORDS);
+        plan[0] = w.clamp(0, MAX_SIM_WORDS) as f64;
     }
-    let dpw = p.days_per_week.unwrap_or(b.days_per_week).clamp(1, 7);
+    let dpw = p
+        .days_per_week
+        .map_or(b.days_per_week, |d| d as f64)
+        .clamp(1.0, 7.0);
     let horizon = *CHECKPOINTS.last().unwrap_or(&365);
-    let input = b.input(minutes, plan, dpw, b.recall.rate, horizon);
+    let mut input = b.input(minutes, plan, dpw, b.recall.rate, horizon);
+    input.reshare = p.words.is_none();
     let run = b.run(&input);
-    let mut more = plan;
-    more[0] += 1;
-    let input1 = b.input(minutes, more, dpw, b.recall.rate, horizon);
+    let mut input1 = input.clone();
+    input1.new_per_day[0] += 1.0;
     let run1 = b.run(&input1);
     let base = accumulation_of(&input, &run);
     let plus_one = accumulation_of(&input1, &run1);
@@ -853,9 +919,10 @@ pub fn simulation(b: &Basis, p: SimParams) -> Simulation {
         "“Phút cần” là thời gian để làm hết việc đến hạn, có thể cao hơn ngân sách; “thẻ tồn” là phần chưa kịp làm.".to_string(),
         "Con số là lượng tiếp cận, không phải lượng đã thuộc.".to_string(),
     ];
-    if dpw < 7 {
+    if dpw < 7.0 {
         assumptions.push(format!(
-            "Học {dpw} ngày mỗi tuần; thẻ đến hạn vào ngày nghỉ dồn sang ngày học kế tiếp."
+            "Học {} ngày mỗi tuần; thẻ đến hạn vào ngày nghỉ dồn sang ngày học kế tiếp.",
+            days_text(dpw)
         ));
     }
     Simulation {
@@ -877,9 +944,10 @@ pub struct PaceOption {
     /// `opt0` (nhịp hiện tại), `opt1`, `opt2`.
     pub key: String,
     pub minutes: i64,
-    pub words_per_day: i64,
-    pub grammar_per_day: i64,
-    pub kanji_per_day: i64,
+    /// Nhịp mỗi ngày học, có thể lẻ (0,5: hai ngày một mục).
+    pub words_per_day: f64,
+    pub grammar_per_day: f64,
+    pub kanji_per_day: f64,
     /// Tích lũy sau một năm (đã chặn ở phần còn thiếu).
     pub words_year: i64,
     pub grammar_year: i64,
@@ -889,8 +957,11 @@ pub struct PaceOption {
     pub minutes_month12: f64,
     pub peak_minutes: f64,
     pub over_budget_days: i64,
-    /// Cơ cấu thời gian tháng đầu (phút làm được trung bình mỗi ngày học): ôn và học mới.
+    /// Số ngày trong năm phải học ít mục mới hơn suất vì thẻ ôn chiếm giờ.
+    pub squeezed_days: i64,
+    /// Cơ cấu thời gian tháng đầu (phút làm được trung bình mỗi ngày học): ôn thẻ, học mới và bài đọc.
     pub review_minutes_month1: f64,
+    pub reading_minutes: f64,
     pub new_minutes_month1: f64,
     /// Thẻ tồn nhiều nhất trong năm.
     pub max_backlog: i64,
@@ -912,8 +983,9 @@ pub fn option_minutes(current: i64) -> [i64; 3] {
     [current, a, up.next().unwrap_or(a + 30)]
 }
 
-/// Cơ cấu thời gian (phút ôn, phút học mới) trung bình mỗi ngày học trong `days` ngày đầu.
-fn time_split(run: &SimRun, days: usize) -> (f64, f64) {
+/// Cơ cấu thời gian (phút ôn thẻ, phút học mới) trung bình mỗi ngày học trong `days` ngày đầu, không tính
+/// `reading` phút để dành cho bài đọc.
+fn time_split(run: &SimRun, days: usize, reading: f64) -> (f64, f64) {
     let n = days.min(run.minutes.len());
     let study: Vec<usize> = (0..n).filter(|d| run.minutes[*d] > 0.0).collect();
     if study.is_empty() {
@@ -922,7 +994,7 @@ fn time_split(run: &SimRun, days: usize) -> (f64, f64) {
     let k = study.len() as f64;
     let new = study.iter().map(|d| run.new_minutes[*d]).sum::<f64>() / k;
     let all = study.iter().map(|d| run.minutes[*d]).sum::<f64>() / k;
-    (round1(all - new), round1(new))
+    (round1((all - new - reading).max(0.0)), round1(new))
 }
 
 pub fn pace_options(b: &Basis) -> Vec<PaceOption> {
@@ -939,7 +1011,8 @@ pub fn pace_options(b: &Basis) -> Vec<PaceOption> {
             let (m3, _) = study_stats(&run, 60, 90);
             let (m12, peak) = study_stats(&run, (horizon - 30) as usize, horizon as usize);
             let over = run.over_budget_days;
-            let (rev1, new1) = time_split(&run, FORECAST_DAYS as usize);
+            let reading = b.reading_ms(m) as f64 / 60_000.0;
+            let (rev1, new1) = time_split(&run, FORECAST_DAYS as usize, reading);
             let label = if over > 7 {
                 "Vượt ngân sách thời gian, cần theo dõi tải ôn".to_string()
             } else if i == 0 {
@@ -962,7 +1035,9 @@ pub fn pace_options(b: &Basis) -> Vec<PaceOption> {
                 minutes_month12: m12,
                 peak_minutes: peak,
                 over_budget_days: over,
+                squeezed_days: run.squeezed_days,
                 review_minutes_month1: rev1,
+                reading_minutes: round1(reading),
                 new_minutes_month1: new1,
                 max_backlog: run.backlog.iter().copied().max().unwrap_or(0),
                 done_day: run.done_day,
@@ -1134,29 +1209,35 @@ mod tests {
             minutes,
             ms_per_card: 8_000,
             reading_ms: 0,
-            new_per_day: new,
+            new_per_day: new.map(|n| n as f64),
+            carry: [0.0; 3],
+            reshare: false,
             remaining: [4000, 300, 800],
             intro_ms: [0; 3],
-            days_per_week: 7,
+            days_per_week: 7.0,
             recall,
             first_day_new: None,
         }
     }
 
-    /// Nhịp học thật: mới dùng app vài ngày mà nghỉ một hôm thì vẫn là 7 ngày mỗi tuần; hôm nay chưa
+    /// Nhịp học thật: mới dùng app vài ngày mà nghỉ một hôm thì chỉ giảm 0,25 ngày mỗi tuần; hôm nay chưa
     /// học thì chưa tính là nghỉ; nghỉ đều thì nhịp giảm theo.
     #[test]
     fn one_missed_day_does_not_drop_the_pace_of_a_new_learner() {
         let d = |n: i64| NaiveDate::from_ymd_opt(2026, 12, 10).unwrap() + Duration::days(n);
         let studied: HashSet<NaiveDate> = (0..5).map(d).collect();
         // Học 10–14/12, nghỉ 15/12, sáng 16/12 chưa học.
-        assert_eq!(days_per_week(&studied, d(0), d(6)), 7);
+        assert_eq!(days_per_week(&studied, d(0), d(6)), 6.75);
         // Nghỉ thêm cả tuần thì nhịp phải giảm.
-        assert!(days_per_week(&studied, d(0), d(13)) < 6);
+        assert!(days_per_week(&studied, d(0), d(13)) < 6.0);
         // Đủ bốn tuần, học cách ngày.
         let half: HashSet<NaiveDate> = (0..40).filter(|n| n % 2 == 0).map(d).collect();
-        assert_eq!(days_per_week(&half, d(0), d(40)), 4);
-        assert_eq!(days_per_week(&HashSet::new(), d(0), d(60)), 1);
+        assert_eq!(days_per_week(&half, d(0), d(40)), 3.5);
+        assert_eq!(days_per_week(&HashSet::new(), d(0), d(60)), 1.0);
+        assert_eq!(
+            (days_text(7.0), days_text(6.75)),
+            ("7".into(), "6,75".into())
+        );
     }
 
     /// Forecast Engine: ngày học hết phạm vi lấy từ cùng mô phỏng với dự báo tích lũy, nên tải ôn đang
@@ -1249,11 +1330,13 @@ mod tests {
     #[test]
     fn study_days_spread_over_the_week() {
         let count = |k| (0..7).filter(|d| is_study_day(*d, k)).count();
-        assert_eq!(count(7), 7);
-        assert_eq!(count(6), 6);
-        assert_eq!(count(3), 3);
-        assert_eq!(count(1), 1);
-        assert_eq!((0..28).filter(|d| is_study_day(*d, 5)).count(), 20);
+        assert_eq!(count(7.0), 7);
+        assert_eq!(count(6.0), 6);
+        assert_eq!(count(3.0), 3);
+        assert_eq!(count(1.0), 1);
+        assert_eq!((0..28).filter(|d| is_study_day(*d, 5.0)).count(), 20);
+        // Nhịp lẻ: 6,75 ngày mỗi tuần là 27 ngày trong bốn tuần.
+        assert_eq!((0..28).filter(|d| is_study_day(*d, 6.75)).count(), 27);
     }
 
     #[test]
@@ -1337,6 +1420,25 @@ mod tests {
     }
 
     #[test]
+    fn a_short_day_carries_the_fraction_instead_of_dropping_the_item() {
+        // Suất [3, 1, 2] mỗi ngày mà giờ chỉ đủ một phần: ngữ pháp (một mục mỗi ngày) từng mất trắng mọi
+        // ngày thiếu giờ. Nay ba loại giảm cùng tỉ lệ.
+        let run = simulate(&[], &input([3, 1, 2], 8, 0.92, 365), start());
+        assert!(run.squeezed_days > 100, "{}", run.squeezed_days);
+        let [w, g, k] = run.introduced[364].map(|n| n as f64);
+        let share = |n: f64, per_day: f64| n / (per_day * 365.0);
+        let (w, g, k) = (share(w, 3.0), share(g, 1.0), share(k, 2.0));
+        assert!((w - g).abs() < 0.05 && (k - g).abs() < 0.05, "{w} {g} {k}");
+        // Vẫn giữ trong ngân sách và không ngày nào vượt suất.
+        for d in 1..365 {
+            for (i, cap) in [3, 1, 2].into_iter().enumerate() {
+                assert!(run.introduced[d][i] - run.introduced[d - 1][i] <= cap);
+            }
+        }
+        assert!(run.over_budget_days < 20, "{}", run.over_budget_days);
+    }
+
+    #[test]
     fn accumulation_stops_at_what_is_left_in_scope() {
         let mut i = input([10, 2, 2], 120, 0.9, 365);
         i.remaining = [100, 5, 0];
@@ -1359,10 +1461,10 @@ mod tests {
     #[test]
     fn rest_days_push_reviews_to_the_next_study_day() {
         let mut i = input([4, 0, 0], 60, 0.9, 28);
-        i.days_per_week = 3;
+        i.days_per_week = 3.0;
         let run = simulate(&[], &i, start());
         for d in 0..28 {
-            if !is_study_day(d, 3) {
+            if !is_study_day(d, 3.0) {
                 assert_eq!(run.reviews[d as usize], 0);
             }
         }

@@ -512,6 +512,13 @@ async fn get_forecast(State(s): State<AppState>) -> Result<Json<Value>, ApiError
         let advice = crate::coach::pace::advice(c, &input)?;
         let metrics = forecast::metrics(c, &b, now)?;
         let simulation = forecast::simulation(&b, forecast::SimParams::default());
+        // Suất đã chia cho hôm nay (không tính «học thêm»), để nói rõ khi khác nhịp dùng cho dự báo.
+        let q = roadmap::daily_quota(c, now, day)?;
+        let today_plan = json!({
+            "words": q.words - q.extra_by_kind[0],
+            "grammar": q.grammar - q.extra_by_kind[1],
+            "kanji": q.kanji - q.extra_by_kind[2],
+        });
         Ok((
             json!({
                 "forecast": fc,
@@ -520,6 +527,7 @@ async fn get_forecast(State(s): State<AppState>) -> Result<Json<Value>, ApiError
                 "advice": advice,
                 "metrics": metrics,
                 "simulation": simulation,
+                "today_plan": today_plan,
             }),
             queued,
         ))

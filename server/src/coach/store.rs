@@ -9,7 +9,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{Context, EvidenceItem};
+use super::{quality, Context, EvidenceItem};
 use crate::content::grammar;
 use crate::db;
 
@@ -133,9 +133,30 @@ pub fn insert_insight(
     Ok(conn.last_insert_rowid())
 }
 
+/// Ngày mà một nhận định nói tới: ngày của buổi học (ngữ cảnh lúc xếp việc), vì việc AI có thể chạy xong
+/// ở hôm sau; nhận định cũ không có ngữ cảnh thì lấy ngày viết.
+fn insight_day(context: Option<String>, created_at: &str) -> Option<NaiveDate> {
+    context
+        .as_deref()
+        .and_then(|c| c.split('|').next())
+        .and_then(|d| d.parse().ok())
+        .or_else(|| db::parse_ts(created_at).ok().map(crate::planner::local_day))
+}
+
+/// Như [`quality::dated`] cho mọi chữ trong JSON căn cứ.
+fn date_value(v: &mut Value, day: Option<NaiveDate>) {
+    let Some(day) = day else { return };
+    match v {
+        Value::String(s) => *s = quality::dated(s, day),
+        Value::Array(a) => a.iter_mut().for_each(|x| date_value(x, Some(day))),
+        Value::Object(o) => o.values_mut().for_each(|x| date_value(x, Some(day))),
+        _ => {}
+    }
+}
+
 pub fn list_insights(conn: &Connection, limit: i64) -> Result<Vec<InsightView>> {
     let mut stmt = conn.prepare(
-        "SELECT id, kind, text, evidence, event, created_at, seen_at IS NULL
+        "SELECT id, kind, text, evidence, event, created_at, seen_at IS NULL, context
          FROM coach_insight WHERE invalidated_at IS NULL
          ORDER BY created_at DESC, id DESC LIMIT ?1",
     )?;
@@ -144,10 +165,13 @@ pub fn list_insights(conn: &Connection, limit: i64) -> Result<Vec<InsightView>> 
         let evidence: String = r.get(3)?;
         let mut evidence = parse_json(&evidence);
         localize_value(&keys, &mut evidence);
+        let day = insight_day(r.get::<_, Option<String>>(7)?, &r.get::<_, String>(5)?);
+        date_value(&mut evidence, day);
+        let text = grammar::localize_with(&keys, &r.get::<_, String>(2)?);
         Ok(InsightView {
             id: r.get(0)?,
             kind: r.get(1)?,
-            text: grammar::localize_with(&keys, &r.get::<_, String>(2)?),
+            text: day.map_or(text.clone(), |d| quality::dated(&text, d)),
             evidence,
             event: r.get(4)?,
             created_at: r.get(5)?,
@@ -176,10 +200,14 @@ pub fn unseen_count(conn: &Connection) -> Result<i64> {
 /// Chữ của các nhận định gần đây (để lời nhắc không bắt AI lặp lại và để bỏ nhận định trùng).
 pub fn recent_insight_texts(conn: &Connection, limit: i64) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(
-        "SELECT text FROM coach_insight WHERE invalidated_at IS NULL
+        "SELECT text, context, created_at FROM coach_insight WHERE invalidated_at IS NULL
              ORDER BY created_at DESC, id DESC LIMIT ?1",
     )?;
-    let rows = stmt.query_map([limit], |r| r.get::<_, String>(0))?;
+    let rows = stmt.query_map([limit], |r| {
+        let text: String = r.get(0)?;
+        let day = insight_day(r.get(1)?, &r.get::<_, String>(2)?);
+        Ok(day.map_or(text.clone(), |d| quality::dated(&text, d)))
+    })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

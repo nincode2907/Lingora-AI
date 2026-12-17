@@ -1441,3 +1441,68 @@ fn a_removed_manual_link_is_not_added_back_by_ai() {
         1
     );
 }
+
+/// Soạn thêm: bài mới được thêm vào, bài đang dùng giữ nguyên; bài cũ không có phản hồi nhường chỗ khi đã
+/// đủ bài có phản hồi.
+#[tokio::test]
+async fn topping_up_adds_exercises_and_keeps_the_ones_in_use() {
+    let db = shared();
+    let kara = gid(&db.lock().unwrap(), "〜から");
+    let with_feedback = |v: Value, i: usize| {
+        let mut v = v;
+        v["feedback_vi"] = json!(format!("Vì から nêu lý do ({i})."));
+        v
+    };
+    let reply = {
+        let mut all = vec![
+            with_feedback(ordering_json(), 0),
+            with_feedback(matching_json(), 1),
+        ];
+        for (i, stem) in [
+            "寒い＿＿、窓を閉めます。",
+            "時間がない＿＿、急ぎます。",
+            "おいしい＿＿、よく食べます。",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            all.push(with_feedback(
+                json!({"type": "choice", "stem": stem, "hint_vi": "g", "correct": "から",
+                       "distractors": ["まで", "より", "を"]}),
+                i + 2,
+            ));
+        }
+        json!({"exercises": all}).to_string()
+    };
+    let old: Vec<i64> = {
+        let c = db.lock().unwrap();
+        let now = db::ts(t0());
+        memory::create_card_if_missing(&c, kara, memory::Skill::Usage, t0()).unwrap();
+        let add = |v: Value| {
+            let p = serde_json::from_value(v).unwrap();
+            exercise::insert_exercise(&c, kara, "practice", None, &p, "ai", &now).unwrap()
+        };
+        let plain = add(choice_json());
+        let explained = add(with_feedback(
+            json!({"type": "choice", "stem": "暗い＿＿、電気をつけます。", "hint_vi": "g",
+                   "correct": "から", "distractors": ["まで", "より", "を"]}),
+            9,
+        ));
+        assert!(ai::top_up_practice(&c, kara, t0()).unwrap());
+        vec![plain, explained]
+    };
+    let fake = ScriptedAi::new(move |_| Ok(reply.clone()));
+    assert_eq!(drain(&db, &fake, t0(), 3).await, 1);
+    let c = db.lock().unwrap();
+    let ids: Vec<i64> = exercise::practice_exercises(&c, kara)
+        .unwrap()
+        .iter()
+        .map(|r| r.id)
+        .collect();
+    assert!(ids.contains(&old[1]), "bài tốt đang dùng phải còn: {ids:?}");
+    assert!(
+        !ids.contains(&old[0]),
+        "bài cũ không có phản hồi nhường chỗ"
+    );
+    assert_eq!(ids.len(), 6);
+}

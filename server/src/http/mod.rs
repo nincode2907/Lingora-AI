@@ -431,7 +431,14 @@ fn present_card(
     };
     // Đề bài ngữ pháp: từ ngoài mục tiêu không được thành rào cản trả lời, nên chú thích từ sếp chưa
     // học, theo kỹ năng đang kiểm (không lộ chính thứ đang kiểm).
-    if let Some(data) = exercise.data.as_ref() {
+    if let Some(id) = exercise.sentence_id {
+        exercise.support = word
+            .iter()
+            .flat_map(|w| &w.examples)
+            .find(|e| e.id == id)
+            .map(|e| e.support.clone())
+            .unwrap_or_default();
+    } else if let Some(data) = exercise.data.as_ref() {
         exercise.support = planner::scope::exercise_support(c, scope, data, &[card.item_id])?;
     }
     // Từ hỗ trợ còn chỉ có nghĩa tiếng Anh: xếp việc dịch nhanh ở nền (rẻ, mỗi từ một lần).
@@ -831,6 +838,18 @@ fn grade_answer(
             let correct = assessment::check_kana(typed, &word.reading);
             Ok(Graded::auto(correct, word.reading, typed.to_string()))
         }
+        assessment::EXERCISE_CLOZE if card.skill == memory::Skill::Recall.as_str() => {
+            let typed = body
+                .typed
+                .as_deref()
+                .ok_or_else(|| ApiError::BadRequest("thiếu typed".to_string()))?;
+            let (cloze, word) = word_cloze_of(c, card)?;
+            Ok(Graded::auto(
+                planner::word_cloze::check(cloze.as_ref(), &word, typed),
+                planner::word_cloze::expected(cloze.as_ref(), &word),
+                typed.trim().to_string(),
+            ))
+        }
         assessment::EXERCISE_CHOICE
         | assessment::EXERCISE_CLOZE
         | assessment::EXERCISE_MATCHING
@@ -842,6 +861,16 @@ fn grade_answer(
             "dạng bài chưa hỗ trợ: {other}"
         ))),
     }
+}
+
+/// Câu «điền từ vào câu» của lượt này (dựng lại như lúc tải hàng đợi) và từ của thẻ.
+fn word_cloze_of(
+    c: &Connection,
+    card: &memory::CardRow,
+) -> Result<(Option<planner::word_cloze::WordCloze>, content::WordView), ApiError> {
+    let word = content::word_view(c, card.item_id)?
+        .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
+    Ok((planner::word_cloze::for_card(c, card)?, word))
 }
 
 /// Nghĩa đúng của câu «chọn nghĩa»: thẻ hiểu nghĩa của từ, hoặc thẻ kanji (nghĩa tiếng Việt của chữ).
@@ -904,6 +933,10 @@ fn gave_up_graded(
                 let word = content::word_view(c, card.item_id)?
                     .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
                 (word.reading, None)
+            }
+            assessment::EXERCISE_CLOZE if card.skill == memory::Skill::Recall.as_str() => {
+                let (cloze, word) = word_cloze_of(c, card)?;
+                (planner::word_cloze::expected(cloze.as_ref(), &word), None)
             }
             other => {
                 return Err(ApiError::BadRequest(format!(

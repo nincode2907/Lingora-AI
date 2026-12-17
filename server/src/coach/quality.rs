@@ -164,6 +164,19 @@ pub fn fix_yesterday(text: &str, last_day_ago: Option<i64>) -> String {
     out
 }
 
+/// Nhận định lưu lại để đọc ở những ngày sau: «hôm nay», «hôm qua» đổi thành ngày cụ thể của `day` (ngày
+/// mà lời đó nói tới).
+pub fn dated(text: &str, day: chrono::NaiveDate) -> String {
+    let today = day.format("%d/%m").to_string();
+    let before = (day - chrono::Duration::days(1))
+        .format("%d/%m")
+        .to_string();
+    text.replace("hôm nay", &format!("ngày {today}"))
+        .replace("Hôm nay", &format!("Ngày {today}"))
+        .replace("hôm qua", &format!("ngày {before}"))
+        .replace("Hôm qua", &format!("Ngày {before}"))
+}
+
 /// Câu tiếng Việt mô tả một lỗi (để báo lại cho AI khi thử lại).
 pub fn describe(i: &Issue) -> String {
     match i {
@@ -239,5 +252,20 @@ mod tests {
         assert!(!has_live_number("Hành trình N2 và N5"));
         assert!(has_live_number("ngày 2"));
         assert_eq!(sentences("Một câu. Câu hai!"), vec!["Một câu.", "Câu hai!"]);
+    }
+
+    /// Nhận định của buổi 14/12 mà việc AI chạy xong hôm 16/12: đọc lại ngày nào cũng đúng.
+    #[test]
+    fn stored_lines_name_the_day_instead_of_today() {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        assert_eq!(
+            dated("掛 từng sai nhưng hôm nay sếp tự trả lời đúng.", day),
+            "掛 từng sai nhưng ngày 14/12 sếp tự trả lời đúng."
+        );
+        assert_eq!(
+            dated("Hôm qua sếp sai 大人.", day),
+            "Ngày 13/12 sếp sai 大人."
+        );
+        assert_eq!(dated("Không có gì đổi.", day), "Không có gì đổi.");
     }
 }

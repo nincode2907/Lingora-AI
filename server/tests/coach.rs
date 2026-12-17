@@ -1558,13 +1558,14 @@ async fn accept_and_reject_over_http_and_active_mix() {
 #[test]
 fn ai_kinds_are_registered_with_plain_summaries() {
     use lingora::ai::schema::{version_of, ALL_KINDS};
-    // Thẻ «Hôm nay» ba lớp (v2): việc session và daily lên phiên bản 2.
+    // Thẻ «Hôm nay» ba lớp (v2): việc session và daily lên phiên bản 2. Lời so nhịp học v2: mã số liệu
+    // ghép vào câu phải xuôi.
     for (k, v) in [
         (KIND_COACH_SESSION, 2),
         (KIND_COACH_DAILY, 2),
         (KIND_COACH_WEEKLY, 1),
         (KIND_COACH_GOAL, 1),
-        (lingora::ai::schema::KIND_COACH_PACE, 1),
+        (lingora::ai::schema::KIND_COACH_PACE, 2),
         (lingora::ai::schema::KIND_PATH_UNITS, 1),
         (lingora::ai::schema::KIND_COACH_CHAT_PLAN, 1),
         (lingora::ai::schema::KIND_COACH_CHAT_ANSWER, 1),

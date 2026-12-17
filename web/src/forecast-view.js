@@ -81,9 +81,60 @@ export function num(n) {
   return Number.isFinite(n) ? Math.round(n).toLocaleString('vi-VN') : '';
 }
 
-/** Một dòng «x từ · y mẫu · z chữ Hán». */
+/** Số ngày học mỗi tuần, có thể lẻ tới 0,25: «7», «6,75». */
+export function daysText(n) {
+  return Number.isFinite(n) ? String(n).replace('.', ',') : '';
+}
+
+/**
+ * Một nhịp mỗi ngày học (có thể lẻ) bằng lời, đứng trước tên loại: 4 → «4», 3,5 → «3–4» (xen kẽ),
+ * 0,5 → «2 ngày 1». Cùng cách viết với `roadmap::rate_text` ở máy chủ.
+ */
+export function rateText(r) {
+  if (!(r > 0)) return '0';
+  if (r < 1) return `${Math.round(1 / r)} ngày 1`;
+  return Number.isInteger(r) ? num(r) : `${Math.floor(r)}–${Math.ceil(r)}`;
+}
+
+/** Một dòng «x từ · y mẫu · z chữ Hán»; nhịp lẻ viết theo `rateText`. */
 export function kindsLine(w, g, k) {
-  return `${num(w)} từ · ${num(g)} mẫu · ${num(k)} chữ Hán`;
+  return `${rateText(w)} từ · ${rateText(g)} mẫu · ${rateText(k)} chữ Hán`;
+}
+
+/** Các phần «3 từ», «2 ngày 1 mẫu ngữ pháp», tách loại có mỗi ngày và loại thưa hơn; bỏ loại không có. */
+function planParts(w, k, g) {
+  const parts = [
+    [w, 'từ'],
+    [k, 'kanji'],
+    [g, 'mẫu ngữ pháp'],
+  ].filter(([n]) => n > 0);
+  const text = (rows) => rows.map(([n, unit]) => `${rateText(n)} ${unit}`).join(', ');
+  return { daily: text(parts.filter(([n]) => n >= 1)), slow: text(parts.filter(([n]) => n < 1)) };
+}
+
+/** «3 từ, 2 kanji, 1 mẫu ngữ pháp»: số mục nguyên của một ngày. */
+const dayPlan = (w, k, g) => planParts(w, k, g).daily;
+
+/**
+ * Dòng dưới ba con số một năm: nhịp mỗi ngày đã dùng để tính, và số ngày thẻ ôn chiếm giờ (vì sao con
+ * số nhỏ hơn nhịp nhân số ngày). Rỗng khi phương án không có mục mới.
+ */
+export function yearBasis(o) {
+  const { daily, slow } = planParts(o?.words_per_day, o?.kanji_per_day, o?.grammar_per_day);
+  const plan = [daily && `${daily} mỗi ngày học`, slow].filter(Boolean).join(' và ');
+  if (!plan) return '';
+  const tight = o.squeezed_days > 0 ? `, trừ khoảng ${num(o.squeezed_days)} ngày nhiều thẻ ôn phải học ít hơn` : '';
+  return `Với ${plan}${tight}.`;
+}
+
+/** Bài hôm nay khác nhịp dùng cho dự báo của nhịp đang áp dụng: nói vì sao. Giống nhau thì rỗng. */
+export function todayDiffers(o, today) {
+  if (!o?.current || !today) return '';
+  // Nhịp lẻ thì ngày nhiều ngày ít hơn nhau một mục là đúng kế hoạch, không phải khác.
+  const same = (n, rate) => Math.abs(n - rate) < 1;
+  if (same(today.words, o.words_per_day) && same(today.kanji, o.kanji_per_day) && same(today.grammar, o.grammar_per_day)) return '';
+  const plan = dayPlan(today.words, today.kanji, today.grammar) || 'không có mục mới';
+  return `Bài hôm nay là ${plan} vì được chia từ đầu ngày, theo số thẻ ôn và số đo lúc đó. Ngày mai app chia lại.`;
 }
 
 /** Các dòng của bảng tích lũy (30/90/180/365 ngày). */
@@ -128,7 +179,8 @@ export function signed(n) {
 /** Cơ cấu thời gian tháng đầu của một phương án: «12 phút ôn · 8 phút học mới». */
 export function splitText(o) {
   if (!o) return '';
-  return `${num(o.review_minutes_month1)} phút ôn · ${num(o.new_minutes_month1)} phút học mới`;
+  const reading = o.reading_minutes > 0 ? ` · ${num(o.reading_minutes)} phút đọc` : '';
+  return `${num(o.review_minutes_month1)} phút ôn thẻ · ${num(o.new_minutes_month1)} phút học mới${reading}`;
 }
 
 /**

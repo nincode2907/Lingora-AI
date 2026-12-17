@@ -19,7 +19,8 @@ use crate::ai::coach_schema::{
     fill_facts, PaceFact, PaceInput, PaceOptionIn, PaceResult, PaceTradeoff,
 };
 use crate::ai::schema::KIND_COACH_PACE;
-use crate::planner::roadmap::forecast::{Basis, Forecast, PaceOption};
+use crate::planner::roadmap;
+use crate::planner::roadmap::forecast::{self, Basis, Forecast, PaceOption};
 
 /// Ngưỡng tín hiệu nhịp học.
 /// Tăng: tỉ lệ nhớ từ mức này…
@@ -27,7 +28,7 @@ pub const RAISE_MIN_RECALL: f64 = 0.90;
 /// …và phút ôn trung bình (kịch bản thông thường) không quá phần này của ngân sách…
 pub const RAISE_MAX_LOAD: f64 = 0.70;
 /// …và học ít nhất chừng này ngày mỗi tuần.
-pub const RAISE_MIN_DAYS_PER_WEEK: i64 = 5;
+pub const RAISE_MIN_DAYS_PER_WEEK: f64 = 5.0;
 /// Giảm tải vì tỉ lệ nhớ: dưới mức này.
 pub const LOWER_BELOW_RECALL: f64 = 0.80;
 /// Giảm tải vì thẻ tồn: kịch bản thông thường cần quá ngân sách từ chừng này ngày trong 30 ngày tới…
@@ -97,7 +98,7 @@ pub fn signal(fc: &Forecast) -> Signal {
                 pct(r.rate),
                 avg.round() as i64,
                 fc.minutes_per_day,
-                fc.days_per_week
+                forecast::days_text(fc.days_per_week)
             ),
         };
     }
@@ -166,7 +167,7 @@ pub fn facts(b: &Basis, fc: &Forecast, opts: &[PaceOption]) -> Vec<PaceFact> {
         f(
             "days_per_week".into(),
             "Số ngày học mỗi tuần (thật)",
-            format!("{} ngày", fc.days_per_week),
+            format!("{} ngày", forecast::days_text(fc.days_per_week)),
         ),
         f(
             "remaining".into(),
@@ -210,7 +211,7 @@ pub fn facts(b: &Basis, fc: &Forecast, opts: &[PaceOption]) -> Vec<PaceFact> {
         out.push(f(
             format!("{k}_per_day"),
             "Mục mới mỗi ngày học",
-            kinds(o.words_per_day, o.grammar_per_day, o.kanji_per_day),
+            roadmap::rates_text([o.words_per_day, o.grammar_per_day, o.kanji_per_day]),
         ));
         out.push(f(
             format!("{k}_year"),
@@ -221,6 +222,16 @@ pub fn facts(b: &Basis, fc: &Forecast, opts: &[PaceOption]) -> Vec<PaceFact> {
             format!("{k}_words_year"),
             "Từ tiếp cận sau một năm",
             format!("{} từ", thousands(o.words_year)),
+        ));
+        out.push(f(
+            format!("{k}_grammar_year"),
+            "Mẫu ngữ pháp tiếp cận sau một năm",
+            format!("{} mẫu ngữ pháp", thousands(o.grammar_year)),
+        ));
+        out.push(f(
+            format!("{k}_kanji_year"),
+            "Chữ Hán tiếp cận sau một năm",
+            format!("{} chữ Hán", thousands(o.kanji_year)),
         ));
         out.push(f(
             format!("{k}_month3"),
@@ -236,9 +247,10 @@ pub fn facts(b: &Basis, fc: &Forecast, opts: &[PaceOption]) -> Vec<PaceFact> {
             format!("{k}_split"),
             "Cơ cấu thời gian tháng đầu mỗi ngày học",
             format!(
-                "{} ôn, {} học mới",
+                "{} ôn thẻ, {} học mới, {} đọc",
                 minutes(o.review_minutes_month1),
-                minutes(o.new_minutes_month1)
+                minutes(o.new_minutes_month1),
+                minutes(o.reading_minutes)
             ),
         ));
         out.push(f(
@@ -318,9 +330,27 @@ pub fn maybe_enqueue(
     }
     let key = job_key(b.goal.id, today);
     if ai::job_keys(conn, KIND_COACH_PACE)?.contains(&key) {
-        return Ok(false);
+        return requeue_failed(conn, &key, input, now);
     }
     ai::enqueue(conn, KIND_COACH_PACE, &key, &json!(input), now, false)?;
+    Ok(true)
+}
+
+/// Việc của tuần này đã hỏng hẳn mà số liệu nay đã khác nhiều: xếp lại với số liệu mới. Không chạy lại
+/// trên số liệu cũ (lời ra sẽ lệch hôm nay nên cũng không được hiện), và số liệu chưa đổi thì để yên.
+fn requeue_failed(
+    conn: &Connection,
+    key: &str,
+    input: &PaceInput,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let Some(old) = ai::failed_input(conn, KIND_COACH_PACE, key)? else {
+        return Ok(false);
+    };
+    if serde_json::from_str::<PaceInput>(&old).is_ok_and(|o| still_fits(&o, input)) {
+        return Ok(false);
+    }
+    ai::enqueue(conn, KIND_COACH_PACE, key, &json!(input), now, true)?;
     Ok(true)
 }
 
@@ -345,11 +375,12 @@ pub struct Advice {
 /// Sai lệch tương đối tối đa của mỗi con số để lời AI cũ vẫn coi là hợp với số liệu hôm nay.
 pub const FIT_TOLERANCE: f64 = 0.10;
 
-/// Các số trong một giá trị đã định dạng (“1.084 từ, 158 mẫu” → [1084, 158]; “86%” → [86]).
+/// Các số trong một giá trị đã định dạng (“1.084 từ, 158 mẫu” → [1084, 158]; “86%” → [86];
+/// “6,8 ngày” → [6.8]).
 fn numbers_in(v: &str) -> Vec<f64> {
-    v.split(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
-        .filter_map(|t| t.replace('.', "").parse::<f64>().ok())
+    v.split(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+        .map(|t| t.trim_matches(['.', ',']))
+        .filter_map(|t| t.replace('.', "").replace(',', ".").parse::<f64>().ok())
         .collect()
 }
 
@@ -526,8 +557,8 @@ mod tests {
             recall,
             ms_per_card: 8000,
             minutes_per_day: 20,
-            days_per_week: dpw,
-            new_per_day: [4, 1, 1],
+            days_per_week: dpw as f64,
+            new_per_day: [4.0, 1.0, 1.0],
             start: NaiveDate::from_ymd_opt(2026, 12, 11).unwrap(),
             known: vec![],
             scenarios: vec![
@@ -599,6 +630,30 @@ mod tests {
             &input("keep", "1.532 từ, 120 mẫu", "chưa đủ dữ liệu")
         ));
         assert_eq!(numbers_in("1.084 từ, 158 mẫu"), vec![1084.0, 158.0]);
+        assert_eq!(numbers_in("6,8 ngày"), vec![6.8]);
+        // 7 ngày mỗi tuần thành 6,8 không phải số liệu khác hẳn.
+        assert!(still_fits(
+            &input("keep", "7 ngày", "86%"),
+            &input("keep", "6,8 ngày", "86%")
+        ));
+        // Việc hỏng hẳn chỉ xếp lại khi số liệu đã khác nhiều, và xếp với số liệu mới.
+        let conn = crate::db::open_in_memory().unwrap();
+        let now = Utc::now();
+        let key = "pace:1:2026-12-14";
+        let id = ai::enqueue(&conn, KIND_COACH_PACE, key, &json!(old), now, false).unwrap();
+        let fresh = input("keep", "944 từ, 120 mẫu", "86%");
+        assert!(!requeue_failed(&conn, key, &fresh, now).unwrap());
+        conn.execute("UPDATE ai_job SET status = 'failed' WHERE id = ?1", [id])
+            .unwrap();
+        assert!(!requeue_failed(&conn, key, &old, now).unwrap());
+        assert!(requeue_failed(&conn, key, &fresh, now).unwrap());
+        let (status, saved): (String, String) = conn
+            .query_row("SELECT status, input FROM ai_job", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(status, "pending");
+        assert!(saved.contains("944 từ"));
     }
 
     #[test]

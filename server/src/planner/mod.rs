@@ -55,6 +55,7 @@ pub mod strategy;
 pub mod today;
 pub mod unit_plan;
 pub mod units;
+pub mod word_cloze;
 
 pub use document::PICK_DOCUMENT;
 
@@ -1297,6 +1298,13 @@ pub struct Exercise {
     /// Số gợi ý của thang gợi ý (0 = chỉ có «Xem đáp án»); xem [`hint`].
     #[serde(skip_serializing_if = "is_zero")]
     pub hint_steps: usize,
+    /// «Điền từ vào câu» của thẻ từ: bản dịch của câu, hiện cùng đề (không có thì nhiều từ điền vừa).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub translation_vi: Option<String>,
+    /// Câu ví dụ dùng làm đề «điền từ vào câu»: từ hỗ trợ lấy theo câu gốc, vì tách từ trên câu đã khoét
+    /// dễ ra từ lạ (ます đứng riêng sau chỗ trống).
+    #[serde(skip)]
+    pub sentence_id: Option<i64>,
     /// Đề bài: từ hỗ trợ sếp chưa học (xem [`scope`]), giao diện chú thích dưới đề.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub support: Vec<crate::content::sentence::SupportWord>,
@@ -1315,6 +1323,8 @@ impl Exercise {
             data: None,
             recheck_id: None,
             hint_steps: 0,
+            translation_vi: None,
+            sentence_id: None,
             support: Vec::new(),
         }
     }
@@ -1339,12 +1349,34 @@ impl Exercise {
             }),
             recheck_id: step.recheck_id,
             hint_steps: 0,
+            translation_vi: None,
+            sentence_id: None,
             support: Vec::new(),
         }
     }
 
     fn flip() -> Self {
         Self::new(assessment::EXERCISE_FLIP, Vec::new())
+    }
+
+    /// «Điền từ vào câu» dựng từ câu ví dụ đã lưu (không có bài đã lưu riêng).
+    fn word_cloze(c: word_cloze::WordCloze) -> Self {
+        let mut out = Self::new(assessment::EXERCISE_CLOZE, Vec::new());
+        out.data = Some(exercise::PublicExercise {
+            id: 0,
+            kind: exercise::KIND_CLOZE,
+            purpose: exercise::PURPOSE_PRACTICE.to_string(),
+            hint_vi: String::new(),
+            stem: Some(c.stem),
+            options: Vec::new(),
+            pieces: Vec::new(),
+            lefts: Vec::new(),
+            rights: Vec::new(),
+            form_vi: None,
+        });
+        out.translation_vi = Some(c.translation_vi);
+        out.sentence_id = Some(c.sentence_id);
+        out
     }
 
     /// Bài ngữ pháp của thẻ ôn. Gợi ý tiếng Việt không đi kèm bài: sếp xin ở bước 1 của thang gợi ý.
@@ -1358,6 +1390,8 @@ impl Exercise {
             data: Some(data),
             recheck_id,
             hint_steps: 0,
+            translation_vi: None,
+            sentence_id: None,
             support: Vec::new(),
         }
     }
@@ -1370,7 +1404,8 @@ impl Exercise {
 /// - «đọc được»: «gõ cách đọc bằng kana» khi từ có chữ Hán và nghĩa hiện ra đủ phân biệt với từ cùng
 ///   chữ viết khác cách đọc; từ chỉ có kana hoặc gợi ý trùng thì thẻ lật;
 /// - «dùng trong câu» (mẫu ngữ pháp): xem [`exercise_for_on`];
-/// - «nhìn nghĩa nhớ từ» và kanji: thẻ lật.
+/// - «nhìn nghĩa nhớ từ»: xen kẽ «điền từ vào câu» ([`word_cloze`]) và thẻ lật; không có câu ví dụ dùng
+///   được thì thẻ lật.
 pub fn exercise_for(conn: &Connection, card: &CardRow) -> Result<Exercise> {
     exercise_for_on(conn, card, local_day(Utc::now()))
 }
@@ -1451,6 +1486,9 @@ pub fn exercise_for_on(conn: &Connection, card: &CardRow, today: NaiveDate) -> R
             } else {
                 Exercise::flip()
             })
+        }
+        Some(Skill::Recall) => {
+            Ok(word_cloze::for_card(conn, card)?.map_or_else(Exercise::flip, Exercise::word_cloze))
         }
         _ => Ok(Exercise::flip()),
     }

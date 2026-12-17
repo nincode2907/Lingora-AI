@@ -243,7 +243,7 @@ fn learner_profile(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()>
             out.fact(
                 "profile_days_week",
                 "Số ngày học mỗi tuần (theo thực tế gần đây)",
-                format!("{} ngày", b.days_per_week),
+                format!("{} ngày", forecast::days_text(b.days_per_week)),
             );
             if let Some(d) = b.goal.exam_date {
                 out.fact("profile_exam", "Ngày thi", date(d));
@@ -512,7 +512,8 @@ fn simulate_pace(conn: &Connection, ctx: Ctx, a: &ToolArgs, out: &mut ToolOut) -
     let what = if a.minutes.is_some() || a.words.is_some() || a.days_per_week.is_some() {
         format!(
             "nhịp {} phút mỗi ngày, {} từ mới mỗi ngày",
-            input.minutes, input.new_per_day[0]
+            input.minutes,
+            roadmap::rate_text(input.new_per_day[0])
         )
     } else {
         "nhịp hiện tại".to_string()
@@ -525,10 +526,7 @@ fn simulate_pace(conn: &Connection, ctx: Ctx, a: &ToolArgs, out: &mut ToolOut) -
     out.fact(
         format!("{tag}_new"),
         format!("Mục mới mỗi ngày học của {what} (từ, mẫu, chữ Hán)"),
-        format!(
-            "{} từ, {} mẫu, {} chữ Hán",
-            input.new_per_day[0], input.new_per_day[1], input.new_per_day[2]
-        ),
+        roadmap::rates_text(input.new_per_day),
     );
     let mut rows = Vec::new();
     for (c, p) in sim.base.checkpoints.iter().zip(&sim.plus_one.checkpoints) {
@@ -671,10 +669,7 @@ fn simulate_pace(conn: &Connection, ctx: Ctx, a: &ToolArgs, out: &mut ToolOut) -
                 o.minutes,
                 if o.current { " (hiện tại)" } else { "" }
             ),
-            format!(
-                "{} từ, {} mẫu, {} chữ",
-                o.words_per_day, o.grammar_per_day, o.kanji_per_day
-            ),
+            roadmap::rates_text([o.words_per_day, o.grammar_per_day, o.kanji_per_day]),
             format!("{} mục", o.words_year + o.grammar_year + o.kanji_year),
             mins(o.minutes_month12),
             if feasible {
@@ -708,7 +703,7 @@ fn simulate_pace(conn: &Connection, ctx: Ctx, a: &ToolArgs, out: &mut ToolOut) -
     out.block(
         "simulator",
         "Thử con số khác",
-        json!({ "minutes": input.minutes, "words": input.new_per_day[0], "href": "#/roadmap" }),
+        json!({ "minutes": input.minutes, "words": input.new_per_day[0].round() as i64, "href": "#/roadmap" }),
     );
     Ok(())
 }

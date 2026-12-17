@@ -44,6 +44,7 @@ use crate::content::grammar as grammar_content;
 use crate::content::{self, sentence, topic};
 use crate::content::{dictionary, document, reading as reading_content};
 use crate::db;
+use crate::memory;
 use client::{AiClient, AiRequest};
 use schema::{
     ContrastInput, ContrastSide, DocExtractInput, DocItemInput, DocItemResult,
@@ -447,7 +448,20 @@ pub fn grammar_exercises_input(
         meaning_en: g.meaning_en.unwrap_or_default(),
         similar,
         avoid,
+        keep: Vec::new(),
     }))
+}
+
+/// Như [`grammar_exercises_input`] để soạn thêm: kèm đề các bài đang dùng của mẫu.
+fn more_exercises_input(conn: &Connection, id: i64) -> Result<Option<GrammarExercisesInput>> {
+    let Some(mut input) = grammar_exercises_input(conn, id)? else {
+        return Ok(None);
+    };
+    input.keep = exercise::practice_exercises(conn, id)?
+        .iter()
+        .map(|r| format!("{} — {}", r.payload.kind(), exercise::question_text(r)))
+        .collect();
+    Ok(Some(input))
 }
 
 /// Số bài sai đề tối đa đưa vào lời nhắc soạn lại.
@@ -463,7 +477,7 @@ pub fn refill_grammar_exercises(conn: &Connection, id: i64, now: DateTime<Utc>) 
     if exercise::count_practice(conn, id)? >= MIN_ACTIVE_PRACTICE {
         return Ok(false);
     }
-    let Some(input) = grammar_exercises_input(conn, id)? else {
+    let Some(input) = more_exercises_input(conn, id)? else {
         return Ok(false);
     };
     let value = serde_json::to_value(&input)?;
@@ -478,9 +492,65 @@ pub fn refill_grammar_exercises(conn: &Connection, id: i64, now: DateTime<Utc>) 
     Ok(true)
 }
 
+/// Mẫu đang học cần ít nhất chừng này bài có phản hồi: một thẻ được ôn chừng chín lần mỗi năm
+/// ([`crate::planner::roadmap::STEADY_ANSWERS_PER_CARD`]), ít bài hơn thì sếp thuộc đáp án chứ không
+/// thuộc mẫu.
+pub const TARGET_PRACTICE: usize = 8;
+/// Số lần app tự soạn thêm cho một mẫu (đếm cả lần hỏng): cổng kiểm có loại bớt bài thì vẫn dừng.
+const MAX_TOP_UPS: usize = 3;
+
+/// Số bài đang dùng của mẫu có phản hồi giải thích.
+fn explained_practice(conn: &Connection, id: i64) -> Result<usize> {
+    Ok(exercise::practice_exercises(conn, id)?
+        .iter()
+        .filter(|r| !r.payload.feedback_vi().trim().is_empty())
+        .count())
+}
+
+/// Mẫu đang học (đã có thẻ ôn) mà còn ít bài: xếp một việc soạn thêm, giữ nguyên các bài đang dùng. Mỗi
+/// mẫu mỗi lúc một việc, tối đa [`MAX_TOP_UPS`] lần. Trả `true` khi vừa xếp.
+pub fn top_up_practice(conn: &Connection, id: i64, now: DateTime<Utc>) -> Result<bool> {
+    let studied = memory::items_with_skill(conn, memory::Skill::Usage)?.contains(&id);
+    if !studied || explained_practice(conn, id)? >= TARGET_PRACTICE {
+        return Ok(false);
+    }
+    let prefix = format!("{}:more:", item_key(id));
+    let (open, used): (bool, usize) = conn.query_row(
+        "SELECT COALESCE(SUM(status IN ('pending', 'running')), 0) > 0,
+                COALESCE(SUM(input_key LIKE ?3 || '%'), 0)
+         FROM ai_job WHERE kind = ?1 AND (input_key = ?2 OR input_key LIKE ?3 || '%')",
+        params![KIND_GRAMMAR_EXERCISES, item_key(id), prefix],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if open || used >= MAX_TOP_UPS {
+        return Ok(false);
+    }
+    let Some(input) = more_exercises_input(conn, id)? else {
+        return Ok(false);
+    };
+    let value = serde_json::to_value(&input)?;
+    let key = format!("{prefix}{}", used + 1);
+    enqueue(conn, KIND_GRAMMAR_EXERCISES, &key, &value, now, false)?;
+    Ok(true)
+}
+
+/// [`top_up_practice`] cho mọi mẫu đang học. Trả số việc vừa xếp.
+pub fn top_up_all_practice(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
+    let mut ids: Vec<i64> = memory::items_with_skill(conn, memory::Skill::Usage)?
+        .into_iter()
+        .collect();
+    ids.sort_unstable();
+    let mut n = 0;
+    for id in ids {
+        n += usize::from(top_up_practice(conn, id, now)?);
+    }
+    Ok(n)
+}
+
 /// Rà lại bài đã lưu bằng cổng kiểm chất lượng ([`knowledge_check::sweep_stored`]) rồi xếp việc soạn
-/// lại cho mẫu còn quá ít bài. Một giao dịch. Trả (số bài đã gỡ, số việc soạn lại đã xếp).
-pub fn sweep_exercises(conn: &Connection, now: DateTime<Utc>) -> Result<(usize, usize)> {
+/// lại cho mẫu còn quá ít bài; lượt sai ở bài đã gỡ thì loại ([`mistake::void_flawed`]). Một giao dịch.
+/// Trả (số bài đã gỡ, số việc soạn lại đã xếp, số lượt sai đã loại).
+pub fn sweep_exercises(conn: &Connection, now: DateTime<Utc>) -> Result<(usize, usize, usize)> {
     let tx = conn.unchecked_transaction()?;
     let sweep = knowledge_check::sweep_stored(&tx, now)?;
     let mut items: Vec<i64> = sweep.retired.iter().map(|(_, item)| *item).collect();
@@ -492,8 +562,95 @@ pub fn sweep_exercises(conn: &Connection, now: DateTime<Utc>) -> Result<(usize, 
             refills += 1;
         }
     }
+    let voided = mistake::void_flawed(&tx, now)?;
     tx.commit()?;
-    Ok((sweep.retired.len(), refills))
+    Ok((sweep.retired.len(), refills, voided))
+}
+
+/// Lời phân tích lỗi viết theo khuôn cũ (gọi sai xưng hô, chỉ nhắc lại đáp án): xếp việc viết lại theo
+/// khuôn hiện hành, mỗi lỗi một lần. Trả số việc vừa xếp.
+pub fn refresh_mistake_causes(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
+    let have = job_keys(conn, KIND_MISTAKE_ANALYSIS)?;
+    let mut n = 0;
+    for id in mistake::analyzed_ids(conn)? {
+        if !have.contains(&mistake_key(id)) && enqueue_mistake(conn, id, now)?.is_some() {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// Việc Coach đã lỗi mà kết quả không còn dùng được nữa: lời của ngày đã qua, so sánh nhịp học của mục
+/// tiêu cũ hay tuần cũ; và việc soạn thêm bài luyện đã có lần soạn sau cho cùng mẫu chạy xong. Đóng lại (ghi `skipped`) thay vì để «cần thử lại» mãi. Trả số việc đã đóng.
+pub fn close_obsolete(
+    conn: &Connection,
+    now: DateTime<Utc>,
+    today: chrono::NaiveDate,
+) -> Result<usize> {
+    let goal = crate::profile::goal::current_goal(conn)?.map(|g| g.id);
+    let mut stmt = conn.prepare(
+        "SELECT id, kind, input_key, input, created_at FROM ai_job WHERE status = 'failed'
+         AND kind IN (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    let rows: Vec<(i64, String, String, String, String)> = stmt
+        .query_map(
+            [
+                KIND_COACH_DAILY,
+                KIND_COACH_SESSION,
+                KIND_COACH_PACE,
+                KIND_COACH_GOAL,
+                KIND_GRAMMAR_EXERCISES,
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut n = 0;
+    for (id, kind, key, input, created_at) in rows {
+        let by_goal = || {
+            let g = serde_json::from_str::<Value>(&input)
+                .ok()
+                .and_then(|v| v["goal_id"].as_i64());
+            g != goal
+        };
+        let why = match kind.as_str() {
+            KIND_GRAMMAR_EXERCISES => {
+                let Some((item, _)) = key.split_once(":more:") else {
+                    continue;
+                };
+                let replaced: bool = conn.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM ai_job WHERE kind = ?1 AND status = 'done'
+                         AND id > ?2 AND input_key LIKE ?3)",
+                    params![KIND_GRAMMAR_EXERCISES, id, format!("{item}:more:%")],
+                    |r| r.get(0),
+                )?;
+                replaced.then_some("đã có lần soạn sau")
+            }
+            KIND_COACH_DAILY | KIND_COACH_SESSION => {
+                let day = crate::planner::local_day(db::parse_ts(&created_at)?);
+                (day < today).then_some("lời của ngày đã qua")
+            }
+            _ if by_goal() => Some("mục tiêu đã đổi"),
+            KIND_COACH_PACE => (key < crate::coach::pace::job_key(goal.unwrap_or(0), today))
+                .then_some("đã sang tuần khác"),
+            _ => None,
+        };
+        if let Some(why) = why {
+            n += conn.execute(
+                "UPDATE ai_job SET status = 'done', result = ?2, error = NULL, updated_at = ?3,
+                     finished_at = ?3 WHERE id = ?1",
+                params![
+                    id,
+                    serde_json::json!({ "skipped": why }).to_string(),
+                    db::ts(now)
+                ],
+            )?;
+        }
+    }
+    Ok(n)
+}
+
+fn mistake_key(id: i64) -> String {
+    format!("mistake:{id}")
 }
 
 /// Mẫu còn ít hơn số bài này thì soạn lại bài luyện sau khi gỡ bài sai đề.
@@ -826,6 +983,8 @@ pub fn mistake_input(conn: &Connection, mistake_id: i64) -> Result<Option<Mistak
         let meaning = w.display_meanings().join("; ");
         let q = if m.exercise_type == assessment::EXERCISE_KANA_INPUT {
             format!("Gõ cách đọc bằng kana của {}", w.written)
+        } else if m.exercise_type == assessment::EXERCISE_CLOZE {
+            format!("Nhìn nghĩa “{meaning}”, điền từ vào câu ví dụ")
         } else {
             format!("Chọn nghĩa của {}", w.written)
         };
@@ -864,7 +1023,7 @@ pub fn enqueue_mistake(
     enqueue(
         conn,
         KIND_MISTAKE_ANALYSIS,
-        &format!("mistake:{mistake_id}"),
+        &mistake_key(mistake_id),
         &value,
         now,
         false,
@@ -1162,6 +1321,7 @@ pub fn latest_done(
         .query_row(
             "SELECT input, result, COALESCE(finished_at, updated_at) FROM ai_job
              WHERE kind = ?1 AND schema_version = ?2 AND status = 'done' AND result IS NOT NULL
+               AND json_extract(result, '$.skipped') IS NULL
                AND substr(input_key, 1, length(?3)) = ?3
              ORDER BY COALESCE(finished_at, updated_at) DESC, id DESC LIMIT 1",
             params![kind, version, key_prefix],
@@ -1191,6 +1351,19 @@ pub fn done_results(
         out.push(row?);
     }
     Ok(out)
+}
+
+/// Đầu vào của việc đã hỏng hẳn (`failed`) có đúng mã này, ở khuôn hiện hành.
+pub fn failed_input(conn: &Connection, kind: &str, input_key: &str) -> Result<Option<String>> {
+    let version = schema::version_of(kind).unwrap_or(0);
+    Ok(conn
+        .query_row(
+            "SELECT input FROM ai_job WHERE kind = ?1 AND schema_version = ?2 AND input_key = ?3
+             AND status = 'failed'",
+            params![kind, version, input_key],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 pub fn job_keys(conn: &Connection, kind: &str) -> Result<std::collections::HashSet<String>> {
@@ -1720,7 +1893,10 @@ fn apply_result(
                 Ok(p) => p,
                 Err(e) => return Ok(Err(e)),
             };
-            exercise::retire_ai_exercises(conn, input.item_id, PURPOSE_PRACTICE, None, now)?;
+            // Soạn thêm (`keep`) thì giữ các bài đang dùng; soạn lại cả bộ thì bài cũ được thay.
+            if input.keep.is_empty() {
+                exercise::retire_ai_exercises(conn, input.item_id, PURPOSE_PRACTICE, None, now)?;
+            }
             // Câu còn lại là câu sếp đã lưu đáp án: câu mới trùng đề thì bỏ, để một đề chỉ có một
             // bản chấm.
             let mut kept: Vec<String> = exercise::practice_exercises(conn, input.item_id)?
@@ -1740,6 +1916,10 @@ fn apply_result(
                     now,
                 )?;
             }
+            // Bài cũ không có phản hồi (soạn trước khi khuôn đòi) nhường chỗ khi đã đủ bài có phản hồi.
+            if explained_practice(conn, input.item_id)? >= MIN_ACTIVE_PRACTICE as usize {
+                exercise::retire_unexplained(conn, input.item_id, now)?;
+            }
             Ok(Ok(serde_json::to_value(&payloads)?))
         }
         KIND_MISTAKE_ANALYSIS => {
@@ -1751,6 +1931,10 @@ fn apply_result(
                 Ok(c) => c,
                 Err(e) => return Ok(Err(e)),
             };
+            // Lỗi đã phân tích rồi (viết lại theo khuôn mới): chỉ thay lời, không đếm thêm một lần sai.
+            if mistake::rewrite_cause(conn, input.mistake_id, &checked.cause_vi)? {
+                return Ok(Ok(serde_json::to_value(&checked)?));
+            }
             let analysis = mistake::Analysis {
                 category: checked.category.clone(),
                 cause_vi: checked.cause_vi.clone(),

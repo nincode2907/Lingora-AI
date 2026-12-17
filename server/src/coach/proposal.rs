@@ -309,13 +309,16 @@ pub fn evaluated_with(conn: &Connection, verdict: &str) -> Result<Vec<ProposalVi
 pub fn current_mix(
     conn: &Connection,
     today: NaiveDate,
-    planned_items: [i64; 3],
+    planned_items: [f64; 3],
 ) -> Result<strategy::Mix> {
     if let Some(m) = strategy::active_mix(conn, today)? {
         return Ok(m);
     }
     let [w, g, k] = planned_items;
-    Ok(strategy::Mix::from_cards([w * 2, g, k]))
+    // Nhịp có phần lẻ: nhân lên trước khi làm tròn để mẫu «hai ngày một» không thành 0.
+    Ok(strategy::Mix::from_cards(
+        [w * 2.0, g, k].map(|n| (n * 100.0).round() as i64),
+    ))
 }
 
 /// Ngày địa phương của một mốc UTC dạng chuỗi lưu trong CSDL.

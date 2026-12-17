@@ -461,10 +461,11 @@ fn next_items_dated_today_follow_the_room_left_for_each_kind() {
     }
 }
 
-/// 46#1: 5 phút mỗi ngày, mỗi câu khoảng 20 giây: suất chữ Hán mỗi ngày bằng 0 nên «Bài kế tiếp»
-/// không hẹn ngày cho chữ Hán nào, dù còn chữ chưa học.
+/// 5 phút mỗi ngày, mỗi câu khoảng 20 giây: chữ Hán không đủ một chữ mỗi ngày. Trước 16/12/2026 suất làm
+/// tròn về 0 nên chữ Hán không bao giờ được học và không ước được ngày xong (46#1, 51#1); nay vài ngày một
+/// chữ, «Bài kế tiếp» hẹn đúng khoảng đó.
 #[test]
-fn next_items_do_not_date_a_kind_with_no_daily_quota() {
+fn a_short_budget_still_schedules_every_kind() {
     let mut conn = db::open_in_memory().unwrap();
     common::seed(&conn);
     // Nhịp thật khoảng 20 giây mỗi câu, ghi từ trước trên vài từ N4 đang học.
@@ -493,25 +494,26 @@ fn next_items_do_not_date_a_kind_with_no_daily_quota() {
     );
     planner::top_up_new_words(&mut conn, now, day).unwrap();
     let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
-    assert_eq!(r.quota.planned_by_kind()[2], 0, "{:?}", r.quota);
+    let kanji = r.quota.rates()[2];
+    assert!(kanji > 0.0 && kanji < 1.0, "{:?}", r.quota);
     assert!(r.eta.remaining_kanji > 0, "còn chữ Hán chưa học");
-    assert!(!r.next_items.is_empty());
+    let days: Vec<_> = r
+        .next_items
+        .iter()
+        .filter(|n| n.kind == content::KIND_KANJI)
+        .map(|n| n.day)
+        .collect();
+    assert!(days.len() >= 2, "chữ Hán có hẹn ngày: {:?}", r.next_items);
+    let gap = (1.0 / kanji).round() as i64;
     assert!(
-        r.next_items.iter().all(|n| n.kind != content::KIND_KANJI),
-        "chữ Hán không có suất thì không hẹn ngày: {:?}",
-        r.next_items
-            .iter()
-            .map(|n| (&n.kind, n.day))
-            .collect::<Vec<_>>()
+        days.windows(2).all(|w| (w[1] - w[0]).num_days() == gap),
+        "{gap} ngày một chữ: {days:?}"
     );
-    // 51#1: chữ Hán không có suất thì ngày dự kiến cũng không tính như thể sẽ học hết chữ Hán.
-    assert_eq!(r.eta.date, None, "{}", r.eta.note);
-    assert_eq!(r.eta.intro_done, None);
-    assert!(r.eta.note.contains("chữ Hán"), "{}", r.eta.note);
+    assert!(r.eta.date.is_some(), "{}", r.eta.note);
 }
 
-/// 51#1: mọi loại đều có suất thì ngày dự kiến theo loại chậm nhất (số còn lại chia suất của loại),
-/// không theo tổng chia nhịp chung.
+/// 51#1: ngày dự kiến không muộn hơn loại chậm nhất tính theo suất riêng của nó, và không sớm hơn tổng số
+/// thẻ còn lại chia số thẻ mỗi ngày (loại học xong trước nhường chỗ cho loại còn lại).
 #[test]
 fn eta_follows_the_slowest_kind_by_its_own_quota() {
     let mut conn = db::open_in_memory().unwrap();
@@ -535,15 +537,16 @@ fn eta_follows_the_slowest_kind_by_its_own_quota() {
     assert_eq!(r.pace.basis, "planned");
     let left = [r.eta.remaining_words as i64, r.eta.remaining_grammar as i64];
     // Hôm nay đã xếp đủ suất nên số còn lại là của các ngày sau.
-    let days = (0..2)
-        .filter(|&i| left[i] > 0)
-        .map(|i| (left[i] + planned[i] - 1) / planned[i])
+    let rates = r.quota.rates();
+    let slowest = (0..2)
+        .map(|i| (left[i] as f64 / rates[i]).ceil() as i64)
         .max()
         .unwrap();
-    assert_eq!(
-        r.eta.intro_done,
-        Some(day + Duration::days(days)),
-        "{} | {:?}",
+    let pooled = (left[0] * 2 + left[1]) as f64 / (rates[0] * 2.0 + rates[1]);
+    let days = (r.eta.intro_done.unwrap() - day).num_days();
+    assert!(
+        days <= slowest && days as f64 >= pooled - 1.0,
+        "{days} ngày, {pooled}–{slowest}: {} | {:?}",
         r.eta.note,
         r.quota
     );
@@ -570,9 +573,8 @@ fn next_items_after_learn_more_keep_each_kinds_nearest_days() {
     planner::top_up_new_words(&mut conn, now, day).unwrap();
     roadmap::add_extra(&mut conn, now, day).unwrap();
     let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
-    let planned = r.quota.planned_by_kind();
     assert!(
-        r.quota.extra > 0 && planned.iter().all(|&p| p > 0),
+        r.quota.extra > 0 && r.quota.rates().iter().all(|&p| p > 0.0),
         "{:?}",
         r.quota
     );
@@ -590,12 +592,18 @@ fn next_items_after_learn_more_keep_each_kinds_nearest_days() {
             let n = r
                 .next_items
                 .iter()
-                .filter(|n| n.day == d && n.kind == kind)
+                .filter(|n| n.day > day && n.day <= d && n.kind == kind)
                 .count() as i64;
-            assert_eq!(n, planned[i], "{kind} ngày {d}: suất {:?}", r.quota);
+            let want = dealt(&r.quota, i, (d - day).num_days());
+            assert_eq!(n, want, "{kind} tới ngày {d}: suất {:?}", r.quota);
         }
         d += Duration::days(1);
     }
+}
+
+/// Số mục loại `kind` bộ xếp giao trong `days` ngày học sau hôm nay, theo suất và phần lẻ để lại.
+fn dealt(q: &roadmap::DailyQuota, kind: usize, days: i64) -> i64 {
+    (q.carry[kind] + q.rates()[kind] * days as f64 + 1e-6).floor() as i64
 }
 
 /// 45#2: suất mẫu và chữ Hán còn mà không có mục để học (đã biết hết) thì không làm từ được hẹn sớm
@@ -618,9 +626,9 @@ fn next_items_after_today_follow_each_kinds_daily_quota() {
     planner::top_up_new_words(&mut conn, now, day).unwrap();
     planner::top_up_kanji(&conn, now, day).unwrap();
     let r = roadmap::roadmap(&conn, now, day).unwrap().unwrap();
-    let planned = r.quota.planned_by_kind();
+    let planned = r.quota.rates();
     assert!(
-        planned[0] > 0 && planned[1] + planned[2] > 0,
+        planned[0] > 0.0 && planned[1] + planned[2] > 0.0,
         "{:?}",
         r.quota
     );
@@ -636,8 +644,8 @@ fn next_items_after_today_follow_each_kinds_daily_quota() {
     );
     for k in 1..=2 {
         let d = day + Duration::days(k);
-        let n = r.next_items.iter().filter(|n| n.day == d).count() as i64;
-        assert_eq!(n, planned[0], "ngày {d}: suất {:?}", r.quota);
+        let n = r.next_items.iter().filter(|n| n.day <= d).count() as i64;
+        assert_eq!(n, dealt(&r.quota, 0, k), "tới ngày {d}: suất {:?}", r.quota);
     }
 }
 
@@ -1509,10 +1517,7 @@ fn simulator_matches_the_real_eta_and_more_minutes_never_finish_later() {
     assert_eq!(cur.date, r.eta.date);
     assert_eq!(cur.intro_done, r.eta.intro_done);
     assert_eq!(cur.per_day, (r.pace.per_day * 10.0).round() / 10.0);
-    assert_eq!(
-        [cur.words, cur.grammar, cur.kanji],
-        r.quota.planned_by_kind()
-    );
+    assert_eq!([cur.words, cur.grammar, cur.kanji], r.quota.rates());
     let mut prev = None;
     for o in &sim.options {
         let d = o.date.expect("ước được");

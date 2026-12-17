@@ -1,7 +1,7 @@
 <script>
   /**
    * Câu đang hiện của một lượt ôn hoặc buổi 5 phút: dựng đúng component theo dạng bài máy chủ chọn
-   * (thẻ lật, chọn nghĩa, gõ cách đọc; thẻ ngữ pháp: chọn đáp án, điền chỗ trống, sắp xếp câu,
+   * (thẻ lật, chọn nghĩa, gõ cách đọc, điền từ vào câu; thẻ ngữ pháp: chọn đáp án, điền chỗ trống, sắp xếp câu,
    * ghép cặp) kèm các nút trả lời. `view` là bản chụp trạng thái của
    * ReviewSession, `session` là chính phiên đó.
    */
@@ -13,6 +13,7 @@
   import ChoiceCard from './ChoiceCard.svelte';
   import KanaInput from './KanaInput.svelte';
   import GrammarCard from './GrammarCard.svelte';
+  import WordCloze from './WordCloze.svelte';
   import EditableField from './EditableField.svelte';
   import OverrideBar from './OverrideBar.svelte';
   import GuessBar from './GuessBar.svelte';
@@ -61,8 +62,9 @@
   const type = $derived(exerciseType(card));
   const isKanji = $derived(card?.skill === 'kanji');
   const isGrammar = $derived(!!card?.grammar);
-  // Chỉ «điền chỗ trống» và «sắp xếp câu» lưu được câu trả lời thành đáp án hợp lệ.
-  const canSave = $derived(type === 'cloze' || type === 'ordering');
+  // Chỉ bài đã lưu dạng «điền chỗ trống» và «sắp xếp câu» lưu được câu trả lời thành đáp án hợp lệ («điền từ
+  // vào câu» do code dựng, không có bài đã lưu).
+  const canSave = $derived(card?.exercise?.exercise_id != null && (type === 'cloze' || type === 'ordering'));
   const fb = $derived(view.feedback);
   // Thang gợi ý của câu (thẻ lật không có): gợi ý đã mở, còn bao nhiêu, và hai thao tác.
   const hintsShown = $derived(view.hints?.shown ?? []);
@@ -202,6 +204,8 @@
         {/if}
         {#if isGrammar && type !== 'flip'}
           <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} {ladder} hotkeys />
+        {:else if type === 'cloze'}
+          <WordCloze {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} {ladder} />
         {:else if type === 'choice'}
           <ChoiceCard {card} feedback={view.feedback} busy={view.busy} onchoose={(o) => session.choose(o)} {ladder} />
         {:else if type === 'kana_input'}

@@ -114,6 +114,8 @@ pub fn on_new_day(
     today: NaiveDate,
     plan: PlanCounts,
 ) -> Result<bool> {
+    ai::close_obsolete(conn, now, today)?;
+    ai::top_up_all_practice(conn, now)?;
     let key = super::daily_key(&today.to_string());
     if ai::job_keys(conn, KIND_COACH_DAILY)?.contains(&key) {
         return Ok(false);
@@ -345,11 +347,7 @@ fn mix_for_proposal(
         return Ok(None);
     }
     let quota = roadmap::daily_quota(conn, now, today)?;
-    Ok(Some(proposal::current_mix(
-        conn,
-        today,
-        quota.planned_by_kind(),
-    )?))
+    Ok(Some(proposal::current_mix(conn, today, quota.rates())?))
 }
 
 /// Dựng đầu vào tổng kết tuần bắt đầu ở thứ Hai `week`; `None` khi tuần đó chưa đủ dữ liệu.

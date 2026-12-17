@@ -142,23 +142,18 @@ pub fn session_count(conn: &Connection) -> Result<i64> {
     )?)
 }
 
-/// Thời gian mỗi câu (mili giây): trung vị của các lượt gần nhất, mỗi lượt tính tối đa 60 giây.
+/// Thời gian mỗi câu (mili giây): trung bình của các lượt gần nhất, mỗi lượt tính tối đa 60 giây, cùng
+/// cách đếm với «phút đã học». Không dùng trung vị: câu ngữ pháp và câu khó kéo dài làm trung vị chỉ
+/// bằng nửa thời gian thật, nên số phút, suất học mới và ngày dự kiến đều lạc quan quá.
 pub fn seconds_per_card_ms(recent_ms: &[i64]) -> i64 {
     if recent_ms.is_empty() {
         return DEFAULT_SECONDS_PER_CARD * 1000;
     }
-    let mut v: Vec<i64> = recent_ms
+    let total: i64 = recent_ms
         .iter()
         .map(|ms| (*ms).clamp(0, MAX_COUNTED_MS))
-        .collect();
-    v.sort_unstable();
-    let n = v.len();
-    let median = if n % 2 == 1 {
-        v[n / 2]
-    } else {
-        (v[n / 2 - 1] + v[n / 2]) / 2
-    };
-    median.max(1000)
+        .sum();
+    (total / recent_ms.len() as i64).max(1000)
 }
 
 /// Cỡ gói cho 5 phút.
@@ -612,8 +607,10 @@ mod tests {
         assert_eq!(target_size(&[10_000; 9]), 30);
         assert_eq!(target_size(&[20_000; 9]), 15);
         assert_eq!(target_size(&[60_000; 9]), 8);
-        // Một câu bỏ quên 10 phút chỉ tính 60 giây; trung vị không bị kéo.
-        assert_eq!(target_size(&[15_000, 15_000, 600_000]), 20);
+        // Một câu bỏ quên 10 phút chỉ tính 60 giây.
+        assert_eq!(target_size(&[15_000, 15_000, 600_000]), 10);
+        // Phần lớn câu nhanh, vài câu ngữ pháp chậm: thời gian thật là trung bình, không phải trung vị.
+        assert_eq!(seconds_per_card_ms(&[5_000, 5_000, 5_000, 25_000]), 10_000);
     }
 
     #[test]

@@ -37,6 +37,9 @@ pub struct WeakItem {
     pub skill: String,
     /// Câu ngắn tiếng Việt: «Chưa nhớ nghĩa», «Đúng khi có gợi ý (cách đọc)»…
     pub note: String,
+    /// Coach phân tích vì sao sai (lần sai gần nhất ở kỹ năng này), khi đã có.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
 }
 
 fn skill_phrase(skill: &str) -> &'static str {
@@ -138,6 +141,10 @@ pub fn weak_items(conn: &Connection, rows: &[AnswerRow], limit: usize) -> Result
             meaning: label.meaning,
             reason,
             note: note_in(rows, id, &skill, reason),
+            cause: match reason {
+                WeakReason::Wrong => super::mistake::latest_cause(conn, id, &skill)?,
+                _ => None,
+            },
             skill,
         });
     }

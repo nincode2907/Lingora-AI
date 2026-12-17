@@ -655,6 +655,24 @@ pub fn retire_ai_exercises(
     )?)
 }
 
+/// Gỡ các bài luyện AI soạn mà không có phản hồi giải thích (không phải bài sai đề nên không ghi vấn đề;
+/// lượt cũ vẫn giữ nguyên). Bài sếp đã lưu thêm đáp án thì không đụng. Trả số bài đã gỡ.
+pub fn retire_unexplained(conn: &Connection, item_id: i64, now: &str) -> Result<usize> {
+    let mut n = 0;
+    for r in practice_exercises(conn, item_id)? {
+        if r.origin == "ai"
+            && r.extra_answers.is_empty()
+            && r.payload.feedback_vi().trim().is_empty()
+        {
+            n += conn.execute(
+                "UPDATE exercise SET retired_at = ?2 WHERE id = ?1 AND document_id IS NULL",
+                params![r.id, now],
+            )?;
+        }
+    }
+    Ok(n)
+}
+
 /// Nguồn của một vấn đề bài tập (`exercise_issue.source`): sếp báo, hoặc cổng kiểm chất lượng rà lại.
 pub const ISSUE_LEARNER: &str = "learner";
 pub const ISSUE_GATE: &str = "gate";

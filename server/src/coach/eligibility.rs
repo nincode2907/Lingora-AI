@@ -286,11 +286,20 @@ pub fn eligibility(g: &Gathered, plan: &PlanCounts, learner: LearnerState) -> El
         .copied()
         .filter(|t| !insights.iter().any(|i| i.kind == *t))
         .collect();
-    let strategies = ALL_STRATEGIES
+    let mut strategies: Vec<StrategyType> = ALL_STRATEGIES
         .iter()
         .copied()
         .filter(|s| strategy_holds(*s, plan, has_weak, &learner))
         .collect();
+    // Đã học bài mới, hết thẻ mới mà còn thẻ ôn: không chiến lược nào ở trên hợp. Danh sách rỗng thì AI
+    // không có gì hợp lệ để chọn và việc chắc chắn hỏng, nên luôn để lại phần việc còn làm được.
+    if strategies.is_empty() {
+        strategies.push(if plan.gap_left > 0 {
+            StrategyType::ConsolidateFirst
+        } else {
+            StrategyType::ReviewFirst
+        });
+    }
     Eligibility {
         learner,
         insights,
@@ -487,5 +496,24 @@ mod tests {
             false,
             &s
         ));
+    }
+
+    /// Mọi tình trạng trong ngày đều còn ít nhất một chiến lược cho AI chọn: danh sách rỗng làm việc
+    /// `coach_session` ngày 14/12 hỏng (đã học hết bài mới, còn 2 thẻ ôn).
+    #[test]
+    fn there_is_always_a_strategy_to_choose() {
+        for bits in 0..16 {
+            let on = |b: i32| i64::from(bits & b != 0) * 2;
+            let plan = PlanCounts {
+                review_left: on(1),
+                gap_left: on(2),
+                new_cards_left: on(4),
+                new_cards_done: on(8),
+                ..PlanCounts::default()
+            };
+            let g = world("2026-12-10", "2026-12-14", 12, 12);
+            let e = el(&g, &plan);
+            assert!(!e.strategies.is_empty(), "{plan:?}");
+        }
     }
 }

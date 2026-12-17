@@ -423,6 +423,22 @@ impl Context {
         c.len() + b.len()
     }
 
+    /// Như [`Context::remaining`], tách theo cấp JLPT (`None`: mục ngoài danh sách, từ tài liệu).
+    pub fn remaining_by_level(&self, kind: &str) -> HashMap<Option<i64>, i64> {
+        let mut out = HashMap::new();
+        if self.kind_active(kind) {
+            let (c, b) = self.candidates(kind);
+            for l in c
+                .iter()
+                .map(|s| s.item.level)
+                .chain(b.iter().map(|b| b.level))
+            {
+                *out.entry(l).or_insert(0) += 1;
+            }
+        }
+        out
+    }
+
     pub fn is_gap(&self, id: i64) -> bool {
         self.gaps.contains(&id)
     }

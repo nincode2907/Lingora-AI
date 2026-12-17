@@ -19,6 +19,8 @@ import {
   kindBars,
   yearKinds,
   plusOneWords,
+  yearBasis,
+  todayDiffers,
 } from './forecast-view.js';
 
 const fc = {
@@ -107,7 +109,8 @@ test('bảng hiện tại so với thêm 1 từ', () => {
   assert.equal(signed(rows[1].diff), '+312');
   assert.equal(signed(0), '0');
   assert.deepEqual(plusOneRows(null), []);
-  assert.equal(splitText({ review_minutes_month1: 12, new_minutes_month1: 8 }), '12 phút ôn · 8 phút học mới');
+  assert.equal(splitText({ review_minutes_month1: 12, new_minutes_month1: 8 }), '12 phút ôn thẻ · 8 phút học mới');
+  assert.equal(splitText({ review_minutes_month1: 9, new_minutes_month1: 8, reading_minutes: 3 }), '9 phút ôn thẻ · 8 phút học mới · 3 phút đọc');
 });
 
 test('câu kết luận biểu đồ tải: dựa trên thẻ tồn cuối kỳ trước, ngày quá ngân sách sau', () => {
@@ -174,4 +177,27 @@ test('yearKinds và plusOneWords đọc mốc cuối', () => {
   assert.deepEqual(yearKinds(sim.base), { words: 1084, kanji: 527, grammar: 158 });
   assert.equal(plusOneWords(sim), 206);
   assert.equal(plusOneWords({}), null);
+});
+
+test('dòng nhịp dưới ba con số một năm: nhịp đã dùng, ngày nhiều thẻ ôn, và bài hôm nay khi khác', () => {
+  const o = { current: true, words_per_day: 3, kanji_per_day: 2, grammar_per_day: 1, squeezed_days: 126 };
+  assert.equal(
+    yearBasis(o),
+    'Với 3 từ, 2 kanji, 1 mẫu ngữ pháp mỗi ngày học, trừ khoảng 126 ngày nhiều thẻ ôn phải học ít hơn.',
+  );
+  assert.equal(yearBasis({ ...o, kanji_per_day: 0, squeezed_days: 0 }), 'Với 3 từ, 1 mẫu ngữ pháp mỗi ngày học.');
+  assert.equal(yearBasis({ words_per_day: 0, kanji_per_day: 0, grammar_per_day: 0 }), '');
+  assert.equal(yearBasis(null), '');
+  assert.match(todayDiffers(o, { words: 6, kanji: 3, grammar: 1 }), /^Bài hôm nay là 6 từ, 3 kanji, 1 mẫu ngữ pháp vì/);
+  assert.match(todayDiffers(o, { words: 0, kanji: 0, grammar: 0 }), /không có mục mới/);
+  assert.equal(todayDiffers(o, { words: 3, kanji: 2, grammar: 1 }), '');
+  // Nhịp lẻ: «2 ngày 1 mẫu», và ngày không có mẫu nào vẫn đúng kế hoạch.
+  const half = { current: true, words_per_day: 4, kanji_per_day: 1, grammar_per_day: 0.5, squeezed_days: 0 };
+  assert.equal(yearBasis(half), 'Với 4 từ, 1 kanji mỗi ngày học và 2 ngày 1 mẫu ngữ pháp.');
+  assert.equal(todayDiffers(half, { words: 4, kanji: 1, grammar: 0 }), '');
+  assert.equal(todayDiffers(half, { words: 4, kanji: 1, grammar: 1 }), '');
+  assert.match(todayDiffers(half, { words: 6, kanji: 3, grammar: 1 }), /^Bài hôm nay/);
+  assert.equal(kindsLine(3.5, 0.5, 1), '3–4 từ · 2 ngày 1 mẫu · 1 chữ Hán');
+  // Phương án khác nhịp đang áp dụng thì không so với bài hôm nay.
+  assert.equal(todayDiffers({ ...o, current: false }, { words: 6, kanji: 3, grammar: 1 }), '');
 });

@@ -18,6 +18,8 @@
     checkpointRows,
     plusOneText,
     kindsLine,
+    yearBasis,
+    todayDiffers,
     minutesText,
     adviceFor,
     num,
@@ -32,6 +34,7 @@
     kindBars,
     yearKinds,
     plusOneWords,
+    daysText,
   } from '../forecast-view.js';
   import { fullDay } from '../dash-view.js';
   import { simVerdict } from '../path-view.js';
@@ -198,7 +201,7 @@
       {kindsLine(fc.new_per_day[0], fc.new_per_day[1], fc.new_per_day[2])} mới mỗi ngày học và các lượt ôn phát sinh
       sau đó, nên cao hơn. Mỗi ngày chỉ làm trong ngân sách; phần không kịp thành thẻ tồn, dồn sang ngày sau. Tỉ lệ nhớ {Math.round(fc.recall.rate * 100)}%{fc.recall.observed
         ? ` theo ${num(fc.recall.answers)} lượt ôn 30 ngày gần nhất`
-        : ' (mức đích của FSRS, chưa đủ lượt ôn của sếp)'}; học {fc.days_per_week} ngày mỗi tuần.
+        : ' (mức đích của FSRS, chưa đủ lượt ôn của sếp)'}; học {daysText(fc.days_per_week)} ngày mỗi tuần.
     </p>
     {#if normal}
       {@const n3 = loadNumbers(normal)}
@@ -257,6 +260,9 @@
 
   <section class="card" aria-labelledby="fp-choose">
     <h2 id="fp-choose">Chọn nhịp học phù hợp</h2>
+    <p class="muted small">
+      Số phút là tổng mỗi ngày học, đã gồm ôn thẻ cũ và học bài mới{picked?.reading_minutes > 0 ? `, cùng ${num(picked.reading_minutes)} phút đọc` : ''}.
+    </p>
     <div class="opt-pick" role="radiogroup" aria-label="Phương án nhịp học">
       {#each options as o (o.key)}
         <button
@@ -280,12 +286,14 @@
           <div><dt>Kanji</dt><dd>{num(picked.kanji_year)}</dd></div>
           <div><dt>Ngữ pháp</dt><dd>{num(picked.grammar_year)}</dd></div>
         </dl>
+        {#if yearBasis(picked)}<p class="small year-basis"><strong>{yearBasis(picked)}</strong></p>{/if}
+        {#if todayDiffers(picked, data.today_plan)}<p class="muted small">{todayDiffers(picked, data.today_plan)}</p>{/if}
         <!-- Nhanxet 14/12/2026: dự báo một năm đổi theo số đo thật (giây mỗi lượt, ngày học mỗi tuần, tỉ lệ
              nhớ, thời gian giới thiệu), nên nói rõ giả định. Ngày hoàn thành ở Lộ trình dùng cùng bộ mô phỏng
              (Forecast Engine), nên hai con số đi cùng nhau. -->
         {#if fc}
           <p class="muted small assumptions-line">
-            Tính theo số đo hiện tại: {Math.max(1, Math.round((fc.ms_per_card ?? 0) / 1000))} giây mỗi lượt trả lời, học {fc.days_per_week} ngày mỗi
+            Tính theo số đo hiện tại: {Math.max(1, Math.round((fc.ms_per_card ?? 0) / 1000))} giây mỗi lượt trả lời, học {daysText(fc.days_per_week)} ngày mỗi
             tuần, tỉ lệ nhớ {Math.round((fc.recall?.rate ?? 0) * 100)}%. Những số này đổi theo dữ liệu thật nên dự báo còn dao động mạnh
             trong vài tuần đầu. Ngày dự kiến hoàn thành ở Lộ trình dùng cùng bộ mô phỏng và cùng giả định này.
           </p>
@@ -424,7 +432,7 @@
         <Segmented
           label="Số ngày học mỗi tuần"
           options={DAY_OPTIONS}
-          value={baseInput?.days_per_week ?? 7}
+          value={Math.round(baseInput?.days_per_week ?? 7)}
           onchange={(v) => {
             simDays = v;
             resimulate();

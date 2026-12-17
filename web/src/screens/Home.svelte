@@ -418,6 +418,7 @@
               {#if w.reading}<span class="ja muted small">{w.reading}</span>{/if}
               {#if w.meaning}<span class="small">{w.meaning}</span>{/if}
               <span class="f-note small" class:wrong={w.reason !== 'hinted'}>{w.note}</span>
+              {#if w.cause}<span class="f-cause muted small">{w.cause}</span>{/if}
             </li>
           {/each}
         </ul>
@@ -788,6 +789,10 @@
   .f-note {
     flex: 1 1 100%;
     color: var(--theme-ink);
+  }
+  .f-cause {
+    flex: 1 1 100%;
+    line-height: 1.45;
   }
   .f-note.wrong {
     color: var(--danger, #b42318);

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use lingora::content::{self, ItemSpec, KIND_WORD, LANG_JA};
 use lingora::{db, http, memory};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 async fn start() -> (SocketAddr, Arc<Mutex<rusqlite::Connection>>, i64) {
@@ -1035,4 +1035,96 @@ async fn ai_health_reports_connected_client() {
     assert_eq!(out["queued_requests"], 0);
     let (_, jobs) = call(addr, "GET", "/api/ai/jobs", None).await;
     assert_eq!(jobs["enabled"], true);
+}
+
+/// Thẻ «nhìn nghĩa nhớ từ» xen kẽ thẻ lật với «điền từ vào câu» dựng từ câu ví dụ đã lưu: đề kèm bản dịch,
+/// nhận chữ viết, cách đọc và dạng từ điển; từ có từ khác cùng nghĩa thì vẫn lật thẻ.
+#[tokio::test]
+async fn recall_cards_alternate_with_filling_the_word_in_a_saved_sentence() {
+    use lingora::content::{self, sentence};
+    let (addr, shared, _) = start_seeded().await;
+    let (au, kochira) = {
+        let mut c = shared.lock().unwrap();
+        let t = chrono::Utc::now() - chrono::Duration::days(3);
+        let now = t.to_rfc3339();
+        let mut make = |w: &str, r: &str, vi: &str, ja: &str, surface: &str, tr: &str| {
+            let id = common::word(&c, w, r, 5, 30, "x");
+            let vi = serde_json::to_string(&[vi]).unwrap();
+            content::set_ai_field(&c, id, content::FIELD_MEANINGS_VI, &vi, &now).unwrap();
+            let s = sentence::save_plain_example(&c, id, 0, ja, None, tr, &now).unwrap();
+            let tokens = json!([{"surface": surface, "base": w, "reading": r, "content": true,
+                                 "item_id": id}]);
+            content::set_ai_field(&c, s, sentence::FIELD_TOKENS, &tokens.to_string(), &now)
+                .unwrap();
+            lingora::profile::start_learning(&c, id, t).unwrap();
+            let card = memory::ensure_card(&c, id, memory::Skill::Recall, t).unwrap();
+            let ans = memory::Answer {
+                grade: memory::Grade::Good,
+                shown_at: t,
+                response_ms: 3000,
+                exercise_type: "flip".into(),
+                session_id: None,
+            };
+            memory::answer(&mut c, card, &ans, t).unwrap().unwrap();
+            card
+        };
+        let au = make(
+            "会う",
+            "あう",
+            "gặp gỡ",
+            "友だちに会います。",
+            "会い",
+            "Tôi gặp bạn.",
+        );
+        let kochira = make(
+            "こちら",
+            "こちら",
+            "phía bên này",
+            "こちらは駅です。",
+            "こちら",
+            "Bên này là nhà ga.",
+        );
+        let kocchi = common::word(&c, "こっち", "こっち", 5, 31, "here");
+        let vi = r#"["đây", "phía bên này"]"#;
+        content::set_ai_field(&c, kocchi, content::FIELD_MEANINGS_VI, vi, &now).unwrap();
+        (au, kochira)
+    };
+    let (_, queue) = call(addr, "GET", "/api/review/queue", None).await;
+    let card = |id: i64| {
+        queue["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["card_id"] == id)
+            .unwrap_or_else(|| panic!("không có thẻ {id}: {queue}"))
+            .clone()
+    };
+    let ex = card(au)["exercise"].clone();
+    assert_eq!(ex["type"], "cloze", "{ex}");
+    assert_eq!(ex["data"]["stem"], "友だちに＿＿ます。");
+    assert_eq!(ex["translation_vi"], "Tôi gặp bạn.");
+    assert!(ex.get("exercise_id").is_none());
+    assert_eq!(
+        card(kochira)["exercise"]["type"],
+        "flip",
+        "có từ cùng nghĩa"
+    );
+
+    let shown = chrono::Utc::now().to_rfc3339();
+    let body = |typed: &str| {
+        json!({"exercise_type": "cloze", "typed": typed, "shown_at": shown, "response_ms": 4000})
+            .to_string()
+    };
+    let path = format!("/api/cards/{au}/answer");
+    let (s, v) = call(addr, "POST", &path, Some(&body("あい"))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["correct"], true);
+    assert_eq!(v["expected"], "会い (あい), từ 会う");
+    // Lượt sau là thẻ lật, nhưng thẻ tải từ trước vẫn chấm được theo chính từ đó.
+    let (s, v) = call(addr, "POST", &path, Some(&body("買い"))).await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["correct"], false);
+    assert!(v["mistake_id"].is_number());
+    let (s, v) = call(addr, "POST", &path, Some(&body("会う"))).await;
+    assert_eq!((s, &v["correct"]), (200, &json!(true)), "{v}");
 }

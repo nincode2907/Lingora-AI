@@ -79,11 +79,28 @@ async fn main() -> Result<()> {
         }
         // Content Quality Gate: rà lại bài đã lưu theo luật hiện hành (bài soạn trước khi có luật).
         match ai::sweep_exercises(&conn, chrono::Utc::now()) {
-            Ok((0, _)) => {}
-            Ok((n, refills)) => tracing::info!(
-                "cổng kiểm chất lượng gỡ {n} bài mơ hồ, xếp {refills} việc soạn lại bài luyện"
+            Ok((0, _, 0)) => {}
+            Ok((n, refills, voided)) => tracing::info!(
+                "cổng kiểm chất lượng gỡ {n} bài mơ hồ, xếp {refills} việc soạn lại bài luyện, loại \
+                 {voided} lượt sai ở bài sai đề"
             ),
             Err(e) => tracing::warn!("không rà lại được bài đã lưu: {e:#}"),
+        }
+        let now = chrono::Utc::now();
+        match ai::top_up_all_practice(&conn, now) {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("xếp {n} việc soạn thêm bài luyện cho mẫu đang học"),
+            Err(e) => tracing::warn!("không xếp được việc soạn thêm bài luyện: {e:#}"),
+        }
+        match ai::close_obsolete(&conn, now, lingora::planner::local_day(now)) {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("đóng {n} việc AI lỗi không còn dùng tới"),
+            Err(e) => tracing::warn!("không đóng được việc AI cũ: {e:#}"),
+        }
+        match ai::refresh_mistake_causes(&conn, chrono::Utc::now()) {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("xếp {n} việc viết lại lời phân tích lỗi"),
+            Err(e) => tracing::warn!("không xếp được việc viết lại lời phân tích lỗi: {e:#}"),
         }
         Ok(conn)
     })

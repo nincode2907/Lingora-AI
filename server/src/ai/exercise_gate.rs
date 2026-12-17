@@ -73,6 +73,22 @@ fn japanese(s: &str) -> bool {
         .any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'))
 }
 
+/// Phản hồi viết bằng tiếng Nhật thay vì tiếng Việt: chữ Nhật ngoài phần trích dẫn nhiều hơn chữ Latin.
+fn feedback_not_vietnamese(text: &str) -> bool {
+    let (mut quoted, mut ja, mut latin) = (false, 0usize, 0usize);
+    for c in text.chars() {
+        match c {
+            '「' | '“' => quoted = true,
+            '」' | '”' => quoted = false,
+            _ if quoted => {}
+            '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' => ja += 1,
+            _ if c.is_alphabetic() => latin += 1,
+            _ => {}
+        }
+    }
+    ja > 5 && ja > latin
+}
+
 /// Câu đầy đủ của bài khi điền đáp án mẫu (các câu học viên sẽ đọc như câu đúng).
 fn full_sentences(p: &Payload) -> Vec<String> {
     match p {
@@ -147,12 +163,56 @@ pub fn flaw(p: &Payload) -> Option<String> {
             ));
         }
     }
+    if feedback_not_vietnamese(p.feedback_vi()) {
+        return Some(format!(
+            "phản hồi “{}” viết bằng tiếng Nhật: feedback_vi phải là tiếng Việt",
+            p.feedback_vi()
+        ));
+    }
+    for s in full_sentences(p) {
+        // がてら đi sau danh từ hoặc thân ます (訪ねがてら), không đi sau thể từ điển.
+        let plain = s.split("がてら").next().is_some_and(|b| {
+            s.contains("がてら")
+                && b.trim_end()
+                    .ends_with(['う', 'く', 'ぐ', 'す', 'つ', 'ぬ', 'ぶ', 'む', 'る'])
+        });
+        if plain {
+            return Some(format!(
+                "câu “{s}” dùng がてら sau thể từ điển: phải là danh từ hoặc thân ます (訪ねがてら)"
+            ));
+        }
+        let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+        // はし trơn vừa là cầu vừa là đũa; qua cầu nói 橋を渡る, không phải はしで行く (đọc ra «đi bằng đũa»).
+        let bridge = ["はしで", "橋で"].iter().any(|w| s.contains(w))
+            && (super::knowledge_check::has_motion_verb(&s)
+                || ["渡り", "渡る", "渡っ", "わたり", "わたる", "わたっ"]
+                    .iter()
+                    .any(|w| s.contains(w)));
+        if bridge {
+            return Some(format!(
+                "câu “{s}” không tự nhiên: qua cầu nói 橋を渡ります, còn はしで thường hiểu là bằng đũa; \
+                 chọn phương tiện thật (電車, バス, 自転車)"
+            ));
+        }
+    }
     if let Payload::Matching(m) = p {
         let loose = m
             .pairs
             .iter()
             .filter(|x| japanese(&x.left) && number_word(&x.right))
             .count();
+        // Hai vế là hai nửa câu (犬の散歩がてら、 / 切手を買った。): nửa nào ghép với nửa nào cũng ra câu đúng.
+        let halves = m
+            .pairs
+            .iter()
+            .filter(|x| x.left.trim_end().ends_with('、') && japanese(&x.right))
+            .count();
+        if halves >= 2 {
+            return Some(
+                "bài ghép cặp nối hai nửa câu tiếng Nhật: ghép kiểu nào cũng ra câu đúng, không có một đáp án"
+                    .into(),
+            );
+        }
         if loose >= 2 {
             return Some(
                 "bài ghép cặp có vế phải chỉ là số lần hay số lượng: ghép kiểu nào cũng đúng, không có một \
@@ -211,6 +271,38 @@ pub fn flaw(p: &Payload) -> Option<String> {
             "câu “{stem}” điền {answer} ngay sau も là sai: も thay chỗ của は, が, を"
         ));
     }
+    // Thiếu danh từ trước chỗ trống (駅まで＿＿行きます với đáp án で: câu quên mất バス).
+    let dangling = (before.ends_with("まで") && matches!(answer, "で" | "を" | "へ" | "と"))
+        || (before.ends_with('を') && PARTICLES.contains(&answer));
+    if dangling {
+        return Some(format!(
+            "câu “{stem}” điền {answer} ngay sau một trợ từ khác: thiếu danh từ trước chỗ trống"
+        ));
+    }
+    // 病院に行きます và 病院へ行きます đều đúng; bài chọn đáp án thì không có へ trong phương án nên không sao.
+    if let Payload::Cloze(c) = p {
+        let bare_motion = [
+            "行き",
+            "行く",
+            "行っ",
+            "来ます",
+            "帰り",
+            "帰る",
+            "いきます",
+            "かえり",
+        ]
+        .iter()
+        .any(|v| after.trim_start().starts_with(v));
+        if matches!(answer, "に" | "へ")
+            && bare_motion
+            && !(c.answers.iter().any(|a| a.trim() == "に")
+                && c.answers.iter().any(|a| a.trim() == "へ"))
+        {
+            return Some(format!(
+                "câu “{stem}” nhận cả に lẫn へ: ghi đủ hai đáp án trong answers"
+            ));
+        }
+    }
     if answer == "に" && before.ends_with('回') {
         return Some(format!(
             "câu “{stem}” điền に sau số lần là sai: số lần đi thẳng với động từ (一日に二回飲みます)"
@@ -239,6 +331,37 @@ pub fn flaw(p: &Payload) -> Option<String> {
             if answer == "や" && has(&["と"]) && !after.contains("など") {
                 return Some(format!(
                     "câu “{stem}” nhận cả や lẫn と: bỏ と khỏi phương án nhiễu hoặc thêm など"
+                ));
+            }
+            // Câu chưa có chủ ngữ mà phương án nhiễu là は hay が: danh từ trước chỗ trống thành chủ ngữ và câu
+            // vẫn đúng (兄は釣りに行きます, 先生は本をあげます). Gợi ý tiếng Việt không hiện lúc hỏi nên không
+            // gỡ được chỗ mơ hồ này.
+            let rest = stem.replace(BLANK, "");
+            if matches!(answer, "と" | "に")
+                && has(&["は", "が"])
+                && !rest.contains(['は', 'が'])
+                && !super::knowledge_check::has_context(stem)
+                && !after.contains('回')
+                && !super::knowledge_check::after_time_word(stem)
+            {
+                return Some(format!(
+                    "câu “{stem}” chưa có chủ ngữ nên は hay が cũng ra câu đúng: thêm ngữ cảnh, chủ ngữ (わたしは…) \
+                     hoặc đổi phương án nhiễu"
+                ));
+            }
+            // へは, には, では: trợ từ ghép với は hay も vẫn đúng ngữ pháp (学校へは行きます).
+            let compound = c.distractors.iter().map(|d| d.trim()).find(|d| {
+                d.strip_suffix(['は', 'も']).is_some_and(|base| {
+                    base == answer
+                        || (matches!(base, "に" | "へ")
+                            && matches!(answer, "に" | "へ")
+                            && super::knowledge_check::takes_direction(stem))
+                })
+            });
+            if let Some(d) = compound {
+                return Some(format!(
+                    "câu “{stem}” coi “{d}” là sai nhưng {d} cũng đúng ngữ pháp (thêm sắc thái chủ đề): đổi \
+                     phương án nhiễu"
                 ));
             }
             let per = ["一日", "一週間", "一か月", "一ヶ月", "一年"];
@@ -294,6 +417,74 @@ const PARTICLES: &[&str] = &[
     "しか", "ので", "のに",
 ];
 
+/// Nơi chốn hay đứng trước で chỉ địa điểm (台所で焼きます), không phải phương tiện.
+const PLACES: &[&str] = &[
+    "台所",
+    "だいどころ",
+    "公園",
+    "こうえん",
+    "学校",
+    "がっこう",
+    "図書館",
+    "としょかん",
+    "教室",
+    "きょうしつ",
+    "部屋",
+    "へや",
+    "家",
+    "いえ",
+    "うち",
+    "駅",
+    "えき",
+    "会社",
+    "かいしゃ",
+    "店",
+    "みせ",
+    "病院",
+    "びょういん",
+    "レストラン",
+    "スーパー",
+    "デパート",
+    "ホテル",
+    "銀行",
+    "ぎんこう",
+    "庭",
+    "にわ",
+    "海",
+    "うみ",
+];
+
+/// Mẫu trợ từ có nhiều nghĩa tách thành nhiều mẫu (で phương tiện, に nơi tồn tại): câu dùng đúng trợ từ mà
+/// theo nghĩa khác thì dạy lẫn hai mẫu, có khi còn sai (公園に遊んでいます).
+fn wrong_sense(pattern: &str, main: &str, p: &Payload) -> Option<String> {
+    let sentences = || {
+        full_sentences(p)
+            .into_iter()
+            .map(|s| s.chars().filter(|c| !c.is_whitespace()).collect::<String>())
+            .filter(|s| s.contains(main) && japanese(s))
+    };
+    if main == "に" && pattern.contains("existence") {
+        return sentences()
+            .find(|s| {
+                ["ています", "でいます", "ている", "でいる"].iter().any(|v| s.contains(v))
+                    || !["あり", "ある", "いま", "いる", "いた", "いない"].iter().any(|v| s.contains(v))
+            })
+            .map(|s| {
+                format!(
+                    "câu “{s}” không phải nơi tồn tại: mẫu này chỉ đi với あります/います (nơi làm việc gì dùng で)"
+                )
+            });
+    }
+    if main == "で" && pattern.contains("means") {
+        return sentences()
+            .find(|s| PLACES.iter().any(|w| s.contains(&format!("{w}で"))))
+            .map(|s| {
+                format!("câu “{s}” dùng で chỉ nơi chốn, không phải phương tiện hay công cụ")
+            });
+    }
+    None
+}
+
 /// Bài luyện của một mẫu trợ từ (`〜や`, `〜に（frequency）`) mà chỗ trống lại hỏi từ khác (`あります`,
 /// `二回`): làm đúng không cho biết sếp dùng được mẫu chưa. Bài chọn cách diễn đạt có ngữ cảnh thì không
 /// xét (đáp án có thể là mẫu gần nghĩa).
@@ -306,6 +497,20 @@ pub fn off_target(pattern: &str, p: &Payload) -> Option<String> {
         .trim_start_matches(['〜', '～', '~']);
     if !PARTICLES.contains(&main) || p.assessment_intent() == Some(Intent::ExpressionChoice) {
         return None;
+    }
+    if let Some(why) = wrong_sense(pattern, main, p) {
+        return Some(why);
+    }
+    if let Payload::Matching(m) = p {
+        // Ghép がっこう với “đến trường”: không cặp nào có trợ từ thì chỉ là dịch từ. Bài ghép các mẫu gần
+        // nghĩa (〜から, 〜ので) có mẫu đang học nên qua.
+        let asks = m
+            .pairs
+            .iter()
+            .any(|x| x.left.contains(main) || x.right.contains(main));
+        return (!asks).then(|| {
+            format!("bài ghép cặp của mẫu {main} không có cặp nào chứa {main}: làm đúng chỉ cần biết từ")
+        });
     }
     let (stem, answer) = blank_parts(p)?;
     (answer != main).then(|| {
@@ -320,6 +525,129 @@ mod tests {
 
     fn p(v: serde_json::Value) -> Payload {
         serde_json::from_value(v).unwrap()
+    }
+
+    /// Bài soạn thêm chiều 16/12/2026: đúng trợ từ nhưng sai nghĩa của mẫu, và に/へ chỉ nhận một.
+    #[test]
+    fn blocks_the_right_particle_in_the_wrong_sense() {
+        let place = "〜に（place of existence）";
+        let play = choice(
+            "こうえん＿＿ おとこのこが あそんでいます。",
+            "に",
+            ["を", "へ", "と"],
+        );
+        assert!(off_target(place, &play).unwrap().contains("nơi tồn tại"));
+        let cat = choice(
+            "つくえの した＿＿ ねこが います。",
+            "に",
+            ["を", "へ", "と"],
+        );
+        assert_eq!(off_target(place, &cat), None);
+        let order = |s: &str, a: &str, b: &str| {
+            p(
+                json!({"type": "ordering", "sentence": s, "pieces": [a, b], "alt_orders": [],
+                     "hint_vi": "g", "feedback_vi": ""}),
+            )
+        };
+        let means = "〜で（means）";
+        let kitchen = order("台所で魚を焼きます。", "台所で", "魚を焼きます。");
+        assert!(off_target(means, &kitchen).unwrap().contains("nơi chốn"));
+        let chopsticks = order("はしでご飯を食べます。", "はしで", "ご飯を食べます。");
+        assert_eq!(off_target(means, &chopsticks), None);
+        let go = |answers: &[&str]| {
+            p(
+                json!({"type": "cloze", "stem": "父は病院＿＿行きます。", "hint_vi": "g",
+                     "answers": answers, "readings": []}),
+            )
+        };
+        assert!(flaw(&go(&["に"])).unwrap().contains("に lẫn へ"));
+        assert_eq!(flaw(&go(&["に", "へ"])), None);
+    }
+
+    /// Các bài AI soạn thật ngày 16/12/2026 còn lọt qua cổng.
+    #[test]
+    fn blocks_missing_nouns_japanese_feedback_and_open_pairs() {
+        let why = |q: &Payload| flaw(q).unwrap_or_default();
+        let bus = choice("駅まで＿＿行きます。", "で", ["に", "を", "と"]);
+        assert!(why(&bus).contains("thiếu danh từ"));
+        assert_eq!(
+            flaw(&choice(
+                "駅までバス＿＿行きます。",
+                "で",
+                ["に", "を", "と"]
+            )),
+            None
+        );
+        let brother = choice("週末、兄＿＿釣りに行きます。", "と", ["は", "を", "に"]);
+        assert!(why(&brother).contains("chưa có chủ ngữ"));
+        let topic = choice(
+            "わたしは週末、兄＿＿釣りに行きます。",
+            "と",
+            ["は", "を", "に"],
+        );
+        assert_eq!(flaw(&topic), None);
+        let cloze = |stem: &str, answer: &str, feedback: &str| {
+            p(
+                json!({"type": "cloze", "stem": stem, "hint_vi": "g", "answers": [answer],
+                     "readings": [], "feedback_vi": feedback}),
+            )
+        };
+        let ja = cloze(
+            "妹は犬＿＿公園を走ります。",
+            "と",
+            "「犬」と一緒に走る相手を表すため「と」が入ります。",
+        );
+        assert!(why(&ja).contains("tiếng Việt"));
+        let vi = cloze(
+            "妹は犬＿＿公園を走ります。",
+            "と",
+            "犬 là bạn đồng hành nên dùng と, không dùng に.",
+        );
+        assert_eq!(flaw(&vi), None);
+        assert!(why(&cloze("家を訪ねる＿＿、畑を見た。", "がてら", "")).contains("thể từ điển"));
+        assert_eq!(flaw(&cloze("家を訪ね＿＿、畑を見た。", "がてら", "")), None);
+        let halves = p(json!({"type": "matching", "hint_vi": "g", "pairs": [
+            {"left": "郵便局へ行きがてら、", "right": "切手を買った。"},
+            {"left": "犬の散歩がてら、", "right": "近所の人に会った。"},
+            {"left": "町を歩きがてら、", "right": "新しい店を探した。"}]}));
+        assert!(why(&halves).contains("hai nửa câu"));
+    }
+
+    #[test]
+    fn blocks_the_bridge_sentence_compound_particles_and_bare_word_pairs() {
+        // 〜で ngày 16/12/2026: «đi bằng cầu».
+        let bridge = p(
+            json!({"type": "cloze", "stem": "はし＿＿学校へ行きます。", "hint_vi": "g",
+            "answers": ["で"], "readings": []}),
+        );
+        assert!(flaw(&bridge).unwrap().contains("橋を渡ります"));
+        // はしで食べる (đũa) là câu thật, kể cả khi câu có わたし.
+        let chopsticks = p(
+            json!({"type": "cloze", "stem": "わたしは はし＿＿ごはんを食べます。", "hint_vi": "g",
+            "answers": ["で"], "readings": []}),
+        );
+        assert_eq!(flaw(&chopsticks), None);
+        // へは vẫn đúng ở chỗ của に chỉ đích đến; には ở chỗ của に cũng vậy.
+        let q = choice(
+            "わたしは がっこう＿＿行きます。",
+            "に",
+            ["を", "で", "へは"],
+        );
+        assert!(flaw(&q).unwrap().contains("へは"));
+        assert_eq!(
+            flaw(&choice("がっこう＿＿行きます。", "に", ["を", "で", "と"])),
+            None
+        );
+        let pairs = |l: [&str; 3]| {
+            p(json!({"type": "matching", "hint_vi": "g", "pairs": [
+                {"left": l[0], "right": "đến trường"}, {"left": l[1], "right": "đến Nhật"},
+                {"left": l[2], "right": "về nhà"}]}))
+        };
+        let bare = pairs(["がっこう", "日本", "うち"]);
+        assert!(off_target("〜に（destination）", &bare).is_some());
+        let full = pairs(["がっこうに", "日本に", "うちに"]);
+        assert_eq!(off_target("〜に（destination）", &full), None);
+        assert_eq!(off_target("〜がてら", &bare), None);
     }
 
     fn choice(stem: &str, correct: &str, distractors: [&str; 3]) -> Payload {

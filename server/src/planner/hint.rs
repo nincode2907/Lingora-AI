@@ -229,7 +229,7 @@ pub fn cues(
                 .wrapping_add(card.reps as u64);
             out.extend(eliminate_cue(&wrong, seed));
         }
-        assessment::EXERCISE_KANA_INPUT => {
+        assessment::EXERCISE_KANA_INPUT | assessment::EXERCISE_CLOZE => {
             let n = word.reading.chars().count();
             if let Some(first) = word.reading.chars().next() {
                 out.push(Cue::revealing(format!(

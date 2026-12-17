@@ -913,9 +913,9 @@ async fn with_ai_off_survey_roadmap_today_and_progress_still_work() {
     )
     .await;
     assert_eq!(s, 200, "{v}");
-    assert_eq!(v["simulation"]["base"]["input"]["days_per_week"], 5);
-    assert_eq!(v["simulation"]["base"]["input"]["new_per_day"][0], 6);
-    assert_eq!(v["simulation"]["plus_one"]["input"]["new_per_day"][0], 7);
+    assert_eq!(v["simulation"]["base"]["input"]["days_per_week"], 5.0);
+    assert_eq!(v["simulation"]["base"]["input"]["new_per_day"][0], 6.0);
+    assert_eq!(v["simulation"]["plus_one"]["input"]["new_per_day"][0], 7.0);
     // Sếp chọn phương án: đổi số phút, có bản lộ trình mới.
     let (s, v) = call(addr, "POST", "/api/roadmap/pace", Some(r#"{"minutes":30}"#)).await;
     assert_eq!(s, 200, "{v}");

@@ -318,7 +318,7 @@ pub fn grammar_exercises(input: &GrammarExercisesInput) -> String {
     out.push_str(&exercise_schema_text());
     out.push_str(&format!(
         "\nYêu cầu:\n\
-         - 3 đến 8 bài, có ít nhất {MIN_EXERCISE_KINDS} dạng bài khác nhau trong các dạng trên.\n\
+         - 6 đến 8 bài, có ít nhất {MIN_EXERCISE_KINDS} dạng bài khác nhau trong các dạng trên.\n\
          - Chọn dạng theo bản chất của mẫu, mỗi dạng đo một năng lực: choice và situation đo nhận diện, \
          cloze và conjugation đo nhớ lại, ordering và correction đo vận dụng. Không soạn ba câu choice \
          rồi coi là ba dạng.\n\
@@ -357,8 +357,34 @@ pub fn grammar_exercises(input: &GrammarExercisesInput) -> String {
          - Không đặt đáp án ở quá khứ trong câu nói thói quen (毎朝, 毎日, いつも) khi không có mốc quá khứ. \
          Không điền は, が, を ngay sau も. 速い (tốc độ) và 早い (sớm) khác nghĩa, không cùng là đáp án.\n\
          - Bài matching: mỗi vế trái chỉ hợp đúng một vế phải; không ghép với số lần hay số lượng trần \
-         (一週間に – 三回).\n"
+         (一週間に – 三回). Mẫu là một trợ từ thì mọi cặp phải có trợ từ đó trong câu (学校に行きます, không phải \
+         学校).\n\
+         - hint_vi KHÔNG hiện lúc hỏi (người học phải xin mới thấy): riêng câu tiếng Nhật phải đủ để chỉ có \
+         một đáp án. Câu đã có đủ danh từ trước chỗ trống (駅までバス＿＿行きます, không phải 駅まで＿＿行きます). \
+         Phương án nhiễu có は hay が thì câu phải có sẵn chủ ngữ (わたしは兄＿＿釣りに行きます).\n\
+         - feedback_vi viết bằng tiếng Việt, chỉ trích tiếng Nhật ngắn.\n\
+         - Bài matching: vế trái là cụm hoặc câu tiếng Nhật, vế phải là nghĩa tiếng Việt, hoặc câu hỏi đi với \
+         câu trả lời; không ghép hai nửa câu tiếng Nhật.\n\
+         - がてら đi sau danh từ hoặc thân ます (散歩がてら, 訪ねがてら).\n\
+         - Mỗi bài một câu và một tình huống khác nhau, từ vựng khác nhau; không lặp lại cùng một câu ở hai \
+         dạng bài.\n\
+         - Câu phải tự nhiên, là câu người Nhật thật sự nói. はし viết bằng kana dễ hiểu là đũa: qua cầu nói \
+         橋を渡ります, không nói はしで行きます. Phương tiện thì dùng 電車, バス, 自転車, 車.\n\
+         - Đúng nghĩa của mẫu, không chỉ đúng trợ từ: mẫu で phương tiện thì không lấy câu で nơi chốn (台所で焼きます); \
+         mẫu に nơi tồn tại chỉ đi với あります/います (công viên có người đang chơi là 公園で遊んでいます, không phải に).\n\
+         - Bài điền に hay へ ngay trước 行きます, 来ます, 帰ります: answers ghi đủ cả に và へ.\n\
+         - Không để trợ từ ghép với は hay も (へは, には, では) làm phương án nhiễu cho chính trợ từ đó: \
+         学校へは行きます vẫn đúng.\n"
     ));
+    if !input.keep.is_empty() {
+        out.push_str(
+            "\nMẫu này đã có các bài sau và vẫn dùng tiếp. Soạn thêm bài MỚI để lần ôn sau không gặp lại câu cũ: \
+             khác câu, khác danh từ và động từ, khác tình huống; ưu tiên dạng bài còn ít:\n",
+        );
+        for k in &input.keep {
+            out.push_str(&format!("- {k}\n"));
+        }
+    }
     if !input.avoid.is_empty() {
         out.push_str(
             "\nCác bài sau của mẫu này đã bị gỡ vì sai đề; không soạn lại bài giống hoặc cùng kiểu lỗi:\n",
@@ -376,7 +402,10 @@ pub fn mistake_analysis(input: &MistakeInput) -> String {
         .map(|(code, label)| format!("- {code}: {label}"))
         .collect();
     let mut out = String::new();
-    out.push_str("Bạn là Lingora Coach, trợ lý soạn bài tiếng Nhật cho người Việt.\n");
+    out.push_str(
+        "Bạn là Lingora Coach, trợ lý của một người Việt đang học tiếng Nhật. Tự xưng “em”, gọi người \
+         học là “sếp”, không viết “bạn” hay “người học”.\n",
+    );
     out.push_str(RULES);
     out.push_str(&format!(
         "\n\nNgười học vừa trả lời sai một câu về {kind} “{subject}” (cấp JLPT {level}; nghĩa: {meaning}).\n\
@@ -402,10 +431,15 @@ pub fn mistake_analysis(input: &MistakeInput) -> String {
         "Khuôn JSON:\n\
          {\n\
            \"category\": \"mã nhóm lỗi\",\n\
-           \"cause_vi\": \"nguyên nhân người học sai, một đến hai câu tiếng Việt\",\n\
+           \"cause_vi\": \"một đến hai câu tiếng Việt: vì sao sếp sai và một điểm để nhớ\",\n\
            \"confused_pattern_id\": id của mẫu bị nhầm nếu category là confusable, ngược lại null\n\
          }\n\n\
          Yêu cầu:\n\
+         - cause_vi: app đã hiện câu trả lời và đáp án đúng ngay bên cạnh, nên đừng chỉ nhắc lại “đúng là …, \
+         không phải …”. Nói điều giúp nhớ: chỗ khác nhau nằm ở âm nào và vì sao dễ lẫn (âm dài viết お hay う, \
+         âm đục, âm ngắt, cách đọc riêng của cả từ không ghép từ từng chữ, lẫn với một từ khác), hoặc nghĩa \
+         bị lẫn với từ nào. Chỉ nói quy tắc bạn chắc chắn đúng; không chắc thì chỉ nêu đúng chỗ khác nhau.\n\
+         - Câu trả lời ghi “(xem đáp án)”: chưa biết nguyên nhân, chỉ nói điểm cần nhớ của câu đó, không trách.\n\
          - Chỉ chọn confusable khi người học dùng (hoặc chọn) một mẫu khác thay cho mẫu cần dùng và mẫu đó có trong danh sách ứng viên.\n\
          - Không có ứng viên phù hợp thì chọn nhóm lỗi khác và để confused_pattern_id là null.\n",
     );
@@ -1196,7 +1230,13 @@ thức nhanh hơn nhưng cũng làm tăng lượng ôn những tháng sau; hãy 
 phương án.\n\
 LUẬT BẮT BUỘC:\n\
 - KHÔNG viết chữ số nào. Muốn nhắc một con số thì viết đúng mã của nó trong ngoặc nhọn, ví dụ \
-{opt1_year}; app tự điền số. Chỉ dùng mã có trong mục “Số liệu”.\n\
+{opt1_words_year}; app tự điền số. Chỉ dùng mã có trong mục “Số liệu”.\n\
+- Mỗi mã được thay bằng NGUYÊN VĂN giá trị ghi sau dấu hai chấm, đã có sẵn đơn vị. Không viết thêm “từ”, \
+“phút”, “ngày”, “chữ Hán”… ngay sau mã. Mã …_year, …_per_day, …_split là cả một cụm nhiều con số: chỉ dùng \
+một lần mỗi đoạn; muốn nói riêng một loại thì dùng …_words_year, …_grammar_year, …_kanji_year. Viết xong hãy \
+tự thay giá trị vào và đọc lại, câu phải xuôi tai.\n\
+- Mỗi lời đánh đổi chỉ chọn hai hoặc ba con số đáng nói nhất, không liệt kê hết. Không đặt câu hỏi, không \
+nói tên mã hay từ kỹ thuật (“tín hiệu”, “phương án một năm”).\n\
 - Các con số là lượng tiếp cận và tải ôn ước tính, không phải lượng đã thuộc. Không hứa đỗ hay đạt \
 trình độ: học hết phạm vi kiến thức không đồng nghĩa với đỗ kỳ thi (app chưa có nghe hiểu và đề thi).\n\
 - Không khuyên phương án ghi “vượt ngân sách”. Chỉ khi tín hiệu là “có thể tăng” mới được khuyên tăng \

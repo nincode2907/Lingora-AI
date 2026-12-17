@@ -23,7 +23,7 @@ use crate::profile::goal;
 
 /// Phiên bản thuật toán dự báo. Tăng khi đổi cách tính ngày dự kiến: ảnh chụp khác phiên bản không
 /// được đem ra so.
-pub const FORECAST_VERSION: i64 = 1;
+pub const FORECAST_VERSION: i64 = 4;
 
 /// Ngày dự kiến đổi ít nhất chừng này ngày mới thông báo (đổi 1 ngày là dao động thường).
 pub const MIN_SHIFT_DAYS: i64 = 2;
@@ -36,7 +36,8 @@ pub struct ForecastSnapshot {
     pub forecast_version: i64,
     pub goal_id: i64,
     pub daily_minutes: i64,
-    pub study_days_per_week: i64,
+    /// Nhịp thật, có phần lẻ; hai ảnh chụp so được với nhau khi cùng số ngày làm tròn.
+    pub study_days_per_week: f64,
     pub remaining_items: i64,
     pub review_backlog: i64,
     pub estimated_completion: Option<NaiveDate>,
@@ -55,7 +56,7 @@ impl ForecastSnapshot {
         self.forecast_version == other.forecast_version
             && self.goal_id == other.goal_id
             && self.daily_minutes == other.daily_minutes
-            && self.study_days_per_week == other.study_days_per_week
+            && self.study_days_per_week.round() == other.study_days_per_week.round()
     }
 }
 
@@ -325,7 +326,7 @@ pub fn change(conn: &Connection, today: NaiveDate) -> Result<Option<ForecastChan
             &format!(
                 "SELECT {COLUMNS} FROM forecast_snapshot
                  WHERE kind = 'daily' AND snapshot_date < ?1 AND forecast_version = ?2
-                   AND goal_id = ?3 AND daily_minutes = ?4 AND study_days_per_week = ?5
+                   AND goal_id = ?3 AND daily_minutes = ?4 AND ROUND(study_days_per_week) = ROUND(?5)
                    AND estimated_completion IS NOT NULL
                  ORDER BY snapshot_date DESC LIMIT 1"
             ),
@@ -554,7 +555,7 @@ mod tests {
             forecast_version: FORECAST_VERSION,
             goal_id: 1,
             daily_minutes: 20,
-            study_days_per_week: 6,
+            study_days_per_week: 6.0,
             remaining_items: 900,
             review_backlog: 10,
             estimated_completion: Some(eta.parse().unwrap()),

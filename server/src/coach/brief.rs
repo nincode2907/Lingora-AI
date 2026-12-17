@@ -710,6 +710,7 @@ mod tests {
             reason,
             skill: skill.into(),
             note: crate::assessment::weak::note_of(reason, skill),
+            cause: None,
         }
     }
 

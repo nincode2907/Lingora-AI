@@ -160,8 +160,8 @@ pub(crate) fn fingerprint(ids: &[i64]) -> String {
 
 /// Số mục mỗi loại cho cửa sổ: suất mỗi ngày × [`UNIT_WINDOW_DAYS`], thu nhỏ đều khi quá
 /// [`MAX_WINDOW_ITEMS`].
-pub fn window_sizes(per_day: [i64; 3]) -> [usize; 3] {
-    let want: [usize; 3] = per_day.map(|n| (n.max(0) * UNIT_WINDOW_DAYS) as usize);
+pub fn window_sizes(per_day: [f64; 3]) -> [usize; 3] {
+    let want: [usize; 3] = per_day.map(|n| (n.max(0.0) * UNIT_WINDOW_DAYS as f64).round() as usize);
     let total: usize = want.iter().sum();
     if total <= MAX_WINDOW_ITEMS {
         return want;
@@ -171,12 +171,13 @@ pub fn window_sizes(per_day: [i64; 3]) -> [usize; 3] {
 
 /// Xếp các làn (đã theo thứ tự trong loại) thành một dãy theo ngày học dự kiến: mục thứ `i` của loại
 /// có suất `q` mỗi ngày rơi vào ngày `i / q`.
-pub fn interleave(lanes: [Vec<i64>; 3], per_day: [i64; 3]) -> Vec<i64> {
+pub fn interleave(lanes: [Vec<i64>; 3], per_day: [f64; 3]) -> Vec<i64> {
     let mut all: Vec<(i64, usize, usize, i64)> = Vec::new();
     for (k, lane) in lanes.iter().enumerate() {
-        let q = per_day[k].max(1);
+        // Loại không có suất mà vẫn có mục (gọi thẳng): coi như một mục mỗi ngày.
+        let q = if per_day[k] > 0.0 { per_day[k] } else { 1.0 };
         for (i, id) in lane.iter().enumerate() {
-            all.push((i as i64 / q, k, i, *id));
+            all.push(((i as f64 / q + 1e-6) as i64, k, i, *id));
         }
     }
     all.sort_unstable();
@@ -188,7 +189,7 @@ fn window_input(
     conn: &Connection,
     ctx: &Context,
     g: &goal::Goal,
-    per_day: [i64; 3],
+    per_day: [f64; 3],
     covered: &HashSet<i64>,
 ) -> Result<Option<UnitsInput>> {
     let sizes = window_sizes(per_day);
@@ -257,8 +258,8 @@ pub fn maybe_enqueue(conn: &Connection, now: DateTime<Utc>, today: NaiveDate) ->
         .flat_map(|u| u.item_ids.iter().copied())
         .collect();
     let pending = covered.iter().filter(|id| !touched.contains(id)).count() as i64;
-    let per_day = super::roadmap::daily_quota(conn, now, today)?.planned_by_kind();
-    if pending >= per_day.iter().sum::<i64>().max(1) * UNIT_REFILL_DAYS {
+    let per_day = super::roadmap::daily_quota(conn, now, today)?.rates();
+    if pending as f64 >= per_day.iter().sum::<f64>().max(1.0) * UNIT_REFILL_DAYS as f64 {
         return Ok(false);
     }
     let ctx = Context::load(conn, &g)?;
@@ -381,15 +382,17 @@ mod tests {
 
     #[test]
     fn window_follows_the_daily_quota_and_caps() {
-        assert_eq!(window_sizes([4, 1, 1]), [40, 10, 10]);
-        let s = window_sizes([10, 3, 2]);
+        assert_eq!(window_sizes([4.0, 1.0, 1.0]), [40, 10, 10]);
+        // Hai ngày một mẫu: cửa sổ mười ngày có năm mẫu, dù hôm nay không có mẫu nào.
+        assert_eq!(window_sizes([4.0, 0.5, 1.0]), [40, 5, 10]);
+        let s = window_sizes([10.0, 3.0, 2.0]);
         assert!(s.iter().sum::<usize>() <= MAX_WINDOW_ITEMS);
         assert_eq!(s, [60, 18, 12]);
     }
 
     #[test]
     fn interleave_by_expected_day() {
-        let ids = interleave([vec![1, 2, 3, 4], vec![10, 11], vec![20]], [2, 1, 1]);
+        let ids = interleave([vec![1, 2, 3, 4], vec![10, 11], vec![20]], [2.0, 1.0, 1.0]);
         // Ngày 0: từ 1, 2, mẫu 10, chữ 20; ngày 1: từ 3, 4, mẫu 11.
         assert_eq!(ids, vec![1, 2, 10, 20, 3, 4, 11]);
     }
