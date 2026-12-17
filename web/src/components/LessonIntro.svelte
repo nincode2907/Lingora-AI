@@ -80,6 +80,7 @@
         <div class="hero-word">
           <h1 class="ja head">{it.head}</h1>
           {#if it.reading}<p class="ja reading">{it.reading}</p>{/if}
+          {#if it.alsoRead}<p class="muted small">Cũng đọc là <span class="ja">{it.alsoRead}</span></p>{/if}
           {#if it.hanViet}<p class="hv">{it.hanViet}</p>{/if}
           {#if it.meaning}
             <!-- Người mới học: nghĩa chính trước, nghĩa khác gập lại (あまり không liệt kê cả “đồ ăn thừa”). -->

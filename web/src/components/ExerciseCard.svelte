@@ -205,7 +205,7 @@
         {#if isGrammar && type !== 'flip'}
           <GrammarCard {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} {ladder} hotkeys />
         {:else if type === 'cloze'}
-          <WordCloze {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} {ladder} />
+          <WordCloze {card} feedback={view.feedback} busy={view.busy} onanswer={answerGrammar} {ladder} nudge={view.nudge ?? ''} />
         {:else if type === 'choice'}
           <ChoiceCard {card} feedback={view.feedback} busy={view.busy} onchoose={(o) => session.choose(o)} {ladder} />
         {:else if type === 'kana_input'}

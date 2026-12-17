@@ -504,9 +504,11 @@ fn a_short_budget_still_schedules_every_kind() {
         .map(|n| n.day)
         .collect();
     assert!(days.len() >= 2, "chữ Hán có hẹn ngày: {:?}", r.next_items);
+    // Nhịp tính giữ phần lẻ (2,5 ngày một chữ: lúc 2, lúc 3 ngày), chữ hiện ra thì làm tròn.
     let gap = (1.0 / kanji).round() as i64;
     assert!(
-        days.windows(2).all(|w| (w[1] - w[0]).num_days() == gap),
+        days.windows(2)
+            .all(|w| ((w[1] - w[0]).num_days() - gap).abs() <= 1),
         "{gap} ngày một chữ: {days:?}"
     );
     assert!(r.eta.date.is_some(), "{}", r.eta.note);

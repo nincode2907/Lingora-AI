@@ -29,6 +29,8 @@ export const EXERCISE_SITUATION = 'situation';
 export const MAX_COUNTED_MS = 60000;
 /** Một trang giới thiệu tính tối đa chừng này vào thời gian học (như `memory::MAX_INTRO_MS`). */
 export const MAX_INTRO_MS = 5 * 60000;
+/** Số thẻ tối đa máy chủ gửi trong một lần tải hàng đợi (như `QUEUE_LIMIT` của máy chủ). */
+export const QUEUE_LIMIT = 50;
 /** Số câu dò tối đa trong một lượt ôn (như `probe::PROBES_PER_SESSION` của máy chủ). */
 export const MAX_PROBES_PER_SESSION = 2;
 
@@ -130,7 +132,13 @@ export class ReviewSession {
     this.loadFailed = false;
     // Báo nhẹ khi thẻ bị gỡ vì mục đã bị bỏ, đánh dấu «đã biết» hoặc không còn trong danh sách.
     this.notice = '';
+    // Nhắc gõ lại ngay dưới câu: đúng từ mà chưa đúng dạng (máy chủ chưa ghi lượt).
+    this.nudge = '';
     this.nextDue = null;
+    // Số thẻ lúc vào buổi. Làm hết số đó là xong buổi; thẻ tới lượt thêm trong lúc học (thẻ học lại sau
+    // vài phút, phần vượt một lượt tải) chỉ được đếm vào `extra`, sếp bấm mới học tiếp.
+    this.planned = 0;
+    this.extra = 0;
     // Câu dò cho mục «đã biết» do máy chủ xen vào hàng đợi (Mốc 5). Giữ mọi câu đã nhận trong lượt
     // (kể cả câu đã trả lời) để lần tải lô thẻ sau không chèn quá MAX_PROBES_PER_SESSION câu.
     this.probes = [];
@@ -358,6 +366,14 @@ export class ReviewSession {
     return this.cards[0] ?? null;
   }
 
+  /** Lời ở màn kết thúc khi còn thẻ tới lượt; rỗng khi không còn. */
+  get extraNote() {
+    if (!this.extra) return '';
+    return this.planned >= QUEUE_LIMIT
+      ? `Sếp vừa xong một lượt ${this.planned} thẻ. Vẫn còn thẻ đến hạn, học tiếp lúc nào cũng được.`
+      : `Sếp đã xong số thẻ của buổi này. Trong lúc học có thêm ${this.extra} thẻ tới lượt, thường là thẻ hẹn hỏi lại sau vài phút.`;
+  }
+
   /** Số phút đã học trong lượt này, làm tròn lên (có học thì ít nhất 1 phút). */
   get minutesStudied() {
     return Math.ceil(this.countedMs / 60000);
@@ -371,6 +387,7 @@ export class ReviewSession {
   startCard() {
     this.flipped = false;
     this.feedback = null;
+    this.nudge = '';
     this.hints = { shown: [], loading: false, error: '' };
     this.shownAt = this.now().toISOString();
     this.shownPerf = this.perf();
@@ -471,13 +488,16 @@ export class ReviewSession {
     return q.cards;
   }
 
-  async load() {
+  async load({ only = null } = {}) {
     this.loading = true;
     this.error = '';
     this.changed();
     try {
-      const cards = await this.fetchCards();
+      const all = await this.fetchCards();
+      const cards = only ? all.filter((c) => only.has(c.card_id)) : all;
       this.loadFailed = false;
+      this.extra = only ? all.length - cards.length : 0;
+      if (!only) this.planned = cards.length;
       this.setCards(cards);
     } catch (e) {
       this.error = e.message;
@@ -488,9 +508,24 @@ export class ReviewSession {
     }
   }
 
-  /** Hết thẻ trong danh sách thì tải hàng đợi mới. */
+  /** Hết thẻ của buổi: hỏi máy chủ còn thẻ nào tới lượt không, chỉ để đếm, không tự nối thêm vào buổi. */
   async refillIfEmpty() {
-    if (this.cards.length === 0) await this.load();
+    if (this.cards.length > 0) return;
+    this.loading = true;
+    this.error = '';
+    this.changed();
+    try {
+      const q = await this.api.queue();
+      this.nextDue = q.next_due;
+      this.extra = q.cards.length;
+      this.loadFailed = false;
+    } catch (e) {
+      this.error = e.message;
+      this.loadFailed = true;
+    } finally {
+      this.loading = false;
+      this.changed();
+    }
   }
 
   /** Trường thêm vào mỗi lượt trả lời (buổi 5 phút thêm `session_id`). */
@@ -560,6 +595,7 @@ export class ReviewSession {
     this.busy = true;
     this.error = '';
     this.notice = '';
+    this.nudge = '';
     this.changed();
     const responseMs = Math.max(0, Math.round(this.perf() - this.shownPerf));
     try {
@@ -621,7 +657,9 @@ export class ReviewSession {
         };
       }
     } catch (e) {
-      if (e.status === 409 || e.status === 404) {
+      if (e.code === 'wrong_form') {
+        this.nudge = e.message;
+      } else if (e.status === 409 || e.status === 404) {
         // Máy chủ không nhận lượt này (mục đã bị bỏ / đã biết ở thiết bị khác, không còn trong danh
         // sách, hoặc thẻ không còn): gỡ mọi thẻ của mục đó (thẻ kế được bắt đầu lại ngay), rồi tải
         // lại danh sách.
@@ -637,9 +675,9 @@ export class ReviewSession {
     }
   }
 
-  /** Sau lượt bị máy chủ từ chối. Ôn thường: tải lại hàng đợi. */
+  /** Sau lượt bị máy chủ từ chối: tải lại hàng đợi, chỉ giữ các thẻ còn lại của buổi này. */
   async afterRejected() {
-    await this.load();
+    await this.load({ only: new Set(this.cards.map((c) => c.card_id)) });
   }
 
   /** Sang thẻ kế. */

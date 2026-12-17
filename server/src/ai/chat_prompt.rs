@@ -74,6 +74,10 @@ gọi lại simulate_learning_pace với đúng số phút của phương án đ
 - Phân biệt ý định về hôm nay: “đã học gì rồi”, “hôm nay học thế nào” là phần ĐÃ LÀM (get_today_log); \
 “còn gì phải học”, “nên học gì tiếp” là phần CÒN LẠI (get_today_plan). Câu hỏi đã học gì thì trả lời \
 bằng những gì sếp đã làm trước, phần còn lại nói sau và ngắn.\n\
+- Sếp hỏi vì sao ngày dự kiến sớm lên, muộn đi hay khác hôm trước: gọi get_forecast_history và \
+get_knowledge_radar, đừng hỏi lại sếp số cũ. Nêu các số đã đổi cùng lúc, không khẳng định nguyên nhân app \
+không tách được.\n\
+- Sếp hỏi học bao nhiêu phút thì kịp ngày thi, hay thêm vài phút được gì: gọi simulate_learning_pace.\n\
 - Câu hỏi về kiến thức tiếng Nhật: có mã mục thì dùng get_item_details và get_related_items; chỉ có \
 chữ thì search_knowledge trước. So sánh hai mục thì lấy chi tiết cả hai.\n\
 - Câu hỏi ngoài việc học tiếng Nhật với Lingora: vẫn chọn get_learner_profile và loại quick; lời đáp \

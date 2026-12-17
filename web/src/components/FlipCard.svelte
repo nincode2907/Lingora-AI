@@ -57,6 +57,7 @@
   // cách đọc là đáp án nên chỉ hiện ở mặt sau, dưới chữ.
   const readingAbove = $derived(!!word && !kanaOnly && card.skill !== 'reading' && card.skill !== 'recall');
   const readingAnswer = $derived(!!word && !kanaOnly && card.skill === 'reading');
+  const homograph = $derived(card.skill === 'reading' ? (card.exercise?.homograph ?? null) : null);
   // Thẻ «nhìn nghĩa nhớ từ»: mặt trước hỏi bằng nghĩa; mặt sau chữ (kèm cách đọc) vào đúng chỗ đó.
   const backReadingAbove = $derived(!!word && !kanaOnly && card.skill !== 'reading');
   const prompt = $derived(
@@ -96,7 +97,8 @@
         <span class="badge">{SKILL_LABEL[card.skill] ?? card.skill}</span>
         {#if word?.jlpt_level}<span class="badge">N{word.jlpt_level}</span>{/if}
         {#if grammar?.level}<span class="badge">N{grammar.level}</span>{/if}
-        {#if card.state === 'new'}<span class="badge ok">Mới</span>{/if}
+        <!-- Thẻ mới của từ đã học là một kỹ năng mới, không phải từ mới. -->
+        {#if card.state === 'new'}<span class="badge ok">{card.mode && card.mode !== 'new' ? 'Kỹ năng mới' : 'Mới'}</span>{/if}
         <FillBadge {card} />
       </div>
 
@@ -116,6 +118,13 @@
           <div class="written ja" class:long>{word.written}</div>
         {/if}
       </div>
+      {#if homograph}
+        <!-- Một chữ viết, nhiều từ (方: かた, ほう): nghĩa và câu đã lưu cho biết đang hỏi từ nào. -->
+        <div class="which" data-testid="flip-context">
+          {#if meanings.length}<p>“{meanings.slice(0, 2).join('; ')}”</p>{/if}
+          {#if homograph.sentence}<p class="ja">{homograph.sentence}</p>{/if}
+        </div>
+      {/if}
       <p class="prompt muted">{prompt}</p>
 
       <div class="hint faint small">
@@ -230,6 +239,9 @@
           {#if readingAnswer}
             <div class="answer-reading ja">{word.reading}</div>
           {/if}
+          {#if word.also_read?.length}
+            <p class="muted small">Cũng đọc là <span class="ja">{word.also_read.join('、')}</span></p>
+          {/if}
           <!-- 2. Nghĩa tiếng Việt: to, ở giữa. Sửa và nhãn AI nằm ngay dưới, nhỏ và nhạt. -->
           <div class="edit-wrap main-meaning">
             <EditableField
@@ -306,6 +318,15 @@
 </div>
 
 <style>
+  .which {
+    display: grid;
+    gap: 2px;
+    text-align: center;
+    font-size: var(--fs-lg);
+  }
+  .which p {
+    margin: 0;
+  }
   /* Lật thật: hai mặt xếp chồng trong cùng một ô lưới (thẻ cao bằng mặt cao hơn, không giật chiều
      cao khi lật), xoay quanh trục dọc. Giảm chuyển động thì app.css làm phép xoay thành tức thì. */
   .scene {

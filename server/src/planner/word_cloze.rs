@@ -134,21 +134,51 @@ pub fn for_card(conn: &Connection, card: &CardRow) -> Result<Option<WordCloze>> 
     Ok(Some(all[turn % all.len()].clone()))
 }
 
-/// Chấm: nhận chữ viết hoặc cách đọc, ở dạng trong câu hoặc dạng từ điển (bài kiểm nhớ từ, không kiểm
-/// chia động từ).
-pub fn check(cloze: Option<&WordCloze>, word: &WordView, typed: &str) -> bool {
+/// Kết quả chấm một câu điền từ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Right,
+    Wrong,
+    /// Nhớ đúng từ nhưng chưa đúng dạng câu cần (gõ 会う vào «友だちに＿＿ます»). Không chấm, không ghi lượt:
+    /// nhận là đúng thì câu ghép ra sai («あうます»), chấm sai thì oan vì bài kiểm nhớ từ. Nhắc gõ lại.
+    WrongForm,
+}
+
+/// Chấm: nhận chữ viết hoặc cách đọc, đúng dạng đứng được trong câu. Thẻ tải từ lượt trước mà lượt này
+/// không dựng được câu (`cloze` là `None`) thì so với dạng từ điển.
+pub fn check(cloze: Option<&WordCloze>, word: &WordView, typed: &str) -> Verdict {
     let t = assessment::normalize_answer(typed);
     if t.is_empty() {
-        return false;
+        return Verdict::Wrong;
     }
-    let in_sentence = cloze
-        .map(|c| [c.surface.as_str(), c.surface_reading.as_str()])
-        .unwrap_or_default();
-    in_sentence
-        .into_iter()
-        .chain([word.written.as_str(), word.reading.as_str()])
-        .any(|a| !a.is_empty() && t == assessment::normalize_answer(a))
+    let is = |a: &str| !a.is_empty() && t == assessment::normalize_answer(a);
+    let dictionary = is(&word.written) || is(&word.reading);
+    let Some(c) = cloze else {
+        return if dictionary {
+            Verdict::Right
+        } else {
+            Verdict::Wrong
+        };
+    };
+    if is(&c.surface) || is(&c.surface_reading) {
+        return Verdict::Right;
+    }
+    // Gõ cả phần đã có sẵn sau chỗ trống (会います vào «＿＿ます»).
+    let after = c.stem.split(BLANK).nth(1).unwrap_or("");
+    let repeats_tail = (1..=after.chars().count()).any(|n| {
+        let tail: String = after.chars().take(n).collect();
+        is(&format!("{}{tail}", c.surface)) || is(&format!("{}{tail}", c.surface_reading))
+    });
+    if dictionary || repeats_tail {
+        Verdict::WrongForm
+    } else {
+        Verdict::Wrong
+    }
 }
+
+/// Lời nhắc khi đúng từ mà chưa đúng dạng. Không nói đáp án.
+pub const MSG_WRONG_FORM: &str =
+    "Đúng từ rồi. Câu này cần dạng khác của từ: sếp gõ lại đúng phần nằm trong chỗ trống.";
 
 /// Đáp án hiện lại sau khi trả lời: «会い (あい), từ 会う»; từ chỉ có kana thì không lặp cách đọc.
 pub fn expected(cloze: Option<&WordCloze>, word: &WordView) -> String {
@@ -183,5 +213,37 @@ mod tests {
         // 一つ không đọc là いちつ: từ không có đuôi kana thì chỉ nhận nguyên dạng.
         assert_eq!(r("一", "いち", "一つ"), None);
         assert_eq!(r("本", "ほん", "本屋"), None);
+    }
+
+    #[test]
+    fn dictionary_form_is_not_accepted_where_the_sentence_needs_another_form() {
+        let word = |w: &str, r: &str| WordView {
+            written: w.into(),
+            reading: r.into(),
+            ..WordView::default()
+        };
+        let cloze = |stem: &str, s: &str, r: &str| WordCloze {
+            sentence_id: 1,
+            stem: stem.into(),
+            translation_vi: String::new(),
+            surface: s.into(),
+            surface_reading: r.into(),
+        };
+        let au = word("会う", "あう");
+        let c = cloze("友だちに＿＿ます。", "会い", "あい");
+        for ok in ["会い", "あい", "アイ", " あい。"] {
+            assert_eq!(check(Some(&c), &au, ok), Verdict::Right, "{ok}");
+        }
+        for form in ["会う", "あう", "会います", "あいます"] {
+            assert_eq!(check(Some(&c), &au, form), Verdict::WrongForm, "{form}");
+        }
+        assert_eq!(check(Some(&c), &au, "かい"), Verdict::Wrong);
+        assert_eq!(check(Some(&c), &au, ""), Verdict::Wrong);
+        // Danh từ: dạng từ điển chính là dạng trong câu.
+        let hon = word("本", "ほん");
+        let c = cloze("＿＿を読みます。", "本", "ほん");
+        assert_eq!(check(Some(&c), &hon, "ほん"), Verdict::Right);
+        assert_eq!(check(None, &au, "会う"), Verdict::Right);
+        assert_eq!(check(None, &au, "会い"), Verdict::Wrong);
     }
 }

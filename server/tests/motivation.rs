@@ -915,7 +915,17 @@ async fn with_ai_off_survey_roadmap_today_and_progress_still_work() {
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["simulation"]["base"]["input"]["days_per_week"], 5.0);
     assert_eq!(v["simulation"]["base"]["input"]["new_per_day"][0], 6.0);
-    assert_eq!(v["simulation"]["plus_one"]["input"]["new_per_day"][0], 7.0);
+    // Sếp tự đặt số từ thì không còn theo phút: không có bảng «thêm phút».
+    assert_eq!(v["simulation"]["more_minutes"], json!([]));
+    let (s, v) = call(addr, "GET", "/api/roadmap/simulate?minutes=30", None).await;
+    assert_eq!(s, 200, "{v}");
+    let more = v["simulation"]["more_minutes"].as_array().unwrap();
+    assert_eq!(
+        more.iter()
+            .map(|m| m["minutes"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [35, 40, 45]
+    );
     // Sếp chọn phương án: đổi số phút, có bản lộ trình mới.
     let (s, v) = call(addr, "POST", "/api/roadmap/pace", Some(r#"{"minutes":30}"#)).await;
     assert_eq!(s, 200, "{v}");

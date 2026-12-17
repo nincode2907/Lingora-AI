@@ -323,7 +323,8 @@ fn kanji_view_and_component_map() {
     assert!(kyuu.words.iter().any(|w| w.written == "休む"));
 
     let gaku = content::kanji_view(&conn, "学").unwrap().unwrap();
-    assert!(gaku.han_viet.is_empty(), "学 không có âm trong Unihan mẫu");
+    // Không có trong Unihan mẫu: lấy từ KANJIDIC2.
+    assert_eq!(gaku.han_viet, ["học"]);
 
     // Chữ chỉ có nghĩa tiếng Pháp vẫn vào kho, phần nghĩa tiếng Anh để trống.
     let gai = content::kanji_view(&conn, "乂").unwrap().unwrap();

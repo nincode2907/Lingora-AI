@@ -128,19 +128,24 @@ fn from_i64<T: TryFrom<i64> + Default>(v: i64) -> T {
 
 /// Một thẻ trong phép mô phỏng lịch ôn. Giữ kiểu của `rs-fsrs` bên trong tệp này.
 #[derive(Debug, Clone)]
-pub struct SimCard(Card);
+pub struct SimCard(Card, u64);
 
 impl SimCard {
     /// Thẻ mới (chưa ôn lần nào).
     pub fn fresh(now: DateTime<Utc>) -> Self {
         let mut c = Card::new();
         c.due = now;
-        SimCard(c)
+        SimCard(c, 0)
     }
 
     /// Thẻ thật đang có lịch.
     pub fn from_row(row: &CardRow, now: DateTime<Utc>) -> Self {
-        SimCard(to_fsrs(row, now))
+        SimCard(to_fsrs(row, now), row.id as u64)
+    }
+
+    /// Hạt giống số ngẫu nhiên của thẻ thật (id thẻ), để kết quả mô phỏng không phụ thuộc thứ tự thẻ.
+    pub fn seed(&self) -> u64 {
+        self.1
     }
 
     pub fn due(&self) -> DateTime<Utc> {

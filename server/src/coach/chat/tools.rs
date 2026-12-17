@@ -121,11 +121,6 @@ fn decimal(x: f64) -> String {
     format!("{x:.1}").replace('.', ",")
 }
 
-/// Thêm một từ mỗi ngày mà lượng tiếp cận sau một năm không tăng (hết từ trong phạm vi, hoặc lượt ôn
-/// thêm đã chiếm hết ngân sách nên mục mới bị bớt).
-pub const PLUS_ONE_TRADE: &str = "Thêm một từ mỗi ngày thì số từ tăng nhưng tổng số mục không tăng: lượt ôn thêm chiếm thời gian nên mẫu ngữ pháp và chữ Hán mới bị bớt lại.";
-pub const PLUS_ONE_NO_GAIN: &str = "Thêm một từ mỗi ngày không làm tăng lượng tiếp cận sau một năm: phạm vi đã hết từ để học, hoặc lượt ôn thêm đã chiếm hết ngân sách thời gian nên mục mới bị bớt lại.";
-
 fn kind_name(kind: &str) -> &'static str {
     match kind {
         content::KIND_WORD => "từ",
@@ -221,6 +216,7 @@ fn run_one(conn: &Connection, call: &ToolCall, ctx: Ctx, out: &mut ToolOut) -> R
         "get_related_items" => related_items(conn, a.item_id.unwrap_or(0), out),
         "get_current_unit" => current_unit(conn, ctx, out),
         "get_knowledge_radar" => knowledge_radar(conn, ctx, out),
+        "get_forecast_history" => forecast_history(conn, ctx, out),
         other => {
             out.note(format!("Không có công cụ {other}."));
             Ok(())
@@ -482,6 +478,65 @@ fn done_text(done_day: Option<i64>, today: NaiveDate) -> String {
     }
 }
 
+/// Số mục thêm (hoặc bớt) kèm dấu.
+fn signed_items(n: i64) -> String {
+    if n < 0 {
+        format!("ít đi {} mục", -n)
+    } else {
+        format!("{n} mục")
+    }
+}
+
+/// Tính ngược từ ngày thi: số phút cần, và tới hôm thi học được tới đâu.
+fn exam_facts(e: &forecast::ExamPlan, tag: &str, out: &mut ToolOut) {
+    out.fact(
+        format!("{tag}_exam_days"),
+        "Số ngày còn lại tới ngày thi",
+        format!("{} ngày", e.days_left),
+    );
+    for k in &e.kinds {
+        out.fact(
+            format!("{tag}_exam_{}", k.key),
+            format!(
+                "{}: học thêm được tới ngày thi với {} phút mỗi ngày, trên số còn phải học",
+                k.label, e.minutes
+            ),
+            format!(
+                "{}/{} {}",
+                k.learned,
+                k.remaining,
+                match k.key {
+                    "words" => "từ",
+                    "grammar" => "mẫu",
+                    _ => "chữ",
+                }
+            ),
+        );
+    }
+    if let Some(m) = e.minutes_needed {
+        out.fact(
+            "exam_minutes_needed",
+            "Số phút mỗi ngày cần để học hết phạm vi trước ngày thi 2 tuần",
+            format!("{m} phút"),
+        );
+    }
+    if let Some(m) = e.minutes_without_kanji {
+        out.fact(
+            "exam_minutes_without_kanji",
+            "Số phút mỗi ngày để từ vựng và ngữ pháp kịp trước ngày thi (chữ Hán chưa kịp)",
+            format!("{m} phút"),
+        );
+    }
+    if let Some(n) = e.kanji_left {
+        out.fact(
+            "exam_kanji_left",
+            "Chữ Hán còn lại tới hạn đó",
+            format!("{n} chữ"),
+        );
+    }
+    out.note(format!("Tính ngược từ ngày thi: {}", e.line));
+}
+
 fn simulate_pace(conn: &Connection, ctx: Ctx, a: &ToolArgs, out: &mut ToolOut) -> Result<()> {
     let Some(b) = forecast::Basis::load(conn, ctx.now)? else {
         out.note(NO_GOAL);
@@ -528,8 +583,7 @@ fn simulate_pace(conn: &Connection, ctx: Ctx, a: &ToolArgs, out: &mut ToolOut) -
         format!("Mục mới mỗi ngày học của {what} (từ, mẫu, chữ Hán)"),
         roadmap::rates_text(input.new_per_day),
     );
-    let mut rows = Vec::new();
-    for (c, p) in sim.base.checkpoints.iter().zip(&sim.plus_one.checkpoints) {
+    for c in &sim.base.checkpoints {
         out.fact(
             format!("{tag}_d{}_items", c.days),
             format!("Mục đã tiếp cận sau {} ngày với {what}", c.days),
@@ -543,22 +597,6 @@ fn simulate_pace(conn: &Connection, ctx: Ctx, a: &ToolArgs, out: &mut ToolOut) -
             ),
             mins(c.avg_minutes),
         );
-        out.fact(
-            format!("{tag}_d{}_plus_avg", c.days),
-            format!(
-                "Thời gian cần mỗi ngày quanh ngày thứ {} nếu thêm một từ mỗi ngày",
-                c.days
-            ),
-            mins(p.avg_minutes),
-        );
-        rows.push(json!([
-            format!("{} ngày", c.days),
-            format!("{} từ", c.words),
-            mins(c.avg_minutes),
-            format!("{} từ", p.words),
-            mins(p.avg_minutes),
-            format!("{} thẻ", p.backlog),
-        ]));
     }
     out.fact(
         format!("{tag}_over_days"),
@@ -575,56 +613,74 @@ fn simulate_pace(conn: &Connection, ctx: Ctx, a: &ToolArgs, out: &mut ToolOut) -
         format!("Học xong phạm vi với {what}"),
         done_text(sim.base.done_day, ctx.today),
     );
-    // Thêm một từ có thể làm tổng số mục giảm: lượt ôn thêm ép bớt mẫu và chữ Hán mới. Tách hai con số
-    // để lời đáp không mâu thuẫn với bảng (bảng chỉ đếm từ).
-    let word_gain = match (sim.base.checkpoints.last(), sim.plus_one.checkpoints.last()) {
-        (Some(c), Some(p)) => p.words - c.words,
-        _ => 0,
-    };
-    let total_gain = sim.plus_one_items;
-    if total_gain > 0 {
+    let mut rows = Vec::new();
+    for m in &sim.more_minutes {
+        let k = format!("{tag}_more{}", m.extra);
+        let gain = signed_items(m.total);
         out.fact(
-            format!("{tag}_plus_items"),
-            "Mục tiếp cận thêm trong một năm nếu thêm một từ mỗi ngày",
-            format!("{total_gain} mục"),
-        );
-    } else if word_gain > 0 {
-        out.fact(
-            format!("{tag}_plus_words"),
-            "Từ tiếp cận thêm trong một năm nếu thêm một từ mỗi ngày",
-            format!("{word_gain} từ"),
+            format!("{k}_minutes"),
+            format!("Số phút mỗi ngày nếu thêm {} phút so với {what}", m.extra),
+            format!("{} phút", m.minutes),
         );
         out.fact(
-            format!("{tag}_plus_other_loss"),
-            "Mẫu ngữ pháp và chữ Hán tiếp cận ít đi trong một năm nếu thêm một từ mỗi ngày",
-            format!("{} mục", word_gain - total_gain),
+            format!("{k}_items"),
+            format!(
+                "Mục tiếp cận thêm sau một năm nếu thêm {} phút mỗi ngày",
+                m.extra
+            ),
+            gain.clone(),
         );
-        out.note(PLUS_ONE_TRADE);
-    } else {
-        out.note(PLUS_ONE_NO_GAIN);
+        out.fact(
+            format!("{k}_hours"),
+            format!(
+                "Giờ học thêm trong năm đó nếu thêm {} phút mỗi ngày",
+                m.extra
+            ),
+            format!("{} giờ", m.hours),
+        );
+        let earlier = match m.days_earlier {
+            Some(d) if d > 0 => {
+                out.fact(
+                    format!("{k}_earlier"),
+                    format!(
+                        "Học hết phạm vi sớm hơn bao lâu nếu thêm {} phút mỗi ngày",
+                        m.extra
+                    ),
+                    format!("{d} ngày"),
+                );
+                format!("{d} ngày")
+            }
+            Some(_) => "không sớm hơn".to_string(),
+            None => "chưa tính được".to_string(),
+        };
+        rows.push(json!([
+            format!("+{} phút ({} phút)", m.extra, m.minutes),
+            gain,
+            format!("{} từ, {} mẫu, {} chữ", m.gain[0], m.gain[1], m.gain[2]),
+            format!("{} giờ", m.hours),
+            earlier,
+        ]));
     }
-    out.fact(
-        format!("{tag}_plus_reviews"),
-        "Lượt ôn thêm mỗi ngày (trung bình năm đầu) nếu thêm một từ mỗi ngày",
-        format!("{} lượt", decimal(sim.plus_one_reviews_per_day)),
-    );
-    out.fact(
-        format!("{tag}_plus_over_days"),
-        "Số ngày vượt ngân sách nếu thêm một từ mỗi ngày",
-        format!("{} ngày", sim.plus_one.over_budget_days),
-    );
+    if rows.is_empty() {
+        out.note("Sếp tự đặt số từ mới nên mô phỏng không còn theo số phút; app không so các mức thêm phút.");
+    }
+    if let Some(e) = &sim.exam {
+        exam_facts(e, &tag, out);
+    }
     for line in &sim.assumptions {
         out.note(format!("Giả định mô phỏng: {line}"));
     }
-    out.block(
-        "table",
-        format!("Thêm một từ mỗi ngày so với {what}"),
-        json!({
-            "columns": ["Sau", "Từ đã gặp", "Phút/ngày", "+1 từ: đã gặp", "+1 từ: phút/ngày", "+1 từ: thẻ tồn"],
-            "rows": rows,
-            "note": "Số từ là lượng đã tiếp cận, chưa phải lượng đã thuộc.",
-        }),
-    );
+    if !rows.is_empty() {
+        out.block(
+            "table",
+            format!("Thêm phút mỗi ngày so với {what}"),
+            json!({
+                "columns": ["Học thêm", "Tiếp cận thêm sau một năm", "Gồm", "Giờ học thêm trong năm", "Học hết phạm vi sớm hơn"],
+                "rows": rows,
+                "note": "Số mục là lượng đã tiếp cận, chưa phải lượng đã thuộc.",
+            }),
+        );
+    }
 
     // Bảng phương án số phút (cùng bảng ở màn Lộ trình).
     let options = forecast::pace_options(&b);
@@ -727,10 +783,16 @@ fn goal_completion(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()>
     };
     out.current_minutes = Some(r.goal.minutes_per_day);
     out.fact("eta_goal", "Mục tiêu", r.goal_label.clone());
+    // Cùng nhịp với bộ dự báo ra ngày bên dưới, không phải số mục đếm được mấy ngày qua.
+    let basis = forecast::Basis::load(conn, ctx.now)?;
+    let rate = basis.as_ref().map_or_else(
+        || format!("{} mục", decimal(r.pace.per_day)),
+        |b| roadmap::rates_text(b.plan_for(b.goal.minutes_per_day)),
+    );
     out.fact(
         "eta_pace",
         "Nhịp học mục mới mỗi ngày đang dùng để ước tính",
-        format!("{} mục", decimal(r.pace.per_day)),
+        rate,
     );
     out.fact(
         "eta_left",
@@ -755,6 +817,7 @@ fn goal_completion(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()>
     if let Some(d) = r.goal.exam_date {
         out.fact("eta_exam", "Ngày thi", date(d));
     }
+    out.note("“Học xong lượt đầu” là ngày gặp hết mục mới; “hoàn thành phạm vi học và củng cố” cộng thêm 2 tuần để các mục cuối vững. Nhắc một ngày thì nói rõ là ngày nào trong hai ngày này.");
     match r.eta.fits_exam {
         Some(true) => out.note("So với ngày thi: kịp học hết phạm vi trước ngày thi."),
         Some(false) => {
@@ -979,16 +1042,24 @@ fn today_log(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()> {
     }
     let gaps = goal::gap_ids(conn)?;
     let mut new_items: Vec<i64> = Vec::new();
+    // Mục mới là mục trả lời lần đầu trong đời hôm nay. Thẻ mới của một mục đã học từ trước (mở thêm kỹ
+    // năng «nhớ ra từ») không phải mục mới.
+    let first = memory::first_answer_by_item(conn)?;
+    let is_new = |id: i64| first.get(&id).is_some_and(|t| *t >= start);
+    let mut new_skills = std::collections::HashSet::new();
     let mut reviewed = std::collections::HashSet::new();
     let mut gap_cards = std::collections::HashSet::new();
     for a in &answers {
         if gaps.contains(&a.item_id) {
             gap_cards.insert(a.card_id);
-        } else if a.state_before == "new" {
+        } else if is_new(a.item_id) {
             if !new_items.contains(&a.item_id) {
                 new_items.push(a.item_id);
             }
         } else {
+            if a.state_before == "new" {
+                new_skills.insert(a.card_id);
+            }
             reviewed.insert(a.card_id);
         }
     }
@@ -1011,6 +1082,13 @@ fn today_log(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()> {
         "Thẻ đã ôn hôm nay",
         format!("{} thẻ", reviewed.len()),
     );
+    if !new_skills.is_empty() {
+        out.fact(
+            "log_new_skills",
+            "Trong số thẻ đã ôn: kỹ năng mở thêm của từ đã học (nhìn nghĩa nhớ ra từ), không phải từ mới",
+            format!("{} thẻ", new_skills.len()),
+        );
+    }
     if !gap_cards.is_empty() {
         out.fact(
             "log_gaps",
@@ -1121,6 +1199,9 @@ fn today_plan(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()> {
         out.note(
             "Cách chia: thẻ ôn đến hạn và lỗ hổng đi trước; thời gian còn lại mới dành cho mục mới, nên ngày nhiều thẻ ôn thì mục mới ít đi.",
         );
+        out.note(
+            "Thứ tự trong buổi: cặp dễ nhầm và câu kiểm tra lại trước, rồi thẻ nào hẹn sớm hơn thì hỏi trước. Mục mở hôm nay có giờ hẹn muộn nhất nên đứng sau thẻ ôn: từ, rồi mẫu ngữ pháp, cuối cùng là chữ Hán (app chỉ mở chữ nằm trong từ đang học).",
+        );
     } else {
         out.note(NO_GOAL);
     }
@@ -1140,7 +1221,12 @@ fn search_knowledge(conn: &Connection, query: &str, out: &mut ToolOut) -> Result
     let mut cards = Vec::new();
     for l in &found {
         if let Some(line) = item_line(conn, l.item_id)? {
-            out.note(format!("Kết quả tìm “{query}”: {line}"));
+            let state = if memory::item_reviewed(conn, l.item_id)? {
+                "đã học"
+            } else {
+                "chưa học trong app"
+            };
+            out.note(format!("Kết quả tìm “{query}”: {line} — {state}"));
         }
         if let Some(c) = item_card(conn, l.item_id, None)? {
             cards.push(c);
@@ -1255,6 +1341,7 @@ fn item_details(conn: &Connection, id: i64, out: &mut ToolOut) -> Result<()> {
         }
         _ => {}
     }
+    learning_state(conn, id, &label, out)?;
     let errors = profile::errors_of(conn, id)?;
     let total: i64 = errors.iter().map(|e| e.1).sum();
     if total > 0 {
@@ -1277,6 +1364,200 @@ fn item_details(conn: &Connection, id: i64, out: &mut ToolOut) -> Result<()> {
     if let Some(c) = item_card(conn, id, None)? {
         out.block("items", label.text.clone(), json!({ "items": [c] }));
     }
+    Ok(())
+}
+
+fn skill_text(code: &str) -> &'static str {
+    match memory::Skill::parse(code) {
+        Some(memory::Skill::Meaning) => "hiểu nghĩa",
+        Some(memory::Skill::Reading) => "đọc được",
+        Some(memory::Skill::Recall) => "nhìn nghĩa nhớ ra từ",
+        Some(memory::Skill::Kanji) => "nhận mặt chữ Hán",
+        Some(memory::Skill::Usage) => "dùng trong câu",
+        None => "kỹ năng khác",
+    }
+}
+
+/// Mục này sếp học tới đâu: ngày gặp lần đầu và trạng thái từng kỹ năng. Từ và chữ Hán cùng mặt chữ
+/// (東) là hai mục có lịch riêng, nên nói rõ đang nói về mục nào.
+fn learning_state(
+    conn: &Connection,
+    id: i64,
+    label: &content::ItemLabel,
+    out: &mut ToolOut,
+) -> Result<()> {
+    let what = format!("{} {}", kind_name(&label.kind), label.text);
+    if label.kind == content::KIND_WORD && label.text.chars().count() == 1
+        || label.kind == content::KIND_KANJI
+    {
+        out.note(format!(
+            "“{}” có thể vừa là từ vừa là chữ Hán; đó là hai mục học riêng, số liệu dưới đây là của {what}.",
+            label.text
+        ));
+    }
+    let answers = memory::answers_of_items(conn, &[id])?;
+    let Some(first) = answers.iter().map(|a| a.answered_at).min() else {
+        out.note(format!("{what}: sếp chưa học mục này trong app."));
+        return Ok(());
+    };
+    out.fact(
+        format!("item{id}_first"),
+        format!("Ngày đầu tiên học {what} trong app"),
+        date(planner::local_day(first)),
+    );
+    for c in memory::cards_of_item(conn, id)? {
+        let skill = skill_text(&c.skill);
+        if c.state == "new" {
+            out.note(format!("{what}, kỹ năng {skill}: đã mở, chưa hỏi lần nào."));
+            continue;
+        }
+        let state = if c.is_solid() {
+            "đã vững"
+        } else {
+            "đang củng cố"
+        };
+        out.note(format!("{what}, kỹ năng {skill}: {state}."));
+        out.fact(
+            format!("item{id}_{}_due", c.skill),
+            format!("Lần ôn kế tiếp của {what}, kỹ năng {skill}"),
+            date(planner::local_day(c.due)),
+        );
+    }
+    Ok(())
+}
+
+/// Số ảnh chụp dự báo hiện trong bảng.
+const HISTORY_ROWS: usize = 10;
+
+/// Ngày dự kiến những ngày gần đây và những gì đổi cùng lúc. Chỉ nêu số liệu trước, sau: app không tách
+/// được từng nguyên nhân góp bao nhiêu ngày.
+fn forecast_history(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()> {
+    use roadmap::living;
+    living::refresh(conn, ctx.now, ctx.today)?;
+    let from = ctx.today - Duration::days(living::HISTORY_DAYS - 1);
+    let snaps: Vec<_> = living::daily_since(conn, from)?
+        .into_iter()
+        .filter(|s| s.snapshot_date <= ctx.today && s.estimated_completion.is_some())
+        .collect();
+    let Some(cur) = snaps.last() else {
+        out.note("Chưa có lịch sử ngày dự kiến: sếp chưa chốt lộ trình hoặc app chưa chụp dự báo ngày nào.");
+        return Ok(());
+    };
+    let eta = |s: &living::ForecastSnapshot| s.estimated_completion.map(date).unwrap_or_default();
+    out.fact(
+        "hist_now",
+        "Ngày dự kiến hoàn thành cả củng cố, bản mới nhất",
+        eta(cur),
+    );
+    if let Some(prev) = snaps.iter().rev().nth(1) {
+        out.fact(
+            "hist_prev_day",
+            "Ngày của ảnh chụp liền trước",
+            date(prev.snapshot_date),
+        );
+        out.fact("hist_prev", "Ngày dự kiến ở ảnh chụp liền trước", eta(prev));
+        for (key, label, a, b, unit) in [
+            (
+                "hist_left",
+                "Mục còn phải học",
+                prev.remaining_items,
+                cur.remaining_items,
+                " mục",
+            ),
+            (
+                "hist_due",
+                "Thẻ ôn đang tồn",
+                prev.review_backlog,
+                cur.review_backlog,
+                " thẻ",
+            ),
+            (
+                "hist_recall",
+                "Tỉ lệ nhớ dùng để dự báo",
+                prev.recall_percent,
+                cur.recall_percent,
+                "%",
+            ),
+            (
+                "hist_minutes",
+                "Số phút mỗi ngày của mục tiêu",
+                prev.daily_minutes,
+                cur.daily_minutes,
+                " phút",
+            ),
+        ] {
+            out.fact(
+                format!("{key}_before"),
+                format!("{label}, ảnh chụp liền trước"),
+                format!("{a}{unit}"),
+            );
+            out.fact(
+                format!("{key}_after"),
+                format!("{label}, bản mới nhất"),
+                format!("{b}{unit}"),
+            );
+        }
+        if prev.forecast_version != cur.forecast_version {
+            out.note("Giữa hai ảnh chụp này app đã cập nhật cách tính dự báo, nên chênh lệch không nói lên việc sếp học nhanh hay chậm đi.");
+        }
+        if prev.goal_id != cur.goal_id || prev.daily_minutes != cur.daily_minutes {
+            out.note("Giữa hai ảnh chụp này sếp đã đổi mục tiêu hoặc số phút, nên hai ngày dự kiến không so trực tiếp được.");
+        }
+    }
+    match living::change(conn, ctx.today)? {
+        Some(c) => {
+            out.fact("hist_shift", "Ngày dự kiến đổi bao nhiêu so với lần so được gần nhất", format!("{} {} ngày", if c.direction == "earlier" { "sớm hơn" } else { "muộn hơn" }, c.days));
+            out.note(format!("Thay đổi dự báo: {}", c.message));
+        }
+        None => out.note("So với lần so được gần nhất, ngày dự kiến không đổi đáng kể (đổi một ngày là dao động thường) hoặc chưa có lần nào so được."),
+    }
+    let confirms = planner::radar::confirms_since(conn, planner::day_start_utc(from))?;
+    if !confirms.is_empty() {
+        out.fact(
+            "hist_radar",
+            "Mục Knowledge Radar xác nhận sếp biết từ trước trong 30 ngày qua (bỏ khỏi phần phải học)",
+            format!("{} mục", confirms.len()),
+        );
+        for (item, at) in confirms.iter().take(6) {
+            if let Some(line) = item_line(conn, *item)? {
+                out.note(format!(
+                    "Radar xác nhận ngày {}: {line}",
+                    date(planner::local_day(*at))
+                ));
+            }
+        }
+    }
+    out.note("App không tách được mỗi nguyên nhân góp bao nhiêu ngày; chỉ nêu các số cùng thay đổi, không khẳng định nguyên nhân.");
+    let skip = snaps.len().saturating_sub(HISTORY_ROWS);
+    let rows: Vec<Value> = snaps[skip..]
+        .iter()
+        .map(|s| {
+            let radar = confirms
+                .iter()
+                .filter(|c| planner::local_day(c.1) == s.snapshot_date)
+                .count();
+            json!([
+                s.snapshot_date.format("%d/%m").to_string(),
+                eta(s),
+                format!("{} mục", s.remaining_items),
+                format!("{}%", s.recall_percent),
+                if radar > 0 {
+                    format!("{radar} mục")
+                } else {
+                    "không có".to_string()
+                },
+            ])
+        })
+        .collect();
+    out.block(
+        "table",
+        "Ngày dự kiến những ngày gần đây",
+        json!({
+            "columns": ["Ngày", "Dự kiến hoàn thành", "Còn phải học", "Tỉ lệ nhớ", "Radar xác nhận"],
+            "rows": rows,
+            "note": "Ngày dự kiến là dự báo, gồm cả 2 tuần củng cố; không phải cam kết.",
+        }),
+    );
     Ok(())
 }
 
@@ -1467,7 +1748,11 @@ fn knowledge_radar(conn: &Connection, ctx: Ctx, out: &mut ToolOut) -> Result<()>
                 "Số ngày ngày dự kiến sớm lên nhờ các mục Radar mới xác nhận (simulator tính)",
                 format!("{d} ngày"),
             );
-            out.fact("radar_eta_after", "Ngày dự kiến hiện nay", date(a));
+            out.fact(
+                "radar_eta_after",
+                "Ngày dự kiến hiện nay, gồm cả củng cố",
+                date(a),
+            );
         }
     }
     let mut cards = Vec::new();

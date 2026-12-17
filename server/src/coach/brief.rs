@@ -378,10 +378,14 @@ pub fn action_for(plan: &PlanCounts) -> Value {
     } else if plan.new_cards_left > 0 {
         // Có kiến thức mới: bài học hôm nay (Ôn tập giới thiệu từng mục trước khi hỏi), không phải 5 phút.
         json!({ "label": "Bắt đầu bài học hôm nay", "href": "#/review" })
-    } else if !work_left && plan.studied_today {
+    } else if work_left {
+        // Chỉ còn thẻ đến hạn: nói đúng số thẻ, không mở gói 5 phút khi chỉ còn một thẻ.
+        let n = plan.review_left + plan.gap_left;
+        json!({ "label": format!("Ôn {n} thẻ đến hạn"), "href": "#/review" })
+    } else if plan.studied_today {
         json!({ "label": "Học thêm", "href": "#/quick", "minutes": 5 })
     } else {
-        // Còn bài, hoặc chưa học hôm nay (kể cả khi không có thẻ đến hạn): 5 phút Quick.
+        // Chưa học hôm nay mà không có thẻ nào: 5 phút Quick.
         json!({ "label": "Bắt đầu học", "href": "#/quick", "minutes": 5 })
     }
 }
@@ -887,7 +891,8 @@ mod tests {
             review_left: 4,
             ..PlanCounts::default()
         };
-        assert_eq!(action_for(&review_only)["href"], "#/quick");
+        assert_eq!(action_for(&review_only)["href"], "#/review");
+        assert_eq!(action_for(&review_only)["label"], "Ôn 4 thẻ đến hạn");
         p.quick_done = true;
         let a = action_for(&p);
         assert_eq!(a["href"], "#/review");

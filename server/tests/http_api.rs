@@ -1038,7 +1038,7 @@ async fn ai_health_reports_connected_client() {
 }
 
 /// Thẻ «nhìn nghĩa nhớ từ» xen kẽ thẻ lật với «điền từ vào câu» dựng từ câu ví dụ đã lưu: đề kèm bản dịch,
-/// nhận chữ viết, cách đọc và dạng từ điển; từ có từ khác cùng nghĩa thì vẫn lật thẻ.
+/// nhận chữ viết và cách đọc đúng dạng trong câu; từ có từ khác cùng nghĩa thì vẫn lật thẻ.
 #[tokio::test]
 async fn recall_cards_alternate_with_filling_the_word_in_a_saved_sentence() {
     use lingora::content::{self, sentence};
@@ -1116,6 +1116,11 @@ async fn recall_cards_alternate_with_filling_the_word_in_a_saved_sentence() {
             .to_string()
     };
     let path = format!("/api/cards/{au}/answer");
+    // Dạng từ điển ghép vào câu thành «あうます»: nhắc gõ lại, lượt chưa được ghi.
+    for typed in ["あう", "会います"] {
+        let (s, v) = call(addr, "POST", &path, Some(&body(typed))).await;
+        assert_eq!((s, &v["code"]), (422, &json!("wrong_form")), "{typed}: {v}");
+    }
     let (s, v) = call(addr, "POST", &path, Some(&body("あい"))).await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["correct"], true);
@@ -1125,6 +1130,6 @@ async fn recall_cards_alternate_with_filling_the_word_in_a_saved_sentence() {
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["correct"], false);
     assert!(v["mistake_id"].is_number());
-    let (s, v) = call(addr, "POST", &path, Some(&body("会う"))).await;
+    let (s, v) = call(addr, "POST", &path, Some(&body("会い"))).await;
     assert_eq!((s, &v["correct"]), (200, &json!(true)), "{v}");
 }

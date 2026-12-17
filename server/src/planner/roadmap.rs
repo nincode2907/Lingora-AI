@@ -120,7 +120,7 @@ pub struct DailyQuota {
 /// Phiên bản công thức suất mỗi ngày. Tăng khi đổi cách tính để suất đã lưu của hôm nay được tính lại
 /// (2: ngân sách bền vững và chia thẻ theo phần còn lại của từng loại; 3: tính cả thời gian giới thiệu
 /// mục mới; 4: thời gian giới thiệu hiệu chỉnh dần, chỉ từ lần xem đầy đủ).
-pub const QUOTA_FORMULA: i64 = 4;
+pub const QUOTA_FORMULA: i64 = 5;
 
 impl DailyQuota {
     /// Mục mới (từ + mẫu + chữ Hán) của ngày, gồm «học thêm».
@@ -275,8 +275,14 @@ fn level_mix(left: &[HashMap<Option<i64>, i64>; 3]) -> Option<[i64; 3]> {
     Some(w)
 }
 
-fn quota_params(conn: &Connection, g: &Goal) -> Result<QuotaParams> {
-    let recent = memory::recent_response_ms(conn, quick::RESPONSE_SAMPLE)?;
+/// Số lượt trả lời gần nhất dùng để đo thời gian mỗi câu cho suất ngày và dự báo: đủ dài (vài tuần học)
+/// để một buổi nhanh hay chậm không kéo ngày dự kiến đi nhiều tháng.
+const PLAN_RESPONSE_SAMPLE: i64 = 1000;
+
+/// Số đo lấy tới hết hôm qua: suất và ngày dự kiến của một ngày không đổi theo từng buổi trong ngày.
+fn quota_params(conn: &Connection, g: &Goal, today: NaiveDate) -> Result<QuotaParams> {
+    let cutoff = super::day_start_utc(today);
+    let recent = memory::response_ms_before(conn, cutoff, PLAN_RESPONSE_SAMPLE)?;
     Ok(QuotaParams {
         spc: quick::seconds_per_card_ms(&recent),
         on: [
@@ -290,7 +296,7 @@ fn quota_params(conn: &Connection, g: &Goal) -> Result<QuotaParams> {
             Some(m) => Some(m),
             None => balanced_mix(conn, g)?,
         },
-        intro: memory::intro_cost(conn)?.ms,
+        intro: memory::intro_cost_before(conn, cutoff)?.ms,
     })
 }
 
@@ -300,7 +306,7 @@ pub const CARDS_PER_ITEM: [i64; 3] = [2, 1, 1];
 /// Thời gian giới thiệu tính bình quân cho một thẻ mới, theo cách chia thẻ giữa các loại: giới thiệu
 /// một lần cho mỗi mục, một từ có hai thẻ nên phần giới thiệu của từ chia đôi.
 fn intro_per_card(intro: [i64; 3], on: [bool; 3], mix: Option<[i64; 3]>) -> i64 {
-    let items = split_rates(100, on, mix);
+    let items = split_rates(100.0, on, mix);
     let cards: f64 = (0..3).map(|k| items[k] * CARDS_PER_ITEM[k] as f64).sum();
     if cards <= 0.0 {
         return 0;
@@ -311,7 +317,11 @@ fn intro_per_card(intro: [i64; 3], on: [bool; 3], mix: Option<[i64; 3]>) -> i64 
 /// Ngân sách thẻ mới của một ngày.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct CardBudget {
+    /// Số thẻ mới tròn (hiện cho sếp).
     cards: i64,
+    /// Số thẻ mới còn phần lẻ, để tính nhịp: làm tròn ở đây thì một giây chênh của thời gian trả lời có thể
+    /// đổi ngày dự kiến cả tháng.
+    exact: f64,
     review_ms: i64,
     reading_ms: i64,
     /// Thời gian còn lại sau thẻ ôn của hôm nay và bài đọc.
@@ -340,18 +350,19 @@ fn budget_cards(minutes: i64, reading_on: bool, spc: i64, due: i64, intro: i64) 
     };
     let left_ms = budget - review_ms - reading_ms;
     let backlog = review_ms > 2 * budget;
-    let today = if left_ms > 0 {
-        left_ms / (spc * ANSWERS_PER_NEW_CARD + intro)
+    let per = |ms: i64, answers: i64| ms.max(0) as f64 / (spc * answers + intro).max(1) as f64;
+    let today = per(left_ms, ANSWERS_PER_NEW_CARD);
+    let steady = per(budget - reading_ms, STEADY_ANSWERS_PER_CARD);
+    let mut exact = today.min(steady);
+    if backlog {
+        exact = exact.floor();
     } else {
-        0
-    };
-    let steady = ((budget - reading_ms).max(0)) / (spc * STEADY_ANSWERS_PER_CARD + intro);
-    let mut cards = today.min(steady);
-    if !backlog {
-        cards = cards.max(MIN_NEW_CARDS);
+        exact = exact.max(MIN_NEW_CARDS as f64);
     }
+    let exact = exact.min(MAX_NEW_CARDS as f64);
     CardBudget {
-        cards: cards.min(MAX_NEW_CARDS),
+        cards: exact.floor() as i64,
+        exact,
         review_ms,
         reading_ms,
         left_ms,
@@ -359,9 +370,9 @@ fn budget_cards(minutes: i64, reading_on: bool, spc: i64, due: i64, intro: i64) 
     }
 }
 
-/// Làm tròn một nhịp về con số dễ nói: từ 1 trở lên thì tròn nửa mục; dưới 1 thì «N ngày một mục», chậm
-/// nhất một tuần một mục.
-fn round_rate(x: f64) -> f64 {
+/// Làm tròn một nhịp về con số dễ nói, chỉ để hiện cho sếp (phép tính giữ phần lẻ): từ 1 trở lên thì tròn
+/// nửa mục; dưới 1 thì «N ngày một mục», chậm nhất một tuần một mục.
+pub fn round_rate(x: f64) -> f64 {
     if x <= 0.0 {
         0.0
     } else if x < 0.75 {
@@ -372,21 +383,28 @@ fn round_rate(x: f64) -> f64 {
 }
 
 /// Nhịp mỗi ngày học của từng loại [từ, mẫu, chữ Hán] cho `cards` thẻ mới. Có `mix` (từ : mẫu : chữ Hán)
-/// thì chia theo tỉ lệ đó và giữ phần lẻ ([`round_rate`]): làm tròn lên mỗi ngày thì loại chỉ cần nửa
+/// thì chia theo tỉ lệ đó và giữ phần lẻ (chậm nhất một tuần một mục): làm tròn lên mỗi ngày thì loại chỉ cần nửa
 /// mục (ngữ pháp) thành một mục, lấy chỗ của từ vựng suốt nhiều năm. Không có thì [`split_cards`].
-fn split_rates(cards: i64, on: [bool; 3], mix: Option<[i64; 3]>) -> [f64; 3] {
+fn split_rates(cards: f64, on: [bool; 3], mix: Option<[i64; 3]>) -> [f64; 3] {
     let w: [i64; 3] =
         std::array::from_fn(|i| mix.map_or(0, |m| if on[i] { m[i].max(0) } else { 0 }));
     let sum: i64 = w.iter().sum();
     if sum <= 0 {
-        return split_cards(cards, on).map(|n| n as f64);
+        return split_cards(cards as i64, on).map(|n| n as f64);
     }
-    let share = |i: usize| round_rate((cards * w[i]) as f64 / sum as f64);
+    let share = |i: usize| {
+        let r = cards * w[i] as f64 / sum as f64;
+        if r > 0.0 {
+            r.max(1.0 / 7.0)
+        } else {
+            0.0
+        }
+    };
     let grammar = share(1);
     let kanji = share(2).min(NEW_KANJI_PER_DAY as f64);
-    // Từ nhận phần thẻ còn lại (kể cả phần chữ Hán bị chặn trần), hai thẻ một từ, tròn tới nửa từ.
-    let words = if w[0] > 0 && cards > 0 {
-        (((cards as f64 - grammar - kanji).max(0.0)).round() / 2.0).max(1.0)
+    // Từ nhận phần thẻ còn lại (kể cả phần chữ Hán bị chặn trần), hai thẻ một từ.
+    let words = if w[0] > 0 && cards > 0.0 {
+        ((cards - grammar - kanji).max(0.0) / 2.0).max(1.0)
     } else {
         0.0
     };
@@ -427,6 +445,7 @@ pub fn rates_text([w, g, k]: [f64; 3]) -> String {
     let mut daily = Vec::new();
     let mut slow = Vec::new();
     for (r, unit) in [(w, "từ"), (k, "chữ Hán"), (g, "mẫu ngữ pháp")] {
+        let r = round_rate(r);
         if r <= 0.0 {
             continue;
         }
@@ -446,6 +465,7 @@ pub fn rates_text([w, g, k]: [f64; 3]) -> String {
 
 /// Một nhịp bằng lời, đứng trước tên loại: «4», «3–4» (xen kẽ), «2 ngày 1».
 pub fn rate_text(r: f64) -> String {
+    let r = round_rate(r);
     if r <= 0.0 {
         "0".to_string()
     } else if r < 1.0 {
@@ -455,6 +475,16 @@ pub fn rate_text(r: f64) -> String {
     } else {
         format!("{}–{}", r.floor() as i64, r.ceil() as i64)
     }
+}
+
+/// Nhịp gửi cho giao diện: con số dễ nói của [`round_rate`].
+pub(crate) fn show_rate<S: serde::Serializer>(r: &f64, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_f64(round_rate(*r))
+}
+
+/// Như [`show_rate`] cho cả ba loại.
+pub(crate) fn show_rates<S: serde::Serializer>(r: &[f64; 3], s: S) -> Result<S::Ok, S::Error> {
+    r.map(round_rate).serialize(s)
 }
 
 /// Chia `cards` thẻ mới mặc định thành số mục mỗi loại [từ, mẫu, chữ Hán]. Một từ có hai thẻ (nghĩa,
@@ -498,7 +528,7 @@ fn compute_quota(
     now: DateTime<Utc>,
     today: NaiveDate,
 ) -> Result<DailyQuota> {
-    let p = quota_params(conn, g)?;
+    let p = quota_params(conn, g, today)?;
     let due = review_load(conn, now, today)?;
     let b = budget_cards(
         g.minutes_per_day,
@@ -507,7 +537,7 @@ fn compute_quota(
         due,
         intro_per_card(p.intro, p.on, p.mix),
     );
-    let rate = split_rates(b.cards, p.on, p.mix);
+    let rate = split_rates(b.exact, p.on, p.mix);
     let ([words, grammar, kanji], carry) = deal(rate, carry_before(conn, today)?);
     let note = if b.backlog {
         Some(format!(
@@ -1277,8 +1307,11 @@ pub const SIM_MINUTES: [i64; 5] = [15, 30, 45, 60, 90];
 pub struct SimOption {
     pub minutes: i64,
     /// Số mục mới mỗi ngày theo kế hoạch: từ, mẫu, chữ Hán (có thể lẻ).
+    #[serde(serialize_with = "show_rate")]
     pub words: f64,
+    #[serde(serialize_with = "show_rate")]
     pub grammar: f64,
+    #[serde(serialize_with = "show_rate")]
     pub kanji: f64,
     pub per_day: f64,
     /// Ngày học hết và ngày dự kiến đạt mục tiêu (cộng [`SOLID_LAG_DAYS`]); `None` khi chưa ước được.
@@ -1353,7 +1386,7 @@ fn simulator(g: &Goal, basis: &forecast::Basis, plan: &Plan, today: NaiveDate) -
                 words: planned[0],
                 grammar: planned[1],
                 kanji: planned[2],
-                per_day: planned.iter().sum::<f64>(),
+                per_day: (planned.iter().sum::<f64>() * 10.0).round() / 10.0,
                 intro_done,
                 date,
                 slack_days: g.exam_date.zip(date).map(|(exam, d)| (exam - d).num_days()),
@@ -2281,16 +2314,22 @@ mod tests {
     /// đang tắt.
     #[test]
     fn a_mix_override_splits_cards_by_the_given_shares() {
-        assert_eq!(split_rates(20, [true; 3], Some([2, 1, 1])), [5.0, 5.0, 5.0]);
         assert_eq!(
-            split_rates(20, [true, true, false], Some([1, 1, 5])),
+            split_rates(20.0, [true; 3], Some([2, 1, 1])),
+            [5.0, 5.0, 5.0]
+        );
+        assert_eq!(
+            split_rates(20.0, [true, true, false], Some([1, 1, 5])),
             [5.0, 10.0, 0.0]
         );
         // Tỉ lệ toàn 0: chia mặc định.
-        assert_eq!(split_rates(30, [true; 3], Some([0, 0, 0])), [9.0, 6.0, 5.0]);
+        assert_eq!(
+            split_rates(30.0, [true; 3], Some([0, 0, 0])),
+            [9.0, 6.0, 5.0]
+        );
     }
 
-    /// Kho thật ngày 16/12/2026: từ N5, N4 nhiều gấp mười mẫu N5, N4. Suất 20 phút là 4 từ, 1 chữ Hán mỗi
+    /// Kho thật ngày 16/12/2026: từ N5, N4 nhiều gấp mười mẫu N5, N4. Suất 20 phút là 3–4 từ, 1 chữ Hán mỗi
     /// ngày và hai ngày một mẫu; cân trên cả phạm vi N2 thì trước đây ra 3 từ, 1 mẫu, 2 chữ Hán.
     #[test]
     fn grammar_and_kanji_keep_pace_with_the_words_of_the_same_level() {
@@ -2301,13 +2340,18 @@ mod tests {
             by([(5, 422), (4, 324), (3, 563), (2, 324)]),
         ];
         let mix = level_mix(&left);
-        let rate = split_rates(9, [true; 3], mix);
-        assert_eq!(rate, [4.0, 0.5, 1.0]);
-        assert_eq!(rates_text(rate), "4 từ, 1 chữ Hán và 2 ngày 1 mẫu ngữ pháp");
+        let rate = split_rates(9.0, [true; 3], mix);
+        // Nhịp dùng để tính giữ phần lẻ (đổi một câu trả lời không làm nhịp nhảy nửa mục); làm tròn chỉ
+        // để hiện.
+        assert_eq!(rate.map(round_rate), [3.5, 0.5, 1.0], "{rate:?}");
+        assert_eq!(
+            rates_text(rate),
+            "3–4 từ, 1 chữ Hán và 2 ngày 1 mẫu ngữ pháp"
+        );
         // Mẫu đã đi hết hai cấp này: chậm lại, không dừng.
         let mut ahead = left.clone();
         ahead[1] = by([(5, 0), (4, 0), (3, 101), (2, 123)]);
-        let r = split_rates(10, [true; 3], level_mix(&ahead));
+        let r = split_rates(10.0, [true; 3], level_mix(&ahead));
         assert!(r[1] > 0.0 && r[1] < 0.5, "{r:?}");
         // Hết từ: cân trên phần còn lại của cả phạm vi; hết sạch thì không có tỉ lệ.
         ahead[0] = HashMap::new();

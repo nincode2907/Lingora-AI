@@ -25,6 +25,9 @@
       error: s.error,
       loadFailed: s.loadFailed,
       notice: s.notice,
+      nudge: s.nudge,
+      extra: s.extra,
+      extraNote: s.extraNote,
       nextDue: s.nextDue,
       flipped: s.flipped,
       feedback: s.feedback,
@@ -145,7 +148,7 @@
   />
   <ExerciseCard {view} {session} />
 {:else}
-  <StudyDone title={view.log.learned.length ? 'Hôm nay sếp đã học được gì?' : view.reviewed ? 'Đã ôn hết thẻ đến hạn' : 'Không còn thẻ nào đến hạn'}>
+  <StudyDone title={view.log.learned.length ? 'Hôm nay sếp đã học được gì?' : view.reviewed ? (view.extra ? 'Đã xong buổi ôn' : 'Đã ôn hết thẻ đến hạn') : 'Không còn thẻ nào đến hạn'}>
     {#if view.reviewed}
       <LearnedSummary log={view.log} />
       <SessionWrap {weak} since={startedAt} />
@@ -156,15 +159,22 @@
       </div>
       {#if vsYesterday}<p class="muted" data-testid="vs-yesterday">{vsYesterday.text}</p>{/if}
     {/if}
-    {#if view.nextDue}
+    {#if view.extraNote}
+      <p class="muted" data-testid="review-extra">{view.extraNote}</p>
+    {:else if view.nextDue}
       <p class="muted">{nextDueText(view.nextDue)}</p>
     {:else}
       <p class="muted">Chưa có thẻ nào hẹn ôn lại.</p>
     {/if}
     {#snippet actions()}
-      <a class="btn primary lg block" href="#/">Về màn hình chính</a>
-      <a class="btn soft block" href="#/lessons">Thêm bài học mới</a>
-      <button class="btn link" onclick={() => session.load()} disabled={view.loading}>Kiểm tra lại</button>
+      {#if view.extra}
+        <button class="btn primary lg block" onclick={() => session.load()} disabled={view.loading}>Ôn thêm {view.extra} thẻ</button>
+        <a class="btn soft block" href="#/">Kết thúc</a>
+      {:else}
+        <a class="btn primary lg block" href="#/">Về màn hình chính</a>
+        <a class="btn soft block" href="#/lessons">Thêm bài học mới</a>
+        <button class="btn link" onclick={() => session.load()} disabled={view.loading}>Kiểm tra lại</button>
+      {/if}
     {/snippet}
   </StudyDone>
 {/if}

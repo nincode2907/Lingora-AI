@@ -22,6 +22,13 @@ test('hero: chưa học thì mời bắt đầu 5 phút, nối với mục tiêu
   assert.deepEqual(h.primary, { label: 'Bắt đầu học', href: '#/quick' });
 });
 
+test('hero: chỉ còn một thẻ đến hạn thì nút nói một thẻ, không mở gói 5 phút', () => {
+  const h = heroOf(day({ minutes_left: 1, blocks: [block({ key: 'review', total: 9, done_count: 8 })] }), goal);
+  assert.equal(h.key, 'due');
+  assert.deepEqual(h.primary, { label: 'Ôn 1 thẻ đến hạn', href: '#/review' });
+  assert.equal(h.secondary.href, '#/quick');
+});
+
 test('hero: không có mục tiêu vẫn mời học', () => {
   const h = heroOf(day(), null);
   assert.equal(h.primary.href, '#/quick');

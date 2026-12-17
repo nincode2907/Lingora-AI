@@ -21,8 +21,8 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use super::{
-    budget_cards, intro_per_card, quota_params, split_rates, Context, Pool, ANSWERS_PER_NEW_CARD,
-    CARDS_PER_ITEM,
+    budget_cards, intro_per_card, quota_params, show_rate, show_rates, split_rates, Context, Pool,
+    ANSWERS_PER_NEW_CARD, CARDS_PER_ITEM,
 };
 use crate::memory::{self, SimCard};
 use crate::planner::{day_start_utc, excluded_items, local_day};
@@ -62,8 +62,10 @@ pub struct RecallRate {
     pub observed: bool,
 }
 
-/// Tỉ lệ nhớ của [`RECALL_WINDOW_DAYS`] ngày gần nhất: lượt ôn chấm từ «Khó» trở lên là nhớ được.
+/// Tỉ lệ nhớ của [`RECALL_WINDOW_DAYS`] ngày gần nhất, tính tới hết hôm qua (không đổi theo từng buổi trong
+/// ngày): lượt ôn chấm từ «Khó» trở lên là nhớ được.
 pub fn recall_rate(conn: &Connection, now: DateTime<Utc>) -> Result<RecallRate> {
+    let now = day_start_utc(local_day(now));
     let rows = memory::answers_between(conn, now - Duration::days(RECALL_WINDOW_DAYS), now)?;
     let reviews: Vec<_> = rows.iter().filter(|a| a.state_before != "new").collect();
     let answers = reviews.len() as i64;
@@ -116,9 +118,21 @@ pub fn scenarios(base: f64) -> [Scenario; 3] {
 // Lõi mô phỏng (hàm thuần)
 
 /// Bộ sinh số ngẫu nhiên nhỏ (xorshift64), đủ cho mô phỏng và không cần thư viện.
+///
+/// Mỗi thẻ có dãy số riêng: học thêm một thẻ hay trả lời thêm một câu chỉ đổi phần của thẻ đó. Dùng chung
+/// một dãy thì mọi thẻ sau nó đổi vận may theo, và ngày dự kiến của nhiều năm nhảy dù kế hoạch không đổi.
 struct Rng(u64);
 
 impl Rng {
+    /// Dãy số của một thẻ: `group` là loại thẻ (đang có, hoặc mục mới của từng loại), `n` là thứ tự trong đó.
+    fn of(group: u64, n: u64) -> Self {
+        let mut x = SEED ^ (group << 56) ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        // Trộn kiểu splitmix64: hai hạt giống liền nhau cho hai dãy không liên quan.
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        Rng((x ^ (x >> 31)).max(1))
+    }
+
     fn next_f64(&mut self) -> f64 {
         let mut x = self.0;
         x ^= x << 13;
@@ -179,6 +193,7 @@ pub struct SimInput {
     /// Thời gian để dành cho bài đọc mỗi ngày học (mili giây).
     pub reading_ms: i64,
     /// Mục mới mỗi ngày học [từ, mẫu, chữ Hán], có thể lẻ (0,5: hai ngày một mục).
+    #[serde(serialize_with = "show_rates")]
     pub new_per_day: [f64; 3],
     /// Phần lẻ để lại từ suất hôm nay, giao tiếp từ ngày học sau.
     #[serde(skip)]
@@ -270,8 +285,12 @@ fn run_sim(
 ) -> SimRun {
     let h = input.horizon_days.max(1) as usize;
     let day_of = |t: DateTime<Utc>| -> i64 { (t - start).num_seconds().div_euclid(86_400) };
-    let mut rng = Rng(SEED);
     let mut cards: Vec<SimCard> = existing.to_vec();
+    let mut rngs: Vec<Rng> = existing
+        .iter()
+        .enumerate()
+        .map(|(i, c)| Rng::of(0, if c.seed() > 0 { c.seed() } else { i as u64 }))
+        .collect();
     let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); h + 1];
     for (i, c) in cards.iter().enumerate() {
         let d = day_of(c.due()).clamp(0, h as i64) as usize;
@@ -332,7 +351,7 @@ fn run_sim(
             if used >= budget_ms {
                 left.push(i);
             } else {
-                run(i, &mut cards, &mut rng, &mut reviews);
+                run(i, &mut cards, &mut rngs[i], &mut reviews);
             }
         }
         // Mục mới: thời gian còn sau thẻ ôn và bài đọc; mỗi mục tốn phần giới thiệu cộng chừng
@@ -381,10 +400,12 @@ fn run_sim(
         let intro_ms: f64 = (0..3).map(|k| (take[k] * input.intro_ms[k]) as f64).sum();
         let before_new = reviews;
         for k in 0..3 {
-            for _ in 0..take[k] * CARDS_PER_ITEM[k] {
+            for n in 0..take[k] * CARDS_PER_ITEM[k] {
                 cards.push(SimCard::fresh(t));
+                let nth = (total[k] * CARDS_PER_ITEM[k] + n) as u64;
+                rngs.push(Rng::of(1 + k as u64, nth));
                 let i = cards.len() - 1;
-                run(i, &mut cards, &mut rng, &mut reviews);
+                run(i, &mut cards, &mut rngs[i], &mut reviews);
             }
             total[k] += take[k];
         }
@@ -433,13 +454,15 @@ pub fn known_load(dues: &[DateTime<Utc>], start: DateTime<Utc>, days: i64) -> Ve
 /// Thẻ đang có lịch của các mục còn học (bỏ mục đã bỏ / đã biết).
 fn live_cards(conn: &Connection, now: DateTime<Utc>) -> Result<Vec<memory::CardRow>> {
     let hidden: HashSet<i64> = excluded_items(conn)?;
+    let start = day_start_utc(local_day(now));
     Ok(memory::scheduled_cards(conn)?
         .into_iter()
         .filter(|c| !hidden.contains(&c.item_id))
         .map(|mut c| {
-            // Thẻ quá hạn: coi như đến hạn lúc này.
-            if c.due < now {
-                c.due = now;
+            // Thẻ quá hạn: coi như đến hạn từ đầu ngày. Lấy giờ phút lúc mở màn hình thì cùng một ngày
+            // mà mở sáng hay tối ra hai ngày dự kiến.
+            if c.due < start {
+                c.due = start;
             }
             c
         })
@@ -451,7 +474,8 @@ const PACE_WINDOW_DAYS: i64 = 28;
 
 /// Số ngày học mỗi tuần thật, đo trên đúng [`PACE_WINDOW_DAYS`] ngày: ngày trước lần học đầu tiên
 /// tính theo kế hoạch (học mỗi ngày), nên mới dùng app vài ngày mà nghỉ một hôm không kéo ngày dự
-/// kiến lùi cả năm. Hôm nay chưa học thì chưa tính là nghỉ: cửa sổ dừng ở hôm qua.
+/// kiến lùi cả năm. Cửa sổ dừng ở hôm qua: hôm nay chưa học thì chưa phải là nghỉ, và học xong hôm nay
+/// không làm ngày dự kiến đổi giữa chừng.
 pub fn observed_days_per_week(conn: &Connection, now: DateTime<Utc>) -> Result<f64> {
     let today = local_day(now);
     let Some(first) = memory::first_answer_at(conn)? else {
@@ -468,11 +492,7 @@ pub fn observed_days_per_week(conn: &Connection, now: DateTime<Utc>) -> Result<f
 /// Phần tính của [`observed_days_per_week`]. Giữ phần lẻ (bước 0,25 ngày): làm tròn thành ngày chẵn thì
 /// nghỉ thêm đúng một hôm có thể đẩy ngày dự kiến đi nhiều tháng một lúc.
 fn days_per_week(studied: &HashSet<NaiveDate>, first: NaiveDate, today: NaiveDate) -> f64 {
-    let last = if studied.contains(&today) {
-        today
-    } else {
-        today - Duration::days(1)
-    };
+    let last = today - Duration::days(1);
     let on = (0..PACE_WINDOW_DAYS)
         .map(|i| last - Duration::days(i))
         .filter(|d| *d < first || studied.contains(d))
@@ -588,7 +608,7 @@ impl Basis {
         ctx: &Context,
         now: DateTime<Utc>,
     ) -> Result<Basis> {
-        let params = quota_params(conn, &g)?;
+        let params = quota_params(conn, &g, local_day(now))?;
         let counts = Pool::load(ctx).counts();
         let today = local_day(now);
         let quota = super::daily_quota(conn, now, today)?;
@@ -609,7 +629,7 @@ impl Basis {
             remaining: counts.map(|n| n as i64),
             days_per_week: observed_days_per_week(conn, now)?,
             start: day_start_utc(local_day(now)),
-            intro: memory::intro_cost(conn)?,
+            intro: memory::intro_cost_before(conn, day_start_utc(today))?,
             first_day,
             carry: quota.carry,
             existing: cards.iter().map(|c| SimCard::from_row(c, now)).collect(),
@@ -628,7 +648,7 @@ impl Basis {
             0,
             intro_per_card(self.intro.ms, self.on, self.mix),
         );
-        split_rates(b.cards, self.on, self.mix)
+        split_rates(b.exact, self.on, self.mix)
     }
 
     fn reading_ms(&self, minutes: i64) -> i64 {
@@ -713,6 +733,7 @@ pub struct Forecast {
     pub ms_per_card: i64,
     pub minutes_per_day: i64,
     pub days_per_week: f64,
+    #[serde(serialize_with = "show_rates")]
     pub new_per_day: [f64; 3],
     /// Ngày đầu của dãy (hôm nay).
     pub start: NaiveDate,
@@ -841,15 +862,59 @@ fn accumulation_of(input: &SimInput, run: &SimRun) -> Accumulation {
     }
 }
 
-/// Kết quả «nếu học như vầy» kèm phương án thêm một từ mỗi ngày học.
+/// Học thêm phút mỗi ngày so với số phút đang thử: được gì và tốn gì trong năm đầu.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MoreMinutes {
+    /// Số phút thêm mỗi ngày học.
+    pub extra: i64,
+    pub minutes: i64,
+    /// Mục tiếp cận thêm sau một năm [từ, mẫu, chữ Hán] (âm: bớt đi) và tổng.
+    pub gain: [i64; 3],
+    pub total: i64,
+    /// Giờ học thêm thật trong năm (mô phỏng không phải ngày nào cũng dùng hết phút).
+    pub hours: i64,
+    /// Số ngày học hết phạm vi sớm hơn; `None` khi một trong hai bên chưa học hết trong tầm mô phỏng.
+    pub days_earlier: Option<i64>,
+}
+
+/// Một loại kiến thức tới ngày thi.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExamKind {
+    /// `words`, `grammar`, `kanji`.
+    pub key: &'static str,
+    pub label: &'static str,
+    /// Số mục sẽ học thêm được tới ngày thi, và số mục đang còn phải học.
+    pub learned: i64,
+    pub remaining: i64,
+}
+
+/// Tính ngược từ ngày thi: tới hôm đó học được tới đâu với số phút đang thử, và cần bao nhiêu phút để học
+/// hết trước ngày thi [`super::SOLID_LAG_DAYS`] ngày (chừa thời gian củng cố).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ExamPlan {
+    pub exam_date: NaiveDate,
+    pub days_left: i64,
+    pub minutes: i64,
+    pub kinds: Vec<ExamKind>,
+    /// Số phút nhỏ nhất (bước [`GOAL_STEP`]) để học hết mọi loại kịp hạn; `None` khi không mức nào kịp.
+    pub minutes_needed: Option<i64>,
+    /// Không kịp chỉ vì chữ Hán bị chặn số chữ mới mỗi ngày: số phút để từ và ngữ pháp vẫn kịp.
+    pub minutes_without_kanji: Option<i64>,
+    /// Với số phút đó, số chữ Hán còn lại tới hạn.
+    pub kanji_left: Option<i64>,
+    /// Kết luận bằng lời, do code soạn.
+    pub line: String,
+}
+
+/// Kết quả «nếu học như vầy».
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Simulation {
     pub recall: RecallRate,
     pub base: Accumulation,
-    pub plus_one: Accumulation,
-    /// Chênh lệch sau một năm: mục tiếp cận thêm và lượt ôn thêm trung bình mỗi ngày học.
-    pub plus_one_items: i64,
-    pub plus_one_reviews_per_day: f64,
+    /// Thêm 5, 10, 15 phút mỗi ngày học. Rỗng khi sếp tự đặt số từ mỗi ngày (không còn theo phút).
+    pub more_minutes: Vec<MoreMinutes>,
+    /// `None` khi mục tiêu không có ngày thi hoặc đã quá sát ngày thi.
+    pub exam: Option<ExamPlan>,
     /// Giả định của phép tính, ghi rõ cho sếp.
     pub assumptions: Vec<String>,
 }
@@ -865,6 +930,146 @@ pub struct SimParams {
 
 pub const MAX_SIM_MINUTES: i64 = 240;
 pub const MAX_SIM_WORDS: i64 = 60;
+
+/// Các mức phút thêm để so.
+pub const EXTRA_MINUTES: [i64; 3] = [5, 10, 15];
+/// Bước phút khi tìm số phút cần cho ngày thi.
+pub const GOAL_STEP: i64 = 5;
+
+/// Đầu vào mô phỏng theo suất của lộ trình cho `minutes` phút, với số ngày học mỗi tuần cho trước.
+fn plan_input(b: &Basis, minutes: i64, dpw: f64, horizon: i64) -> SimInput {
+    b.input(minutes, b.plan_for(minutes), dpw, b.recall.rate, horizon)
+}
+
+/// Mục mới đã học trong `days` ngày đầu (dãy dừng sớm khi học hết phạm vi).
+fn introduced_by(run: &SimRun, days: i64) -> [i64; 3] {
+    let i = (days.max(1) as usize - 1).min(run.introduced.len().saturating_sub(1));
+    run.introduced.get(i).copied().unwrap_or([0; 3])
+}
+
+fn more_minutes(b: &Basis, minutes: i64, dpw: f64) -> Vec<MoreMinutes> {
+    let year = *CHECKPOINTS.last().unwrap_or(&365);
+    let levels: Vec<i64> = std::iter::once(minutes)
+        .chain(EXTRA_MINUTES.iter().map(|e| minutes + e))
+        .filter(|m| *m <= MAX_SIM_MINUTES)
+        .collect();
+    // Mỗi mức là một mô phỏng nhiều năm: chạy song song.
+    let runs: Vec<SimRun> = std::thread::scope(|sc| {
+        let handles: Vec<_> = levels
+            .iter()
+            .map(|m| {
+                let input = plan_input(b, *m, dpw, MAX_PLAN_DAYS);
+                sc.spawn(move || simulate_until_done(&b.existing, &input, b.start))
+            })
+            .collect();
+        handles.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+    if runs.len() != levels.len() {
+        return Vec::new();
+    }
+    let hours = |r: &SimRun| r.minutes.iter().take(year as usize).sum::<f64>() / 60.0;
+    let base = introduced_by(&runs[0], year);
+    (1..levels.len())
+        .map(|i| {
+            let got = introduced_by(&runs[i], year);
+            let gain: [i64; 3] = std::array::from_fn(|k| got[k] - base[k]);
+            MoreMinutes {
+                extra: levels[i] - minutes,
+                minutes: levels[i],
+                gain,
+                total: gain.iter().sum(),
+                hours: (hours(&runs[i]) - hours(&runs[0])).round().max(0.0) as i64,
+                days_earlier: runs[0].done_day.zip(runs[i].done_day).map(|(a, z)| a - z),
+            }
+        })
+        .collect()
+}
+
+/// Số phút nhỏ nhất để học hết các loại `want` trong `days` ngày; `None` khi mức cao nhất cũng không kịp.
+fn minutes_for(b: &Basis, dpw: f64, days: i64, want: [bool; 3]) -> Option<(i64, [i64; 3])> {
+    let reach = |minutes: i64| {
+        let got = introduced_by(&b.run(&plan_input(b, minutes, dpw, days)), days);
+        let ok = (0..3).all(|k| !want[k] || got[k] >= b.remaining[k]);
+        (ok, got)
+    };
+    let (mut lo, mut hi) = (1, MAX_SIM_MINUTES / GOAL_STEP);
+    let mut best = match reach(hi * GOAL_STEP) {
+        (true, got) => (hi * GOAL_STEP, got),
+        (false, _) => return None,
+    };
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        match reach(mid * GOAL_STEP) {
+            (true, got) => {
+                best = (mid * GOAL_STEP, got);
+                hi = mid;
+            }
+            (false, _) => lo = mid + 1,
+        }
+    }
+    Some(best)
+}
+
+fn exam_plan(b: &Basis, minutes: i64, plan: [f64; 3], reshare: bool, dpw: f64) -> Option<ExamPlan> {
+    let exam = b.goal.exam_date?;
+    let today = local_day(b.start + Duration::hours(12));
+    let days_left = (exam - today).num_days();
+    let deadline = days_left - super::SOLID_LAG_DAYS;
+    if deadline < 1 || days_left > MAX_PLAN_DAYS {
+        return None;
+    }
+    let mut input = b.input(minutes, plan, dpw, b.recall.rate, days_left);
+    input.reshare = reshare;
+    let got = introduced_by(&b.run(&input), days_left);
+    let labels = [
+        ("words", "Từ vựng"),
+        ("grammar", "Ngữ pháp"),
+        ("kanji", "Chữ Hán"),
+    ];
+    let kinds = (0..3)
+        .filter(|k| b.remaining[*k] > 0)
+        .map(|k| ExamKind {
+            key: labels[k].0,
+            label: labels[k].1,
+            learned: got[k].min(b.remaining[k]),
+            remaining: b.remaining[k],
+        })
+        .collect();
+    let full = minutes_for(b, dpw, deadline, [true; 3]);
+    let partial = if full.is_none() && b.remaining[2] > 0 && b.remaining[0] + b.remaining[1] > 0 {
+        minutes_for(b, dpw, deadline, [true, true, false])
+    } else {
+        None
+    };
+    let current = b.goal.minutes_per_day;
+    let kanji_left = partial.map(|(_, g)| b.remaining[2] - g[2]);
+    let line = match (full, partial) {
+        (Some((m, _)), _) if m <= current => format!(
+            "Nhịp {current} phút mỗi ngày kịp học hết phạm vi trước ngày thi 2 tuần, còn thời gian củng cố."
+        ),
+        (Some((m, _)), _) => format!(
+            "Muốn học hết phạm vi trước ngày thi 2 tuần để còn củng cố thì cần khoảng {m} phút mỗi ngày (sếp đang đặt {current} phút)."
+        ),
+        (None, Some((m, _))) => format!(
+            "Từ vựng và ngữ pháp kịp trước ngày thi nếu học khoảng {m} phút mỗi ngày. Chữ Hán thì chưa: app mở tối đa {} chữ mới mỗi ngày, nên tới lúc đó còn khoảng {} chữ, tăng phút cũng không hết.",
+            super::NEW_KANJI_PER_DAY,
+            kanji_left.unwrap_or(0)
+        ),
+        (None, None) => format!(
+            "Kể cả {MAX_SIM_MINUTES} phút mỗi ngày cũng chưa học hết phạm vi trước ngày thi. Sếp nên chọn phần ưu tiên hoặc lùi ngày thi."
+        ),
+    };
+    Some(ExamPlan {
+        exam_date: exam,
+        days_left,
+        minutes,
+        kinds,
+        minutes_needed: full.map(|f| f.0),
+        minutes_without_kanji: partial.map(|f| f.0),
+        kanji_left,
+        line,
+    })
+}
 
 pub fn simulation(b: &Basis, p: SimParams) -> Simulation {
     let minutes = p
@@ -883,23 +1088,12 @@ pub fn simulation(b: &Basis, p: SimParams) -> Simulation {
     let mut input = b.input(minutes, plan, dpw, b.recall.rate, horizon);
     input.reshare = p.words.is_none();
     let run = b.run(&input);
-    let mut input1 = input.clone();
-    input1.new_per_day[0] += 1.0;
-    let run1 = b.run(&input1);
     let base = accumulation_of(&input, &run);
-    let plus_one = accumulation_of(&input1, &run1);
-    let total = |a: &Accumulation| {
-        a.checkpoints
-            .last()
-            .map(|c| c.words + c.grammar + c.kanji)
-            .unwrap_or(0)
+    let more_minutes = if p.words.is_none() {
+        more_minutes(b, minutes, dpw)
+    } else {
+        Vec::new()
     };
-    let study_days = (0..horizon)
-        .filter(|d| is_study_day(*d, dpw))
-        .count()
-        .max(1) as f64;
-    let extra_reviews =
-        (run1.reviews.iter().sum::<i64>() - run.reviews.iter().sum::<i64>()) as f64 / study_days;
     let mut assumptions = vec![
         format!(
             "Tỉ lệ nhớ {}% {}.",
@@ -925,12 +1119,27 @@ pub fn simulation(b: &Basis, p: SimParams) -> Simulation {
             days_text(dpw)
         ));
     }
+    let used = run.minutes.iter().sum::<f64>()
+        / run.minutes.iter().filter(|m| **m > 0.0).count().max(1) as f64;
+    if b.reading_ms(minutes) > 0 {
+        assumptions.push(format!(
+            "Trong {minutes} phút mỗi ngày có {} phút để dành cho bài đọc; phần còn lại là thẻ ôn và mục mới.",
+            b.reading_ms(minutes) / 60_000
+        ));
+    }
+    assumptions.push(format!(
+        "Trung bình mỗi ngày học dùng khoảng {} phút: mục mới được xếp vừa để những ngày nhiều thẻ ôn không quá giờ.",
+        used.round() as i64
+    ));
+    assumptions.push(format!(
+        "Chữ Hán mới tối đa {} chữ mỗi ngày, dù học bao nhiêu phút.",
+        super::NEW_KANJI_PER_DAY
+    ));
     Simulation {
         recall: b.recall.clone(),
-        plus_one_items: total(&plus_one) - total(&base),
-        plus_one_reviews_per_day: round1(extra_reviews),
+        exam: exam_plan(b, minutes, plan, p.words.is_none(), dpw),
         base,
-        plus_one,
+        more_minutes,
         assumptions,
     }
 }
@@ -945,8 +1154,11 @@ pub struct PaceOption {
     pub key: String,
     pub minutes: i64,
     /// Nhịp mỗi ngày học, có thể lẻ (0,5: hai ngày một mục).
+    #[serde(serialize_with = "show_rate")]
     pub words_per_day: f64,
+    #[serde(serialize_with = "show_rate")]
     pub grammar_per_day: f64,
+    #[serde(serialize_with = "show_rate")]
     pub kanji_per_day: f64,
     /// Tích lũy sau một năm (đã chặn ở phần còn thiếu).
     pub words_year: i64,
@@ -1274,6 +1486,28 @@ mod tests {
         let today = simulate_until_done(&[], &inp, s);
         assert_eq!(today.introduced[0], [3, 0, 0]);
         assert_eq!(today.introduced[1], [13, 0, 0]);
+    }
+
+    /// Thêm một thẻ không đổi vận may của các thẻ khác: ngày dự kiến nhiều năm sau chỉ xê dịch chút ít.
+    #[test]
+    fn one_more_card_barely_moves_the_completion_day() {
+        let s = start();
+        let mut inp = input([6, 0, 0], 20, 0.85, MAX_PLAN_DAYS);
+        inp.remaining = [1500, 0, 0];
+        let card = |n: i64| {
+            let mut c = SimCard::fresh(s - Duration::days(3));
+            c.review(n % 3 != 0, s - Duration::days(3));
+            c
+        };
+        let done = |n: i64| {
+            let cards: Vec<SimCard> = (0..n).map(card).collect();
+            simulate_until_done(&cards, &inp, s).done_day.unwrap()
+        };
+        let base = done(60);
+        for n in [61, 62, 65] {
+            let d = done(n);
+            assert!((d - base).abs() <= 4, "{n} thẻ: {d} so với {base}");
+        }
     }
 
     #[test]

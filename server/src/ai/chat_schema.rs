@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::coach_schema::{
-    chars, check_quality, end_sentence, fill_facts, parse, PaceFact, EXAM_PROMISES,
+    chars, check_quality, end_sentence, exam_promise, fill_facts, parse, PaceFact,
 };
 use crate::coach::quality;
 use crate::coach::store::INSIGHT_KINDS;
@@ -27,7 +27,7 @@ pub const CHAT_ANSWER_VERSION: i64 = 1;
 /// nằm ở đây: chúng là trường `insight` và `proposal` của lời đáp, qua phần kiểm rồi code mới ghi.
 /// Lời sếp kể đã học ngoài app (trường `external`) là một dạng ghi nhận định: chỉ ghi lời kể kèm mã mục
 /// đã thấy trong kết quả công cụ, không đổi dữ liệu học.
-pub const READ_TOOLS: [(&str, &str); 17] = [
+pub const READ_TOOLS: [(&str, &str); 18] = [
     (
         "get_learner_profile",
         "hồ sơ người học: mục tiêu, số phút mỗi ngày, số ngày đã học, tỉ lệ nhớ, các số liệu đã đủ dữ liệu theo loại mục và kỹ năng",
@@ -46,11 +46,15 @@ pub const READ_TOOLS: [(&str, &str); 17] = [
     ),
     (
         "simulate_learning_pace",
-        "mô phỏng nhịp học khác (args: minutes = số phút mỗi ngày, words = số từ mới mỗi ngày, days_per_week); luôn kèm so sánh thêm một từ mỗi ngày và các phương án số phút",
+        "mô phỏng nhịp học khác (args: minutes = số phút mỗi ngày, words = số từ mới mỗi ngày, days_per_week); luôn kèm: thêm 5, 10, 15 phút mỗi ngày được gì, tính ngược từ ngày thi cần bao nhiêu phút, và các phương án số phút",
     ),
     (
         "estimate_goal_completion",
         "ngày dự kiến học xong phạm vi mục tiêu với nhịp thật, có kịp ngày thi không",
+    ),
+    (
+        "get_forecast_history",
+        "lịch sử ngày dự kiến 30 ngày qua: đổi bao nhiêu ngày, số mục còn lại, tỉ lệ nhớ, thẻ tồn và mục Radar xác nhận thay đổi cùng lúc (dùng cho câu hỏi vì sao ngày dự kiến đổi, trước đây là ngày nào)",
     ),
     (
         "get_error_patterns",
@@ -82,7 +86,7 @@ pub const READ_TOOLS: [(&str, &str); 17] = [
     ),
     (
         "get_item_details",
-        "chi tiết một mục: nghĩa, cách đọc, cấp độ, công thức, ví dụ, lỗi sếp từng mắc với mục đó (args: item_id)",
+        "chi tiết một mục: nghĩa, cách đọc, cấp độ, công thức, ví dụ, ngày học lần đầu, trạng thái từng kỹ năng, lỗi sếp từng mắc với mục đó (args: item_id)",
     ),
     (
         "get_related_items",
@@ -463,7 +467,7 @@ fn check_text(
         .collect::<Vec<_>>();
     let bare = fill_facts(&t, &neutral).map_err(|e| format!("{what}: {e}"))?;
     let low = bare.to_lowercase();
-    if let Some(p) = EXAM_PROMISES.iter().find(|p| low.contains(**p)) {
+    if let Some(p) = exam_promise(&low) {
         return Err(format!(
             "{what} hứa “{p}”: học hết phạm vi không đồng nghĩa với đỗ kỳ thi"
         ));

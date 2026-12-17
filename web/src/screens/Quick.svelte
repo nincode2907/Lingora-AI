@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import brand from '../../../assets/brand/brand.json';
   import { api } from '../api.js';
-  import { QuickSession, OUTCOME_DONE, OUTCOME_MORE, quickMinutesLabel, moreLabel } from '../quick-session.js';
+  import { QuickSession, OUTCOME_DONE, OUTCOME_MORE, quickMinutesLabel, quickProgress, quickTimeLeft, moreLabel } from '../quick-session.js';
   import ExerciseCard from '../components/ExerciseCard.svelte';
   import ProbeBox from '../components/ProbeBox.svelte';
   import StudyHead from '../components/StudyHead.svelte';
@@ -27,6 +27,8 @@
       error: s.error,
       loadFailed: s.loadFailed,
       notice: s.notice,
+      nudge: s.nudge,
+      countedMs: s.countedMs,
       flipped: s.flipped,
       feedback: s.feedback,
       reviewed: s.reviewed,
@@ -54,6 +56,9 @@
 
   // Số câu đã xong: câu đang hiện kết quả (máy chủ đã chấm) tính là xong.
   const answered = $derived(view.total - view.cards.length + (view.feedback ? 1 : 0));
+
+  const timeLeft = $derived(quickTimeLeft(view.total - answered, view.countedMs, view.msPerCard) || 'sắp xong');
+  const percent = $derived(quickProgress(answered, view.total, view.countedMs));
 
   // Lúc buổi bắt đầu: màn kết thúc chỉ lấy nhận xét của Coach tạo từ lúc này.
   let startedAt = $state(new Date().toISOString());
@@ -136,9 +141,9 @@
 {:else if view.guided}
   <StudyHead
     label="{brand.features.quick} · luyện"
-    count="{Math.min(view.total, answered + 1)}/{view.total}"
-    done={answered}
-    total={view.total}
+    count={timeLeft}
+    done={percent}
+    total={100}
   />
   <GuidedPractice
     guided={view.guided}
@@ -150,9 +155,9 @@
 {:else if view.intro}
   <StudyHead
     label="{brand.features.quick} · kiến thức mới"
-    count="{Math.min(view.total, answered + 1)}/{view.total}"
-    done={answered}
-    total={view.total}
+    count={timeLeft}
+    done={percent}
+    total={100}
   />
   <LessonIntro intro={view.intro} onnext={() => session.introNext()} onskip={() => session.introSkipAll()} />
 {:else if view.current}
@@ -160,9 +165,9 @@
   <StudyHead
     label="{brand.features.quick} · {quickMinutesLabel(view.total, view.target, view.msPerCard)}"
     situation="quick"
-    count="{Math.min(view.total, answered + 1)}/{view.total}"
-    done={answered}
-    total={view.total}
+    count={timeLeft}
+    done={percent}
+    total={100}
   />
   {#if view.shortReason && answered === 0}
     <p class="short muted small" data-testid="quick-short">{view.shortReason}</p>

@@ -354,6 +354,7 @@ test('câu dò: tải thêm lô thẻ trong cùng lượt không chèn quá hai 
       { cards: [card(1, 10)], next_due: null, probes: [probe(1), probe(2)] },
       // Hai câu đầu đã trả lời: máy chủ cấp hai câu mới cho lần tải này.
       { cards: [card(2, 20)], next_due: null, probes: [probe(3), probe(4)] },
+      { cards: [card(2, 20)], next_due: null, probes: [probe(3), probe(4)] },
       { cards: [], next_due: null, probes: [] },
       // Lượt ôn mới.
       { cards: [card(3, 30)], next_due: null, probes: [probe(3), probe(4)] },
@@ -364,6 +365,9 @@ test('câu dò: tải thêm lô thẻ trong cùng lượt không chèn quá hai 
   assert.deepEqual(s.probes.map((p) => p.id), [1, 2]);
   s.flip();
   await s.grade('good');
+  assert.equal(s.current, null, 'hết số thẻ của buổi thì dừng');
+  assert.equal(s.extra, 1);
+  await s.load();
   assert.equal(s.current.card_id, 2);
   assert.deepEqual(s.probes.map((p) => p.id), [1, 2], 'lô thẻ thứ hai không thêm câu dò');
   s.flip();
@@ -382,13 +386,75 @@ test('câu dò: câu chưa trả lời được cấp lại khi tải lô sau th
     queues: [
       { cards: [card(1, 10)], next_due: null, probes: [probe(1)] },
       { cards: [card(2, 20)], next_due: null, probes: [probe(1), probe(5)] },
+      { cards: [card(2, 20)], next_due: null, probes: [probe(1), probe(5)] },
     ],
   });
   const s = new ReviewSession({ api });
   await s.load();
   s.flip();
   await s.grade('good');
+  await s.load();
   assert.deepEqual(s.probes.map((p) => p.id), [1, 5]);
+});
+
+test('buổi ôn dừng đúng số thẻ ban đầu; thẻ tới lượt thêm chỉ được báo, bấm mới học tiếp', async () => {
+  const api = fakeApi({
+    queues: [
+      { cards: [card(1, 10), card(2, 20)], next_due: null },
+      { cards: [card(7, 70), card(8, 80), card(1, 10)], next_due: null },
+      { cards: [card(7, 70), card(8, 80), card(1, 10)], next_due: null },
+    ],
+  });
+  const s = new ReviewSession({ api });
+  await s.load();
+  assert.equal(s.planned, 2);
+  for (let i = 0; i < 2; i += 1) {
+    s.flip();
+    await s.grade('good');
+  }
+  assert.equal(s.current, null);
+  assert.equal(s.extra, 3);
+  assert.match(s.extraNote, /thêm 3 thẻ tới lượt/);
+  await s.load();
+  assert.equal(s.cards.length, 3);
+  assert.equal(s.extra, 0);
+  assert.equal(s.extraNote, '');
+});
+
+test('lượt bị từ chối: tải lại chỉ giữ thẻ của buổi, không kéo thẻ khác vào', async () => {
+  const api = fakeApi({
+    queues: [
+      { cards: [card(1, 10), card(2, 20)], next_due: null },
+      { cards: [card(9, 90), card(2, 20)], next_due: null },
+    ],
+    answers: [httpError(409, 'Từ này đã bị bỏ.')],
+  });
+  const s = new ReviewSession({ api });
+  await s.load();
+  s.flip();
+  await s.grade('good');
+  assert.deepEqual(s.cards.map((c) => c.card_id), [2]);
+});
+
+test('điền từ đúng từ mà sai dạng: nhắc gõ lại, không ghi lượt, không đổi thẻ', async () => {
+  const wrongForm = httpError(422, 'Đúng từ rồi. Câu này cần dạng khác của từ.');
+  wrongForm.code = 'wrong_form';
+  const api = fakeApi({
+    queues: [{ cards: [{ ...card(1, 10, 'recall'), exercise: { type: 'cloze' } }], next_due: null }],
+    answers: [wrongForm, { correct: true, expected: '会い (あい), từ 会う', log_id: 5 }],
+  });
+  const s = new ReviewSession({ api });
+  await s.load();
+  await s.fill('あう');
+  assert.match(s.nudge, /dạng khác/);
+  assert.equal(s.feedback, null);
+  assert.equal(s.error, '');
+  assert.equal(s.reviewed, 0);
+  assert.equal(s.current.card_id, 1);
+  await s.fill('あい');
+  assert.equal(s.nudge, '');
+  assert.equal(s.feedback.correct, true);
+  assert.equal(s.reviewed, 1);
 });
 
 test('kết quả câu chọn giữ danh sách đáp án đúng của máy chủ (nghĩa có thể chứa "; ")', async () => {

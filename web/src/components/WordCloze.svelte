@@ -7,7 +7,7 @@
   import FillBadge from './FillBadge.svelte';
   import ExerciseBody from './ExerciseBody.svelte';
 
-  let { card, feedback = null, busy = false, onanswer, ladder = null } = $props();
+  let { card, feedback = null, busy = false, onanswer, ladder = null, nudge = '' } = $props();
 
   const word = $derived(card.word);
   const meaning = $derived((word?.meanings_vi?.value ?? word?.meanings ?? []).slice(0, 2).join('; '));
@@ -21,11 +21,12 @@
   </div>
   <div class="ask">
     <p class="vi">{card.exercise.translation_vi}</p>
-    {#if meaning}<p class="muted small">Từ cần điền: “{meaning}”</p>{/if}
+    {#if meaning}<p class="muted small">Từ cần điền: “{meaning}”. Điền đúng dạng đứng được trong câu.</p>{/if}
   </div>
   {#key card.card_id}
-    <ExerciseBody data={card.exercise.data} {feedback} {busy} {onanswer} {ladder} support={card.exercise.support ?? []} />
+    <ExerciseBody data={card.exercise.data} {feedback} {busy} {onanswer} {ladder} focus support={card.exercise.support ?? []} />
   {/key}
+  {#if nudge && !feedback}<p class="notice small" role="status" data-testid="word-cloze-nudge">{nudge}</p>{/if}
   <!-- Sai thì đáp án đã nằm trong khung kết quả; đúng (nhất là khi gõ bằng kana) thì cho thấy chữ viết của từ. -->
   {#if feedback?.correct}
     <p class="after ja" data-testid="word-cloze-answer">{feedback.expected}</p>
@@ -47,6 +48,9 @@
     gap: 2px;
   }
   .ask p {
+    margin: 0;
+  }
+  .notice {
     margin: 0;
   }
   .after {

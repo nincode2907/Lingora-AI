@@ -11,6 +11,7 @@
    */
   import { plainQuotes } from '../text-decode.js';
   import { untrack } from 'svelte';
+  import { deskFocus } from '../desk-focus.js';
   import {
     startOrdering,
     bankOf,
@@ -40,8 +41,9 @@
   // `ladder`: thang gợi ý của thẻ ôn (trang mẫu không có). Gợi ý loại phương án, đặt sẵn mảnh đầu
   // câu hay ghép sẵn một cặp thì áp vào đây. `hotkeys`: hiện phím 1–4 trên phương án (thẻ ôn có phím
   // tắt; trang mẫu nhiều bài một lúc thì không).
+  // `focus`: ô gõ tự nhận con trỏ trên máy tính (thẻ ôn; trang mẫu nhiều bài một lúc thì không).
   // `support`: từ hỗ trợ sếp chưa học trong đề (máy chủ đã bỏ từ đang kiểm); chú thích ngay trên chữ.
-  let { data, feedback = null, busy = false, onanswer, ladder = null, hotkeys = false, support = [] } = $props();
+  let { data, feedback = null, busy = false, onanswer, ladder = null, hotkeys = false, support = [], focus = hotkeys } = $props();
 
   const BLANK = '＿＿';
   const locked = $derived(busy || !!feedback);
@@ -150,6 +152,7 @@
       <input
         class="ja"
         bind:value={typed}
+        use:deskFocus={locked || !focus}
         lang="ja"
         autocomplete="off"
         autocapitalize="off"
@@ -176,6 +179,7 @@
       <input
         class="ja"
         bind:value={typed}
+        use:deskFocus={locked || !focus}
         lang="ja"
         autocomplete="off"
         autocapitalize="off"
@@ -213,6 +217,7 @@
         <input
           class="ja"
           bind:value={typed}
+        use:deskFocus={locked || !focus}
           lang="ja"
           autocomplete="off"
           autocapitalize="off"

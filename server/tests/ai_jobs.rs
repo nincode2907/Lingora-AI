@@ -211,11 +211,13 @@ async fn han_viet_outside_unihan_is_rejected() {
     };
     assert!(error.contains("hoạ"), "{error}");
     let c = db.lock().unwrap();
-    assert!(content::word_view(&c, s.gakusei)
-        .unwrap()
-        .unwrap()
-        .han_viet
-        .is_none());
+    // Âm hiện ra là âm code ghép từ nguồn gốc, không phải âm AI bịa.
+    let hv = content::word_view(&c, s.gakusei).unwrap().unwrap().han_viet;
+    assert!(
+        hv.as_ref()
+            .is_none_or(|h| h.origin == "source" && !h.value.contains("hoạ")),
+        "{hv:?}"
+    );
     // Không có câu nào được lưu.
     assert!(content::word_view(&c, s.gakusei)
         .unwrap()

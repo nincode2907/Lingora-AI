@@ -6,8 +6,9 @@ import {
   ticks,
   dayLabel,
   checkpointRows,
-  plusOneText,
-  plusOneRows,
+  moreRows,
+  examView,
+  daysSpan,
   signed,
   splitText,
   adviceFor,
@@ -18,7 +19,6 @@ import {
   firstSentence,
   kindBars,
   yearKinds,
-  plusOneWords,
   yearBasis,
   todayDiffers,
 } from './forecast-view.js';
@@ -58,7 +58,7 @@ test('nhãn ngày qua cuối tháng', () => {
   assert.equal(dayLabel('2026-12-30', 3), '02/01');
 });
 
-test('bảng tích lũy và câu thêm 1 từ', () => {
+test('bảng tích lũy', () => {
   const rows = checkpointRows({
     checkpoints: [
       { days: 30, words: 100, grammar: 25, kanji: 25, avg_minutes: 5.1, peak_minutes: 9.6 },
@@ -69,17 +69,6 @@ test('bảng tích lũy và câu thêm 1 từ', () => {
   assert.equal(rows[1].label, '1 năm');
   assert.equal(rows[1].total, 1815);
   assert.equal(rows[1].items, kindsLine(1223, 296, 296));
-  assert.match(plusOneText({ plus_one_items: 312, plus_one_reviews_per_day: 3.4 }), /thêm 312 mục/);
-  assert.match(plusOneText({ plus_one_items: 0 }), /không tiếp cận thêm được mục nào/);
-  // Bảng thấy +100 từ thì câu kết luận không được nói «không đổi được gì» (nhanxet 4.5): nói rõ đánh đổi.
-  const cp = (words, grammar, kanji) => ({ checkpoints: [{ days: 365, words, grammar, kanji }] });
-  const traded = plusOneText({ plus_one_items: -4, plus_one_reviews_per_day: 2, base: cp(1000, 300, 300), plus_one: cp(1100, 260, 236) });
-  assert.match(traded, /thêm 100 từ, nhưng bớt 104 mẫu và chữ Hán/);
-  assert.match(traded, /ít hơn 4 mục/);
-  assert.doesNotMatch(traded, /không đổi được gì/);
-  assert.match(plusOneText({ plus_one_reviews_per_day: 1, base: cp(1000, 300, 300), plus_one: cp(1090, 300, 300) }), /thêm 90 từ/);
-  assert.match(plusOneText({ base: cp(1000, 300, 300), plus_one: cp(1000, 300, 300) }), /không tiếp cận thêm được từ nào/);
-  assert.equal(plusOneText(null), '');
 });
 
 test('lời Coach theo phương án', () => {
@@ -98,17 +87,28 @@ test('phút cần lấy từ máy chủ khi có (kể cả phần thẻ tồn)',
   assert.deepEqual(s[1].backlog, [90]);
 });
 
-test('bảng hiện tại so với thêm 1 từ', () => {
-  const sim = {
-    base: { checkpoints: [{ days: 30, words: 100, avg_minutes: 10 }, { days: 365, words: 1248, avg_minutes: 14 }] },
-    plus_one: { checkpoints: [{ days: 30, words: 125, avg_minutes: 11 }, { days: 365, words: 1560, avg_minutes: 16 }] },
-  };
-  const rows = plusOneRows(sim);
-  assert.equal(rows[0].diff, 25);
-  assert.equal(rows[1].label, '1 năm');
-  assert.equal(signed(rows[1].diff), '+312');
+test('thêm phút mỗi ngày: được gì và tốn gì', () => {
+  const rows = moreRows({
+    more_minutes: [
+      { extra: 5, minutes: 25, gain: [260, 12, 40], total: 312, hours: 28, days_earlier: 41 },
+      { extra: 15, minutes: 35, gain: [700, 30, 0], total: 730, hours: 80, days_earlier: null },
+    ],
+  });
+  assert.deepEqual(rows[0], {
+    minutes: 25,
+    label: '+5 phút',
+    gain: '+312 mục',
+    detail: '+260 từ · +12 mẫu · +40 chữ Hán',
+    earlier: 'sớm hơn 41 ngày',
+    cost: 'thêm khoảng 28 giờ học trong năm',
+  });
+  // Chưa tính được ngày xong thì không nói sớm hơn.
+  assert.equal(rows[1].earlier, '');
+  assert.deepEqual(moreRows({ more_minutes: [] }), []);
+  assert.deepEqual(moreRows(null), []);
+  assert.equal(daysSpan(59), '59 ngày');
+  assert.equal(daysSpan(365), 'khoảng 12 tháng');
   assert.equal(signed(0), '0');
-  assert.deepEqual(plusOneRows(null), []);
   assert.equal(splitText({ review_minutes_month1: 12, new_minutes_month1: 8 }), '12 phút ôn thẻ · 8 phút học mới');
   assert.equal(splitText({ review_minutes_month1: 9, new_minutes_month1: 8, reading_minutes: 3 }), '9 phút ôn thẻ · 8 phút học mới · 3 phút đọc');
 });
@@ -169,14 +169,11 @@ test('kindBars: phần hiện tại và phần tăng thêm, thang riêng từng 
   assert.deepEqual(kindBars(null, null), []);
 });
 
-test('yearKinds và plusOneWords đọc mốc cuối', () => {
+test('yearKinds đọc mốc cuối', () => {
   const sim = {
     base: { checkpoints: [{ words: 1, kanji: 1, grammar: 1 }, { words: 1084, kanji: 527, grammar: 158 }] },
-    plus_one: { checkpoints: [{ words: 2 }, { words: 1290 }] },
   };
   assert.deepEqual(yearKinds(sim.base), { words: 1084, kanji: 527, grammar: 158 });
-  assert.equal(plusOneWords(sim), 206);
-  assert.equal(plusOneWords({}), null);
 });
 
 test('dòng nhịp dưới ba con số một năm: nhịp đã dùng, ngày nhiều thẻ ôn, và bài hôm nay khi khác', () => {
@@ -200,4 +197,28 @@ test('dòng nhịp dưới ba con số một năm: nhịp đã dùng, ngày nhi�
   assert.equal(kindsLine(3.5, 0.5, 1), '3–4 từ · 2 ngày 1 mẫu · 1 chữ Hán');
   // Phương án khác nhịp đang áp dụng thì không so với bài hôm nay.
   assert.equal(todayDiffers({ ...o, current: false }, { words: 6, kanji: 3, grammar: 1 }), '');
+});
+
+test('tính ngược từ ngày thi', () => {
+  const exam = {
+    days_left: 354,
+    minutes: 20,
+    line: 'Cần khoảng 45 phút mỗi ngày.',
+    minutes_needed: 45,
+    minutes_without_kanji: null,
+    kinds: [
+      { key: 'words', label: 'Từ vựng', learned: 1300, remaining: 4800 },
+      { key: 'grammar', label: 'Ngữ pháp', learned: 396, remaining: 396 },
+    ],
+  };
+  const v = examView({ exam });
+  assert.equal(v.tryMinutes, 45);
+  assert.equal(v.rows[0].text, '1.300/4.800');
+  assert.ok(v.rows[0].share > 0.27 && v.rows[0].share < 0.28);
+  assert.equal(v.rows[1].done, true);
+  // Đang thử đúng số phút đó thì không mời thử nữa; không kịp ở mức nào thì không có số để thử.
+  assert.equal(examView({ exam: { ...exam, minutes: 45 } }).tryMinutes, null);
+  assert.equal(examView({ exam: { ...exam, minutes_needed: null } }).tryMinutes, null);
+  assert.equal(examView({ exam: { ...exam, minutes_needed: null, minutes_without_kanji: 60 } }).tryMinutes, 60);
+  assert.equal(examView({ exam: null }), null);
 });

@@ -121,13 +121,15 @@ fn recall_card_opens_only_when_meaning_and_reading_are_both_solid() {
 
     let at = grow(&mut conn, reading, at, memory::SOLID_DAYS);
     assert_eq!(
-        planner::unlock_recall_cards(&conn, at, day()).unwrap(),
+        planner::unlock_recall_cards(&conn, at, planner::local_day(at)).unwrap(),
         [s.gakusei]
     );
     let recall = memory::card_of(&conn, s.gakusei, Skill::Recall)
         .unwrap()
         .unwrap();
     assert_eq!(recall.state, "new");
+    // Hẹn từ ngày mai: không chen vào buổi đang học.
+    assert!(recall.due > at, "{} > {at}", recall.due);
     // Mở một lần.
     assert!(planner::unlock_recall_cards(&conn, at, day())
         .unwrap()
@@ -783,6 +785,10 @@ fn quick_pack_keeps_unlocked_recall_cards_without_using_the_new_item_slot() {
             at = grow(&mut conn, c, at, memory::SOLID_DAYS);
         }
     }
+    // Mở hôm nay thì hẹn từ ngày mai: buổi hôm nay không có, buổi ngày mai có.
+    let opened = planner::unlock_recall_cards(&conn, at, planner::local_day(at)).unwrap();
+    assert_eq!(opened.len(), 2);
+    let at = at + chrono::Duration::days(1);
     let pack = quick::build_pack(&mut conn, at, day()).unwrap();
     let recall: Vec<i64> = [s.gakusei, s.sensei]
         .iter()

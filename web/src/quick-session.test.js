@@ -1,7 +1,7 @@
 // Kiểm logic buổi 5 phút (chạy: `npm test`).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { QuickSession, OUTCOME_DONE, OUTCOME_MORE, markEarly, moreLabel, quickMinutesLabel } from './quick-session.js';
+import { QuickSession, OUTCOME_DONE, OUTCOME_MORE, markEarly, moreLabel, quickMinutesLabel, quickProgress, quickTimeLeft } from './quick-session.js';
 
 function card(cardId, itemId, type = 'flip') {
   return { card_id: cardId, item_id: itemId, skill: 'meaning', exercise: { type }, word: { written: `w${itemId}` } };
@@ -246,4 +246,32 @@ test('nút thêm 5 phút nói «củng cố» khi buổi tới chỉ còn thẻ 
   assert.equal(moreLabel({ kind: 'review' }), 'Học thêm 5 phút');
   assert.equal(moreLabel({ kind: 'new' }), 'Học thêm 5 phút');
   assert.equal(moreLabel(undefined), 'Học thêm 5 phút');
+});
+
+test('buổi 5 phút nói thời gian còn lại, không đếm thẻ', () => {
+  assert.equal(quickTimeLeft(30, 0, 10000), 'còn ~5 phút');
+  assert.equal(quickTimeLeft(6, 60000, 20000), 'còn ~2 phút');
+  assert.equal(quickTimeLeft(10, 280000, 10000), 'sắp xong');
+  assert.equal(quickTimeLeft(0, 0, 10000), '');
+  assert.equal(quickProgress(3, 30, 150000), 50);
+  assert.equal(quickProgress(30, 30, 1000), 100);
+});
+
+test('buổi 5 phút: đủ 5 phút thì dừng, nhưng hỏi nốt mục vừa giới thiệu', async () => {
+  const fresh = { ...card(4, 40), mode: 'new' };
+  const api = fakeApi({ starts: [{ session_id: 1, target: 30, cards: [card(1, 10), card(2, 20), card(3, 30), fresh] }] });
+  let perf = 0;
+  const s = new QuickSession({ api, perf: () => perf });
+  await s.load();
+  s.introSeen.add(40);
+  s.countedMs = 4.5 * 60000;
+  perf += 40000;
+  s.flip();
+  await s.grade('good');
+  assert.deepEqual(s.cards.map((c) => c.card_id), [4]);
+  assert.equal(s.total, 2);
+  s.flip();
+  await s.grade('good');
+  assert.equal(s.done, true);
+  assert.deepEqual(api.calls.summary, [1]);
 });

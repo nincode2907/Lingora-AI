@@ -708,6 +708,24 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn denying_a_promise_is_not_promising() {
+        for ok in [
+            "học hết phạm vi không có nghĩa là sẽ đỗ kỳ thi.",
+            "em không chắc chắn đỗ được với nhịp này.",
+            "kịp phạm vi, nhưng chưa thể nói là sẽ đỗ.",
+        ] {
+            assert_eq!(exam_promise(ok), None, "{ok}");
+        }
+        for bad in [
+            "giữ nhịp này thì sếp sẽ đỗ.",
+            "không cần lo, sếp sẽ đỗ.",
+            "học không thể hết phạm vi. sếp vẫn chắc chắn đỗ.",
+        ] {
+            assert!(exam_promise(bad).is_some(), "{bad}");
+        }
+    }
+
+    #[test]
     fn regularity_gate_blocks_judgements_not_advice() {
         let none: Vec<String> = Vec::new();
         for bad in [
@@ -1172,7 +1190,7 @@ pub struct PaceResult {
 }
 
 /// Lời hứa về kỳ thi mà số mục đã học không chứng minh được.
-pub(crate) const EXAM_PROMISES: &[&str] = &[
+const EXAM_PROMISES: &[&str] = &[
     "chắc chắn đỗ",
     "chắc chắn đạt",
     "đảm bảo đỗ",
@@ -1180,6 +1198,39 @@ pub(crate) const EXAM_PROMISES: &[&str] = &[
     "sẽ đỗ",
     "đỗ chắc",
 ];
+
+/// Cách nói phủ định lời hứa: “học hết phạm vi không có nghĩa là sẽ đỗ” là lời nhắc đúng, không phải hứa.
+const PROMISE_DENIALS: &[&str] = &[
+    "không có nghĩa",
+    "không đồng nghĩa",
+    "không phải",
+    "không thể",
+    "không hứa",
+    "không dám",
+    "không khẳng định",
+    "không đảm bảo",
+    "chưa thể",
+    "chưa chắc",
+    "chưa dám",
+    "chưa khẳng định",
+];
+
+/// Lời hứa về kỳ thi trong `low` (chữ thường), bỏ qua lời phủ định trong cùng vế câu.
+pub(crate) fn exam_promise(low: &str) -> Option<&'static str> {
+    EXAM_PROMISES.iter().copied().find(|p| {
+        low.match_indices(p).any(|(i, _)| {
+            let before = &low[..i];
+            let start = before
+                .rfind(['.', ',', ';', ':', '!', '?', '\n'])
+                .map_or(0, |k| k + 1);
+            let clause = before[start..].trim();
+            let denied = clause.ends_with("không")
+                || clause.ends_with("chưa")
+                || PROMISE_DENIALS.iter().any(|d| clause.contains(d));
+            !denied
+        })
+    })
+}
 
 /// Thay mỗi `{key}` bằng `value` của sự kiện; mã lạ thì báo lỗi. Ngoặc nhọn lẻ cũng là lỗi.
 pub fn fill_facts(text: &str, facts: &[PaceFact]) -> Result<String, String> {
@@ -1425,7 +1476,7 @@ fn check_pace_text(
         ));
     }
     let low = bare.to_lowercase();
-    if let Some(p) = EXAM_PROMISES.iter().find(|p| low.contains(**p)) {
+    if let Some(p) = exam_promise(&low) {
         return Err(format!(
             "{what} hứa “{p}”: học hết phạm vi không đồng nghĩa với đỗ kỳ thi"
         ));
@@ -1581,7 +1632,7 @@ pub(crate) fn check_unit_text(
         return Err(format!("{what} không được có chữ số (số do app tính)"));
     }
     let low = t.to_lowercase();
-    if let Some(p) = EXAM_PROMISES.iter().find(|p| low.contains(**p)) {
+    if let Some(p) = exam_promise(&low) {
         return Err(format!("{what} hứa “{p}”"));
     }
     check_quality(&t, what, max_sentences, true)?;

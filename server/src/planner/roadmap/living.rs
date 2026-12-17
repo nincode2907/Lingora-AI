@@ -23,7 +23,7 @@ use crate::profile::goal;
 
 /// Phiên bản thuật toán dự báo. Tăng khi đổi cách tính ngày dự kiến: ảnh chụp khác phiên bản không
 /// được đem ra so.
-pub const FORECAST_VERSION: i64 = 4;
+pub const FORECAST_VERSION: i64 = 5;
 
 /// Ngày dự kiến đổi ít nhất chừng này ngày mới thông báo (đổi 1 ngày là dao động thường).
 pub const MIN_SHIFT_DAYS: i64 = 2;

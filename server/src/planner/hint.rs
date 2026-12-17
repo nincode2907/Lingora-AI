@@ -230,8 +230,14 @@ pub fn cues(
             out.extend(eliminate_cue(&wrong, seed));
         }
         assessment::EXERCISE_KANA_INPUT | assessment::EXERCISE_CLOZE => {
-            let n = word.reading.chars().count();
-            if let Some(first) = word.reading.chars().next() {
+            // Câu điền từ hỏi dạng nằm trong câu (会い), không phải dạng từ điển (会う).
+            let reading = match ex.kind {
+                assessment::EXERCISE_CLOZE => planner::word_cloze::for_card(conn, card)?
+                    .map_or(word.reading.clone(), |c| c.surface_reading),
+                _ => word.reading.clone(),
+            };
+            let n = reading.chars().count();
+            if let Some(first) = reading.chars().next() {
                 out.push(Cue::revealing(format!(
                     "Cách đọc có {n} âm kana, bắt đầu bằng 「{first}」."
                 )));

@@ -160,6 +160,19 @@ export function heroOf(today, goal) {
       meta: 'Làm tới đâu lưu tới đó, dừng lúc nào cũng được.',
     };
   }
+  // Chỉ còn thẻ đến hạn: nút nói đúng số thẻ, không mở gói 5 phút cả chục câu khi chỉ còn một thẻ.
+  const due = dueBlock(today);
+  if (due && !newBlock(today)) {
+    const mins = today?.minutes_left > 0 ? `, khoảng ${today.minutes_left} phút` : '';
+    return {
+      key: 'due',
+      title: `Hôm nay có ${left(due)} thẻ đến hạn.`,
+      sub: `Ôn xong${mins} là đủ phần bắt buộc hôm nay.`,
+      primary: { label: `Ôn ${left(due)} thẻ đến hạn`, href: due.link || '#/review' },
+      secondary: { label: 'Chỉ có 5 phút? Ôn nhanh', href: '#/quick' },
+      meta: 'Làm tới đâu lưu tới đó, dừng lúc nào cũng được.',
+    };
+  }
   return {
     key: 'start',
     title: 'Chỉ 5 phút thôi.',

@@ -107,6 +107,7 @@ export function introOf(card) {
       kind,
       head: w.written,
       reading: w.reading && w.reading !== w.written ? w.reading : '',
+      alsoRead: (w.also_read ?? []).join('、'),
       hanViet: w.han_viet?.value ?? '',
       meaning: meaningText(w),
       example: exampleOf(card),

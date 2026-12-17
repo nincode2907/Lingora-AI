@@ -16,14 +16,14 @@
   import {
     loadSeries,
     checkpointRows,
-    plusOneText,
     kindsLine,
     yearBasis,
     todayDiffers,
     minutesText,
     adviceFor,
     num,
-    plusOneRows,
+    moreRows,
+    examView,
     signed,
     splitText,
     SIGNAL_LABELS,
@@ -33,7 +33,6 @@
     strategyHeadline,
     kindBars,
     yearKinds,
-    plusOneWords,
     daysText,
   } from '../forecast-view.js';
   import { fullDay } from '../dash-view.js';
@@ -79,7 +78,8 @@
   const advice = $derived(data?.advice ?? null);
   const options = $derived(data?.options ?? []);
   const rows = $derived(checkpointRows(sim?.base));
-  const plusRows = $derived(plusOneRows(sim));
+  const more = $derived(moreRows(sim));
+  const exam = $derived(examView(sim));
   const baseInput = $derived(sim?.base?.input ?? null);
   const normal = $derived(fc?.scenarios?.find((s) => s.key === 'normal') ?? null);
   const goalMinutes = $derived(fc?.minutes_per_day ?? null);
@@ -112,7 +112,6 @@
       .map((m) => ({ value: m, label: String(m), sub: 'phút' })),
   );
   const bars = $derived(kindBars(baseYear, yearKinds(sim?.base)));
-  const plusWords = $derived(plusOneWords(sim));
   const trialEta = $derived((etaOptions ?? []).find((o) => o.minutes === trialMinutes) ?? null);
 
   let timer = null;
@@ -401,12 +400,51 @@
           </div>
         {/if}
       </div>
-      {#if plusWords !== null}
-        <div class="plus-one">
-          <p class="eyebrow">Sức mạnh của thêm một từ</p>
-          <p class="small muted">Ở nhịp {trialMinutes} phút, thử học thêm 1 từ mỗi ngày học</p>
-          <p class="plus-big"><strong>{signed(plusWords)} từ</strong> <span class="muted small">sau một năm</span></p>
-          <p class="small">{plusOneText(sim)}</p>
+      {#if exam}
+        <div class="exam">
+          <h3>Tới ngày thi, còn {num(exam.daysLeft)} ngày</h3>
+          <p class="small muted">Với {exam.minutes} phút mỗi ngày, phần học được trên phần còn phải học</p>
+          <ul class="bars">
+            {#each exam.rows as r (r.key)}
+              <li>
+                <div class="bar-head">
+                  <span class="small">{r.label}</span>
+                  <strong class="bar-val">{r.text}</strong>
+                </div>
+                <div class="bar" aria-hidden="true"><span class="seg cur" style="width: {r.share * 100}%"></span></div>
+              </li>
+            {/each}
+          </ul>
+          <p class="small">{exam.line}</p>
+          {#if exam.tryMinutes}
+            <button
+              class="btn sm sec"
+              type="button"
+              onclick={() => {
+                simMinutes = exam.tryMinutes;
+                simWords = null;
+                resimulate();
+              }}>Xem thử {exam.tryMinutes} phút mỗi ngày</button
+            >
+          {/if}
+        </div>
+      {/if}
+      {#if more.length}
+        <div class="more">
+          <h3>Học thêm vài phút thì được gì</h3>
+          <p class="small muted">So với {trialMinutes} phút mỗi ngày, sau một năm</p>
+          <ul>
+            {#each more as m (m.minutes)}
+              <li>
+                <strong class="m-extra">{m.label}</strong>
+                <div>
+                  <p><strong>{m.gain}</strong>{#if m.earlier}<span class="small">, xong phạm vi {m.earlier}</span>{/if}</p>
+                  <p class="small muted">{m.detail}</p>
+                  <p class="small muted">Đổi lại {m.cost}</p>
+                </div>
+              </li>
+            {/each}
+          </ul>
         </div>
       {/if}
       {#if sim.base.over_budget_days > 0}
@@ -450,21 +488,6 @@
                   <td>{r.items}</td>
                   <td>{minutesText(r.minutes)} <span class="faint">(nhiều nhất {minutesText(r.peak)})</span></td>
                   <td>{num(r.backlog)}</td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-          <table class="small">
-            <caption class="small">Thêm 1 từ mỗi ngày học: được gì, đổi lại gì</caption>
-            <thead><tr><th>Sau</th><th>Hiện tại</th><th>Thêm 1 từ</th><th>Chênh lệch</th><th>Phút cần</th></tr></thead>
-            <tbody>
-              {#each plusRows as r (r.days)}
-                <tr>
-                  <td>{r.label}</td>
-                  <td>{num(r.base)} từ</td>
-                  <td>{num(r.plus)} từ</td>
-                  <td><strong>{signed(r.diff)}</strong></td>
-                  <td>{minutesText(r.baseMinutes)} → {minutesText(r.plusMinutes)}</td>
                 </tr>
               {/each}
             </tbody>
@@ -922,12 +945,36 @@
   .verdict.late {
     color: var(--warn);
   }
-  .plus-one {
+  .exam,
+  .more {
     display: grid;
-    gap: 4px;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
   }
-  .plus-big strong {
-    font-size: var(--fs-xl);
+  .exam .btn {
+    justify-self: start;
+  }
+  .exam h3,
+  .exam p,
+  .more h3,
+  .more p {
+    margin: 0;
+  }
+  .more ul {
+    display: grid;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .more li {
+    display: grid;
+    grid-template-columns: 5.5em 1fr;
+    gap: 8px;
+  }
+  .m-extra {
+    color: var(--theme-ink);
   }
   .assumptions {
     margin: 8px 0 0;

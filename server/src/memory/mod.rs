@@ -157,11 +157,22 @@ pub fn create_card_if_missing(
     skill: Skill,
     now: DateTime<Utc>,
 ) -> Result<bool> {
+    create_card_due(conn, item_id, skill, now, now)
+}
+
+/// Như [`create_card_if_missing`], thẻ mới hẹn lần đầu vào lúc `due`.
+pub fn create_card_due(
+    conn: &Connection,
+    item_id: i64,
+    skill: Skill,
+    due: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<bool> {
     let created = conn.execute(
         "INSERT INTO review_card (item_id, skill, due, state, created_at)
-         VALUES (?1, ?2, ?3, 'new', ?3)
+         VALUES (?1, ?2, ?3, 'new', ?4)
          ON CONFLICT (item_id, skill) DO NOTHING",
-        params![item_id, skill.as_str(), db::ts(now)],
+        params![item_id, skill.as_str(), db::ts(due), db::ts(now)],
     )?;
     Ok(created > 0)
 }
@@ -949,6 +960,27 @@ pub fn recent_response_ms(conn: &Connection, limit: i64) -> Result<Vec<i64>> {
     Ok(out)
 }
 
+/// Như [`recent_response_ms`], chỉ các lượt trước lúc `before`: số đo của dự báo chốt theo ngày, để học
+/// trong ngày không làm ngày dự kiến nhảy theo từng buổi. Ngày đầu tiên (chưa có lượt nào trước đó) thì
+/// dùng các lượt hiện có.
+pub fn response_ms_before(
+    conn: &Connection,
+    before: DateTime<Utc>,
+    limit: i64,
+) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT response_ms FROM review_log WHERE answered_at < ?1
+         ORDER BY answered_at DESC, id DESC LIMIT ?2",
+    )?;
+    let out: Vec<i64> = stmt
+        .query_map(params![db::ts(before), limit], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if out.is_empty() {
+        return recent_response_ms(conn, limit);
+    }
+    Ok(out)
+}
+
 /// Thời gian giới thiệu một mục mới (trang “Kiến thức mới” trước khi hỏi) khi chưa đo đủ, theo loại
 /// [từ, mẫu ngữ pháp, chữ Hán], ở độ khó thường gặp: giả định ban đầu. Mẫu ngữ pháp còn đổi theo cấp
 /// ([`default_intro_ms`]).
@@ -1089,14 +1121,24 @@ impl IntroCost {
 /// chính mục đó (mẫu N2 không so với mẫu N5); trung vị các tỉ lệ (bền với số lạ) được trộn với giả định
 /// theo [`intro_weight`]. Lần lướt, bỏ qua, để trang mở quá lâu không dùng để hiệu chỉnh.
 pub fn intro_cost(conn: &Connection) -> Result<IntroCost> {
+    intro_cost_before(conn, DateTime::<Utc>::MAX_UTC)
+}
+
+/// Như [`intro_cost`], chỉ các lần xem trước lúc `before` (số đo của dự báo chốt theo ngày).
+pub fn intro_cost_before(conn: &Connection, before: DateTime<Utc>) -> Result<IntroCost> {
+    let before = if before == DateTime::<Utc>::MAX_UTC {
+        "9999".to_string()
+    } else {
+        db::ts(before)
+    };
     let mut out = IntroCost::DEFAULT;
     for (k, kind) in INTRO_KINDS.iter().enumerate() {
         let mut stmt = conn.prepare(
-            "SELECT shown_ms, level FROM intro_view WHERE kind = ?1 AND quality = 'full'
+            "SELECT shown_ms, level FROM intro_view WHERE kind = ?1 AND quality = 'full' AND viewed_at < ?3
              ORDER BY viewed_at DESC, id DESC LIMIT ?2",
         )?;
         let mut ratios: Vec<f64> = stmt
-            .query_map(params![kind, INTRO_SAMPLE], |r| {
+            .query_map(params![kind, INTRO_SAMPLE, before], |r| {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?))
             })?
             .map(|row| row.map(|(ms, level)| ms as f64 / default_intro_ms(k, level) as f64))

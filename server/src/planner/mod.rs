@@ -444,7 +444,8 @@ pub fn missing_prerequisite_patterns(conn: &Connection, item_id: i64) -> Result<
 /// - mẫu ngữ pháp app tự chọn còn mẫu cần biết trước chưa vững (kể cả liên kết AI thêm sau khi đã
 ///   chọn mẫu). Mẫu sếp tự thêm vào lịch thì giao theo ý sếp (đã có cảnh báo lúc thêm);
 /// - mục app tự chọn theo mục tiêu cũ mà mục tiêu hiện hành không còn học: tạm bỏ kỹ năng của loại mục
-///   đó, hoặc mục có cấp JLPT ngoài phạm vi mà không thuộc tài liệu của sếp hay lỗ hổng.
+///   đó, hoặc mục có cấp JLPT ngoài phạm vi mà không thuộc tài liệu của sếp hay lỗ hổng;
+/// - cách đọc phụ của một từ ([`content::variant`]) app đã tự chọn từ trước khi có luật gộp.
 ///
 /// Mục đã có lượt trả lời không bao giờ bị gác ở đây (giữ lịch ôn).
 pub fn held_new_items(conn: &Connection) -> Result<HashSet<i64>> {
@@ -471,11 +472,16 @@ pub fn held_new_items(conn: &Connection) -> Result<HashSet<i64>> {
         HashSet::new()
     };
     let goal = profile::goal::current_goal(conn)?;
+    let secondary = content::variant::secondary_readings(conn, LANG_JA)?;
     let mut docs: Option<HashSet<i64>> = None;
     let mut gaps: Option<HashSet<i64>> = None;
     let mut kanji_levels: Option<HashMap<i64, Option<i64>>> = None;
     for id in fresh {
         if !auto_only(&id) {
+            continue;
+        }
+        if secondary.contains_key(&id) {
+            out.insert(id);
             continue;
         }
         let kind = content::item_kind(conn, id)?.unwrap_or_default();
@@ -1003,8 +1009,13 @@ pub fn schedule_grammar_item(
 // ---------------------------------------------------------------------------------------------
 // Thẻ «nhìn nghĩa nhớ từ»
 
+/// Số thẻ «nhìn nghĩa nhớ từ» mở tối đa mỗi ngày: một buổi vững hàng loạt từ không được dồn thành một
+/// buổi sau nặng gấp đôi.
+pub const RECALL_UNLOCKS_PER_DAY: i64 = 5;
+
 /// Mở thẻ «nhìn nghĩa nhớ từ» cho từ mà cả thẻ «hiểu nghĩa» lẫn «đọc được» đã vững (lịch giãn từ
-/// [`memory::SOLID_DAYS`] ngày). Trả id các từ vừa mở.
+/// [`memory::SOLID_DAYS`] ngày), tối đa [`RECALL_UNLOCKS_PER_DAY`] thẻ mỗi ngày. Thẻ vừa mở hẹn từ ngày
+/// mai, để không chen vào buổi đang học. Trả id các từ vừa mở.
 pub fn unlock_recall_cards(
     conn: &Connection,
     now: DateTime<Utc>,
@@ -1018,12 +1029,21 @@ pub fn unlock_recall_cards(
         .filter(|id| !has_recall.contains(id) && !hidden.contains(id))
         .collect();
     ids.sort_unstable();
+    let room = RECALL_UNLOCKS_PER_DAY - picked_kind_on(conn, today, PICK_RECALL)?;
+    let room = usize::try_from(room).unwrap_or(0);
+    let tomorrow = today
+        .succ_opt()
+        .map_or(now + chrono::Duration::days(1), day_start_utc)
+        .max(now);
     let mut out = Vec::new();
     for id in ids {
+        if out.len() >= room {
+            break;
+        }
         if content::item_kind(conn, id)?.as_deref() != Some(content::KIND_WORD) {
             continue;
         }
-        if memory::create_card_if_missing(conn, id, Skill::Recall, now)? {
+        if memory::create_card_due(conn, id, Skill::Recall, tomorrow, now)? {
             record_pick(
                 conn,
                 id,
@@ -1308,6 +1328,18 @@ pub struct Exercise {
     /// Đề bài: từ hỗ trợ sếp chưa học (xem [`scope`]), giao diện chú thích dưới đề.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub support: Vec<crate::content::sentence::SupportWord>,
+    /// Thẻ «đọc được» của chữ viết có nhiều từ (方: かた, ほう): giao diện hiện nghĩa và câu ngữ cảnh để biết
+    /// đang hỏi từ nào.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub homograph: Option<Homograph>,
+}
+
+/// Ngữ cảnh của câu hỏi cách đọc khi chữ viết có nhiều từ.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Homograph {
+    /// Câu ví dụ đã lưu có từ này, chữ thường không kèm cách đọc.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sentence: Option<String>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1326,6 +1358,7 @@ impl Exercise {
             translation_vi: None,
             sentence_id: None,
             support: Vec::new(),
+            homograph: None,
         }
     }
 
@@ -1352,6 +1385,7 @@ impl Exercise {
             translation_vi: None,
             sentence_id: None,
             support: Vec::new(),
+            homograph: None,
         }
     }
 
@@ -1393,6 +1427,7 @@ impl Exercise {
             translation_vi: None,
             sentence_id: None,
             support: Vec::new(),
+            homograph: None,
         }
     }
 }
@@ -1417,6 +1452,16 @@ pub fn exercise_for(conn: &Connection, card: &CardRow) -> Result<Exercise> {
 /// một dạng thì xoay giữa các bài. Mẫu chưa có bài nào (AI chưa soạn xong, hoặc ngắt codex-server)
 /// thì thẻ lật với phần giải thích.
 pub fn exercise_for_on(conn: &Connection, card: &CardRow, today: NaiveDate) -> Result<Exercise> {
+    let mut out = exercise_kind(conn, card, today)?;
+    if Skill::parse(&card.skill) == Some(Skill::Reading) {
+        if let Some(w) = content::word_view(conn, card.item_id)? {
+            out.homograph = homograph_of(conn, &w)?;
+        }
+    }
+    Ok(out)
+}
+
+fn exercise_kind(conn: &Connection, card: &CardRow, today: NaiveDate) -> Result<Exercise> {
     if Skill::parse(&card.skill) == Some(Skill::Usage) {
         return usage_exercise(conn, card, today);
     }
@@ -1481,11 +1526,17 @@ pub fn exercise_for_on(conn: &Connection, card: &CardRow, today: NaiveDate) -> R
             let Some(w) = content::word_view(conn, card.item_id)? else {
                 return Ok(Exercise::flip());
             };
-            Ok(if w.has_kanji() && !reading_hint_ambiguous(conn, &w)? {
-                Exercise::new(assessment::EXERCISE_KANA_INPUT, Vec::new())
-            } else {
-                Exercise::flip()
-            })
+            // Nghĩa không đủ phân biệt thì câu ngữ cảnh phân biệt được.
+            let in_context = || -> Result<bool> {
+                Ok(homograph_of(conn, &w)?.is_some_and(|h| h.sentence.is_some()))
+            };
+            Ok(
+                if w.has_kanji() && (!reading_hint_ambiguous(conn, &w)? || in_context()?) {
+                    Exercise::new(assessment::EXERCISE_KANA_INPUT, Vec::new())
+                } else {
+                    Exercise::flip()
+                },
+            )
         }
         Some(Skill::Recall) => {
             Ok(word_cloze::for_card(conn, card)?.map_or_else(Exercise::flip, Exercise::word_cloze))
@@ -1519,6 +1570,27 @@ fn usage_exercise(conn: &Connection, card: &CardRow, today: NaiveDate) -> Result
     Ok(Exercise::grammar(row, seed, None))
 }
 
+/// Từ này có từ khác cùng chữ viết không (không kể cách đọc phụ của chính nó), kèm câu ngữ cảnh đã lưu.
+fn homograph_of(conn: &Connection, w: &content::WordView) -> Result<Option<Homograph>> {
+    if !w.has_kanji() {
+        return Ok(None);
+    }
+    let shared = content::words_by_written(conn, LANG_JA, &w.written)?
+        .into_iter()
+        .any(|(id, reading)| id != w.id && !w.also_read.contains(&reading));
+    // Câu phải được tách từ đúng về từ này: câu của từ kia thì gợi sai.
+    let sentence = w
+        .examples
+        .iter()
+        .find(|s| {
+            s.tokens
+                .iter()
+                .any(|t| t.item_id == Some(w.id) && t.surface == w.written)
+        })
+        .map(|s| s.text.clone());
+    Ok(shared.then_some(Homograph { sentence }))
+}
+
 /// Số nghĩa giao diện hiện làm gợi ý cho câu «gõ cách đọc» (khớp `KanaInput.svelte`).
 const KANA_HINT_MEANINGS: usize = 2;
 
@@ -1535,8 +1607,9 @@ fn reading_hint_ambiguous(conn: &Connection, w: &content::WordView) -> Result<bo
             .collect()
     };
     let mine = shown(w);
-    for (id, _) in content::words_by_written(conn, LANG_JA, &w.written)? {
-        if id == w.id {
+    for (id, reading) in content::words_by_written(conn, LANG_JA, &w.written)? {
+        // Cách đọc phụ của chính từ này gõ vào cũng đúng, nên không làm câu hỏi mập mờ.
+        if id == w.id || w.also_read.contains(&reading) {
             continue;
         }
         let Some(other) = content::word_view(conn, id)? else {

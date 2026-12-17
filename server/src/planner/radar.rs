@@ -598,7 +598,7 @@ pub struct Notice {
     pub stats: ExploreStats,
     /// Ngày dự kiến nếu không có các lần xác nhận này (`eta_after` cộng [`Notice::days_saved`]).
     pub eta_before: Option<NaiveDate>,
-    /// Ngày dự kiến simulator tính ngay sau lần xác nhận gần nhất.
+    /// Ngày dự kiến đang hiện ở Lộ trình (ảnh chụp hôm nay); chưa có thì lấy ngày tính lúc xác nhận.
     pub eta_after: Option<NaiveDate>,
     /// Tổng số ngày simulator tính ra sớm lên, mỗi lần xác nhận tính trước và sau trong cùng giao
     /// dịch (nên không lẫn với việc sếp học thêm hay đổi nhịp). Chỉ có khi lớn hơn 0.
@@ -672,7 +672,8 @@ fn parse_day(s: &Option<String>) -> Option<NaiveDate> {
 }
 
 /// Tổng số ngày sớm lên của các lần xác nhận: mỗi lần lấy chênh lệch simulator tính ngay trước và
-/// ngay sau khi đánh dấu. `None` khi không lần nào tính ra chênh lệch.
+/// ngay sau khi đánh dấu. `None` khi tổng dưới [`roadmap::living::MIN_SHIFT_DAYS`]: đổi một ngày là dao
+/// động thường của dự báo, không phải lộ trình ngắn lại.
 pub fn days_saved(rows: &[(Option<NaiveDate>, Option<NaiveDate>)]) -> Option<i64> {
     let total: i64 = rows
         .iter()
@@ -681,7 +682,7 @@ pub fn days_saved(rows: &[(Option<NaiveDate>, Option<NaiveDate>)]) -> Option<i64
             _ => None,
         })
         .sum();
-    (total > 0).then_some(total)
+    (total >= roadmap::living::MIN_SHIFT_DAYS).then_some(total)
 }
 
 /// Thông báo của Coach, chỉ khi đủ căn cứ: có ít nhất [`NOTICE_MIN_CONFIRMED`] mục mới xác nhận chưa
@@ -712,7 +713,10 @@ pub fn notice(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Notice>> {
             .map(|r| (parse_day(&r.2), parse_day(&r.3)))
             .collect::<Vec<_>>(),
     );
-    let eta_after = rows.last().and_then(|r| parse_day(&r.3));
+    // Ngày nêu ra là ngày app đang hiện ở Lộ trình, không phải ngày tính dở lúc xác nhận: hai nơi nói hai
+    // ngày khác nhau thì không nơi nào đáng tin.
+    let shown = roadmap::living::daily(conn, local_day(now))?.and_then(|s| s.estimated_completion);
+    let eta_after = shown.or_else(|| rows.last().and_then(|r| parse_day(&r.3)));
     let eta_before = match (eta_after, saved) {
         (Some(a), Some(d)) => Some(a + Duration::days(d)),
         _ => None,
@@ -743,7 +747,7 @@ pub fn notice(conn: &Connection, now: DateTime<Utc>) -> Result<Option<Notice>> {
             (Some(d), Some(a)) => (
                 format!("Lộ trình sớm hơn {d} ngày"),
                 format!(
-                    "{base} Bộ tính lộ trình cho ngày dự kiến đạt mục tiêu sớm hơn {d} ngày, nay là {}.",
+                    "{base} Nhờ bớt các mục đó, ngày dự kiến hoàn thành cả củng cố sớm hơn {d} ngày, nay là {}.",
                     vn_date(a)
                 ),
             ),
@@ -869,6 +873,16 @@ pub fn summary(conn: &Connection, now: DateTime<Utc>) -> Result<Summary> {
     })
 }
 
+/// Các mục Radar xác nhận từ lúc `from` và còn hiệu lực, cũ trước.
+pub fn confirms_since(conn: &Connection, from: DateTime<Utc>) -> Result<Vec<(i64, DateTime<Utc>)>> {
+    let mut stmt = conn.prepare(
+        "SELECT item_id, confirmed_at FROM radar_confirm
+         WHERE reopened_at IS NULL AND confirmed_at >= ?1 ORDER BY confirmed_at, item_id",
+    )?;
+    let rows = stmt.query_map([db::ts(from)], |r| Ok((r.get(0)?, db::ts_col(r, 1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Mục đã được Radar xác nhận và còn hiệu lực (để màn khác gắn nhãn «Radar xác nhận»).
 pub fn confirmed_at(conn: &Connection, item: i64) -> Result<Option<String>> {
     Ok(conn
@@ -991,6 +1005,7 @@ mod tests {
         assert_eq!(days_saved(&[(d(20), d(20))]), None);
         assert_eq!(days_saved(&[(None, d(18))]), None);
         assert_eq!(days_saved(&[(d(20), d(22))]), None);
+        assert_eq!(days_saved(&[(d(20), d(19))]), None, "một ngày là dao động");
         // Hai lần xác nhận: 2 + 1 ngày; khoảng giữa hai lần (sếp học thêm) không tính.
         assert_eq!(days_saved(&[(d(20), d(18)), (d(25), d(24))]), Some(3));
     }

@@ -143,6 +143,8 @@ const MSG_ITEM_RETIRED: &str =
 /// Mã lỗi khi trả lời thẻ mới của mục đang tạm gác (`planner::held_new_items`: mẫu cần biết trước
 /// chưa vững, hoặc mục ngoài mục tiêu hiện hành) mà lượt ôn đã tải từ trước.
 pub const CODE_ITEM_HELD: &str = "item_held";
+/// Mã khi «điền từ vào câu» đúng từ mà chưa đúng dạng: lượt chưa được ghi, giao diện cho gõ lại.
+pub const CODE_WRONG_FORM: &str = "wrong_form";
 
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
@@ -835,7 +837,10 @@ fn grade_answer(
                 .ok_or_else(|| ApiError::BadRequest("thiếu typed".to_string()))?;
             let word = content::word_view(c, card.item_id)?
                 .ok_or_else(|| ApiError::NotFound(format!("Không có từ {}", card.item_id)))?;
-            let correct = assessment::check_kana(typed, &word.reading);
+            // Cách đọc khác của cùng một từ (行く: いく, ゆく) cũng là đúng.
+            let correct = std::iter::once(&word.reading)
+                .chain(&word.also_read)
+                .any(|r| assessment::check_kana(typed, r));
             Ok(Graded::auto(correct, word.reading, typed.to_string()))
         }
         assessment::EXERCISE_CLOZE if card.skill == memory::Skill::Recall.as_str() => {
@@ -844,8 +849,16 @@ fn grade_answer(
                 .as_deref()
                 .ok_or_else(|| ApiError::BadRequest("thiếu typed".to_string()))?;
             let (cloze, word) = word_cloze_of(c, card)?;
+            let verdict = planner::word_cloze::check(cloze.as_ref(), &word, typed);
+            if verdict == planner::word_cloze::Verdict::WrongForm {
+                return Err(ApiError::Coded {
+                    status: StatusCode::UNPROCESSABLE_ENTITY,
+                    code: CODE_WRONG_FORM,
+                    message: planner::word_cloze::MSG_WRONG_FORM.to_string(),
+                });
+            }
             Ok(Graded::auto(
-                planner::word_cloze::check(cloze.as_ref(), &word, typed),
+                verdict == planner::word_cloze::Verdict::Right,
                 planner::word_cloze::expected(cloze.as_ref(), &word),
                 typed.trim().to_string(),
             ))

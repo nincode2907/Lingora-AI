@@ -31,6 +31,26 @@ export function quickMinutesLabel(total, target, msPerCard) {
   return `~${min} phút`;
 }
 
+/** Thời gian của một buổi 5 phút (mili giây). */
+export const QUICK_MS = QUICK_MINUTES * 60000;
+
+/**
+ * Thời gian còn lại của buổi: phần chưa dùng của 5 phút, hoặc số câu còn lại nhân thời gian mỗi câu nếu ít
+ * hơn. Nói theo phút vì sếp hẹn với mình 5 phút, không hẹn 30 thẻ.
+ */
+export function quickTimeLeft(cardsLeft, countedMs, msPerCard) {
+  if (!cardsLeft) return '';
+  const byTime = Math.max(0, QUICK_MS - countedMs);
+  const ms = msPerCard > 0 ? Math.min(byTime, cardsLeft * msPerCard) : byTime;
+  return ms < 45000 ? 'sắp xong' : `còn ~${Math.max(1, Math.round(ms / 60000))} phút`;
+}
+
+/** Phần trăm đã đi của buổi: theo số câu hoặc theo 5 phút, cái nào gần đích hơn. */
+export function quickProgress(answered, total, countedMs) {
+  const byCards = total > 0 ? answered / total : 0;
+  return Math.round(100 * Math.min(1, Math.max(byCards, countedMs / QUICK_MS)));
+}
+
 /**
  * Nhãn mục đích của câu lấp chỗ trống (máy chủ thêm vào khi hết thẻ đến hạn và hết suất mục mới).
  * Cặp «phân biệt» đã có dòng «Phân biệt với …» riêng nên không gắn thêm nhãn.
@@ -113,6 +133,22 @@ export class QuickSession extends ReviewSession {
     return { session_id: this.sessionId };
   }
 
+  /**
+   * Đã đủ 5 phút thì dừng ở câu này; thẻ đến hạn còn lại vẫn nằm trong hàng ôn. Riêng mục vừa giới thiệu
+   * mà chưa hỏi thì hỏi nốt, để buổi sau không phải giới thiệu lại.
+   */
+  async advance() {
+    const rest = this.cards.slice(1);
+    if (this.countedMs >= QUICK_MS) {
+      const keep = rest.filter((c) => c.mode === 'new' && this.introSeen.has(c.item_id));
+      this.total -= rest.length - keep.length;
+      this.setCards(keep);
+    } else {
+      this.setCards(rest);
+    }
+    await this.refillIfEmpty();
+  }
+
   /** Hết gói: lấy tổng kết (không tải thêm thẻ). */
   async refillIfEmpty() {
     if (this.cards.length === 0) await this.loadSummary();
@@ -166,6 +202,7 @@ export class QuickSession extends ReviewSession {
       this.finished = null;
       this.probeSession = null;
       this.reviewed = 0;
+      this.countedMs = 0;
       this.total = 0;
       this.shortReason = '';
       this.fillNote = '';

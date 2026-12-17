@@ -56,7 +56,7 @@ pub struct Suggestion {
     pub needs_item: bool,
 }
 
-pub const SUGGESTIONS: [Suggestion; 13] = [
+pub const SUGGESTIONS: [Suggestion; 15] = [
     Suggestion {
         id: "today_done",
         text: "Hôm nay mình đã học được gì?",
@@ -73,8 +73,18 @@ pub const SUGGESTIONS: [Suggestion; 13] = [
         needs_item: false,
     },
     Suggestion {
-        id: "plus_one",
-        text: "Nếu tăng thêm 1 từ mỗi ngày thì sao?",
+        id: "more_minutes",
+        text: "Thêm 5 phút mỗi ngày thì được gì?",
+        needs_item: false,
+    },
+    Suggestion {
+        id: "exam_minutes",
+        text: "Cần học bao nhiêu phút mỗi ngày để kịp ngày thi?",
+        needs_item: false,
+    },
+    Suggestion {
+        id: "why_date_moved",
+        text: "Vì sao ngày dự kiến thay đổi?",
         needs_item: false,
     },
     Suggestion {
@@ -152,10 +162,20 @@ pub fn suggestions_for(screen: &str, has_item: bool) -> Vec<&'static Suggestion>
     } else {
         match screen {
             "home" => &["today_done", "why_few_new", "busy_5min", "weak_where"],
-            "roadmap" => &["enough_for_goal", "plus_one", "current_unit", "radar"],
+            "roadmap" => &[
+                "enough_for_goal",
+                "more_minutes",
+                "why_date_moved",
+                "exam_minutes",
+            ],
             "review" | "quick" => &["weak_where", "why_few_new", "which_method"],
             "progress" => &["progress_week", "radar", "weak_where", "which_method"],
-            _ => &["weak_where", "enough_for_goal", "plus_one", "which_method"],
+            _ => &[
+                "weak_where",
+                "enough_for_goal",
+                "more_minutes",
+                "which_method",
+            ],
         }
     };
     ids.iter()
@@ -543,6 +563,8 @@ pub fn ask(
     let suggestion = req
         .suggestion
         .as_deref()
+        // Màn mở từ trước bản này còn gửi mã cũ.
+        .map(|s| if s == "plus_one" { "more_minutes" } else { s })
         .filter(|s| SUGGESTIONS.iter().any(|x| x.id == *s));
     let known_thread = match req.thread_id {
         Some(t) => conn
@@ -1079,7 +1101,8 @@ fn suggestion_calls(id: &str, item_id: Option<i64>) -> Vec<ToolCall> {
             call("estimate_goal_completion"),
             call("simulate_learning_pace"),
         ],
-        ("plus_one", _) => vec![call("simulate_learning_pace")],
+        ("more_minutes" | "exam_minutes", _) => vec![call("simulate_learning_pace")],
+        ("why_date_moved", _) => vec![call("get_forecast_history"), call("get_knowledge_radar")],
         ("busy_5min", _) => vec![call("get_today_plan")],
         ("today_done", _) => vec![call("get_today_log"), call("get_today_plan")],
         ("weak_where", _) => vec![call("get_knowledge_gaps"), call("get_error_patterns")],
@@ -1147,9 +1170,14 @@ fn suggestion_answer(id: &str, m: &Merged) -> Option<CodeAnswer> {
             );
             // Kịp hay chưa kịp ngày thi là kết luận của bộ ước tính, không phải của lời văn.
             let fits = notes_with(m, "So với ngày thi").into_iter().next();
+            let exam = notes_with(m, "Tính ngược từ ngày thi: ")
+                .into_iter()
+                .next()
+                .map(|l| l.trim_start_matches("Tính ngược từ ngày thi: ").to_string());
             let text = [
                 Some(text),
                 fits,
+                exam,
                 Some("Bảng dưới so sánh các phương án số phút; đây là ngày học hết phạm vi kiến thức, không phải lời hứa về kết quả thi.".to_string()),
             ]
             .into_iter()
@@ -1174,43 +1202,95 @@ fn suggestion_answer(id: &str, m: &Merged) -> Option<CodeAnswer> {
                 next: None,
             }
         }
-        "plus_one" => {
-            let gain = f.iter().any(|x| x.key == "sim_plus_items");
-            let (text, keys) = if gain {
-                compose(
-                    f,
-                    &[
-                        "Thêm một từ mỗi ngày thì sau một năm sếp tiếp cận thêm {sim_plus_items}, đổi lại mỗi ngày thêm trung bình {sim_plus_reviews} ôn.",
-                        "Trong mô phỏng một năm, nhịp hiện tại có {sim_over_days} vượt ngân sách; thêm một từ thì là {sim_plus_over_days}.",
-                        "Con số ở đây là lượng tiếp cận, chưa phải lượng đã thuộc.",
-                    ],
-                )
-            } else if f.iter().any(|x| x.key == "sim_plus_words") {
-                // Số từ tăng nhưng mẫu và chữ Hán bị bớt: nêu cả hai vế của sự đánh đổi.
-                compose(
-                    f,
-                    &[
-                        "Thêm một từ mỗi ngày thì sau một năm sếp tiếp cận thêm {sim_plus_words}, nhưng mẫu ngữ pháp và chữ Hán tiếp cận ít đi {sim_plus_other_loss}: mỗi ngày thêm trung bình {sim_plus_reviews} ôn, phần thời gian đó lấy từ mục mới khác trong ngân sách {sim_minutes}.",
-                        "Nếu sếp ưu tiên từ vựng thì đổi như vậy là được; còn muốn giữ đều cả ba loại thì em nghĩ nên giữ nhịp hiện tại hoặc thêm thời gian học.",
-                        "Con số ở đây là lượng tiếp cận, chưa phải lượng đã thuộc.",
-                    ],
-                )
-            } else {
-                // Thêm từ mà không tiếp cận được nhiều hơn: nói thẳng, kèm cái giá về lượt ôn.
-                let (rest, keys) = compose(
-                    f,
-                    &[
-                        "Mỗi ngày sẽ thêm trung bình {sim_plus_reviews} ôn trong ngân sách {sim_minutes}.",
-                        "Với nhịp hiện tại, em nghĩ giữ số từ mới như bây giờ là hợp lý hơn; muốn tiếp cận nhanh hơn thì cần thêm thời gian học mỗi ngày.",
-                    ],
-                );
-                (format!("{} {rest}", tools::PLUS_ONE_NO_GAIN), keys)
-            };
+        "more_minutes" => {
+            let (text, keys) = compose(
+                f,
+                &[
+                    "Thêm 5 phút mỗi ngày (thành {sim_more5_minutes}) thì sau một năm sếp tiếp cận thêm {sim_more5_items}, đổi lại {sim_more5_hours} học trong năm.",
+                    "Phạm vi học xong sớm hơn {sim_more5_earlier}.",
+                    "Thêm 15 phút thì được thêm {sim_more15_items} và sớm hơn {sim_more15_earlier}.",
+                    "Con số ở đây là lượng tiếp cận, chưa phải lượng đã thuộc.",
+                ],
+            );
             CodeAnswer {
                 kind: "compare",
                 text,
                 keys,
                 blocks: block_ids(m, &["table", "simulator"], 2),
+                methods: Vec::new(),
+                next: Some("Muốn đổi số phút thì chọn phương án ở màn Lộ trình.".to_string()),
+            }
+        }
+        "exam_minutes" => {
+            const LEAD: &str = "Tính ngược từ ngày thi: ";
+            let Some(line) = notes_with(m, LEAD).into_iter().next() else {
+                let (text, keys) = compose(
+                    f,
+                    &[
+                        "Sếp đang đặt {sim_minutes} mỗi ngày.",
+                        "Mục tiêu chưa có ngày thi, hoặc ngày thi đã quá gần, nên em chưa tính ngược được số phút cần.",
+                        "Đặt ngày thi ở phần mục tiêu thì em tính được ngay.",
+                    ],
+                );
+                return Some(CodeAnswer {
+                    kind: "quick",
+                    text,
+                    keys,
+                    blocks: Vec::new(),
+                    methods: Vec::new(),
+                    next: None,
+                });
+            };
+            let (rest, mut keys) = compose(
+                f,
+                &[
+                    "Còn {sim_exam_days} tới ngày thi.",
+                    "Giữ {sim_minutes} mỗi ngày thì tới hôm đó học thêm được {sim_exam_words}.",
+                    "Ngữ pháp được {sim_exam_grammar}.",
+                    "Chữ Hán được {sim_exam_kanji}.",
+                ],
+            );
+            for k in ["exam_minutes_needed", "exam_minutes_without_kanji"] {
+                if f.iter().any(|x| x.key == k) {
+                    keys.push(k.to_string());
+                }
+            }
+            CodeAnswer {
+                kind: "compare",
+                text: format!(
+                    "{} {rest} Học hết phạm vi không đồng nghĩa với đỗ kỳ thi.",
+                    line.trim_start_matches(LEAD)
+                ),
+                keys,
+                blocks: block_ids(m, &["table", "simulator"], 2),
+                methods: Vec::new(),
+                next: None,
+            }
+        }
+        "why_date_moved" => {
+            let (text, keys) = compose(
+                f,
+                &[
+                    "Ngày dự kiến hiện nay là {hist_now}, gồm cả phần củng cố.",
+                    "Ở ảnh chụp liền trước, ngày {hist_prev_day}, là {hist_prev}.",
+                    "So với lần so được gần nhất thì {hist_shift}.",
+                    "Cùng lúc đó, phần còn phải học từ {hist_left_before} thành {hist_left_after}, tỉ lệ nhớ từ {hist_recall_before} thành {hist_recall_after}.",
+                    "Trong 30 ngày qua Radar đã xác nhận {hist_radar} sếp biết từ trước nên bỏ khỏi phần phải học.",
+                ],
+            );
+            if keys.is_empty() {
+                return None;
+            }
+            let extra = notes_with(m, "Giữa hai ảnh chụp này").into_iter().next();
+            CodeAnswer {
+                kind: "compare",
+                text: [Some(text), extra]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                keys,
+                blocks: block_ids(m, &["table"], 1),
                 methods: Vec::new(),
                 next: None,
             }

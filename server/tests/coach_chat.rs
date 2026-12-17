@@ -186,7 +186,10 @@ fn the_five_sample_questions_are_answered_by_code_with_real_numbers_when_ai_is_o
     for (i, (id, must_have)) in [
         ("why_few_new", "đến hạn"),
         ("enough_for_goal", "chưa học"),
-        ("plus_one", "một từ mỗi ngày"),
+        ("more_minutes", "Thêm 5 phút"),
+        // Mã cũ, màn mở từ trước còn gửi.
+        ("plus_one", "Thêm 5 phút"),
+        ("exam_minutes", "ngày thi"),
         ("busy_5min", "5 phút"),
         ("weak_where", "yếu"),
         // «Hôm nay học gì rồi»: phần đã làm (nhật ký), không phải phần còn lại (nhanxet mục 5).
@@ -195,8 +198,11 @@ fn the_five_sample_questions_are_answered_by_code_with_real_numbers_when_ai_is_o
     .iter()
     .enumerate()
     {
-        let s = chat::SUGGESTIONS.iter().find(|s| s.id == *id).unwrap();
-        let t = ask_q(&w, s.text, Some(id), false, i as i64);
+        let text = chat::SUGGESTIONS
+            .iter()
+            .find(|s| s.id == *id)
+            .map_or("Nếu tăng thêm 1 từ mỗi ngày thì sao?", |s| s.text);
+        let t = ask_q(&w, text, Some(id), false, i as i64);
         assert_eq!(t.status, "done", "{id}");
         assert_eq!(t.source.as_deref(), Some("code"), "{id}");
         let text = text_of(&t);
@@ -594,9 +600,9 @@ async fn when_ai_is_down_a_suggested_question_still_gets_the_code_answer() {
     let w = world();
     let s = chat::SUGGESTIONS
         .iter()
-        .find(|s| s.id == "plus_one")
+        .find(|s| s.id == "more_minutes")
         .unwrap();
-    let t = ask_q(&w, s.text, Some("plus_one"), true, 0);
+    let t = ask_q(&w, s.text, Some("more_minutes"), true, 0);
     assert_eq!(t.status, "pending");
     let ai = ScriptedAi::failing();
     let db = Arc::new(Mutex::new(w.conn));
@@ -604,7 +610,7 @@ async fn when_ai_is_down_a_suggested_question_still_gets_the_code_answer() {
     assert_eq!(outs.len(), 1);
     let t = turn(&db, t.id);
     assert_eq!(t.source.as_deref(), Some("code"));
-    assert!(text_of(&t).contains("một từ mỗi ngày"));
+    assert!(text_of(&t).contains("Thêm 5 phút"));
     // Hết kẹt: gửi được câu kế tiếp.
     let c = db.lock().unwrap();
     assert!(chat::ask(
@@ -816,7 +822,7 @@ fn suggestions_follow_the_screen_and_the_item_in_view() {
     };
     assert!(ids("home", false).contains(&"why_few_new"));
     assert_eq!(ids("home", false)[0], "today_done");
-    assert!(ids("roadmap", false).contains(&"plus_one"));
+    assert!(ids("roadmap", false).contains(&"more_minutes"));
     assert_eq!(ids("grammar", true)[0], "explain_item");
     for screen in ["home", "roadmap", "review", "progress", "khong-co"] {
         let n = ids(screen, false).len();
@@ -825,4 +831,139 @@ fn suggestions_follow_the_screen_and_the_item_in_view() {
     let w = world();
     let found = content::search(&w.conn, content::LANG_JA, "学生", 5).unwrap();
     assert_eq!(found[0].text, "学生");
+}
+
+/// Mục tiêu có ngày thi: Coach trả số phút cần tính ngược từ ngày thi, và so được thêm vài phút.
+#[test]
+fn exam_question_is_computed_backwards_from_the_exam_date() {
+    let w = world();
+    roadmap::change_goal(
+        &w.conn,
+        &NewGoal {
+            kind: "jlpt".into(),
+            target_level: Some(5),
+            self_level: None,
+            exam_date: Some("2027-07-04".into()),
+            minutes_per_day: 20,
+            skipped_skills: vec![],
+        },
+        "Đặt ngày thi",
+        at(DAY, 0),
+        d(DAY),
+    )
+    .unwrap()
+    .unwrap();
+    let ctx = tools::Ctx {
+        now: at(DAY, 1),
+        today: d(DAY),
+    };
+    let outs = tools::run(
+        &w.conn,
+        &[ToolCall {
+            name: "simulate_learning_pace".into(),
+            args: ToolArgs::default(),
+        }],
+        1,
+        ctx,
+    )
+    .unwrap();
+    let o = &outs[0];
+    assert!(o.value("sim_exam_days").is_some(), "{:?}", o.facts);
+    assert!(o.value("sim_exam_words").unwrap().ends_with(" từ"));
+    assert!(o.value("sim_more5_items").is_some());
+    let t = ask_q(&w, "Cần bao nhiêu phút?", Some("exam_minutes"), false, 2);
+    let text = text_of(&t);
+    assert!(
+        text.contains("ngày thi") && text.contains("phút mỗi ngày"),
+        "{text}"
+    );
+}
+
+/// Thẻ «nhìn nghĩa nhớ từ» vừa mở của một từ đã học không được đếm là mục mới hôm nay.
+#[test]
+fn a_new_skill_of_a_learned_word_is_not_a_new_item_today() {
+    let mut w = world();
+    let word = w.words[2];
+    feed(&mut w.conn, word, Skill::Recall, at(DAY, 1), true);
+    let fresh = w.words[20];
+    feed(&mut w.conn, fresh, Skill::Meaning, at(DAY, 2), true);
+    let ctx = tools::Ctx {
+        now: at(DAY, 5),
+        today: d(DAY),
+    };
+    let call = |name: &str, id: Option<i64>| ToolCall {
+        name: name.into(),
+        args: ToolArgs {
+            item_id: id,
+            ..ToolArgs::default()
+        },
+    };
+    let outs = tools::run(
+        &w.conn,
+        &[
+            call("get_today_log", None),
+            call("get_item_details", Some(word)),
+            call("get_item_details", Some(w.words[25])),
+        ],
+        1,
+        ctx,
+    )
+    .unwrap();
+    assert!(
+        outs[0].value("log_new").unwrap().starts_with("1 mục"),
+        "{:?}",
+        outs[0].facts
+    );
+    assert_eq!(outs[0].value("log_new_skills"), Some("1 thẻ"));
+    assert_eq!(
+        outs[1].value(&format!("item{word}_first")),
+        Some("06/12/2026")
+    );
+    assert!(outs[2]
+        .notes
+        .iter()
+        .any(|n| n.contains("chưa học mục này trong app")));
+}
+
+/// Hỏi vì sao ngày dự kiến đổi: Coach tự lấy được ngày cũ, ngày mới và các số đổi cùng lúc.
+#[test]
+fn coach_can_look_up_why_the_date_moved() {
+    let w = world();
+    roadmap::finalize(&w.conn, at("2026-12-09", 0), d("2026-12-09")).unwrap();
+    roadmap::living::refresh(&w.conn, at("2026-12-09", 1), d("2026-12-09")).unwrap();
+    let ctx = tools::Ctx {
+        now: at(DAY, 1),
+        today: d(DAY),
+    };
+    let outs = tools::run(
+        &w.conn,
+        &[ToolCall {
+            name: "get_forecast_history".into(),
+            args: ToolArgs::default(),
+        }],
+        1,
+        ctx,
+    )
+    .unwrap();
+    let o = &outs[0];
+    for key in [
+        "hist_now",
+        "hist_prev",
+        "hist_left_before",
+        "hist_left_after",
+    ] {
+        assert!(
+            o.value(key).is_some(),
+            "thiếu {key}: {:?} {:?}",
+            o.facts,
+            o.notes
+        );
+    }
+    assert!(o.blocks.iter().any(|b| b.kind == "table"));
+    let t = ask_q(&w, "Vì sao đổi?", Some("why_date_moved"), false, 3);
+    assert!(
+        text_of(&t).contains("Ngày dự kiến hiện nay là"),
+        "{}",
+        text_of(&t)
+    );
 }

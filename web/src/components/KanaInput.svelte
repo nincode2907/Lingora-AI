@@ -4,6 +4,7 @@
    * «Gõ cách đọc bằng kana»: hiện chữ viết, sếp gõ cách đọc; máy chủ chấm (katakana và khoảng trắng
    * không tính là sai). Chưa có bộ đổi romaji: cần bàn phím tiếng Nhật (kana).
    */
+  import { deskFocus } from '../desk-focus.js';
   import { hasLatin } from '../kana.js';
   import ResultBanner from './ResultBanner.svelte';
   import HintLadder from './HintLadder.svelte';
@@ -17,6 +18,7 @@
   // Nghĩa để biết đang hỏi từ nào khi một chữ viết có nhiều cách đọc (今日: きょう «hôm nay»,
   // こんにち «ngày nay»).
   const vi = $derived(word.meanings_vi?.value?.length ? word.meanings_vi.value : null);
+  const alsoRead = $derived((word.also_read ?? []).join('、'));
   const meaning = $derived((vi ?? word.meanings ?? []).slice(0, 2).join('; '));
 
   function submit(e) {
@@ -37,10 +39,13 @@
     {#if meaning}
       <p class="meaning">“{meaning}”{#if !vi}<span class="muted small"> (tiếng Anh, tạm)</span>{/if}</p>
     {/if}
+    <!-- Chữ này có nhiều từ: câu đã lưu cho biết đang hỏi từ nào (chữ thường, không kèm cách đọc). -->
+    {#if card.exercise?.homograph?.sentence && !feedback}
+      <p class="ja context" data-testid="kana-context">{card.exercise.homograph.sentence}</p>
+    {/if}
     <p class="muted small">Gõ cách đọc bằng hiragana hoặc katakana</p>
   </div>
   <form onsubmit={submit}>
-    <!-- svelte-ignore a11y_autofocus -->
     <input
       class="ja"
       bind:value={typed}
@@ -55,7 +60,7 @@
       disabled={!!feedback}
       class:wrong={feedback && !feedback.correct}
       class:right={feedback?.correct}
-      autofocus
+      use:deskFocus={busy || !!feedback}
     />
     {#if latin && !feedback}
       <p class="notice small">Ô này chỉ nhận kana: bật bàn phím tiếng Nhật (kana) để gõ.</p>
@@ -64,6 +69,9 @@
       <button class="btn primary lg block" type="submit" disabled={busy || !typed.trim()}>Kiểm tra</button>
     {/if}
   </form>
+  {#if feedback && alsoRead}
+    <p class="muted small also">Cũng đọc là <span class="ja">{alsoRead}</span></p>
+  {/if}
   {#if ladder}<HintLadder {ladder} />{/if}
   <!-- Đúng: một dòng (ô nhập đã hiện chữ vừa gõ). Sai: cách đọc đúng hiện rõ đúng một lần. -->
   {#if feedback}
@@ -118,6 +126,13 @@
   }
   .front p {
     margin: 4px 0 0;
+  }
+  .front .context {
+    font-size: var(--fs-lg);
+  }
+  .also {
+    margin: 0;
+    text-align: center;
   }
   .front .meaning {
     font-size: var(--fs-lg);

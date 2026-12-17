@@ -150,27 +150,6 @@ export function checkpointRows(acc) {
   }));
 }
 
-/**
- * Bảng so sánh “hiện tại” với “thêm 1 từ mỗi ngày học” theo từng mốc: số từ tiếp cận, chênh lệch, và
- * phút cần mỗi ngày học của mỗi bên (để thấy được gì và đổi lại gì).
- */
-export function plusOneRows(sim) {
-  const a = sim?.base?.checkpoints ?? [];
-  const b = sim?.plus_one?.checkpoints ?? [];
-  return a.map((c, i) => {
-    const p = b[i] ?? c;
-    return {
-      days: c.days,
-      label: c.days === 365 ? '1 năm' : `${c.days} ngày`,
-      base: c.words,
-      plus: p.words,
-      diff: p.words - c.words,
-      baseMinutes: c.avg_minutes,
-      plusMinutes: p.avg_minutes,
-    };
-  });
-}
-
 /** Chênh lệch có dấu: «+312», «0». */
 export function signed(n) {
   return n > 0 ? `+${num(n)}` : num(n);
@@ -184,30 +163,47 @@ export function splitText(o) {
 }
 
 /**
- * Câu «thêm 1 từ mỗi ngày học», tính theo từng loại ở mốc cuối (một năm) cho khớp bảng bên trên: thêm
- * từ có thể làm bớt mẫu và chữ Hán vì thời gian ôn tăng, nên tổng số mục có khi không tăng dù số từ
- * tăng. Không có mốc thì dùng `plus_one_items` (tổng) của máy chủ.
+ * Học thêm 5, 10, 15 phút mỗi ngày: tiếp cận thêm bao nhiêu sau một năm, học hết phạm vi sớm hơn bao lâu,
+ * và tốn thêm bao nhiêu giờ. Rỗng khi sếp tự đặt số từ (mô phỏng không còn theo phút).
  */
-export function plusOneText(sim) {
-  if (!sim) return '';
-  const r = sim.plus_one_reviews_per_day ?? 0;
-  const reviews = `khoảng ${r.toLocaleString('vi-VN')} lượt ôn thêm mỗi ngày học`;
-  const a = sim.base?.checkpoints?.at?.(-1);
-  const b = sim.plus_one?.checkpoints?.at?.(-1);
-  if (!a || !b) {
-    const n = sim.plus_one_items ?? 0;
-    if (n <= 0) return 'Thêm 1 từ mỗi ngày học không tiếp cận thêm được mục nào: phạm vi đã hết từ để học hoặc thời gian ôn đã kín.';
-    return `Thêm 1 từ mỗi ngày học: sau một năm tiếp cận thêm ${num(n)} mục, đổi lại ${reviews}.`;
-  }
-  const dw = (b.words ?? 0) - (a.words ?? 0);
-  const dOther = (b.grammar ?? 0) + (b.kanji ?? 0) - (a.grammar ?? 0) - (a.kanji ?? 0);
-  const total = dw + dOther;
-  if (dw <= 0) return 'Thêm 1 từ mỗi ngày học không tiếp cận thêm được từ nào: phạm vi đã hết từ để học hoặc thời gian ôn đã kín.';
-  if (dOther < 0) {
-    const net = total > 0 ? `tổng cộng vẫn thêm ${num(total)} mục` : total < 0 ? `tổng cộng ít hơn ${num(-total)} mục` : 'tổng số mục không đổi';
-    return `Thêm 1 từ mỗi ngày học: sau một năm thêm ${num(dw)} từ, nhưng bớt ${num(-dOther)} mẫu và chữ Hán vì thời gian ôn tăng (${reviews}); ${net}.`;
-  }
-  return `Thêm 1 từ mỗi ngày học: sau một năm tiếp cận thêm ${num(dw)} từ, đổi lại ${reviews}.`;
+export function moreRows(sim) {
+  return (sim?.more_minutes ?? []).map((m) => ({
+    minutes: m.minutes,
+    label: `+${m.extra} phút`,
+    gain: `${signed(m.total)} mục`,
+    detail: `${signed(m.gain[0])} từ · ${signed(m.gain[1])} mẫu · ${signed(m.gain[2])} chữ Hán`,
+    earlier: m.days_earlier > 0 ? `sớm hơn ${daysSpan(m.days_earlier)}` : '',
+    cost: `thêm khoảng ${num(m.hours)} giờ học trong năm`,
+  }));
+}
+
+/** Khoảng ngày dễ hình dung: dưới 60 ngày giữ ngày, dài hơn thì làm tròn tháng. */
+export function daysSpan(days) {
+  return days < 60 ? `${num(days)} ngày` : `khoảng ${num(Math.round(days / 30.4))} tháng`;
+}
+
+/**
+ * Tính ngược từ ngày thi: từng loại học được tới đâu tới hôm thi, kết luận của máy chủ, và số phút nên thử
+ * (`tryMinutes`, chỉ khi khác số phút đang thử). `null` khi không có ngày thi.
+ */
+export function examView(sim) {
+  const e = sim?.exam;
+  if (!e) return null;
+  const want = e.minutes_needed ?? e.minutes_without_kanji ?? null;
+  return {
+    daysLeft: e.days_left,
+    minutes: e.minutes,
+    line: e.line,
+    rows: e.kinds.map((k) => ({
+      key: k.key,
+      // Cùng tên loại với các thanh «sau một năm» ngay bên trên.
+      label: KIND_ROWS.find((r) => r.key === k.key)?.label ?? k.label,
+      text: `${num(k.learned)}/${num(k.remaining)}`,
+      share: k.remaining > 0 ? Math.min(1, k.learned / k.remaining) : 1,
+      done: k.learned >= k.remaining,
+    })),
+    tryMinutes: want != null && want !== e.minutes ? want : null,
+  };
 }
 
 /** Chuỗi phút gọn: «12 phút». */
@@ -338,11 +334,4 @@ export function kindBars(current, trial) {
       extra: Math.max(0, t - c) / top,
     };
   });
-}
-
-/** Số từ thêm được sau một năm khi học thêm 1 từ mỗi ngày học (mốc cuối), hoặc `null`. */
-export function plusOneWords(sim) {
-  const a = sim?.base?.checkpoints?.at?.(-1);
-  const b = sim?.plus_one?.checkpoints?.at?.(-1);
-  return a && b ? (b.words ?? 0) - (a.words ?? 0) : null;
 }
